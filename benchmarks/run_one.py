@@ -255,6 +255,7 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
         (agent_config / "models.json").write_text(json.dumps({"providers": {"local": {
             "baseUrl": base_url, "api": "openai-completions", "apiKey": "local-placeholder",
             "models": [{"id": model, "name": model, "reasoning": True,
+                        "thinkingLevelMap": {"xhigh": "xhigh", "max": "xhigh"},
                         "contextWindow": context, "maxTokens": min(65536, context // 2),
                         "input": ["text"], "cost": {"input": 0, "output": 0,
                                                      "cacheRead": 0, "cacheWrite": 0}}
