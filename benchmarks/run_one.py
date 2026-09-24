@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from collections import deque
 import json
 import os
 import shutil
@@ -224,6 +225,24 @@ def cli_prompt(task: dict) -> str:
     return prompt
 
 
+def repeated_noop_command(events: Path) -> bool:
+    if not events.exists():
+        return False
+    commands = []
+    with events.open() as file:
+        for line in deque(file, maxlen=500):
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue
+            item = event.get("item") or {}
+            if event.get("type") == "item.completed" and item.get("type") == "command_execution":
+                commands.append(item.get("command"))
+    return len(commands) >= 100 and all(
+        command == "/usr/bin/bash -lc '# I will call the tool.\n'" for command in commands[-100:]
+    )
+
+
 def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: str, context: int,
             workspace: Path, run_dir: Path) -> dict:
     binary = {
@@ -331,13 +350,31 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
         else:
             raise ValueError(harness)
         log_path = run_dir / "events.jsonl"
-        with log_path.open("w") as log:
-            result = subprocess.run(
+        stderr_path = run_dir / "cli_stderr.log"
+        with log_path.open("w") as log, stderr_path.open("w") as stderr:
+            process = subprocess.Popen(
                 ["docker", "exec", "-u", f"{os.getuid()}:{os.getgid()}", "-w", "/workspace", *env,
-                 container_id, *cli], stdout=log, stderr=subprocess.PIPE, text=True, check=False,
+                 container_id, *cli], stdout=log, stderr=stderr, text=True,
             )
-        (run_dir / "cli_stderr.log").write_text(result.stderr)
-        return {"exit_code": result.returncode, "cli_stderr_tail": result.stderr[-3000:]}
+            while True:
+                try:
+                    exit_code = process.wait(timeout=15)
+                    break
+                except subprocess.TimeoutExpired:
+                    if harness == "codex" and repeated_noop_command(log_path):
+                        (run_dir / "intervention.json").write_text(json.dumps({
+                            "kind": "repetitive_noop_tool_loop",
+                            "intervened_at": datetime.now(timezone.utc).isoformat(),
+                            "action": "terminated docker exec after 100 identical no-op commands",
+                        }, indent=2))
+                        process.terminate()
+                        try:
+                            exit_code = process.wait(timeout=30)
+                        except subprocess.TimeoutExpired:
+                            process.kill()
+                            exit_code = process.wait()
+                        break
+        return {"exit_code": exit_code, "cli_stderr_tail": stderr_path.read_text()[-3000:]}
     finally:
         if telemetry is not None:
             telemetry.terminate()
@@ -566,7 +603,8 @@ def grader_image_id() -> str:
 
 def preserve_prior_attempt(run_dir: Path) -> Path | None:
     names = ("result.json", "trajectory.json", "events.jsonl", "llm_requests.jsonl",
-             "sandbox_setup.log", "telemetry_stderr.log", "cli_stderr.log", "agent.patch")
+             "sandbox_setup.log", "telemetry_stderr.log", "cli_stderr.log", "agent.patch",
+             "intervention.json")
     workspace = run_dir / "workspace"
     if not any((run_dir / name).exists() for name in names) and not workspace.exists():
         return None
@@ -615,6 +653,7 @@ def main() -> None:
         except (OSError, json.JSONDecodeError):
             pass
     prior_attempt = preserve_prior_attempt(run_dir)
+    (run_dir / "intervention.json").unlink(missing_ok=True)
     started = time.time()
     record = {
         "instance_id": args.instance,
