@@ -21,7 +21,7 @@ RESULTS = ROOT / "benchmarks/results"
 
 def why(record: dict, directory: Path) -> str:
     if not record:
-        return "not_started"
+        return "uncapped_attempt_interrupted" if (directory / "uncapped_attempt/metadata.json").exists() else "not_started"
     if record.get("status") != "complete":
         return f"runner_error: {record.get('error_type', 'unknown')}"
     verification = record.get("verification", {})
@@ -61,6 +61,8 @@ def main() -> None:
                 directory = RESULTS / model / harness / instance
                 path = directory / "result.json"
                 record = json.loads(path.read_text()) if path.exists() else {}
+                uncapped_attempt = directory / "uncapped_attempt/metadata.json"
+                uncapped_metadata = json.loads(uncapped_attempt.read_text()) if uncapped_attempt.exists() else {}
                 calibration_path = RESULTS / "calibration" / instance / "result.json"
                 calibration = json.loads(calibration_path.read_text()) if calibration_path.exists() else {}
                 valid_grader = (
@@ -78,7 +80,7 @@ def main() -> None:
                 verification = record.get("verification") or {}
                 rows.append({
                     "model": model, "harness": harness, "instance_id": instance,
-                    "repo": task["repo"], "status": record.get("status", "missing"),
+                    "repo": task["repo"], "status": record.get("status", "interrupted" if uncapped_metadata else "missing"),
                     "reference_patch_passes": valid_grader,
                     "reference_patch_passes_strict": strict_grader,
                     "environment_exclusions": ";".join(exclusions),
@@ -103,6 +105,8 @@ def main() -> None:
                     "agent_exit_status": (record.get("exit") or {}).get("exit_status"),
                     "error_type": record.get("error_type"),
                     "elapsed_seconds": record.get("elapsed_seconds"),
+                    "uncapped_attempt_elapsed_seconds": uncapped_metadata.get("elapsed_seconds"),
+                    "uncapped_attempt_path": str(uncapped_attempt) if uncapped_metadata else "",
                     "context_window": record.get("context_window"),
                     "max_output_tokens_per_call": record.get("max_output_tokens_per_call"),
                     "requested_reasoning_effort": record.get("requested_reasoning_effort"),
@@ -129,7 +133,7 @@ def main() -> None:
 
     lines = [
         "# Local agent exploration", "",
-        f"Cached runs: {sum(row['status'] != 'missing' for row in rows):,} / {len(rows):,}.",
+        f"Recorded attempts: {sum(row['status'] != 'missing' for row in rows):,} / {len(rows):,}.",
         f"Reference patches passing with no exclusions: {len(strict_calibrated_tasks)} / {len(tasks)}.",
         f"Reference patches passing with documented environment exclusions: {len(calibrated_tasks)} / {len(tasks)}.",
         "", "Results on tasks with excluded environment tests are exploratory and reported separately.",
