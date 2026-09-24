@@ -28,6 +28,10 @@ def why(record: dict, directory: Path) -> str:
         if (directory / "resource_attempt/metadata.json").exists():
             return "kv_cache_preemption_interrupted"
         return "not_started"
+    if not record.get("status") or record.get("status") == "running":
+        return "run_started_not_finished"
+    if record.get("status") == "interrupted":
+        return "runner_interrupted"
     if record.get("status") != "complete":
         return f"runner_error: {record.get('error_type', 'unknown')}"
     verification = record.get("verification", {})
@@ -99,7 +103,7 @@ def main() -> None:
                 verification = record.get("verification") or {}
                 rows.append({
                     "model": model, "harness": harness, "instance_id": instance,
-                    "repo": task["repo"], "status": record.get("status", "interrupted" if uncapped_metadata or web_metadata or resource_metadata else "missing"),
+                    "repo": task["repo"], "status": record.get("status", "interrupted" if record or uncapped_metadata or web_metadata or resource_metadata else "missing"),
                     "reference_patch_passes": valid_grader,
                     "reference_patch_passes_strict": strict_grader,
                     "environment_exclusions": ";".join(exclusions),
@@ -147,6 +151,7 @@ def main() -> None:
                     "lines_deleted": record.get("lines_deleted"),
                     "harness_version": record.get("harness_version"),
                     "runner_revision": record.get("runner_revision"),
+                    "runner_pid": record.get("runner_pid"),
                     "disabled_harness_tools": ";".join(record.get("disabled_harness_tools", [])),
                     "model_revision": record.get("model_revision"),
                     "grader_version": record.get("grader_version"),

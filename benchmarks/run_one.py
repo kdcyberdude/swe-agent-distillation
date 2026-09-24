@@ -656,6 +656,8 @@ def main() -> None:
     (run_dir / "intervention.json").unlink(missing_ok=True)
     started = time.time()
     record = {
+        "status": "running",
+        "runner_pid": os.getpid(),
         "instance_id": args.instance,
         "repo": task["repo"],
         "base_commit": task["base_commit"],
@@ -677,6 +679,7 @@ def main() -> None:
         "grader_version": GRADER_VERSION,
         "grader_image_id": grader_image_id(),
     }
+    output.write_text(json.dumps(record, indent=2))
     workspace = None
     try:
         workspace = start_workspace(task, run_dir)
@@ -720,6 +723,8 @@ def main() -> None:
             except Exception:
                 pass
     finally:
+        if record["status"] == "running":
+            record["status"] = "interrupted"
         record["finished_at"] = datetime.now(timezone.utc).isoformat()
         record["elapsed_seconds"] = time.time() - started
         output.write_text(json.dumps(record, indent=2))
