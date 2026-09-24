@@ -11,6 +11,7 @@ import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -172,6 +173,8 @@ def run_mini(task: dict, harness: str, model: str, base_url: str, workspace: Pat
     if harness == "live-swe-agent":
         config["agent"].update(agent_class="interactive", mode="yolo", confirm_exit=False)
         config["model"]["model_class"] = "litellm_textbased"
+        config["model"]["action_regex"] = r"```bash\s*\n(.*?)\n```"
+        config["model"]["observation_template"] = config["agent"]["action_observation_template"]
     if model == "muse-glimmer-30b":
         config["agent"]["system_template"] = "Reasoning strength: xhigh\n" + config["agent"]["system_template"]
     config["environment"] = {
@@ -244,7 +247,8 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
     sessions = run_dir / "sessions"
     sessions.mkdir(exist_ok=True)
     extra_mounts += [
-        "--mount", f"type=bind,src={agent_config},dst=/agent_config,readonly",
+        "--mount", f"type=bind,src={agent_config},dst=/agent_config"
+        + ("" if harness == "pi" else ",readonly"),
         "--mount", f"type=bind,src={sessions},dst=/sessions",
     ]
     if harness == "pi":
@@ -273,24 +277,26 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
         prompt = cli_prompt(task)
         env = ["-e", "HOME=/tmp/agent-home", "-e", "HF_HUB_OFFLINE=1",
                "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
-        if harness == "codex":
+        if harness in ("codex", "claude-code"):
             telemetry_stderr = (run_dir / "telemetry_stderr.log").open("w")
             telemetry = subprocess.Popen([
                 sys.executable, str(ROOT / "benchmarks/telemetry_proxy.py"),
-                "--upstream", base_url, "--output", str(run_dir / "llm_requests.jsonl"),
+                "--upstream", base_url if harness == "codex" else anthropic_url,
+                "--output", str(run_dir / "llm_requests.jsonl"),
             ], stdout=subprocess.PIPE, stderr=telemetry_stderr, text=True)
             telemetry_stderr.close()
             port = telemetry.stdout.readline().strip() if telemetry.stdout else ""
             if not port.isdigit():
-                raise RuntimeError("Codex telemetry proxy did not start")
-            codex_url = f"http://127.0.0.1:{port}/v1"
+                raise RuntimeError("Telemetry proxy did not start")
+            telemetry_url = f"http://127.0.0.1:{port}"
+        if harness == "codex":
             cli = [
                 "codex", "exec", "--json", "--ephemeral", "--ignore-user-config",
                 "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
                 "-C", "/workspace", "-m", model,
                 "-c", 'model_provider="local"',
                 "-c", 'model_providers.local.name="Local vLLM"',
-                "-c", f'model_providers.local.base_url="{codex_url}"',
+                "-c", f'model_providers.local.base_url="{telemetry_url}/v1"',
                 "-c", 'model_providers.local.wire_api="responses"',
                 "-c", f"model_context_window={context}",
                 "-c", 'model_reasoning_effort="xhigh"',
@@ -300,7 +306,7 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
             cli.append(prompt)
         elif harness == "claude-code":
             client_model = "claude-opus-5-5"
-            env += ["-e", f"ANTHROPIC_BASE_URL={anthropic_url}",
+            env += ["-e", f"ANTHROPIC_BASE_URL={telemetry_url}",
                     "-e", "ANTHROPIC_AUTH_TOKEN=local-placeholder",
                     "-e", f"ANTHROPIC_MODEL={client_model}"]
             cli = ["claude", "-p", "--output-format", "stream-json", "--verbose",
@@ -314,8 +320,10 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
             cli = ["/opt/node/bin/node", "/opt/pi/node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
                    "--print", "--mode", "json", "--session-dir", "/sessions",
                    "--provider", "local", "--model", model, "--thinking", "max"]
+            system_suffix = "When the task is complete, reply in plain text without calling any tool."
             if model == "muse-glimmer-30b":
-                cli += ["--append-system-prompt", "Reasoning strength: xhigh"]
+                system_suffix += " Reasoning strength: xhigh."
+            cli += ["--append-system-prompt", system_suffix]
             cli.append(prompt)
         else:
             raise ValueError(harness)
@@ -431,6 +439,7 @@ def summarize_usage(trajectory_path: Path) -> dict:
 
 def summarize_cli_usage(log_path: Path, harness: str) -> dict:
     calls = []
+    final_usage = None
     for line in log_path.open() if log_path.exists() else []:
         try:
             event = json.loads(line)
@@ -451,6 +460,8 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
                           "output": usage.get("output_tokens", 0),
                           "cached_input": usage.get("cache_read_input_tokens", 0),
                           "scope": "llm_call"})
+        elif harness == "claude-code" and event.get("type") == "result":
+            final_usage = event.get("usage")
         elif harness == "pi" and event.get("type") == "message_end":
             message = event.get("message", {})
             if message.get("role") == "assistant":
@@ -458,6 +469,14 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
                 calls.append({"input": usage.get("input", 0), "output": usage.get("output", 0),
                               "cached_input": usage.get("cacheRead", 0), "scope": "llm_call"})
     per_call = harness != "codex"
+    if harness == "claude-code" and final_usage and not any(
+        call["input"] or call["output"] for call in calls
+    ):
+        calls = [{"input": final_usage.get("input_tokens", 0),
+                  "output": final_usage.get("output_tokens", 0),
+                  "cached_input": final_usage.get("cache_read_input_tokens", 0),
+                  "scope": "whole_turn"}]
+        per_call = False
     return {
         "usage_source": "cli_events",
         "usage_scope": "llm_call" if per_call else "whole_turn",
@@ -476,13 +495,17 @@ def summarize_telemetry(log_path: Path) -> dict:
     calls = []
     request_count = 0
     failed_requests = 0
+    api_kind = "responses"
     for line in log_path.open():
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
             continue
-        if not entry.get("path", "").endswith("/responses"):
+        path = urlsplit(entry.get("path", "")).path
+        if not path.endswith(("/responses", "/messages")):
             continue
+        if path.endswith("/messages"):
+            api_kind = "messages"
         request_count += 1
         if entry.get("status", 500) >= 400:
             failed_requests += 1
@@ -492,20 +515,22 @@ def summarize_telemetry(log_path: Path) -> dict:
         calls.append({
             "input": usage.get("input_tokens", usage.get("prompt_tokens", 0)),
             "output": usage.get("output_tokens", usage.get("completion_tokens", 0)),
-            "reasoning": usage.get("output_tokens_details", {}).get("reasoning_tokens", 0),
-            "cached_input": usage.get("input_tokens_details", {}).get("cached_tokens", 0),
+            "reasoning": (usage.get("output_tokens_details") or {}).get("reasoning_tokens"),
+            "cached_input": (usage.get("input_tokens_details") or {}).get(
+                "cached_tokens", usage.get("cache_read_input_tokens", 0)),
             "elapsed_seconds": entry.get("elapsed_seconds"),
             "scope": "llm_call",
         })
     if not calls:
         return {}
     return {
-        "usage_source": "local_responses_proxy", "usage_scope": "llm_call",
+        "usage_source": f"local_{api_kind}_proxy", "usage_scope": "llm_call",
         "request_count": request_count, "failed_requests": failed_requests,
         "reported_calls": len(calls),
         "prompt_tokens": sum(call["input"] for call in calls),
         "completion_tokens": sum(call["output"] for call in calls),
-        "reasoning_tokens": sum(call["reasoning"] for call in calls),
+        "reasoning_tokens": (sum(call["reasoning"] for call in calls)
+                             if all(call["reasoning"] is not None for call in calls) else None),
         "peak_prompt_tokens": max(call["input"] for call in calls),
         "per_call_usage": calls,
     }
@@ -536,7 +561,8 @@ def grader_image_id() -> str:
 
 
 def main() -> None:
-    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+                "VLLM_API_KEY"):
         os.environ.pop(key, None)
     parser = argparse.ArgumentParser()
     parser.add_argument("--model", required=True)
@@ -593,7 +619,7 @@ def main() -> None:
             record.update(run_cli(task, args.harness, args.model, args.base_url, args.anthropic_url,
                                   args.context, workspace, run_dir))
             cli_usage = summarize_cli_usage(run_dir / "events.jsonl", args.harness)
-            if args.harness == "codex":
+            if args.harness in ("codex", "claude-code"):
                 record["usage"] = summarize_telemetry(run_dir / "llm_requests.jsonl") or cli_usage
                 record["cli_usage"] = cli_usage
             else:
@@ -615,7 +641,7 @@ def main() -> None:
         else:
             cli_usage = summarize_cli_usage(run_dir / "events.jsonl", args.harness)
             record.setdefault("usage", summarize_telemetry(run_dir / "llm_requests.jsonl") or cli_usage
-                              if args.harness == "codex" else cli_usage)
+                              if args.harness in ("codex", "claude-code") else cli_usage)
         if workspace and workspace.exists():
             try:
                 patch = collect_patch(workspace)

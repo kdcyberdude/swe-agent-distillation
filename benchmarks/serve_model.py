@@ -76,7 +76,8 @@ def main() -> None:
     if chat_kwargs := config.get("chat_kwargs"):
         argv += ["--default-chat-template-kwargs", json.dumps(chat_kwargs)]
     env = os.environ.copy()
-    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+                "VLLM_API_KEY"):
         env.pop(key, None)
     env["HF_HUB_OFFLINE"] = "1"
     env["TRANSFORMERS_OFFLINE"] = "1"

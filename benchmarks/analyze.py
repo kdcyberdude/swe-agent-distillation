@@ -144,8 +144,8 @@ def main() -> None:
         "", "## Reading the detailed data", "",
         "`analysis.csv` has one row per model, harness, and task, including missing runs. Each result path holds",
         "the raw event stream or trajectory, patch, test log, model usage, and version metadata.",
-        "Codex records per-request usage through a local telemetry proxy and retains its CLI whole-turn",
-        "totals separately. Other harnesses report per-call usage when their API response or event stream",
+        "Codex and Claude Code record per-request usage through local telemetry proxies and retain CLI",
+        "whole-turn totals separately. Other harnesses report per-call usage when their API response or event stream",
         "includes it.", "",
     ]
     (RESULTS / "analysis.md").write_text("\n".join(lines))

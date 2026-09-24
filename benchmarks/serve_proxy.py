@@ -21,7 +21,8 @@ def main() -> None:
             "--model", f"hosted_vllm/{args.model}", "--alias", args.model,
             "--api_base", args.vllm_url, "--request_timeout", "86400", "--drop_params"]
     env = os.environ.copy()
-    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY"):
+    for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
+                "VLLM_API_KEY"):
         env.pop(key, None)
     print("Starting local Anthropic-compatible proxy:", args.model, args.port, flush=True)
     os.execvpe(argv[0], argv, env)
