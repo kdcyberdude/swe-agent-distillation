@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import os
+import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
@@ -13,6 +14,7 @@ os.environ.pop("HF_TOKEN", None)
 os.environ.pop("HUGGING_FACE_HUB_TOKEN", None)
 
 from huggingface_hub import snapshot_download  # noqa: E402
+import httpx  # noqa: E402
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -27,8 +29,17 @@ MODELS = {
 def download(name: str, workers: int) -> str:
     repository, revision = MODELS[name]
     path = ROOT / "models" / name
-    snapshot_download(repository, revision=revision, local_dir=path, token=False, max_workers=workers)
-    return f"{name}: {path}"
+    attempts = 0
+    while True:
+        try:
+            snapshot_download(repository, revision=revision, local_dir=path,
+                              token=False, max_workers=workers)
+            return f"{name}: {path}"
+        except httpx.TransportError as exc:
+            attempts += 1
+            delay = min(30 * attempts, 300)
+            print(f"{name}: transport interrupted ({type(exc).__name__}); retrying in {delay}s", flush=True)
+            time.sleep(delay)
 
 
 def main() -> None:

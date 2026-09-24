@@ -27,6 +27,9 @@ def why(record: dict, directory: Path) -> str:
     verification = record.get("verification", {})
     if verification.get("resolved"):
         return "resolved"
+    exit_status = (record.get("exit") or {}).get("exit_status")
+    if exit_status and exit_status != "Submitted":
+        return f"agent_exit_{exit_status}"
     if record.get("exit_code", 0):
         return f"agent_exit_{record['exit_code']}"
     if not record.get("patch_bytes"):
@@ -86,7 +89,13 @@ def main() -> None:
                     "reasoning_tokens": usage.get("reasoning_tokens"),
                     "peak_prompt_tokens": usage.get("peak_prompt_tokens"),
                     "usage_scope": usage.get("usage_scope", "llm_call" if usage else None),
+                    "usage_source": usage.get("usage_source"),
                     "reported_calls": usage.get("reported_calls", usage.get("llm_calls_with_usage")),
+                    "failed_requests": usage.get("failed_requests"),
+                    "model_calls": record.get("model_calls"),
+                    "exit_code": record.get("exit_code"),
+                    "agent_exit_status": (record.get("exit") or {}).get("exit_status"),
+                    "error_type": record.get("error_type"),
                     "elapsed_seconds": record.get("elapsed_seconds"),
                     "context_window": record.get("context_window"),
                     "patch_bytes": record.get("patch_bytes"),

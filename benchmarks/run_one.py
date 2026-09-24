@@ -467,6 +467,7 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
             if message.get("role") == "assistant":
                 usage = message.get("usage", {})
                 calls.append({"input": usage.get("input", 0), "output": usage.get("output", 0),
+                              "reasoning": usage.get("reasoning", 0),
                               "cached_input": usage.get("cacheRead", 0), "scope": "llm_call"})
     per_call = harness != "codex"
     if harness == "claude-code" and final_usage and not any(
