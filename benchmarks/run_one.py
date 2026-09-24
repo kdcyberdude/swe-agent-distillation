@@ -312,8 +312,8 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
                     "-e", "ANTHROPIC_AUTH_TOKEN=local-placeholder",
                     "-e", f"ANTHROPIC_MODEL={client_model}"]
             cli = ["claude", "-p", "--output-format", "stream-json", "--verbose",
-                   "--dangerously-skip-permissions", "--effort", "max", "--model", client_model,
-                   "--disallowedTools", "WebFetch,WebSearch"]
+                   "--dangerously-skip-permissions", "--effort", "max",
+                   "--disallowedTools", "WebFetch,WebSearch", "--model", client_model]
             if model == "muse-glimmer-30b":
                 cli += ["--append-system-prompt", "Reasoning strength: xhigh"]
             cli.append(prompt)
