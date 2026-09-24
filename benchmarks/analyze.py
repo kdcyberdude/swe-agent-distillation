@@ -110,6 +110,8 @@ def main() -> None:
                     "lines_added": record.get("lines_added"),
                     "lines_deleted": record.get("lines_deleted"),
                     "harness_version": record.get("harness_version"),
+                    "runner_revision": record.get("runner_revision"),
+                    "disabled_harness_tools": ";".join(record.get("disabled_harness_tools", [])),
                     "model_revision": record.get("model_revision"),
                     "grader_version": record.get("grader_version"),
                     "grader_image_id": record.get("grader_image_id"),

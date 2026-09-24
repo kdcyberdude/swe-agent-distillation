@@ -611,6 +611,8 @@ def main() -> None:
         "max_output_tokens_per_call": 65536 if args.harness in ("mini-swe-agent", "live-swe-agent", "pi") else None,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "harness_version": harness_version(args.harness),
+        "runner_revision": command(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
+        "disabled_harness_tools": ["WebFetch", "WebSearch"] if args.harness == "claude-code" else [],
         "client_model_alias": "claude-opus-5-5" if args.harness == "claude-code" else None,
         "grader_version": GRADER_VERSION,
         "grader_image_id": grader_image_id(),
