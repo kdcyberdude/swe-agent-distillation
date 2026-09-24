@@ -15,11 +15,18 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "gemma-swe-sandbox:public"
-GRADER_VERSION = "2026-09-25-dependency-era-v4"
+GRADER_VERSION = "2026-09-25-dependency-era-v5"
 MINI = ROOT / "benchmarks/vendor/mini-swe-agent"
 LIVE = ROOT / "benchmarks/vendor/live-swe-agent"
 NODE = ROOT / "benchmarks/cache/node/node-v22.23.3-linux-x64"
 PI_PACKAGES = ROOT / "benchmarks/cache/npm/node_modules"
+ENVIRONMENT_EXCLUSIONS = {
+    "requests_6589": ["test_unicode_header_name", "test_https_warnings", "test_redirecting_to_bad_url"],
+    "requests_6592": ["test_https_warnings", "test_redirecting_to_bad_url"],
+    "requests_6629": ["test_https_warnings", "test_redirecting_to_bad_url"],
+    "requests_6757": ["test_different_connection_pool_for_mtls_settings"],
+    "rich_3472": ["test_attrs_broken_310"],
+}
 
 
 def command(args: list[str], *, cwd: Path | None = None, timeout: int | None = None) -> subprocess.CompletedProcess[str]:
@@ -340,6 +347,7 @@ def verify(task: dict, patch: str, run_dir: Path) -> dict:
     """Reapply the generated patch and hidden tests in an isolated fresh snapshot."""
     workspace = start_workspace(task, run_dir / "verification")
     targets = test_targets(task["test_patch"])
+    exclusions = ENVIRONMENT_EXCLUSIONS.get(task["instance_id"], [])
     artifacts = run_dir / "verification_patches"
     artifacts.mkdir(exist_ok=True)
     (artifacts / "agent.patch").write_text(patch.rstrip("\n") + "\n")
@@ -380,14 +388,18 @@ def verify(task: dict, patch: str, run_dir: Path) -> dict:
         setup = command(["docker", "exec", "-w", "/workspace", container_id,
                          "python", "/sandbox/setup.py", "--fast-path", task["repo"]])
         (run_dir / "verification_setup.log").write_text(setup.stdout + setup.stderr)
-        pytest = command([
+        pytest_args = [
             "docker", "exec", "-w", "/workspace", "-e", "PYTHONSAFEPATH=1", container_id,
             "python", "-m", "pytest", *targets, "-o", "addopts=--import-mode=importlib", "-o", "timeout=120",
             "-o", "norecursedirs=.* build dist venv", "-o", "python_classes=Test* *Test", "-q",
-        ])
+        ]
+        if exclusions:
+            pytest_args += ["-k", " and ".join(f"not {name}" for name in exclusions)]
+        pytest = command(pytest_args)
         (run_dir / "verification_pytest.log").write_text(pytest.stdout + pytest.stderr)
         return {"resolved": pytest.returncode == 0, "pytest_exit_code": pytest.returncode,
-                "test_targets": targets, "failure_stage": None if pytest.returncode == 0 else "pytest"}
+                "test_targets": targets, "excluded_tests": exclusions,
+                "failure_stage": None if pytest.returncode == 0 else "pytest"}
     finally:
         command(["docker", "exec", container_id, "chown", "-R", f"{os.getuid()}:{os.getgid()}", "/workspace"], timeout=300)
         command(["docker", "rm", "-f", container_id], timeout=300)

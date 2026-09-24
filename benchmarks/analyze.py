@@ -50,6 +50,7 @@ def main() -> None:
     image_id = grader_image_id()
     rows = []
     calibrated_tasks = set()
+    strict_calibrated_tasks = set()
     for model in MODELS:
         for harness in HARNESSES:
             for task in tasks:
@@ -66,12 +67,18 @@ def main() -> None:
                 )
                 if valid_grader:
                     calibrated_tasks.add(instance)
+                exclusions = calibration.get("reference_patch", {}).get("excluded_tests", [])
+                strict_grader = valid_grader and not exclusions
+                if strict_grader:
+                    strict_calibrated_tasks.add(instance)
                 usage = record.get("usage") or {}
                 verification = record.get("verification") or {}
                 rows.append({
                     "model": model, "harness": harness, "instance_id": instance,
                     "repo": task["repo"], "status": record.get("status", "missing"),
                     "reference_patch_passes": valid_grader,
+                    "reference_patch_passes_strict": strict_grader,
+                    "environment_exclusions": ";".join(exclusions),
                     "resolved": verification.get("resolved"),
                     "failure_reason": why(record, directory),
                     "prompt_tokens": usage.get("prompt_tokens"),
@@ -104,11 +111,12 @@ def main() -> None:
     lines = [
         "# Local agent exploration", "",
         f"Cached runs: {sum(row['status'] != 'missing' for row in rows):,} / {len(rows):,}.",
-        f"Reference patches passing the current grader: {len(calibrated_tasks)} / {len(tasks)}.",
-        "", "A model result on a task whose reference patch fails is not a trustworthy pass/fail judgment.",
+        f"Reference patches passing with no exclusions: {len(strict_calibrated_tasks)} / {len(tasks)}.",
+        f"Reference patches passing with documented environment exclusions: {len(calibrated_tasks)} / {len(tasks)}.",
+        "", "Results on tasks with excluded environment tests are exploratory and reported separately.",
         "", "## Model and harness results", "",
-        "| Model | Harness | Finished | Resolved on calibrated tasks | Median input tokens | Median output tokens | Median peak context | Median minutes |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "| Model | Harness | Finished | Resolved strict | Resolved with exclusions | Median input tokens | Median output tokens | Median peak context | Median minutes |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
     for row in rows:
@@ -119,8 +127,11 @@ def main() -> None:
             finished = [row for row in group if row["status"] == "complete"]
             calibrated = [row for row in finished if row["reference_patch_passes"]]
             resolved = sum(row["resolved"] is True for row in calibrated)
+            strict = [row for row in finished if row["reference_patch_passes_strict"]]
+            strict_resolved = sum(row["resolved"] is True for row in strict)
             lines.append(
-                f"| {model} | {harness} | {len(finished)}/129 | {resolved}/{len(calibrated)} | "
+                f"| {model} | {harness} | {len(finished)}/129 | {strict_resolved}/{len(strict)} | "
+                f"{resolved}/{len(calibrated)} | "
                 f"{median([r['prompt_tokens'] for r in finished if isinstance(r['prompt_tokens'], int)])} | "
                 f"{median([r['completion_tokens'] for r in finished if isinstance(r['completion_tokens'], int)])} | "
                 f"{median([r['peak_prompt_tokens'] for r in finished if isinstance(r['peak_prompt_tokens'], int)])} | "
