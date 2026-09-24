@@ -67,6 +67,16 @@ uv run --no-project python benchmarks/analyze.py
 
 For another model, start its server on a separate port, start a matching local proxy on a separate port, and substitute the model ID, ports, and effective context in the batch command. `run_batch.py` skips completed cached runs and retries interrupted ones.
 
+Qwen3.8-27B needed `--gpu-memory-utilization 0.94` to serve its full 262,144-token context on the four RTX 4090s. Its vLLM reasoning parser accepts `xhigh`. Pi's `max` level is mapped to `xhigh` in its local model configuration; Claude Code's `high` requests are mapped to `xhigh` by the local adapter. The adapter also combines later system messages into one leading system message for Qwen's strict chat template:
+
+```bash
+benchmarks/.venv/bin/python benchmarks/serve_model.py qwen3.8-27b --port 8001 --gpu-memory-utilization 0.94
+benchmarks/agent-env/bin/python benchmarks/telemetry_proxy.py --upstream http://127.0.0.1:8001/v1 --port 8005 --output benchmarks/results/qwen3.8-27b/alias_requests.jsonl --map-high-to-xhigh --normalize-system-messages
+benchmarks/proxy-env/bin/python benchmarks/serve_proxy.py qwen3.8-27b --vllm-url http://127.0.0.1:8005/v1 --port 4001
+```
+
+Use `http://127.0.0.1:8005/v1` as `run_batch.py --base-url` for this model. The adapter log records which requests were rewritten. This translation is part of the harness configuration and can affect results; account for it when comparing models.
+
 ## Interpretation
 
 The runner withholds each task's `patch` and `test_patch` from the agent, extracts its source patch, then applies that patch and the test patch in a fresh container. A task whose provided reference patch fails calibration is marked unvalidated in `analysis.csv`; its agent result cannot support a reliable accuracy claim. This local grader differs from Kaggle's competition evaluator in its offline dependency repair, compatible package pins, and enabled async tests. Those changes are recorded by `grader_version` and Docker image ID.
