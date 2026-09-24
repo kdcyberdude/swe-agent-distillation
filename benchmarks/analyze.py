@@ -84,6 +84,10 @@ def main() -> None:
                 if strict_grader:
                     strict_calibrated_tasks.add(instance)
                 usage = record.get("usage") or {}
+                calls = usage.get("per_call_usage") or []
+                cached_values = [call["cached_input"] for call in calls
+                                 if isinstance(call.get("cached_input"), int)]
+                cached_input = sum(cached_values) if calls and len(cached_values) == len(calls) else None
                 verification = record.get("verification") or {}
                 rows.append({
                     "model": model, "harness": harness, "instance_id": instance,
@@ -94,6 +98,11 @@ def main() -> None:
                     "resolved": verification.get("resolved"),
                     "failure_reason": why(record, directory),
                     "prompt_tokens": usage.get("prompt_tokens"),
+                    "cached_input_tokens": cached_input,
+                    "uncached_input_tokens": (
+                        usage["prompt_tokens"] - cached_input
+                        if cached_input is not None and isinstance(usage.get("prompt_tokens"), int) else None
+                    ),
                     "completion_tokens": usage.get("completion_tokens"),
                     "reasoning_tokens": usage.get("reasoning_tokens"),
                     "peak_prompt_tokens": usage.get("peak_prompt_tokens"),
@@ -200,7 +209,8 @@ def main() -> None:
         "the raw event stream or trajectory, patch, test log, model usage, and version metadata.",
         "Codex and Claude Code record per-request usage through local telemetry proxies and retain CLI",
         "whole-turn totals separately. Other harnesses report per-call usage when their API response or event stream",
-        "includes it.", "",
+        "includes it. Input tokens include repeated context; cached and uncached input are separated when",
+        "the API reports cache usage.", "",
     ]
     (RESULTS / "analysis.md").write_text("\n".join(lines))
     print(output)
