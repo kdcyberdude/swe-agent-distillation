@@ -33,6 +33,9 @@ def why(record: dict, directory: Path) -> str:
     verification = record.get("verification", {})
     if verification.get("resolved"):
         return "resolved"
+    intervention = directory / "intervention.json"
+    if intervention.exists():
+        return json.loads(intervention.read_text()).get("kind", "agent_intervention")
     exit_status = (record.get("exit") or {}).get("exit_status")
     if exit_status and exit_status != "Submitted":
         return f"agent_exit_{exit_status}"
@@ -74,6 +77,7 @@ def main() -> None:
                 resource_attempt = directory / "resource_attempt/metadata.json"
                 resource_metadata = json.loads(resource_attempt.read_text()) if resource_attempt.exists() else {}
                 option_error = directory / "harness_option_error/result.json"
+                intervention = directory / "intervention.json"
                 calibration_path = RESULTS / "calibration" / instance / "result.json"
                 calibration = json.loads(calibration_path.read_text()) if calibration_path.exists() else {}
                 valid_grader = (
@@ -134,6 +138,7 @@ def main() -> None:
                     "prior_attempt_count": len(list((directory / "prior_attempts").iterdir())) if (directory / "prior_attempts").exists() else 0,
                     "prior_attempt_path": record.get("prior_attempt_path") or "",
                     "harness_option_error_path": str(option_error) if option_error.exists() else "",
+                    "intervention_path": str(intervention) if intervention.exists() else "",
                     "context_window": record.get("context_window"),
                     "max_output_tokens_per_call": record.get("max_output_tokens_per_call"),
                     "requested_reasoning_effort": record.get("requested_reasoning_effort"),
