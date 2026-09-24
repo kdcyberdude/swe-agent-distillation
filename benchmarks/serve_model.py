@@ -53,6 +53,7 @@ def main() -> None:
     parser.add_argument("--gpus", help="Override CUDA_VISIBLE_DEVICES")
     parser.add_argument("--parallel", type=int, help="Override the TP or PP degree")
     parser.add_argument("--parallel-mode", choices=["tp", "pp"], help="Override parallel mode")
+    parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
     args = parser.parse_args()
 
     config = MODELS[args.model]
@@ -68,7 +69,7 @@ def main() -> None:
         str(ROOT / "benchmarks/.venv/bin/vllm"), "serve", str(model_path),
         "--served-model-name", args.model, "--host", "127.0.0.1", "--port", str(args.port),
         *parallel, "--max-model-len", str(args.max_model_len or config["context"]),
-        "--gpu-memory-utilization", "0.90", "--max-num-seqs", "8",
+        "--gpu-memory-utilization", str(args.gpu_memory_utilization), "--max-num-seqs", "8",
         "--enable-prefix-caching", "--enable-auto-tool-choice",
         "--tool-call-parser", config["tool_parser"],
         "--reasoning-parser", config["reasoning_parser"],
