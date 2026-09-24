@@ -565,17 +565,17 @@ def grader_image_id() -> str:
 
 
 def preserve_prior_attempt(run_dir: Path) -> Path | None:
-    previous = run_dir / "result.json"
-    if not previous.exists():
+    names = ("result.json", "trajectory.json", "events.jsonl", "llm_requests.jsonl",
+             "sandbox_setup.log", "telemetry_stderr.log", "cli_stderr.log", "agent.patch")
+    workspace = run_dir / "workspace"
+    if not any((run_dir / name).exists() for name in names) and not workspace.exists():
         return None
     archive = run_dir / "prior_attempts" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     archive.mkdir(parents=True)
-    for name in ("result.json", "trajectory.json", "events.jsonl", "llm_requests.jsonl",
-                 "sandbox_setup.log", "telemetry_stderr.log", "cli_stderr.log", "agent.patch"):
+    for name in names:
         path = run_dir / name
         if path.exists():
             shutil.copy2(path, archive / name)
-    workspace = run_dir / "workspace"
     if workspace.exists():
         patch = command(["git", "diff", "--binary", "HEAD"], cwd=workspace)
         if patch.returncode == 0:
