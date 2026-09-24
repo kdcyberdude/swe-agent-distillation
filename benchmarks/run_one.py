@@ -188,6 +188,7 @@ def run_mini(task: dict, harness: str, model: str, base_url: str, workspace: Pat
     }
     model_kwargs = config["model"].get("model_kwargs", {}) | {
         "api_base": base_url, "drop_params": True, "timeout": 86400,
+        "max_tokens": 65536,
     }
     config["model"].update(
         model_name=f"hosted_vllm/{model}",
@@ -606,6 +607,7 @@ def main() -> None:
         "context_window": args.context,
         "requested_reasoning_effort": {"codex": "xhigh", "claude-code": "max",
                                        "pi": "max"}.get(args.harness, "model_server_default"),
+        "max_output_tokens_per_call": 65536 if args.harness in ("mini-swe-agent", "live-swe-agent", "pi") else None,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "harness_version": harness_version(args.harness),
         "client_model_alias": "claude-opus-5-5" if args.harness == "claude-code" else None,

@@ -2,6 +2,8 @@
 
 This directory runs the 129 public Gemma 4 Developer Agent tasks through five locally hosted models and five agent harnesses. It is a research setup with no API billing, no aggregate time or token cap, and each model's long context enabled where the GPU server supports it. Every run saves its raw trajectory, patch, verification log, token usage, and configuration metadata under the ignored `benchmarks/results/` directory.
 
+Mini-SWE-agent, live-SWE-agent, and Pi allow up to 65,536 output tokens per model response so a single unfinished reply cannot occupy the entire context. Agents may make unlimited responses and tool calls. The first cached Gemma QAT and Qwen mini/live runs started before this per-response setting was added; their recorded configuration shows the difference.
+
 The model and data files are also ignored by Git. Start with the [repository overview](../README.md) to download the Kaggle task data and QAT Gemma model.
 
 ## Models and hardware

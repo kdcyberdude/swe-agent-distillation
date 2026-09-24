@@ -104,6 +104,7 @@ def main() -> None:
                     "error_type": record.get("error_type"),
                     "elapsed_seconds": record.get("elapsed_seconds"),
                     "context_window": record.get("context_window"),
+                    "max_output_tokens_per_call": record.get("max_output_tokens_per_call"),
                     "requested_reasoning_effort": record.get("requested_reasoning_effort"),
                     "patch_bytes": record.get("patch_bytes"),
                     "lines_added": record.get("lines_added"),
