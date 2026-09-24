@@ -21,7 +21,11 @@ RESULTS = ROOT / "benchmarks/results"
 
 def why(record: dict, directory: Path) -> str:
     if not record:
-        return "uncapped_attempt_interrupted" if (directory / "uncapped_attempt/metadata.json").exists() else "not_started"
+        if (directory / "uncapped_attempt/metadata.json").exists():
+            return "uncapped_attempt_interrupted"
+        if (directory / "web_tool_attempt/metadata.json").exists():
+            return "web_tool_loop_interrupted"
+        return "not_started"
     if record.get("status") != "complete":
         return f"runner_error: {record.get('error_type', 'unknown')}"
     verification = record.get("verification", {})
@@ -63,6 +67,9 @@ def main() -> None:
                 record = json.loads(path.read_text()) if path.exists() else {}
                 uncapped_attempt = directory / "uncapped_attempt/metadata.json"
                 uncapped_metadata = json.loads(uncapped_attempt.read_text()) if uncapped_attempt.exists() else {}
+                web_attempt = directory / "web_tool_attempt/metadata.json"
+                web_metadata = json.loads(web_attempt.read_text()) if web_attempt.exists() else {}
+                option_error = directory / "harness_option_error/result.json"
                 calibration_path = RESULTS / "calibration" / instance / "result.json"
                 calibration = json.loads(calibration_path.read_text()) if calibration_path.exists() else {}
                 valid_grader = (
@@ -80,7 +87,7 @@ def main() -> None:
                 verification = record.get("verification") or {}
                 rows.append({
                     "model": model, "harness": harness, "instance_id": instance,
-                    "repo": task["repo"], "status": record.get("status", "interrupted" if uncapped_metadata else "missing"),
+                    "repo": task["repo"], "status": record.get("status", "interrupted" if uncapped_metadata or web_metadata else "missing"),
                     "reference_patch_passes": valid_grader,
                     "reference_patch_passes_strict": strict_grader,
                     "environment_exclusions": ";".join(exclusions),
@@ -107,6 +114,9 @@ def main() -> None:
                     "elapsed_seconds": record.get("elapsed_seconds"),
                     "uncapped_attempt_elapsed_seconds": uncapped_metadata.get("elapsed_seconds"),
                     "uncapped_attempt_path": str(uncapped_attempt) if uncapped_metadata else "",
+                    "web_tool_attempt_elapsed_seconds": web_metadata.get("elapsed_seconds"),
+                    "web_tool_attempt_path": str(web_attempt) if web_metadata else "",
+                    "harness_option_error_path": str(option_error) if option_error.exists() else "",
                     "context_window": record.get("context_window"),
                     "max_output_tokens_per_call": record.get("max_output_tokens_per_call"),
                     "requested_reasoning_effort": record.get("requested_reasoning_effort"),
