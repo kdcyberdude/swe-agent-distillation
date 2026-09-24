@@ -1,0 +1,146 @@
+"""Summarize cached local-agent runs without changing them."""
+
+from __future__ import annotations
+
+import csv
+import json
+import statistics
+from collections import Counter, defaultdict
+from pathlib import Path
+
+from run_one import GRADER_VERSION, ROOT, grader_image_id
+
+
+MODELS = [
+    "gemma-4-31b-it-qat-w4a16-ct", "gemma-4-31b-it", "qwen3.8-27b",
+    "muse-glimmer-30b", "agentic-27b",
+]
+HARNESSES = ["mini-swe-agent", "live-swe-agent", "codex", "claude-code", "pi"]
+RESULTS = ROOT / "benchmarks/results"
+
+
+def why(record: dict, directory: Path) -> str:
+    if not record:
+        return "not_started"
+    if record.get("status") != "complete":
+        return f"runner_error: {record.get('error_type', 'unknown')}"
+    verification = record.get("verification", {})
+    if verification.get("resolved"):
+        return "resolved"
+    if record.get("exit_code", 0):
+        return f"agent_exit_{record['exit_code']}"
+    if not record.get("patch_bytes"):
+        return "empty_patch"
+    stage = verification.get("failure_stage")
+    if stage != "pytest":
+        return stage or "verification_error"
+    log = directory / "verification_pytest.log"
+    if log.exists():
+        for line in log.read_text(errors="replace").splitlines():
+            if line.startswith("E   "):
+                return "pytest: " + line[4:][:180]
+        for line in log.read_text(errors="replace").splitlines():
+            if line.startswith(("FAILED ", "ERROR ")):
+                return "pytest: " + line[:180]
+    return "pytest_failed"
+
+
+def main() -> None:
+    tasks = [json.loads(line) for line in (ROOT / "data/tasks.jsonl").open()]
+    image_id = grader_image_id()
+    rows = []
+    calibrated_tasks = set()
+    for model in MODELS:
+        for harness in HARNESSES:
+            for task in tasks:
+                instance = task["instance_id"]
+                directory = RESULTS / model / harness / instance
+                path = directory / "result.json"
+                record = json.loads(path.read_text()) if path.exists() else {}
+                calibration_path = RESULTS / "calibration" / instance / "result.json"
+                calibration = json.loads(calibration_path.read_text()) if calibration_path.exists() else {}
+                valid_grader = (
+                    calibration.get("reference_patch", {}).get("resolved") is True
+                    and calibration.get("grader_version") == GRADER_VERSION
+                    and calibration.get("grader_image_id") == image_id
+                )
+                if valid_grader:
+                    calibrated_tasks.add(instance)
+                usage = record.get("usage") or {}
+                verification = record.get("verification") or {}
+                rows.append({
+                    "model": model, "harness": harness, "instance_id": instance,
+                    "repo": task["repo"], "status": record.get("status", "missing"),
+                    "reference_patch_passes": valid_grader,
+                    "resolved": verification.get("resolved"),
+                    "failure_reason": why(record, directory),
+                    "prompt_tokens": usage.get("prompt_tokens"),
+                    "completion_tokens": usage.get("completion_tokens"),
+                    "reasoning_tokens": usage.get("reasoning_tokens"),
+                    "peak_prompt_tokens": usage.get("peak_prompt_tokens"),
+                    "usage_scope": usage.get("usage_scope", "llm_call" if usage else None),
+                    "reported_calls": usage.get("reported_calls", usage.get("llm_calls_with_usage")),
+                    "elapsed_seconds": record.get("elapsed_seconds"),
+                    "context_window": record.get("context_window"),
+                    "patch_bytes": record.get("patch_bytes"),
+                    "lines_added": record.get("lines_added"),
+                    "lines_deleted": record.get("lines_deleted"),
+                    "harness_version": record.get("harness_version"),
+                    "model_revision": record.get("model_revision"),
+                    "grader_version": record.get("grader_version"),
+                    "grader_image_id": record.get("grader_image_id"),
+                    "result_path": str(path) if path.exists() else "",
+                })
+    output = RESULTS / "analysis.csv"
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with output.open("w", newline="") as file:
+        writer = csv.DictWriter(file, fieldnames=list(rows[0]))
+        writer.writeheader()
+        writer.writerows(rows)
+
+    def median(values: list[int | float]) -> str:
+        return f"{statistics.median(values):,.0f}" if values else "—"
+
+    lines = [
+        "# Local agent exploration", "",
+        f"Cached runs: {sum(row['status'] != 'missing' for row in rows):,} / {len(rows):,}.",
+        f"Reference patches passing the current grader: {len(calibrated_tasks)} / {len(tasks)}.",
+        "", "A model result on a task whose reference patch fails is not a trustworthy pass/fail judgment.",
+        "", "## Model and harness results", "",
+        "| Model | Harness | Finished | Resolved on calibrated tasks | Median input tokens | Median output tokens | Median peak context | Median minutes |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    groups: dict[tuple[str, str], list[dict]] = defaultdict(list)
+    for row in rows:
+        groups[row["model"], row["harness"]].append(row)
+    for model in MODELS:
+        for harness in HARNESSES:
+            group = groups[model, harness]
+            finished = [row for row in group if row["status"] == "complete"]
+            calibrated = [row for row in finished if row["reference_patch_passes"]]
+            resolved = sum(row["resolved"] is True for row in calibrated)
+            lines.append(
+                f"| {model} | {harness} | {len(finished)}/129 | {resolved}/{len(calibrated)} | "
+                f"{median([r['prompt_tokens'] for r in finished if isinstance(r['prompt_tokens'], int)])} | "
+                f"{median([r['completion_tokens'] for r in finished if isinstance(r['completion_tokens'], int)])} | "
+                f"{median([r['peak_prompt_tokens'] for r in finished if isinstance(r['peak_prompt_tokens'], int)])} | "
+                f"{median([r['elapsed_seconds'] / 60 for r in finished if isinstance(r['elapsed_seconds'], (float, int))])} |"
+            )
+    lines += ["", "## Failure reasons", "", "| Reason | Runs |", "| --- | ---: |"]
+    for reason, count in Counter(row["failure_reason"] for row in rows if row["status"] != "missing").most_common():
+        lines.append(f"| {reason.replace('|', '\\|')} | {count} |")
+    lines += [
+        "", "## Reading the detailed data", "",
+        "`analysis.csv` has one row per model, harness, and task, including missing runs. Each result path holds",
+        "the raw event stream or trajectory, patch, test log, model usage, and version metadata.",
+        "For Codex, the CLI reports usage for the whole turn, so peak prompt context remains blank until",
+        "request-level server telemetry is available. Other harnesses report per-call usage when their API",
+        "response or event stream includes it.", "",
+    ]
+    (RESULTS / "analysis.md").write_text("\n".join(lines))
+    print(output)
+    print(RESULTS / "analysis.md")
+
+
+if __name__ == "__main__":
+    main()

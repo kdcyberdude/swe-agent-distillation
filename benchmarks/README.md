@@ -1,0 +1,74 @@
+# Local model and agent exploration
+
+This directory runs the 129 public Gemma 4 Developer Agent tasks through five locally hosted models and five agent harnesses. It is a research setup with no API billing, no aggregate time or token cap, and each model's long context enabled where the GPU server supports it. Every run saves its raw trajectory, patch, verification log, token usage, and configuration metadata under the ignored `benchmarks/results/` directory.
+
+The model and data files are also ignored by Git. Start with the [repository overview](../README.md) to download the Kaggle task data and QAT Gemma model.
+
+## Models and hardware
+
+| Model ID | Source | GPUs | Requested context |
+| --- | --- | --- | ---: |
+| `gemma-4-31b-it-qat-w4a16-ct` | Kaggle model version 2 | RTX 5090 indices 0, 1, 5 | 262,144 |
+| `gemma-4-31b-it` | `google/gemma-4-31b-it` | RTX 4090 indices 2, 3, 4, 6 | 262,144 |
+| `qwen3.8-27b` | `Qwen/Qwen3.8-27B` | RTX 4090 group | 262,144 |
+| `muse-glimmer-30b` | `meta-models/Muse-Glimmer-30B` | RTX 4090 group | 131,072 |
+| `agentic-27b` | `opencsg/Agentic-27B` | RTX 4090 group | 262,144 |
+
+The two GPU groups can serve separate models concurrently. Models assigned to the RTX 4090 group run one at a time. `serve_model.py` uses pipeline parallelism and records its actual arguments and GPU inventory in `results/<model>/server_config.json`. If the requested context does not fit, retry with `--max-model-len` and pass that effective value to `run_batch.py --context`; the result metadata must reflect the actual limit.
+
+## Installation
+
+From the repository root, use `uv` for the Python environments:
+
+```bash
+uv venv benchmarks/.venv
+uv pip install --python benchmarks/.venv/bin/python vllm==0.30.0
+uv venv benchmarks/proxy-env
+uv pip install --python benchmarks/proxy-env/bin/python 'litellm[proxy]'
+git clone https://github.com/SWE-agent/mini-swe-agent benchmarks/vendor/mini-swe-agent
+git clone https://github.com/OpenAutoCoder/live-swe-agent benchmarks/vendor/live-swe-agent
+uv venv benchmarks/agent-env
+uv pip install --python benchmarks/agent-env/bin/python -e benchmarks/vendor/mini-swe-agent
+uv run --no-project python benchmarks/setup_sandbox.py
+```
+
+Install the Codex and Claude Code CLIs locally. `run_one.py` mounts only their executables into isolated task containers; it does not mount host configuration, tokens, or API keys. Pi uses Node 22.23.3 at `benchmarks/cache/node/node-v22.23.3-linux-x64` and the `@earendil-works/pi-coding-agent@0.87.1` npm package installed under `benchmarks/cache/npm`. The proxy and Pi use the literal `local-placeholder` as a local-only client credential.
+
+Download the four public Hugging Face models anonymously and resume partial downloads with:
+
+```bash
+uv run --no-project --with huggingface-hub python benchmarks/download_models.py
+```
+
+The downloader pins exact revisions and does not use a Hugging Face token. The Kaggle QAT model is downloaded using the command in the root README.
+
+## Calibrate, serve, run, analyze
+
+First check that a task's provided reference patch passes in the local grader:
+
+```bash
+uv run --no-project python benchmarks/calibrate_grader.py --all --workers 4
+```
+
+Start the QAT model and its Anthropic-compatible local proxy in separate terminals:
+
+```bash
+benchmarks/.venv/bin/python benchmarks/serve_model.py gemma-4-31b-it-qat-w4a16-ct --port 8000
+benchmarks/proxy-env/bin/python benchmarks/serve_proxy.py gemma-4-31b-it-qat-w4a16-ct --vllm-url http://127.0.0.1:8000/v1 --port 4000
+```
+
+After the model responds at `/v1/models`, run a single task through a harness and inspect its `result.json` and logs. Then resume all 129 tasks through all five harnesses with four concurrent tasks:
+
+```bash
+benchmarks/agent-env/bin/python benchmarks/run_one.py --model gemma-4-31b-it-qat-w4a16-ct --harness mini-swe-agent --instance rich_3468 --base-url http://127.0.0.1:8000/v1
+benchmarks/agent-env/bin/python benchmarks/run_batch.py --model gemma-4-31b-it-qat-w4a16-ct --base-url http://127.0.0.1:8000/v1 --anthropic-url http://127.0.0.1:4000 --context 262144 --workers 4
+uv run --no-project python benchmarks/analyze.py
+```
+
+For another model, start its server on a separate port, start a matching local proxy on a separate port, and substitute the model ID, ports, and effective context in the batch command. `run_batch.py` skips completed cached runs and retries interrupted ones.
+
+## Interpretation
+
+The runner withholds each task's `patch` and `test_patch` from the agent, extracts its source patch, then applies that patch and the test patch in a fresh container. A task whose provided reference patch fails calibration is marked unvalidated in `analysis.csv`; its agent result cannot support a reliable accuracy claim. This local grader differs from Kaggle's competition evaluator in its offline dependency repair, compatible package pins, and enabled async tests. Those changes are recorded by `grader_version` and Docker image ID.
+
+`analysis.csv` contains all 3,225 model, harness, and task combinations, including missing runs. `analysis.md` summarizes completion, calibrated resolution, token use, context use, elapsed time, and failure reasons. Each result directory holds the raw event stream or mini-SWE-agent trajectory and the verification log for closer review. Codex currently exposes whole-turn token totals through its JSON event stream, so its peak per-request context is left blank until request-level server telemetry is added.
