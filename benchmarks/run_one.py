@@ -633,6 +633,8 @@ def main() -> None:
                 record["cli_usage"] = cli_usage
             else:
                 record["usage"] = cli_usage
+            if record.get("exit_code") and not record["usage"].get("reported_calls"):
+                raise RuntimeError("Agent CLI exited before its first successful model call")
         patch = collect_patch(workspace)
         (run_dir / "agent.patch").write_text(patch)
         record["patch_bytes"] = len(patch.encode())
