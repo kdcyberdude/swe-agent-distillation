@@ -69,6 +69,7 @@ uv run --no-project python benchmarks/analyze.py
 ```
 
 For another model, start its server on a separate port, start a matching local proxy on a separate port, and substitute the model ID, ports, and effective context in the batch command. `run_batch.py` skips completed cached runs and retries interrupted ones.
+Before a retry replaces any partial result or trace, `run_one.py` copies the prior attempt's logs, result metadata, and workspace patch into `prior_attempts/` under that task's result directory.
 
 Qwen3.8-27B needed `--gpu-memory-utilization 0.94` to serve its full 262,144-token context on the four RTX 4090s. Its vLLM reasoning parser accepts `xhigh`. Pi's `max` level is mapped to `xhigh` in its local model configuration; Claude Code's `high` requests are mapped to `xhigh` by the local adapter. The adapter also combines later system messages into one leading system message for Qwen's strict chat template:
 
