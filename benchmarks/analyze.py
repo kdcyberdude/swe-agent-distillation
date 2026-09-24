@@ -88,6 +88,12 @@ def main() -> None:
                     "completion_tokens": usage.get("completion_tokens"),
                     "reasoning_tokens": usage.get("reasoning_tokens"),
                     "peak_prompt_tokens": usage.get("peak_prompt_tokens"),
+                    "peak_context_fraction": (
+                        usage["peak_prompt_tokens"] / record["context_window"]
+                        if isinstance(usage.get("peak_prompt_tokens"), int)
+                        and isinstance(record.get("context_window"), int)
+                        and record["context_window"] > 0 else None
+                    ),
                     "usage_scope": usage.get("usage_scope", "llm_call" if usage else None),
                     "usage_source": usage.get("usage_source"),
                     "reported_calls": usage.get("reported_calls", usage.get("llm_calls_with_usage")),
@@ -150,6 +156,27 @@ def main() -> None:
     lines += ["", "## Failure reasons", "", "| Reason | Runs |", "| --- | ---: |"]
     for reason, count in Counter(row["failure_reason"] for row in rows if row["status"] != "missing").most_common():
         lines.append(f"| {reason.replace('|', '\\|')} | {count} |")
+    lines += [
+        "", "## Task outcomes", "",
+        "| Task | Repository | Finished | Resolved | Input tokens | Output tokens | Highest prompt context | Main failure |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |",
+    ]
+    for task in tasks:
+        task_rows = [row for row in rows if row["instance_id"] == task["instance_id"]
+                     and row["status"] == "complete"]
+        if not task_rows:
+            continue
+        failures = Counter(row["failure_reason"] for row in task_rows if row["resolved"] is not True)
+        main_failure = failures.most_common(1)[0][0] if failures else "—"
+        input_tokens = sum(row["prompt_tokens"] or 0 for row in task_rows)
+        output_tokens = sum(row["completion_tokens"] or 0 for row in task_rows)
+        peaks = [row["peak_prompt_tokens"] for row in task_rows
+                 if isinstance(row["peak_prompt_tokens"], int)]
+        lines.append(
+            f"| {task['instance_id']} | {task['repo']} | {len(task_rows)}/25 | "
+            f"{sum(row['resolved'] is True for row in task_rows)} | {input_tokens:,} | "
+            f"{output_tokens:,} | {max(peaks):,} | {main_failure.replace('|', '\\|')} |"
+        )
     lines += [
         "", "## Reading the detailed data", "",
         "`analysis.csv` has one row per model, harness, and task, including missing runs. Each result path holds",
