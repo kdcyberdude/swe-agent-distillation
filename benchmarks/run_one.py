@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -14,7 +15,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "gemma-swe-sandbox:public"
-GRADER_VERSION = "2026-09-25-dependency-era-v2"
+GRADER_VERSION = "2026-09-25-dependency-era-v4"
 MINI = ROOT / "benchmarks/vendor/mini-swe-agent"
 LIVE = ROOT / "benchmarks/vendor/live-swe-agent"
 NODE = ROOT / "benchmarks/cache/node/node-v22.23.3-linux-x64"
@@ -84,6 +85,7 @@ def bootstrap(container_id: str, repo: str, log_path: Path, *, created_at: str) 
         extras = command([
             "docker", "exec", container_id, "python", "-m", "pip", "install", "--no-index",
             "--find-links=/wheels", "inline-snapshot", "dirty-equals", "python-multipart",
+            "ujson", "orjson", "sqlalchemy",
         ], timeout=300)
         with log_path.open("a") as log:
             log.write(extras.stdout + extras.stderr)
@@ -108,7 +110,8 @@ def bootstrap(container_id: str, repo: str, log_path: Path, *, created_at: str) 
         dependencies = command([
             "docker", "exec", container_id, "python", "-m", "pip", "install",
             "--no-index", "--find-links=/wheels", "urllib3", "idna", "certifi",
-            "charset-normalizer", "pytest-httpbin==2.1.0", "httpbin==0.10.4", "pytest-mock",
+            "charset-normalizer", "pytest-httpbin==2.1.0", "httpbin==0.10.4",
+            "pytest-mock", "trustme",
         ], timeout=300)
         with log_path.open("a") as log:
             log.write(dependencies.stdout + dependencies.stderr)
@@ -242,7 +245,8 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
             "baseUrl": base_url, "api": "openai-completions", "apiKey": "local-placeholder",
             "models": [{"id": model, "name": model, "reasoning": True,
                         "contextWindow": context, "maxTokens": min(65536, context // 2),
-                        "input": ["text"], "cost": {"input": 0, "output": 0}}
+                        "input": ["text"], "cost": {"input": 0, "output": 0,
+                                                     "cacheRead": 0, "cacheWrite": 0}}
                        ],
         }}}))
     container = command([
@@ -253,6 +257,7 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
     if container.returncode:
         raise RuntimeError(f"Agent container failed: {container.stderr}")
     container_id = container.stdout.strip()
+    telemetry = None
     try:
         bootstrap(container_id, task["repo"], run_dir / "sandbox_setup.log",
                   created_at=task["created_at"])
@@ -262,13 +267,23 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
         env = ["-e", "HOME=/tmp/agent-home", "-e", "HF_HUB_OFFLINE=1",
                "-e", "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1"]
         if harness == "codex":
+            telemetry_stderr = (run_dir / "telemetry_stderr.log").open("w")
+            telemetry = subprocess.Popen([
+                sys.executable, str(ROOT / "benchmarks/telemetry_proxy.py"),
+                "--upstream", base_url, "--output", str(run_dir / "llm_requests.jsonl"),
+            ], stdout=subprocess.PIPE, stderr=telemetry_stderr, text=True)
+            telemetry_stderr.close()
+            port = telemetry.stdout.readline().strip() if telemetry.stdout else ""
+            if not port.isdigit():
+                raise RuntimeError("Codex telemetry proxy did not start")
+            codex_url = f"http://127.0.0.1:{port}/v1"
             cli = [
                 "codex", "exec", "--json", "--ephemeral", "--ignore-user-config",
                 "--dangerously-bypass-approvals-and-sandbox", "--skip-git-repo-check",
                 "-C", "/workspace", "-m", model,
                 "-c", 'model_provider="local"',
                 "-c", 'model_providers.local.name="Local vLLM"',
-                "-c", f'model_providers.local.base_url="{base_url}"',
+                "-c", f'model_providers.local.base_url="{codex_url}"',
                 "-c", 'model_providers.local.wire_api="responses"',
                 "-c", f"model_context_window={context}",
                 "-c", 'model_reasoning_effort="xhigh"',
@@ -277,11 +292,12 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
                 cli += ["-c", 'developer_instructions="Reasoning strength: xhigh"']
             cli.append(prompt)
         elif harness == "claude-code":
+            client_model = "claude-opus-5-5"
             env += ["-e", f"ANTHROPIC_BASE_URL={anthropic_url}",
                     "-e", "ANTHROPIC_AUTH_TOKEN=local-placeholder",
-                    "-e", f"ANTHROPIC_MODEL={model}"]
+                    "-e", f"ANTHROPIC_MODEL={client_model}"]
             cli = ["claude", "-p", "--output-format", "stream-json", "--verbose",
-                   "--dangerously-skip-permissions", "--effort", "max", "--model", model]
+                   "--dangerously-skip-permissions", "--effort", "max", "--model", client_model]
             if model == "muse-glimmer-30b":
                 cli += ["--append-system-prompt", "Reasoning strength: xhigh"]
             cli.append(prompt)
@@ -305,6 +321,9 @@ def run_cli(task: dict, harness: str, model: str, base_url: str, anthropic_url: 
         (run_dir / "cli_stderr.log").write_text(result.stderr)
         return {"exit_code": result.returncode, "cli_stderr_tail": result.stderr[-3000:]}
     finally:
+        if telemetry is not None:
+            telemetry.terminate()
+            telemetry.wait(timeout=10)
         command(["docker", "exec", container_id, "chown", "-R", f"{os.getuid()}:{os.getgid()}", "/workspace"], timeout=300)
         command(["docker", "rm", "-f", container_id], timeout=300)
 
@@ -363,7 +382,7 @@ def verify(task: dict, patch: str, run_dir: Path) -> dict:
         (run_dir / "verification_setup.log").write_text(setup.stdout + setup.stderr)
         pytest = command([
             "docker", "exec", "-w", "/workspace", "-e", "PYTHONSAFEPATH=1", container_id,
-            "python", "-m", "pytest", *targets, "-o", "addopts=--import-mode=importlib", "-o", "timeout=0",
+            "python", "-m", "pytest", *targets, "-o", "addopts=--import-mode=importlib", "-o", "timeout=120",
             "-o", "norecursedirs=.* build dist venv", "-o", "python_classes=Test* *Test", "-q",
         ])
         (run_dir / "verification_pytest.log").write_text(pytest.stdout + pytest.stderr)
@@ -389,6 +408,10 @@ def summarize_usage(trajectory_path: Path) -> dict:
         "llm_calls_with_usage": len(usages),
         "prompt_tokens": sum(u.get("prompt_tokens", 0) or 0 for u in usages),
         "completion_tokens": sum(u.get("completion_tokens", 0) or 0 for u in usages),
+        "reasoning_tokens": sum(
+            (u.get("completion_tokens_details") or {}).get("reasoning_tokens", 0) or 0
+            for u in usages
+        ),
         "peak_prompt_tokens": max((u.get("prompt_tokens", 0) or 0 for u in usages), default=0),
         "per_call_usage": usages,
     }
@@ -431,6 +454,47 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
         "completion_tokens": sum(c["output"] for c in calls),
         "reasoning_tokens": sum(c.get("reasoning", 0) for c in calls),
         "peak_prompt_tokens": max((c["input"] for c in calls), default=0) if per_call else None,
+        "per_call_usage": calls,
+    }
+
+
+def summarize_telemetry(log_path: Path) -> dict:
+    if not log_path.exists():
+        return {}
+    calls = []
+    request_count = 0
+    failed_requests = 0
+    for line in log_path.open():
+        try:
+            entry = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not entry.get("path", "").endswith("/responses"):
+            continue
+        request_count += 1
+        if entry.get("status", 500) >= 400:
+            failed_requests += 1
+        usage = entry.get("usage") or {}
+        if not usage:
+            continue
+        calls.append({
+            "input": usage.get("input_tokens", usage.get("prompt_tokens", 0)),
+            "output": usage.get("output_tokens", usage.get("completion_tokens", 0)),
+            "reasoning": usage.get("output_tokens_details", {}).get("reasoning_tokens", 0),
+            "cached_input": usage.get("input_tokens_details", {}).get("cached_tokens", 0),
+            "elapsed_seconds": entry.get("elapsed_seconds"),
+            "scope": "llm_call",
+        })
+    if not calls:
+        return {}
+    return {
+        "usage_source": "local_responses_proxy", "usage_scope": "llm_call",
+        "request_count": request_count, "failed_requests": failed_requests,
+        "reported_calls": len(calls),
+        "prompt_tokens": sum(call["input"] for call in calls),
+        "completion_tokens": sum(call["output"] for call in calls),
+        "reasoning_tokens": sum(call["reasoning"] for call in calls),
+        "peak_prompt_tokens": max(call["input"] for call in calls),
         "per_call_usage": calls,
     }
 
@@ -502,6 +566,7 @@ def main() -> None:
         "context_window": args.context,
         "started_at": datetime.now(timezone.utc).isoformat(),
         "harness_version": harness_version(args.harness),
+        "client_model_alias": "claude-opus-5-5" if args.harness == "claude-code" else None,
         "grader_version": GRADER_VERSION,
         "grader_image_id": grader_image_id(),
     }
@@ -515,7 +580,12 @@ def main() -> None:
         else:
             record.update(run_cli(task, args.harness, args.model, args.base_url, args.anthropic_url,
                                   args.context, workspace, run_dir))
-            record["usage"] = summarize_cli_usage(run_dir / "events.jsonl", args.harness)
+            cli_usage = summarize_cli_usage(run_dir / "events.jsonl", args.harness)
+            if args.harness == "codex":
+                record["usage"] = summarize_telemetry(run_dir / "llm_requests.jsonl") or cli_usage
+                record["cli_usage"] = cli_usage
+            else:
+                record["usage"] = cli_usage
         patch = collect_patch(workspace)
         (run_dir / "agent.patch").write_text(patch)
         record["patch_bytes"] = len(patch.encode())
@@ -531,7 +601,9 @@ def main() -> None:
         if args.harness in ("mini-swe-agent", "live-swe-agent"):
             record.setdefault("usage", summarize_usage(run_dir / "trajectory.json"))
         else:
-            record.setdefault("usage", summarize_cli_usage(run_dir / "events.jsonl", args.harness))
+            cli_usage = summarize_cli_usage(run_dir / "events.jsonl", args.harness)
+            record.setdefault("usage", summarize_telemetry(run_dir / "llm_requests.jsonl") or cli_usage
+                              if args.harness == "codex" else cli_usage)
         if workspace and workspace.exists():
             try:
                 patch = collect_patch(workspace)

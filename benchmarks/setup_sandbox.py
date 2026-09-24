@@ -18,14 +18,16 @@ EXTRA_WHEELS = {
     "python-multipart": "0.0.32", "pytest-httpbin": "2.1.0", "httpbin": "0.10.4",
     "brotlicffi": "1.2.0.2", "decorator": "5.3.1", "six": "1.17.0",
     "pytest-mock": "3.15.1", "cffi": "2.1.1", "pycparser": "3.0",
-    "Pygments": "2.13.0",
+    "Pygments": "2.13.0", "trustme": "1.2.1", "cryptography": "50.0.1",
+    "ujson": "5.13.0", "orjson": "3.12.0",
 }
 
 
 def compatible(filename: str) -> bool:
     return filename.endswith(("-py3-none-any.whl", "-py2.py3-none-any.whl")) or (
         "x86_64.whl" in filename and "manylinux" in filename
-        and ("-cp313-cp313-" in filename or "-cp39-abi3-" in filename)
+        and ("-cp313-cp313-" in filename or "-cp39-abi3-" in filename
+             or "-cp311-abi3-" in filename)
     )
 
 
