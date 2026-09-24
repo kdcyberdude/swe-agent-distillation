@@ -98,6 +98,7 @@ def main() -> None:
                     "error_type": record.get("error_type"),
                     "elapsed_seconds": record.get("elapsed_seconds"),
                     "context_window": record.get("context_window"),
+                    "requested_reasoning_effort": record.get("requested_reasoning_effort"),
                     "patch_bytes": record.get("patch_bytes"),
                     "lines_added": record.get("lines_added"),
                     "lines_deleted": record.get("lines_deleted"),

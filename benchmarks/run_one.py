@@ -603,6 +603,8 @@ def main() -> None:
         "server_url": args.base_url,
         "anthropic_proxy_url": args.anthropic_url if args.harness == "claude-code" else None,
         "context_window": args.context,
+        "requested_reasoning_effort": {"codex": "xhigh", "claude-code": "max",
+                                       "pi": "max"}.get(args.harness, "model_server_default"),
         "started_at": datetime.now(timezone.utc).isoformat(),
         "harness_version": harness_version(args.harness),
         "client_model_alias": "claude-opus-5-5" if args.harness == "claude-code" else None,
