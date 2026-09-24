@@ -564,6 +564,25 @@ def grader_image_id() -> str:
     return command(["docker", "image", "inspect", IMAGE, "--format", "{{.Id}}"]).stdout.strip()
 
 
+def preserve_prior_attempt(run_dir: Path) -> Path | None:
+    previous = run_dir / "result.json"
+    if not previous.exists():
+        return None
+    archive = run_dir / "prior_attempts" / datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    archive.mkdir(parents=True)
+    for name in ("result.json", "trajectory.json", "events.jsonl", "llm_requests.jsonl",
+                 "sandbox_setup.log", "telemetry_stderr.log", "cli_stderr.log", "agent.patch"):
+        path = run_dir / name
+        if path.exists():
+            shutil.copy2(path, archive / name)
+    workspace = run_dir / "workspace"
+    if workspace.exists():
+        patch = command(["git", "diff", "--binary", "HEAD"], cwd=workspace)
+        if patch.returncode == 0:
+            (archive / "workspace.patch").write_text(patch.stdout)
+    return archive
+
+
 def main() -> None:
     for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY",
                 "VLLM_API_KEY"):
@@ -595,6 +614,7 @@ def main() -> None:
                 return
         except (OSError, json.JSONDecodeError):
             pass
+    prior_attempt = preserve_prior_attempt(run_dir)
     started = time.time()
     record = {
         "instance_id": args.instance,
@@ -612,6 +632,7 @@ def main() -> None:
         "started_at": datetime.now(timezone.utc).isoformat(),
         "harness_version": harness_version(args.harness),
         "runner_revision": command(["git", "rev-parse", "HEAD"], cwd=ROOT).stdout.strip(),
+        "prior_attempt_path": str(prior_attempt) if prior_attempt else None,
         "disabled_harness_tools": ["WebFetch", "WebSearch"] if args.harness == "claude-code" else [],
         "client_model_alias": "claude-opus-5-5" if args.harness == "claude-code" else None,
         "grader_version": GRADER_VERSION,
