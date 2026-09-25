@@ -26,15 +26,17 @@ From the repository root, use `uv` for the Python environments:
 uv venv benchmarks/.venv
 uv pip install --python benchmarks/.venv/bin/python vllm==0.30.0
 uv venv benchmarks/proxy-env
-uv pip install --python benchmarks/proxy-env/bin/python 'litellm[proxy]'
+uv pip install --python benchmarks/proxy-env/bin/python 'litellm[proxy]==1.102.1'
 git clone https://github.com/SWE-agent/mini-swe-agent benchmarks/vendor/mini-swe-agent
+git -C benchmarks/vendor/mini-swe-agent checkout 04d809ceab9df28f9adaed044884180159172930
 git clone https://github.com/OpenAutoCoder/live-swe-agent benchmarks/vendor/live-swe-agent
+git -C benchmarks/vendor/live-swe-agent checkout 8d7dd8634580d1e09320b4c27d70380bc9ae74a8
 uv venv benchmarks/agent-env
 uv pip install --python benchmarks/agent-env/bin/python -e benchmarks/vendor/mini-swe-agent
 uv run --no-project python benchmarks/setup_sandbox.py
 ```
 
-Install the Codex and Claude Code CLIs locally. `run_one.py` mounts only their executables into isolated task containers; it does not mount host configuration, tokens, or API keys. Pi uses Node 22.23.3 at `benchmarks/cache/node/node-v22.23.3-linux-x64` and the `@earendil-works/pi-coding-agent@0.87.1` npm package installed under `benchmarks/cache/npm`. The proxy and Pi use the literal `local-placeholder` as a local-only client credential.
+Install the Codex and Claude Code CLIs locally; these runs use Codex CLI 0.156.1 and Claude Code 2.1.281. `run_one.py` mounts only their executables into isolated task containers; it does not mount host configuration, tokens, or API keys. Pi uses Node 22.23.3 at `benchmarks/cache/node/node-v22.23.3-linux-x64` and the `@earendil-works/pi-coding-agent@0.87.1` npm package installed under `benchmarks/cache/npm`. The proxy and Pi use the literal `local-placeholder` as a local-only client credential.
 Claude Code's WebFetch and WebSearch tools are disabled for runs started after this setting was added. Earlier cached traces retain the tools available at their start and should be interpreted separately. CLI containers use host networking to reach the local model proxies, so shell commands can still reach external sites; the prompt tells agents the task environment is offline, but network isolation is not enforced for those harnesses.
 
 Download the four public Hugging Face models anonymously and resume partial downloads with:
