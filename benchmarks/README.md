@@ -11,12 +11,12 @@ The model and data files are also ignored by Git. Start with the [repository ove
 | Model ID | Source | GPUs | Requested context |
 | --- | --- | --- | ---: |
 | `gemma-4-31b-it-qat-w4a16-ct` | Kaggle model version 2 | RTX 5090 indices 0, 1, 5 | 262,144 |
-| `gemma-4-31b-it` | `google/gemma-4-31b-it` | RTX 4090 indices 2, 3, 4, 6 | 262,144 |
+| `gemma-4-31b-it` | `google/gemma-4-31b-it` | RTX 5090 indices 0, 1, 5 after QAT | 262,144 |
 | `qwen3.8-27b` | `Qwen/Qwen3.8-27B` | RTX 4090 group | 262,144 |
-| `muse-glimmer-30b` | `meta-models/Muse-Glimmer-30B` | RTX 4090 group | 131,072 |
-| `agentic-27b` | `opencsg/Agentic-27B` | RTX 4090 group | 262,144 |
+| `muse-glimmer-30b` | `meta-models/Muse-Glimmer-30B` | RTX 4090 group after Qwen | 131,072 |
+| `agentic-27b` | `opencsg/Agentic-27B` | RTX 5090 group after Gemma BF16 | 262,144 |
 
-The two GPU groups can serve separate models concurrently. Models assigned to the RTX 4090 group run one at a time. `serve_model.py` uses pipeline parallelism and records its actual arguments and GPU inventory in `results/<model>/server_config.json`. If the requested context does not fit, retry with `--max-model-len` and pass that effective value to `run_batch.py --context`; the result metadata must reflect the actual limit.
+The two GPU groups serve separate models concurrently. Models within a group run one at a time. `continue_runs.py` overrides the default GPU assignment in `serve_model.py` for Gemma BF16 and Agentic-27B. `serve_model.py` uses pipeline parallelism and records its actual arguments and GPU inventory in `results/<model>/server_config.json`. If the requested context does not fit, retry with `--max-model-len` and pass that effective value to `run_batch.py --context`; the result metadata must reflect the actual limit.
 
 ## Installation
 
@@ -84,6 +84,8 @@ benchmarks/proxy-env/bin/python benchmarks/serve_proxy.py qwen3.8-27b --vllm-url
 ```
 
 Use `http://127.0.0.1:8005/v1` as `run_batch.py --base-url` for this model. The adapter log records which requests were rewritten. This translation is part of the harness configuration and can affect results; account for it when comparing models.
+
+For unattended continuation, `continue_runs.py` accepts the current batch PIDs and current server and proxy PIDs for one GPU group. It waits for the current batches, retries incomplete tasks, stops their model services, waits for the group's GPUs to free, then starts its assigned models in sequence. Each new model must complete a five-harness smoke task before the full 129-task batch. The controller writes `results/controller_5090.json` or `results/controller_4090.json` with its current stage; a serving or smoke failure changes the stage to `needs_attention` and stops that group. Use `--dry-run` to inspect its model sequence without changing processes.
 
 ## Interpretation
 
