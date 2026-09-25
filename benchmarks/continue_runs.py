@@ -235,6 +235,12 @@ def run_future(group: str, config: tuple) -> None:
         wait_gpu_free(group)
 
 
+def refresh_analysis(model: str) -> None:
+    subprocess.run([str(AGENT_PYTHON), str(ROOT / "benchmarks/reconcile_usage.py"),
+                    "--model", model], cwd=ROOT, check=True)
+    subprocess.run([str(AGENT_PYTHON), str(ROOT / "benchmarks/analyze.py")], cwd=ROOT, check=True)
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--group", choices=GROUPS, required=True)
@@ -251,13 +257,13 @@ def main() -> None:
         current, port, proxy_port, context, workers, adapter_port = config["current"]
         wait_for_batches(group, args.wait_pids, current)
         ensure_complete(group, current, port, proxy_port, context, workers, adapter_port)
-        subprocess.run([str(AGENT_PYTHON), str(ROOT / "benchmarks/analyze.py")], cwd=ROOT, check=True)
+        refresh_analysis(current)
         for pid in args.old_service_pids:
             stop_pid(pid, current)
         wait_gpu_free(group)
         for future in config["future"]:
             run_future(group, future)
-            subprocess.run([str(AGENT_PYTHON), str(ROOT / "benchmarks/analyze.py")], cwd=ROOT, check=True)
+            refresh_analysis(future[0])
         note(group, "finished")
     except Exception as exc:
         note(group, "needs_attention", error=repr(exc))
