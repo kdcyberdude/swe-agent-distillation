@@ -128,6 +128,8 @@ def main() -> None:
                     "usage_scope": usage.get("usage_scope", "llm_call" if usage else None),
                     "usage_source": usage.get("usage_source"),
                     "reported_calls": usage.get("reported_calls", usage.get("llm_calls_with_usage")),
+                    "length_limited_calls": usage.get("length_limited_calls"),
+                    "stop_reason_counts": json.dumps(usage.get("stop_reason_counts")) if usage.get("stop_reason_counts") else "",
                     "failed_requests": usage.get("failed_requests"),
                     "model_calls": record.get("model_calls"),
                     "exit_code": record.get("exit_code"),
@@ -209,8 +211,8 @@ def main() -> None:
     lines += [
         "", "## Token and context distributions", "",
         "Statistics use completed runs only. Input counts include repeated context; a prompt's peak is one call, not the sum across calls.",
-        "", "| Model | Harness | Input p90 | Output p90 | Reasoning median | Cached input share | Peak context p90 | Calls median | Minutes p90 |",
-        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+        "", "| Model | Harness | Input p90 | Output p90 | Reasoning median | Cached input share | Peak context p90 | Calls median | Replies at limit | Minutes p90 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
     ]
     for model in MODELS:
         for harness in HARNESSES:
@@ -223,6 +225,8 @@ def main() -> None:
             )
             context_p90 = [100 * row["peak_context_fraction"] for row in finished
                            if isinstance(row["peak_context_fraction"], (int, float))]
+            cap_rows = [row["length_limited_calls"] for row in finished
+                        if isinstance(row["length_limited_calls"], int)]
             lines.append(
                 f"| {model} | {harness} | "
                 f"{p90([r['prompt_tokens'] for r in finished if isinstance(r['prompt_tokens'], int)])} | "
@@ -230,6 +234,7 @@ def main() -> None:
                 f"{median([r['reasoning_tokens'] for r in finished if isinstance(r['reasoning_tokens'], int)])} | "
                 f"{cached_share} | {p90(context_p90) + '%' if context_p90 else '—'} | "
                 f"{median([r['reported_calls'] for r in finished if isinstance(r['reported_calls'], int)])} | "
+                f"{sum(cap_rows) if cap_rows else '—'} | "
                 f"{p90([r['elapsed_seconds'] / 60 for r in finished if isinstance(r['elapsed_seconds'], (int, float))])} |"
             )
     lines += ["", "## Failure reasons", "", "| Reason | Runs |", "| --- | ---: |"]

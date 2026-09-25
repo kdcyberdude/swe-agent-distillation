@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import argparse
-from collections import deque
+from collections import Counter, deque
 import json
 import os
 import shutil
@@ -463,7 +463,10 @@ def summarize_usage(trajectory_path: Path) -> dict:
     for message in trajectory.get("messages", []):
         response = message.get("extra", {}).get("response", {})
         if isinstance(response, dict) and isinstance(response.get("usage"), dict):
-            usages.append(response["usage"])
+            usage = response["usage"].copy()
+            choices = response.get("choices") or []
+            usage["finish_reason"] = choices[0].get("finish_reason") if choices else None
+            usages.append(usage)
     return {
         "llm_calls_with_usage": len(usages),
         "prompt_tokens": sum(u.get("prompt_tokens", 0) or 0 for u in usages),
@@ -473,6 +476,8 @@ def summarize_usage(trajectory_path: Path) -> dict:
             for u in usages
         ),
         "peak_prompt_tokens": max((u.get("prompt_tokens", 0) or 0 for u in usages), default=0),
+        "length_limited_calls": sum(u.get("finish_reason") == "length" for u in usages),
+        "stop_reason_counts": dict(Counter(u.get("finish_reason") for u in usages if u.get("finish_reason"))),
         "per_call_usage": usages,
     }
 
@@ -508,7 +513,10 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
                 usage = message.get("usage", {})
                 calls.append({"input": usage.get("input", 0), "output": usage.get("output", 0),
                               "reasoning": usage.get("reasoning", 0),
-                              "cached_input": usage.get("cacheRead", 0), "scope": "llm_call"})
+                              "cached_input": usage.get("cacheRead", 0),
+                              "stop_reason": message.get("stopReason"),
+                              "raw_stop_reason": message.get("rawStopReason"),
+                              "scope": "llm_call"})
     per_call = harness != "codex"
     if harness == "claude-code" and final_usage and not any(
         call["input"] or call["output"] for call in calls
@@ -526,6 +534,7 @@ def summarize_cli_usage(log_path: Path, harness: str) -> dict:
         "completion_tokens": sum(c["output"] for c in calls),
         "reasoning_tokens": sum(c.get("reasoning", 0) for c in calls),
         "peak_prompt_tokens": max((c["input"] for c in calls), default=0) if per_call else None,
+        "stop_reason_counts": dict(Counter(c.get("stop_reason") for c in calls if c.get("stop_reason"))),
         "per_call_usage": calls,
     }
 
