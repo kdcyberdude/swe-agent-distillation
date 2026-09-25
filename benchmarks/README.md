@@ -44,7 +44,7 @@ Claude Code's WebFetch and WebSearch tools are disabled for runs started after t
 Download the four public Hugging Face models anonymously and resume partial downloads with:
 
 ```bash
-uv run --no-project --with huggingface-hub python benchmarks/download_models.py
+uv run --no-project --with huggingface-hub --with httpx python benchmarks/download_models.py
 ```
 
 The downloader pins exact revisions and does not use a Hugging Face token. The Kaggle QAT model is downloaded using the command in the root README.
@@ -89,9 +89,24 @@ The first Qwen batch used five concurrent tasks. KV cache use approached 100% an
 
 Use `http://127.0.0.1:8005/v1` as `run_batch.py --base-url` for this model. The adapter log records which requests were rewritten. This translation is part of the harness configuration and can affect results; account for it when comparing models.
 
-For unattended continuation, `continue_runs.py` accepts the current batch PIDs and current server and proxy PIDs for one GPU group. It waits for the current batches, retries incomplete tasks, stops their model services, waits for the group's GPUs to free, then starts its assigned models in sequence. Each new model must complete a five-harness smoke task before the full 129-task batch. After each model, `reconcile_usage.py` refreshes usage summaries from raw traces and archives any prior result before `analyze.py` runs. The controller writes `results/controller_5090.json` or `results/controller_4090.json` with its current stage; a serving or smoke failure changes the stage to `needs_attention` and stops that group. Use `--dry-run` to inspect its model sequence without changing processes.
+## Restart the complete exploration after reboot
 
-`finalize.py --wait` watches both controllers. Once all 3,225 result files are complete, it refreshes usage from the saved traces, builds `analysis.csv`, `analysis.md`, and a comparative `final_report.md`, then commits those three files under `reports/` and pushes `main` to Bitbucket when `BITBUCKET_API_TOKEN` is available. It writes `results/finalizer_status.json` while waiting or if a controller needs attention. `finalize.py` without `--wait` checks the current state once.
+On this seven-GPU workstation, the enabled `gemma-swe.target` starts the model downloader, both independent GPU-group controllers, and the finalizer when the user systemd manager starts. User lingering is enabled, so login is not required. The units in `benchmarks/systemd/` use this checkout's absolute paths; adjust those paths if moving the repository to another machine.
+
+```bash
+systemctl --user status gemma-swe.target gemma-swe-5090.service gemma-swe-4090.service gemma-swe-finalize.service
+journalctl --user -u gemma-swe-5090.service -u gemma-swe-4090.service -f
+systemctl --user stop gemma-swe.target      # Pause the entire exploration
+systemctl --user start gemma-swe.target     # Resume from cached results
+```
+
+After a restart, `continue_runs.py --resume` checks all five models and all five harnesses against the saved `result.json` files for the 129 tasks. It starts the first unfinished model in each GPU group, skips completed runs, archives interrupted attempts before retrying, then proceeds through the remaining models in that group. The 5090 group handles Gemma QAT, Gemma BF16, and Agentic-27B; the 4090 group handles Qwen and Muse. Both groups run concurrently. A failure in one group restarts that service without stopping the other. Each new model must complete a five-harness smoke task before its full batch. The downloader resumes missing Hugging Face snapshots, and controllers wait for Docker, all seven GPUs, and their model files. The Kaggle QAT weights and task data must already be present locally.
+
+`serve_model.py` fixes CUDA ordering to PCI bus IDs and checks that the selected CUDA devices match the intended physical GPUs before starting vLLM. Its `server_config.json` and timestamped snapshots record the resolved buses. This avoids a different GPU mapping after a reboot.
+
+For a read-only check of the remaining model sequence, run `benchmarks/agent-env/bin/python benchmarks/continue_runs.py --group 5090 --resume --dry-run` and repeat with `--group 4090`. The controllers write `results/controller_5090.json` and `results/controller_4090.json`; the finalizer writes `results/finalizer_status.json`. Raw results stay under `benchmarks/results/`.
+
+`finalize.py --wait` watches both controllers. Once all 3,225 result files are complete, it refreshes usage from saved traces, builds `analysis.csv`, `analysis.md`, and a comparative `final_report.md`, then commits those three files under `reports/` and pushes `main` to Bitbucket through the configured Git credential helper. A failed publish is retried by systemd. `finalize.py` without `--wait` checks the current state once.
 
 ## Interpretation
 

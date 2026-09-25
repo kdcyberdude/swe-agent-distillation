@@ -7,6 +7,7 @@ import importlib.metadata
 import json
 import os
 import subprocess
+import sys
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -54,6 +55,7 @@ def main() -> None:
     parser.add_argument("--parallel", type=int, help="Override the TP or PP degree")
     parser.add_argument("--parallel-mode", choices=["tp", "pp"], help="Override parallel mode")
     parser.add_argument("--gpu-memory-utilization", type=float, default=0.90)
+    parser.add_argument("--check-gpus", action="store_true", help="Validate GPU selection without loading the model")
     args = parser.parse_args()
 
     config = MODELS[args.model]
@@ -82,21 +84,43 @@ def main() -> None:
         env.pop(key, None)
     env["HF_HUB_OFFLINE"] = "1"
     env["TRANSFORMERS_OFFLINE"] = "1"
+    env["CUDA_DEVICE_ORDER"] = "PCI_BUS_ID"
     env["CUDA_VISIBLE_DEVICES"] = args.gpus or config["gpus"]
     output = ROOT / "benchmarks/results" / args.model
     output.mkdir(parents=True, exist_ok=True)
     gpu_info = subprocess.run(
-        ["nvidia-smi", "--query-gpu=index,name,memory.total,driver_version", "--format=csv,noheader"],
+        ["nvidia-smi", "--query-gpu=index,pci.bus_id,uuid,name,memory.total,driver_version", "--format=csv,noheader"],
         text=True, capture_output=True, check=False,
     )
-    (output / "server_config.json").write_text(json.dumps({
+    if gpu_info.returncode:
+        raise RuntimeError(f"nvidia-smi failed: {gpu_info.stderr}")
+    inventory = [line.split(", ") for line in gpu_info.stdout.splitlines()]
+    buses = {int(row[0]): int(row[1].split(":")[1], 16) for row in inventory}
+    requested = [int(index) for index in env["CUDA_VISIBLE_DEVICES"].split(",")]
+    expected = [buses[index] for index in requested]
+    probe = subprocess.run(
+        [sys.executable, "-c", "import json, torch; print(json.dumps([torch.cuda.get_device_properties(i).pci_bus_id for i in range(torch.cuda.device_count())]))"],
+        env=env, text=True, capture_output=True, check=True,
+    )
+    resolved = json.loads(probe.stdout)
+    if resolved != expected:
+        raise RuntimeError(f"CUDA GPU selection mismatch: expected PCI buses {expected}, got {resolved}")
+    if args.check_gpus:
+        print(json.dumps({"gpus": env["CUDA_VISIBLE_DEVICES"], "resolved_pci_bus_ids": resolved}))
+        return
+    server_config = {
         "started_at": datetime.now(timezone.utc).isoformat(),
         "vllm_version": importlib.metadata.version("vllm"),
         "model_path": str(model_path),
         "gpus": env["CUDA_VISIBLE_DEVICES"],
+        "cuda_device_order": env["CUDA_DEVICE_ORDER"],
+        "resolved_pci_bus_ids": resolved,
         "gpu_inventory": gpu_info.stdout.splitlines(),
         "argv": argv,
-    }, indent=2))
+    }
+    (output / "server_config.json").write_text(json.dumps(server_config, indent=2))
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+    (output / f"server_config_{stamp}.json").write_text(json.dumps(server_config, indent=2))
     print(json.dumps({"argv": argv, "gpus": env["CUDA_VISIBLE_DEVICES"]}), flush=True)
     os.execvpe(argv[0], argv, env)
 

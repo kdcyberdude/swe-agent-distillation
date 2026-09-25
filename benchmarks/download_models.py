@@ -44,12 +44,21 @@ def download(name: str, workers: int) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser()
-    parser.add_argument("models", nargs="*", choices=MODELS, default=list(MODELS))
+    parser.add_argument("models", nargs="*", choices=MODELS)
+    parser.add_argument("--missing-only", action="store_true", help="Resume only incomplete model snapshots")
     parser.add_argument("--parallel-downloads", type=int, default=2)
     parser.add_argument("--workers-per-model", type=int, default=4)
     args = parser.parse_args()
+    models = args.models or list(MODELS)
+    if args.missing_only:
+        from continue_runs import downloaded
+
+        models = [name for name in models if not downloaded(name)]
+    if not models:
+        print("All requested model snapshots are complete", flush=True)
+        return
     with ThreadPoolExecutor(max_workers=args.parallel_downloads) as pool:
-        futures = [pool.submit(download, name, args.workers_per_model) for name in args.models]
+        futures = [pool.submit(download, name, args.workers_per_model) for name in models]
         for future in as_completed(futures):
             print(future.result(), flush=True)
 

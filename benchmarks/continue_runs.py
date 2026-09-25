@@ -39,6 +39,17 @@ GROUPS = {
     },
 }
 
+RESUME_MODELS = {
+    "5090": [
+        ("gemma-4-31b-it-qat-w4a16-ct", 8000, 4000, 262144, 6, None, "0,1,5", 3, 0.90),
+        *GROUPS["5090"]["future"],
+    ],
+    "4090": [
+        ("qwen3.8-27b", 8001, 4001, 262144, 4, 8005, "2,3,4,6", 4, 0.94),
+        *GROUPS["4090"]["future"],
+    ],
+}
+
 
 def note(group: str, stage: str, **extra: object) -> None:
     state = {"updated_at": datetime.now(timezone.utc).isoformat(), "stage": stage, **extra}
@@ -101,14 +112,15 @@ def run_batch(group: str, model: str, base_port: int, proxy_port: int, context: 
 
 
 def ensure_complete(group: str, model: str, base_port: int, proxy_port: int,
-                    context: int, workers: int, adapter_port: int | None = None) -> None:
+                    context: int, workers: int, adapter_port: int | None = None,
+                    label_prefix: str = "resume") -> None:
     for attempt in range(1, 4):
         missing = remaining(model)
         if not missing:
             note(group, "model_complete", model=model)
             return
         run_batch(group, model, base_port, proxy_port, context, workers, missing,
-                  f"resume_pass_{attempt}", adapter_port)
+                  f"{label_prefix}_pass_{attempt}", adapter_port)
     missing = remaining(model)
     if missing:
         raise RuntimeError(f"{model}: {len(missing)} instances still have incomplete harness runs")
@@ -155,7 +167,7 @@ def start(argv: list[str], log: Path) -> subprocess.Popen:
     env = os.environ.copy()
     for key in ("HF_TOKEN", "HUGGING_FACE_HUB_TOKEN", "OPENAI_API_KEY", "ANTHROPIC_API_KEY", "VLLM_API_KEY"):
         env.pop(key, None)
-    with log.open("w") as output:
+    with log.open("a") as output:
         return subprocess.Popen(argv, cwd=ROOT, env=env, stdout=output, stderr=subprocess.STDOUT,
                                 start_new_session=True)
 
@@ -186,9 +198,13 @@ def wait_gpu_free(group: str) -> None:
     raise RuntimeError(f"GPU group {group} did not release memory")
 
 
-def run_future(group: str, config: tuple) -> None:
+def run_future(group: str, config: tuple, *, resume_label: str | None = None) -> None:
     model, port, proxy_port, context, workers, adapter_port, gpus, parallel, memory = config
-    wait_download(group, model)
+    if model == "gemma-4-31b-it-qat-w4a16-ct":
+        if not (ROOT / "models" / model / "model.safetensors").is_file():
+            raise RuntimeError(f"Kaggle model file is missing: {model}")
+    else:
+        wait_download(group, model)
     directory = RESULTS / model
     directory.mkdir(parents=True, exist_ok=True)
     services: list[subprocess.Popen] = []
@@ -215,10 +231,12 @@ def run_future(group: str, config: tuple) -> None:
         services.append(proxy)
         wait_ready(proxy, proxy_port, f"{model} Anthropic proxy")
         if remaining(model, ["fastapi_14492"]):
-            run_batch(group, model, port, proxy_port, context, workers, ["fastapi_14492"], "smoke", adapter_port)
+            run_batch(group, model, port, proxy_port, context, workers, ["fastapi_14492"],
+                      f"{resume_label}_smoke" if resume_label else "smoke", adapter_port)
         if remaining(model, ["fastapi_14492"]):
             raise RuntimeError(f"{model}: smoke tasks did not complete; inspect saved errors")
-        ensure_complete(group, model, port, proxy_port, context, workers, adapter_port)
+        ensure_complete(group, model, port, proxy_port, context, workers, adapter_port,
+                        label_prefix=resume_label or "resume")
     finally:
         for process in reversed(services):
             if process.poll() is None:
@@ -241,19 +259,63 @@ def refresh_analysis(model: str) -> None:
     subprocess.run([str(AGENT_PYTHON), str(ROOT / "benchmarks/analyze.py")], cwd=ROOT, check=True)
 
 
+def pending_models(group: str) -> list[tuple]:
+    return [config for config in RESUME_MODELS[group] if remaining(config[0])]
+
+
+def wait_prerequisites(group: str) -> None:
+    deadline = time.monotonic() + 1800
+    while time.monotonic() < deadline:
+        gpu = subprocess.run(["nvidia-smi", "--query-gpu=index", "--format=csv,noheader"],
+                             capture_output=True, text=True)
+        docker = subprocess.run(["docker", "info"], capture_output=True)
+        if gpu.returncode == 0 and len(gpu.stdout.splitlines()) == 7 and docker.returncode == 0:
+            return
+        note(group, "waiting_for_prerequisites", gpu_count=len(gpu.stdout.splitlines()),
+             docker_ready=docker.returncode == 0)
+        time.sleep(15)
+    raise RuntimeError("Seven GPUs and Docker did not become ready within 30 minutes")
+
+
+def resume_group(group: str) -> None:
+    pending = pending_models(group)
+    note(group, "resuming", pending_models=[config[0] for config in pending])
+    if pending:
+        wait_prerequisites(group)
+    label = "boot_" + datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+    for config in pending:
+        model = config[0]
+        # Recheck after earlier models finish; the result cache is authoritative.
+        if not remaining(model):
+            continue
+        run_future(group, config, resume_label=label)
+        refresh_analysis(model)
+    note(group, "finished")
+
+
 def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--group", choices=GROUPS, required=True)
-    parser.add_argument("--wait-pids", nargs="+", type=int, required=True)
-    parser.add_argument("--old-service-pids", nargs="+", type=int, required=True)
+    parser.add_argument("--wait-pids", nargs="+", type=int)
+    parser.add_argument("--old-service-pids", nargs="+", type=int)
+    parser.add_argument("--resume", action="store_true", help="Resume every unfinished model in this GPU group")
     parser.add_argument("--dry-run", action="store_true")
     args = parser.parse_args()
     group = args.group
     config = GROUPS[group]
     if args.dry_run:
-        print(json.dumps(config, default=list, indent=2))
+        if args.resume:
+            print(json.dumps({"group": group, "pending_models": [item[0] for item in pending_models(group)]},
+                             indent=2))
+        else:
+            print(json.dumps(config, default=list, indent=2))
         return
     try:
+        if args.resume:
+            resume_group(group)
+            return
+        if not args.wait_pids or not args.old_service_pids:
+            parser.error("--wait-pids and --old-service-pids are required without --resume")
         current, port, proxy_port, context, workers, adapter_port = config["current"]
         wait_for_batches(group, args.wait_pids, current)
         ensure_complete(group, current, port, proxy_port, context, workers, adapter_port)

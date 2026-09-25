@@ -72,19 +72,20 @@ def publish() -> None:
     elif diff.returncode != 0:
         raise RuntimeError(f"git diff --cached exited {diff.returncode}")
     token = os.environ.get("BITBUCKET_API_TOKEN")
-    if not token:
-        note("committed_locally", completed=EXPECTED, commit=run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip())
-        return
-    descriptor, askpass = tempfile.mkstemp(prefix="gemma-bitbucket-askpass-")
-    try:
-        os.fchmod(descriptor, 0o700)
-        with os.fdopen(descriptor, "w") as file:
-            file.write('#!/bin/sh\nprintf \'%s\\n\' "$BITBUCKET_API_TOKEN"\n')
-        env = os.environ.copy()
-        env.update(GIT_ASKPASS=askpass, GIT_TERMINAL_PROMPT="0")
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if token:
+        descriptor, askpass = tempfile.mkstemp(prefix="gemma-bitbucket-askpass-")
+        try:
+            os.fchmod(descriptor, 0o700)
+            with os.fdopen(descriptor, "w") as file:
+                file.write('#!/bin/sh\nprintf \'%s\\n\' "$BITBUCKET_API_TOKEN"\n')
+            env["GIT_ASKPASS"] = askpass
+            run(["git", "push", "origin", "main"], env=env)
+        finally:
+            Path(askpass).unlink(missing_ok=True)
+    else:
         run(["git", "push", "origin", "main"], env=env)
-    finally:
-        Path(askpass).unlink(missing_ok=True)
     note("published", completed=EXPECTED,
          commit=run(["git", "rev-parse", "HEAD"], capture_output=True).stdout.strip())
 
