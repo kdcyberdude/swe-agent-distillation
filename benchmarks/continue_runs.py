@@ -25,15 +25,15 @@ GROUPS = {
     "5090": {
         "current": ("gemma-4-31b-it-qat-w4a16-ct", 8000, 4000, 262144, 6, None),
         "future": [
-            ("gemma-4-31b-it", 8002, 4002, 262144, 6, None, "0,1,5", 3, 0.94),
-            ("agentic-27b", 8004, 4004, 262144, 6, 8006, "0,1,5", 3, 0.94),
+            ("gemma-4-31b-it", 8002, 4002, 262144, 4, None, "0,1,5", 3, 0.94),
+            ("agentic-27b", 8004, 4004, 262144, 4, 8006, "0,1,5", 3, 0.94),
         ],
         "gpu_indices": {0, 1, 5},
     },
     "4090": {
         "current": ("qwen3.8-27b", 8001, 4001, 262144, 4, 8005),
         "future": [
-            ("muse-glimmer-30b", 8003, 4003, 131072, 5, None, "2,3,4,6", 4, 0.94),
+            ("muse-glimmer-30b", 8003, 4003, 131072, 4, None, "2,3,4,6", 4, 0.94),
         ],
         "gpu_indices": {2, 3, 4, 6},
     },
@@ -215,7 +215,7 @@ def run_future(group: str, config: tuple) -> None:
         services.append(proxy)
         wait_ready(proxy, proxy_port, f"{model} Anthropic proxy")
         if remaining(model, ["fastapi_14492"]):
-            run_batch(group, model, port, proxy_port, context, 5, ["fastapi_14492"], "smoke", adapter_port)
+            run_batch(group, model, port, proxy_port, context, workers, ["fastapi_14492"], "smoke", adapter_port)
         if remaining(model, ["fastapi_14492"]):
             raise RuntimeError(f"{model}: smoke tasks did not complete; inspect saved errors")
         ensure_complete(group, model, port, proxy_port, context, workers, adapter_port)

@@ -18,6 +18,8 @@ The model and data files are also ignored by Git. Start with the [repository ove
 
 The two GPU groups serve separate models concurrently. Models within a group run one at a time. `continue_runs.py` overrides the default GPU assignment in `serve_model.py` for Gemma BF16 and Agentic-27B. `serve_model.py` uses pipeline parallelism and records its actual arguments and GPU inventory in `results/<model>/server_config.json`. If the requested context does not fit, retry with `--max-model-len` and pass that effective value to `run_batch.py --context`; the result metadata must reflect the actual limit.
 
+The larger BF16 models start with four concurrent tasks per GPU group. Their vLLM logs and KV-cache metrics should be checked after the smoke task to decide whether higher concurrency is safe.
+
 ## Installation
 
 From the repository root, use `uv` for the Python environments:
