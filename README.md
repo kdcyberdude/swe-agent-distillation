@@ -45,3 +45,7 @@ The main data files are `data/tasks.jsonl`, `data/snapshots/`, `data/graphs/`, `
 Build a declarative [Google ADK Agent Config](https://adk.dev/agents/config/) with `agent.yaml` at the root of `submission.zip`. The archive can include prompts, subagent YAML, skill directories, and `.safetensors` PEFT LoRA adapters. The permitted tools and sandbox rules are documented on Kaggle's [evaluation](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview/evaluation) and [model and harness rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview/model-selection-budget-and-harness-rules) pages. Start with `data/sample_submission/` and read `data/HARNESS_README.md` for the local evaluator and exact submission schema.
 
 The Kaggle overview, [data description](https://www.kaggle.com/competitions/gemma-4-developer-agent/data), and [rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) are the authoritative references if requirements change.
+
+## Local model and harness exploration
+
+The [benchmark setup](benchmarks/README.md) runs all 129 public tasks with five locally hosted models and five agent harnesses, saving traces, patches, token usage, and grader outcomes in the local `benchmarks/results/` cache. The models and raw results are excluded from Git because of their size. Once all 3,225 runs finish, the [completion script](benchmarks/finalize.py) writes the comparative report and full result table to `reports/` and pushes that report snapshot to Bitbucket.
