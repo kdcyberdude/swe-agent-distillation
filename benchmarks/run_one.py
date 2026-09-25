@@ -558,7 +558,7 @@ def summarize_telemetry(log_path: Path) -> dict:
             "output": usage.get("output_tokens", usage.get("completion_tokens", 0)),
             "reasoning": (usage.get("output_tokens_details") or {}).get("reasoning_tokens"),
             "cached_input": (usage.get("input_tokens_details") or {}).get(
-                "cached_tokens", usage.get("cache_read_input_tokens", 0)),
+                "cached_tokens", usage.get("cache_read_input_tokens")),
             "elapsed_seconds": entry.get("elapsed_seconds"),
             "scope": "llm_call",
         })

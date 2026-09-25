@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import csv
 import json
+import math
 import statistics
 from collections import Counter, defaultdict
 from pathlib import Path
@@ -173,6 +174,9 @@ def main() -> None:
     def median(values: list[int | float]) -> str:
         return f"{statistics.median(values):,.0f}" if values else "—"
 
+    def p90(values: list[int | float]) -> str:
+        return f"{sorted(values)[math.ceil(0.9 * len(values)) - 1]:,.0f}" if values else "—"
+
     lines = [
         "# Local agent exploration", "",
         f"Recorded attempts: {sum(row['status'] != 'missing' for row in rows):,} / {len(rows):,}.",
@@ -201,6 +205,32 @@ def main() -> None:
                 f"{median([r['completion_tokens'] for r in finished if isinstance(r['completion_tokens'], int)])} | "
                 f"{median([r['peak_prompt_tokens'] for r in finished if isinstance(r['peak_prompt_tokens'], int)])} | "
                 f"{median([r['elapsed_seconds'] / 60 for r in finished if isinstance(r['elapsed_seconds'], (float, int))])} |"
+            )
+    lines += [
+        "", "## Token and context distributions", "",
+        "Statistics use completed runs only. Input counts include repeated context; a prompt's peak is one call, not the sum across calls.",
+        "", "| Model | Harness | Input p90 | Output p90 | Reasoning median | Cached input share | Peak context p90 | Calls median | Minutes p90 |",
+        "| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
+    ]
+    for model in MODELS:
+        for harness in HARNESSES:
+            finished = [row for row in groups[model, harness] if row["status"] == "complete"]
+            cache_rows = [row for row in finished if isinstance(row["cached_input_tokens"], int)
+                          and isinstance(row["prompt_tokens"], int)]
+            cached_share = (
+                f"{100 * sum(row['cached_input_tokens'] for row in cache_rows) / sum(row['prompt_tokens'] for row in cache_rows):.1f}%"
+                if cache_rows and sum(row["prompt_tokens"] for row in cache_rows) else "—"
+            )
+            context_p90 = [100 * row["peak_context_fraction"] for row in finished
+                           if isinstance(row["peak_context_fraction"], (int, float))]
+            lines.append(
+                f"| {model} | {harness} | "
+                f"{p90([r['prompt_tokens'] for r in finished if isinstance(r['prompt_tokens'], int)])} | "
+                f"{p90([r['completion_tokens'] for r in finished if isinstance(r['completion_tokens'], int)])} | "
+                f"{median([r['reasoning_tokens'] for r in finished if isinstance(r['reasoning_tokens'], int)])} | "
+                f"{cached_share} | {p90(context_p90) + '%' if context_p90 else '—'} | "
+                f"{median([r['reported_calls'] for r in finished if isinstance(r['reported_calls'], int)])} | "
+                f"{p90([r['elapsed_seconds'] / 60 for r in finished if isinstance(r['elapsed_seconds'], (int, float))])} |"
             )
     lines += ["", "## Failure reasons", "", "| Reason | Runs |", "| --- | ---: |"]
     for reason, count in Counter(row["failure_reason"] for row in rows if row["status"] != "missing").most_common():
@@ -233,7 +263,8 @@ def main() -> None:
         "Codex and Claude Code record per-request usage through local telemetry proxies and retain CLI",
         "whole-turn totals separately. Other harnesses report per-call usage when their API response or event stream",
         "includes it. Input tokens include repeated context; cached and uncached input are separated when",
-        "the API reports cache usage.", "",
+        "the API reports cache usage. Missing cache fields are shown as unknown, not zero; the local",
+        "Claude Messages proxy currently does not report separate reasoning or cache-read tokens.", "",
     ]
     (RESULTS / "analysis.md").write_text("\n".join(lines))
     print(output)
