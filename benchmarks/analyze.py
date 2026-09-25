@@ -231,7 +231,8 @@ def main() -> None:
                 f"| {model} | {harness} | "
                 f"{p90([r['prompt_tokens'] for r in finished if isinstance(r['prompt_tokens'], int)])} | "
                 f"{p90([r['completion_tokens'] for r in finished if isinstance(r['completion_tokens'], int)])} | "
-                f"{median([r['reasoning_tokens'] for r in finished if isinstance(r['reasoning_tokens'], int)])} | "
+                f"{median([r['reasoning_tokens'] for r in finished
+                           if isinstance(r['reasoning_tokens'], int) and (r['reported_calls'] or 0) > 0])} | "
                 f"{cached_share} | {p90(context_p90) + '%' if context_p90 else '—'} | "
                 f"{median([r['reported_calls'] for r in finished if isinstance(r['reported_calls'], int)])} | "
                 f"{sum(cap_rows) if cap_rows else '—'} | "
