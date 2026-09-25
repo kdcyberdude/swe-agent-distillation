@@ -35,7 +35,7 @@ uv run --no-project python benchmarks/setup_sandbox.py
 ```
 
 Install the Codex and Claude Code CLIs locally. `run_one.py` mounts only their executables into isolated task containers; it does not mount host configuration, tokens, or API keys. Pi uses Node 22.23.3 at `benchmarks/cache/node/node-v22.23.3-linux-x64` and the `@earendil-works/pi-coding-agent@0.87.1` npm package installed under `benchmarks/cache/npm`. The proxy and Pi use the literal `local-placeholder` as a local-only client credential.
-Claude Code's WebFetch and WebSearch tools are disabled for runs started after this setting was added, matching the offline task environment. Earlier cached traces retain the tools available at their start and should be interpreted separately.
+Claude Code's WebFetch and WebSearch tools are disabled for runs started after this setting was added. Earlier cached traces retain the tools available at their start and should be interpreted separately. CLI containers use host networking to reach the local model proxies, so shell commands can still reach external sites; the prompt tells agents the task environment is offline, but network isolation is not enforced for those harnesses.
 
 Download the four public Hugging Face models anonymously and resume partial downloads with:
 
