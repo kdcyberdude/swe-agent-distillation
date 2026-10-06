@@ -1,0 +1,73 @@
+--- a/benchmarks/resum_experiments.py
++++ b/benchmarks/resum_experiments.py
+@@ -197,6 +197,15 @@
+         stop_process(process)
+ 
+ 
++def wait_gpu_release(indices: list[int], timeout_seconds: int = 120) -> None:
++    """Wait for owned model workers to leave GPUs after their API leader exits."""
++    deadline = time.monotonic() + timeout_seconds
++    while busy := gpu_processes(indices):
++        if time.monotonic() >= deadline:
++            raise RuntimeError(f"GPU workers did not release within {timeout_seconds}s: {busy}")
++        time.sleep(2)
++
++
+ def handle_signal(signum: int, _frame: object) -> None:
+     print(json.dumps({"at": now(), "stage": "stopping", "signal": signum}), flush=True)
+     stop_children(request_stop=True)
+@@ -597,6 +606,8 @@
+                 cleanup_containers(experiment_dir(plan))
+             except Exception as exc:
+                 print(json.dumps({"stage": "container_cleanup_failed", "error": repr(exc)}), flush=True)
++            wait_gpu_release([index for group in plan["groups"].values()
++                              for index in group["gpus"]])
+         summary = report(plan)
+         atomic_json(experiment_dir(plan) / "report.json", summary)
+         print(json.dumps({"stage": "smoke_finished", "total_complete": summary["total_complete"],
+@@ -647,6 +658,7 @@
+             finally:
+                 stop_children()
+                 cleanup_containers(directory)
++                wait_gpu_release(plan["groups"]["5090"]["gpus"])
+     rows = []
+     for job in jobs:
+         result = read_json(run_dir(plan, job) / "result.json")
+--- a/benchmarks/tests/test_resum_experiments.py
++++ b/benchmarks/tests/test_resum_experiments.py
+@@ -4,13 +4,14 @@
+ import sys
+ import tempfile
+ import unittest
++from unittest.mock import patch
+ from collections import Counter
+ from pathlib import Path
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ 
+ from resum_experiments import (ARM_NAMES, GROUP_NAMES, is_infrastructure_failure,
+-                               load_plan, ordered_jobs)
++                               load_plan, ordered_jobs, wait_gpu_release)
+ from resum_progress import episode_summary
+ 
+ 
+@@ -40,6 +41,19 @@
+             self.assertEqual(metrics["max_reserved_context_tokens"], 33048)
+             self.assertTrue(metrics["context_violation"])
+ 
++    def test_gpu_release_wait_is_bounded_and_does_not_kill_processes(self):
++        busy = [{"gpu": 0, "pid": 123}]
++        with patch("resum_experiments.gpu_processes", side_effect=[busy, busy, []]) as probe, \
++             patch("resum_experiments.time.sleep") as sleep:
++            wait_gpu_release([0, 1, 5], timeout_seconds=5)
++        self.assertEqual(probe.call_count, 3)
++        self.assertEqual(sleep.call_count, 2)
++        with patch("resum_experiments.gpu_processes", return_value=busy), \
++             patch("resum_experiments.time.monotonic", side_effect=[0, 5]), \
++             patch("resum_experiments.time.sleep"):
++            with self.assertRaisesRegex(RuntimeError, "did not release"):
++                wait_gpu_release([0, 1, 5], timeout_seconds=5)
++
+     def test_retry_classification_does_not_retry_scored_failure(self):
+         self.assertFalse(is_infrastructure_failure(
+             {"status": "complete", "verification": {"resolved": False}}, 0))

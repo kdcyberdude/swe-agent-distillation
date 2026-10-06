@@ -1,0 +1,122 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -860,23 +860,83 @@
+             "headroom_gib": min(total - current_reserved, device_free)}
+ 
+ 
+-def _diagnostic_cgroup_headroom_gib() -> float | None:
+-    """Return the tightest finite cgroup memory margin, if one exists."""
++def _diagnostic_tightest_cgroup() -> tuple[Path, float] | None:
++    """Find the finite cgroup-v2 limit that defines local headroom."""
+     membership = next((line.split(":", 2)[2] for line in Path("/proc/self/cgroup").read_text().splitlines()
+-                       if line.startswith("0::")), "/")
++                       if line.startswith("0::")), None)
++    if membership is None:
++        return None
+     root = Path("/sys/fs/cgroup")
+     current = root / membership.lstrip("/")
+-    headroom = float("inf")
++    tightest = None
+     while current.is_relative_to(root):
+         limit_file, use_file = current / "memory.max", current / "memory.current"
+         if limit_file.exists() and use_file.exists():
+             limit = limit_file.read_text().strip()
+             if limit != "max":
+-                headroom = min(headroom, (int(limit) - int(use_file.read_text())) / 2**30)
++                headroom = (int(limit) - int(use_file.read_text())) / 2**30
++                if tightest is None or headroom < tightest[1]:
++                    tightest = (current, headroom)
+         if current == root:
+             break
+         current = current.parent
+-    return None if headroom == float("inf") else headroom
++    return tightest
++
++
++def _diagnostic_cgroup_headroom_gib() -> float | None:
++    """Return the tightest finite cgroup memory margin, if one exists."""
++    tightest = _diagnostic_tightest_cgroup()
++    return None if tightest is None else tightest[1]
++
++
++def _diagnostic_reclaim_file_cache(requested_gib: float) -> dict[str, Any]:
++    """One bounded cgroup-v2 file-cache reclaim attempt on rank zero."""
++    tightest = _diagnostic_tightest_cgroup()
++    if tightest is None:
++        raise RuntimeError("File-cache reclaim requires a finite cgroup-v2 memory limit")
++    cgroup = tightest[0]
++    if not any(part.startswith("gemma-swe-resum-fsdp60-") and part.endswith(".service")
++               for part in cgroup.parts):
++        raise RuntimeError(f"File-cache reclaim target is outside the first60 service: {cgroup}")
++
++    def snapshot() -> dict[str, float]:
++        stats = dict(line.split() for line in (cgroup / "memory.stat").read_text().splitlines())
++        return {"current_gib": int((cgroup / "memory.current").read_text()) / 2**30,
++                "file_gib": int(stats["file"]) / 2**30,
++                "anon_gib": int(stats["anon"]) / 2**30,
++                "clean_file_estimate_gib": max(0, int(stats["file"]) - int(stats["shmem"])
++                                               - int(stats["file_dirty"])
++                                               - int(stats["file_writeback"])) / 2**30,
++                "headroom_gib": _diagnostic_cgroup_headroom_gib()}
++
++    before = snapshot()
++    request_bytes = min(int(requested_gib * 2**30),
++                        int(before["clean_file_estimate_gib"] * 2**30))
++    error = None
++    if request_bytes:
++        try:
++            (cgroup / "memory.reclaim").write_text(f"{request_bytes} swappiness=0")
++        except OSError as exc:
++            # EAGAIN may mean partial progress; the post-write snapshot is authoritative.
++            error = f"{type(exc).__name__}: {exc}"
++    return {"target_cgroup": str(cgroup), "requested_gib": requested_gib,
++            "attempted_gib": request_bytes / 2**30,
++            "before": before, "after": snapshot(), "write_error": error}
++
++
++def _diagnostic_collective_file_cache_reclaim(device: Any, requested_gib: float) -> None:
++    """Synchronize ranks after rank zero's reclaim, including write failures."""
++    import torch
++    import torch.distributed as dist
++
++    if dist.get_rank() == 0:
++        try:
++            result = _diagnostic_reclaim_file_cache(requested_gib)
++        except Exception as exc:
++            result = {"requested_gib": requested_gib,
++                      "error": f"{type(exc).__name__}: {exc}"}
++        print(json.dumps({"event": "first60_file_cache_reclaim", **result}), flush=True)
++    dist.broadcast(torch.zeros(1, dtype=torch.int32, device=device), src=0)
+ 
+ 
+ def _diagnostic_collective_memory_guard(device: Any, *, min_cgroup_gib: float,
+@@ -933,6 +993,11 @@
+     trim_cache = getattr(args, "trim_cache_before_backward", False)
+     if trim_cache and (not args.memory_diagnostic or lengths != (32768,)):
+         raise ValueError("allocator trim requires an isolated 32768 memory diagnostic")
++    reclaim_gib = getattr(args, "reclaim_file_cache_gib", 0.0)
++    if (not math.isfinite(reclaim_gib) or reclaim_gib < 0 or reclaim_gib > 56
++            or (reclaim_gib and (not args.memory_diagnostic or lengths != (32768,)
++                                 or args.fsdp_cpu_offload_first_layers != 60))):
++        raise ValueError("file-cache reclaim requires first60 isolated 32768 diagnostic and 0-56 GiB")
+     if unpinned_cpu_offload and not args.memory_diagnostic:
+         raise ValueError("unpinned CPU offload requires --memory-diagnostic")
+     if lengths == (32768,) and not args.memory_diagnostic:
+@@ -950,6 +1015,8 @@
+         attention_parity_preflight(device, Path(args.base))
+         dist.barrier()
+     policy, _, optimizer = _build_distributed(args)
++    if reclaim_gib:
++        _diagnostic_collective_file_cache_reclaim(device, reclaim_gib)
+     if args.fsdp_cpu_offload_first_layers in (48, 60):
+         # Six ranks saved 126.017 GiB of forward tensors in the prior 32k run.
+         # Require a finite cgroup limit with activation allowance and 16 GiB slack.
+@@ -1378,6 +1445,8 @@
+             command.add_argument("--fsdp-cpu-offload-first-layers", type=int,
+                                  choices=(0, 24, 48, 60), default=0,
+                                  help="Diagnostic only: pageable FSDP2 CPU shards for first 24, 48, or 60 text layers")
++            command.add_argument("--reclaim-file-cache-gib", type=float, default=0.0,
++                                 help="First60 32k diagnostic only: one cgroup-v2 file-cache reclaim (max 56 GiB)")
+             command.add_argument("--trim-cache-before-backward", action="store_true",
+                                  help="32k diagnostic only: release unused CUDA cache before backward")
+             command.add_argument("--min-host-available-gib", type=float, default=32)

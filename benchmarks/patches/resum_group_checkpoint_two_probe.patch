@@ -1,0 +1,79 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -657,9 +657,12 @@
+     policy.text_model.gradient_checkpointing_enable(
+         gradient_checkpointing_kwargs={"use_reentrant": False}
+     )
+-    if getattr(args, "group_checkpoint_four", False):
++    if getattr(args, "group_checkpoint_two", False) or getattr(args, "group_checkpoint_four", False):
+         from patches.resum_group_checkpoint_candidate import install_group_checkpoint
+-        install_group_checkpoint(policy.text_model)
++        if getattr(args, "group_checkpoint_two", False):
++            install_group_checkpoint(policy.text_model, group_size=2)
++        else:
++            install_group_checkpoint(policy.text_model)
+     policy, mesh = init_fsdp2_policy(policy, Path(args.base))
+     optimizer = torch.optim.AdamW((p for p in policy.parameters() if p.requires_grad),
+                                   lr=args.learning_rate)
+@@ -829,10 +832,13 @@
+     import torch
+     import torch.distributed as dist
+ 
+-    if args.group_checkpoint_four and (args.rank != 32 or args.alpha != 64):
++    group_two = getattr(args, "group_checkpoint_two", False)
++    if group_two and args.group_checkpoint_four:
++        raise ValueError("group checkpoint modes are mutually exclusive")
++    if (group_two or args.group_checkpoint_four) and (args.rank != 32 or args.alpha != 64):
+         raise ValueError("group checkpoint probe requires rank 32 and alpha 64")
+     group_helper_sha = (_file_sha256(GROUP_CHECKPOINT_HELPER)
+-                        if args.group_checkpoint_four else None)
++                        if group_two or args.group_checkpoint_four else None)
+     unpinned_cpu_offload = getattr(args, "unpinned_cpu_offload", False)
+     lengths = tuple(int(item) for item in args.probe_lengths.split(","))
+     if lengths not in ((8192,), (32768,), (8192, 32768)):
+@@ -891,6 +897,7 @@
+             print(json.dumps({"event": "memory_diagnostic_stage", "stage": "forward",
+                               "rank": dist.get_rank(), "sequence_tokens": length,
+                               "group_checkpoint_four": args.group_checkpoint_four,
++                              "group_checkpoint_two": group_two,
+                               "cpu_offload_pinned": not unpinned_cpu_offload,
+                               "saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                               "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
+@@ -916,6 +923,7 @@
+             print(json.dumps({"event": "memory_diagnostic_stage", "stage": "backward",
+                               "rank": dist.get_rank(), "sequence_tokens": length,
+                               "group_checkpoint_four": args.group_checkpoint_four,
++                              "group_checkpoint_two": group_two,
+                               "cpu_offload_pinned": not unpinned_cpu_offload,
+                               "saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                               "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
+@@ -938,6 +946,7 @@
+         record = {"event": "infrastructure_probe", "sequence_tokens": length,
+                   "selected_loss_tokens": len(positions), "rank": dist.get_rank(),
+                   "group_checkpoint_four": args.group_checkpoint_four,
++                  "group_checkpoint_two": group_two,
+                   "group_checkpoint_helper_sha256": group_helper_sha,
+                   "activation_offload_to_cpu": activation_offload,
+                   "cpu_offload_pinned": not unpinned_cpu_offload,
+@@ -956,6 +965,7 @@
+                 "rank": dist.get_rank(),
+                 "sequence_tokens": length, "selected_loss_tokens": len(positions),
+                 "group_checkpoint_four": args.group_checkpoint_four,
++                "group_checkpoint_two": group_two,
+                 "group_checkpoint_helper_sha256": group_helper_sha,
+                 "cpu_offload_pinned": not unpinned_cpu_offload,
+                 "lora_rank": args.rank, "lora_alpha": args.alpha,
+@@ -1224,8 +1234,11 @@
+                              default="sdpa")
+         command.set_defaults(func=handler)
+         if name == "probe":
+-            command.add_argument("--group-checkpoint-four", action="store_true",
+-                                 help="Opt-in four-layer outer checkpoints on all 60 text layers")
++            group_modes = command.add_mutually_exclusive_group()
++            group_modes.add_argument("--group-checkpoint-four", action="store_true",
++                                     help="Opt-in four-layer outer checkpoints on all 60 text layers")
++            group_modes.add_argument("--group-checkpoint-two", action="store_true",
++                                     help="Opt-in two-layer outer checkpoints on all 60 text layers")
+             command.add_argument("--selected-tokens", type=int, default=256)
+             command.add_argument("--probe-lengths", default="8192,32768",
+                                  help="Explicit sequence gates: 8192 or 8192,32768; "

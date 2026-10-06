@@ -1,0 +1,67 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -554,6 +554,33 @@
+     return checksum
+ 
+ 
++def _prepare_adapter_reload(optimizer: Any, device: Any) -> None:
++    """Release step-only memory before the full-model reload comparison."""
++    import gc
++    import torch
++    import torch.distributed as dist
++
++    before_allocated = torch.cuda.memory_allocated(device) / 2**30
++    before_reserved = torch.cuda.memory_reserved(device) / 2**30
++    optimizer.zero_grad(set_to_none=True)
++    gc.collect()
++    torch.cuda.empty_cache()
++    torch.cuda.synchronize(device)
++    free_gib = torch.cuda.mem_get_info(device)[0] / 2**30
++    minimum_free = torch.tensor(free_gib, dtype=torch.float64, device=device)
++    dist.all_reduce(minimum_free, op=dist.ReduceOp.MIN)
++    record = {"event": "adapter_reload_memory", "rank": dist.get_rank(),
++              "before_allocated_gib": before_allocated,
++              "before_reserved_gib": before_reserved,
++              "after_allocated_gib": torch.cuda.memory_allocated(device) / 2**30,
++              "after_reserved_gib": torch.cuda.memory_reserved(device) / 2**30,
++              "device_free_gib": free_gib,
++              "minimum_device_free_gib": minimum_free.item()}
++    print(json.dumps(record), flush=True)
++    if minimum_free.item() < 1.0:
++        raise RuntimeError(f"Adapter reload has under 1 GiB GPU headroom: {record}")
++
++
+ def verify_adapter_reload(policy: Any, adapter_dir: Path, *, rank: int) -> bool:
+     """Reload exported matrices into the live FSDP model and compare outputs."""
+     import torch
+@@ -1218,9 +1245,11 @@
+                 "forward_seconds": forward_seconds, "backward_seconds": backward_seconds,
+                 "synthetic": True, "rl_success": False,
+             }), flush=True)
++        del ids, positions, hidden, new, loss, local, local_square, grad_norm
+     if args.output:
+         digest = save_adapter(policy, Path(args.output), rank=args.rank,
+                               alpha=args.alpha, base=Path(args.base))
++        _prepare_adapter_reload(optimizer, device)
+         reloaded = verify_adapter_reload(policy, Path(args.output), rank=dist.get_rank())
+         if not reloaded:
+             raise RuntimeError("Adapter export/reload changed the probe output")
+@@ -1324,6 +1353,9 @@
+             "rank": args.rank, "alpha": args.alpha,
+         }, indent=2) + "\n")
+     dist.barrier()
++    grad_norm_before_clip = gradient_norm.item()
++    del loss, local_square, gradient_norm
++    _prepare_adapter_reload(optimizer, device)
+     if not verify_adapter_reload(policy, Path(args.output), rank=dist.get_rank()):
+         raise RuntimeError("Adapter export/reload changed the output")
+     print(json.dumps({"event": "real_grpo_update", "rank": dist.get_rank(),
+@@ -1331,7 +1363,7 @@
+                       "rollouts": len(rollouts), "segments": len(losses),
+                       "global_calls": call_count, "compaction_segments": compaction_count,
+                       "action_tokens": sum(r.action_count for r in rollouts),
+-                      "grad_norm_before_clip": gradient_norm.item(),
++                      "grad_norm_before_clip": grad_norm_before_clip,
+                       "grad_clip_scale": clip_scale, "logprob_parity": parity,
+                       "loss_sum": sum(losses), "seconds": time.monotonic() - start,
+                       "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,

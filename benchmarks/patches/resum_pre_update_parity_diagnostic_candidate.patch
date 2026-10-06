@@ -1,0 +1,45 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -668,6 +668,7 @@
+     was_training = policy.training
+     policy.eval()
+     results = []
++    diagnostic_samples = []
+     total_delta = 0.0
+     total_tokens = 0
+     maximum_delta = 0.0
+@@ -702,6 +703,24 @@
+                                 "sequence_tokens": len(ids), "selected_tokens": len(positions),
+                                 "mean_abs_logprob_delta": mean_delta,
+                                 "max_abs_logprob_delta": max_delta})
++                signed = (new.float() - old).detach()
++                valid = signed[torch.isfinite(signed)]
++                levels = torch.tensor([0., .25, .5, .75, 1.], device=device)
++                quantiles = (torch.quantile(valid, levels).tolist() if valid.numel()
++                             else [None] * len(levels))
++                diagnostic_samples.append({
++                    "task_id": rollout.task_id, "rollout_id": rollout.rollout_id,
++                    "resum_segment_index": segment.resum_segment_index,
++                    "tokens": [{"action_position": position, "token_id": token_id,
++                                "vllm_raw_logprob": old_logprob,
++                                "hf_raw_logprob": new_logprob,
++                                "signed_delta_hf_minus_vllm": signed_delta}
++                               for position, token_id, old_logprob, new_logprob, signed_delta
++                               in zip(positions.tolist(), ids[positions].tolist(), old.tolist(),
++                                      new.tolist(), signed.tolist())],
++                    "finite_signed_delta_quantiles": dict(zip(
++                        ("p0", "p25", "p50", "p75", "p100"), quantiles)),
++                    "nonfinite_delta_count": signed.numel() - valid.numel()})
+                 del hidden, new, delta
+     finally:
+         policy.train(was_training)
+@@ -715,6 +734,9 @@
+         vote = torch.tensor(int(failed), dtype=torch.int32, device=device)
+         dist.all_reduce(vote, op=dist.ReduceOp.MAX)
+         failed = bool(vote.item())
++    print(json.dumps({"event": "pre_update_logprob_parity_diagnostic",
++                      "rank": dist.get_rank() if dist.is_available() and dist.is_initialized() else 0,
++                      "samples": diagnostic_samples}), flush=True)
+     if failed:
+         raise RuntimeError(f"HF/vLLM raw logprob drift exceeds limits: {result}")
+     return result

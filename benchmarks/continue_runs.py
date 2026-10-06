@@ -277,7 +277,7 @@ def wait_prerequisites(group: str) -> None:
     raise RuntimeError("Seven GPUs and Docker did not become ready within 30 minutes")
 
 
-def clean_group_containers(group: str) -> None:
+def clean_group_containers(group: str, model_names: list[str] | None = None) -> None:
     """Remove task containers left by a terminated controller before retrying their workspaces."""
     listing = subprocess.run(
         ["docker", "ps", "--quiet", "--filter", "ancestor=gemma-swe-sandbox:public"],
@@ -287,7 +287,8 @@ def clean_group_containers(group: str) -> None:
     if not ids:
         return
     details = subprocess.run(["docker", "inspect", *ids], capture_output=True, text=True, check=True)
-    roots = [RESULTS / config[0] for config in RESUME_MODELS[group]]
+    roots = [RESULTS / name for name in model_names] if model_names else [
+        RESULTS / config[0] for config in RESUME_MODELS[group]]
     stale = [container["Id"] for container in json.loads(details.stdout)
              if any(mount.get("Type") == "bind" and mount.get("Destination") == "/workspace"
                     and any(Path(mount["Source"]).is_relative_to(root) for root in roots)

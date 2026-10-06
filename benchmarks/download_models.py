@@ -23,6 +23,7 @@ MODELS = {
     "qwen3.8-27b": ("Qwen/Qwen3.8-27B", "1d4bf0f2ff6012fd82039f2fa52739d0dd7c60c0"),
     "muse-glimmer-30b": ("meta-models/Muse-Glimmer-30B", "a4e59da52a7bc87ae7251dd5545c0dd437c44b68"),
     "agentic-27b": ("opencsg/Agentic-27B", "2173ae2effcf4237ac75bb802ad150fba2e447f2"),
+    "orcasaq-2-27b": ("orcarouter/OrcaSAQ-2-27B", "15d20d7e9ae4fd89d1a47878f69381760169445b"),
 }
 
 

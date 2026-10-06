@@ -1,0 +1,40 @@
+# VLLM30V2NATURAL0 monitor: independent CPU review
+
+**Current scoped verdict:** PASS the repaired CPU monitor's exact-unit restart, pending-stop recovery, selected-GPU mapping/process and 2-GiB-reserve checks. **Live admission remains contingent** on a frozen manifest/controls, actor/resident evidence and a parent common deadline. No service, GPU or Docker process was started for this review.
+
+## Telemetry-heartbeat delta rereview
+
+The parent added a heartbeat check after the prior review. New monitor SHA256 is `deb3611f972e0490fd1086275020217af264e358df69a21fefd294180d298a3e`; new test SHA256 is `88986130cc86b820f2a471ba613ab729da4cc0a1ed03131a1cf9a822f8368791`. The focused CPU suite returned **7 tests OK in 0.214 s**. After 30 seconds from the bound MainPID start, the monitor requires a `heartbeat.json` whose mtime is at most 20 seconds old and otherwise stops the exact bound service with `telemetry_heartbeat_missing`. `sample_resource.py` writes that heartbeat after each completed sample and the frozen telemetry command requests 5-second samples. This closes the common telemetry-process-exited path once the service has been active for 30 seconds. It is a file-freshness check, not proof that every telemetry row is complete or that the telemetry unit stays active throughout startup. The parent still needs to bind and monitor the telemetry unit itself, and the monitor's 895-second soft cap remains subject to polling delay.
+
+## Final repaired-source rereview
+
+Current monitor SHA256 is `ef339cd5c26a946fefbaa562ab522d5541161571abedbfd9c33a8417b7dbebbb`; current test SHA256 is `93a2db3e5e2cd95b5487c30048ff8a6be427de338652a6241305dad0a4615bf9`. `timeout 120s /usr/bin/python3 -m unittest discover -s grpo_workstation_lab/tests -p test_vllm30_v2_natural_monitor_v1.py -v` returned **6 tests OK in 0.174 s**. The monitor now validates a persisted `unit.json` before assigning `self.binding`; a replacement invocation with the same numeric MainPID fails without a stop. A same-invocation pending stop intent is completed on restart. An exception after valid binding stops that exact unit. These repair the original and intermediate CPU reproductions below. I separately mocked the two `nvidia-smi` outputs: valid index/UUID rows were accepted; swapped selected UUIDs and a foreign selected-GPU compute PID were rejected.
+
+`bound_launch()` now also fixes CPU threads 8, host RAM request 32+32 GiB, peak VRAM estimate 27.5 GiB/card, 2-GiB/card reserve, disk headroom 100 GiB and output quota 2 GiB. `free_and_processes()` checks live selected index→UUID mapping. These are source checks, not observed GPU admission. The manifest and external plan do not yet exist, so their exact command, telemetry interval, actor deadline, and resident hook remain unreviewed. The 895-second monitor cap is a polled soft stop; the 900-second systemd cap is the hard bound. A probe failure before valid binding or a failure of the stop/receipt path still relies on an independent parent watchdog/hard cap. The monitor returns when `natural_join.json` appears without validating its contents; the parent must validate the join and stop the exact unit.
+
+## Initial-source findings retained for traceability
+
+## Reviewed bytes and evidence
+
+| Artifact | SHA256 |
+| --- | --- |
+| `orchestration/vllm30_v2_natural_monitor_v1.py` | `ae346763f0973037306b3133f8f88a220db18c52c1a59f3524711e901f75e37b` |
+| `tests/test_vllm30_v2_natural_monitor_v1.py` | `47ce9a9a3f75ec01c291a702d9e95da31bf726727f5172b52a57c2eedb005894` |
+
+`timeout 120s /usr/bin/python3 -m unittest discover -s grpo_workstation_lab/tests -p test_vllm30_v2_natural_monitor_v1.py -v` returned **3 tests OK in 0.081 s**. A separate temporary-directory CPU fixture reproduced two failure paths: (1) after saving `stop.json` with `status=intent`, constructing a fresh `Monitor` and calling `tick()` returned `True` with **zero stop calls**; (2) a simulated exception from `system.health()` propagated with **zero stop calls**. The fixture did not touch systemd or GPUs.
+
+## Controls that are present
+
+- `bound_launch()` requires the prospective manifest ID, exact three 5090 UUIDs and physical indices `0,1,5`, port `8023`, zero Docker slots, 900-second systemd timeout, experiment-root path, a matching manifest hash in the external plan, current monitor/telemetry/lease source hashes, matching GPU command, matching parent lease command and its success receipt. It reconstructs the exact `systemd-run` argv with `RuntimeMaxSec=900`, `KillMode=control-group`, `Restart=no`, CPU quota, host MemoryMax, `MemorySwapMax=0`, and lab-local append log. It also matches the archived `lease_run.py` launch argv and its snapshot manifest hash. These are useful checks **contingent on a complete independently frozen manifest/plan**.
+- Each tick binds the live unit to an exact cgroup path, invocation ID, MainPID and `/proc/<pid>/stat` start ticks. A changed MainPID/invocation fails without stopping a replacement. `stop()` rechecks all four identifiers before calling the base system's unit stop; the base `System.stop()` rechecks invocation/cgroup once more. The focused replacement-PID test passed.
+- `System.free_and_processes()` reads free memory on selected GPU indices and every selected-UUID compute-process PID; `BaseSystem.identity()` requires each such PID in the exact current cgroup. A foreign selected-GPU process raises. The monitor stops the bound unit if any selected card has <2,048 MiB free. `BaseSystem.health()` stops on cgroup swap, an OOM/OOM-kill event, host `MemAvailable` <40 GiB, or cgroup memory-pressure `full avg10 ≥1.0`. The 2,047-MiB test stopped only the expected invocation.
+
+## Initial-source gaps and remaining live controls
+
+1. **First version ignored pending stops.** Its restarted `tick()` continued after a durable `status=intent`; an independent fixture observed `True` with zero stop calls. The repaired version validates the saved binding and completes same-invocation intent. An intermediate repair assigned `self.binding` before validating the prior receipt, and a CPU fixture showed it could stop a replacement invocation with a reused MainPID. The current version assigns the binding only after validation; its new replacement test passes.
+2. **First version lost supervision on probe exceptions.** A simulated health read error exited with zero stops. The repaired `run()` stops after valid binding; its new test passes. A failure before binding or while writing/stopping still needs the parent watchdog and systemd hard cap.
+3. **The 895-second soft cap is polled after several subprocess/file probes.** Five-second polling plus timed probes may reach the 900-second hard cap first. The hard systemd cap is meaningful if the manifest is correct; a measured `wall_cap_895s` receipt is conditional, not guaranteed. A parent common deadline must include the actor, whose two independent 600-second socket timeouts can otherwise exceed the 900-second experiment budget.
+4. **Resource and GPU mapping were incomplete in the first version.** The repaired source checks current index→UUID mapping and the listed CPU/RAM/VRAM/disk minima. The telemetry interval and complete external control plan still need independent review; matching a proposed plan does not by itself prove a live resource reservation. Reconcile foreign jobs immediately before admission.
+5. The monitor treats any cgroup-owned selected-GPU process as owned; it does not prove exactly three live PP worker identities or resident QAT/zero-adapter state. Those require the separate staged import/resident receipts joined to PID start time, invocation/cgroup and actual request, plus parent validation of `natural_join.json`. Merely seeing that file makes `tick()` return; the parent must validate and stop the exact unit.
+
+The fixed local model, rank-32 capacity, K=6 binary-verifier GRPO, compaction and 32,768-input plus 32,768-output requirements remain outside this short monitor probe. The initial findings above are historical; the repaired source is the current reviewed CPU candidate. Freeze and independently review its manifest and parent controls before any live launch.

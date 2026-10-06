@@ -1,0 +1,110 @@
+--- a/benchmarks/resum_collect.py
++++ b/benchmarks/resum_collect.py
+@@ -30,6 +30,7 @@
+ AGENT_PYTHON = ROOT / "benchmarks/agent-env/bin/python"
+ MODEL = "gemma-4-31b-it"
+ SEEDS = (42, 43, 44, 45)
++EXTENSION_BATCH = "base-rich-4079"
+ CONTEXT = 32768
+ OUTPUT_TOKENS = 8192
+ MAX_STEPS = 60
+@@ -51,9 +52,20 @@
+     if any(task["instance_id"] not in training or task["instance_id"] in validation
+            for task in smoke):
+         raise ValueError("Training smoke overlaps validation or leaves the training split")
++    if batch == EXTENSION_BATCH:
++        extension = [task for task in splits["training"]
++                     if task["instance_id"] == "rich_4079" and task["task_number"] == 129]
++        if (len(extension) != 1 or "rich_4079" in validation
++                or "rich_4079" in {task["instance_id"] for task in smoke}):
++            raise ValueError("#129 rich_4079 must be a distinct frozen training task")
++        return extension
+     return smoke[:4] if batch == "base" else smoke[4:]
+ 
+ 
++def policy_version(batch: str) -> str:
++    return "base" if batch in ("base", EXTENSION_BATCH) else batch
++
++
+ def jobs(batch: str, output_root: Path) -> list[dict]:
+     return [{"batch": batch, "task_id": task["instance_id"],
+              "task_number": task["task_number"], "seed": seed,
+@@ -174,7 +186,7 @@
+     if Path(config.get("model_path", "")).resolve() != (ROOT / "models" / MODEL).resolve():
+         raise ValueError("Server configuration does not point to the BF16 base checkpoint")
+     argv = config.get("argv", [])
+-    if batch == "base":
++    if policy_version(batch) == "base":
+         if "--enable-lora" in argv or "--lora-modules" in argv:
+             raise ValueError("Base rollout server must not have an adapter loaded")
+     else:
+@@ -203,7 +215,7 @@
+     with urlopen(url + "/models", timeout=10) as response:
+         models = json.load(response).get("data", [])
+     available = {model.get("id") for model in models}
+-    if MODEL not in available or (batch != "base" and adapter_alias not in available):
++    if MODEL not in available or (policy_version(batch) != "base" and adapter_alias not in available):
+         raise ValueError(f"Server at {url} must serve frozen {MODEL} and requested policy alias")
+ 
+ 
+@@ -219,7 +231,7 @@
+             "--capture-training-data"]
+     if server_config is not None:
+         args += ["--server-config", str(server_config)]
+-    if job["batch"] != "base":
++    if policy_version(job["batch"]) != "base":
+         args += ["--served-model-alias", adapter_alias,
+                  "--summary-model-alias", MODEL,
+                  "--policy-version", job["batch"],
+@@ -283,7 +295,7 @@
+     if output.exists():
+         result = read_result(run_dir)
+         if result.get("status") == "complete":
+-            validate_episode(job, policy_version=job["batch"], server_sha256=server_sha,
++            validate_episode(job, policy_version=policy_version(job["batch"]), server_sha256=server_sha,
+                              checkpoint_id=checkpoint_id, served_alias=adapter_alias)
+             return {"run_dir": str(run_dir), "status": "reused"}
+         if not retry_partial:
+@@ -323,7 +335,7 @@
+     if returncode:
+         raise RuntimeError(f"Agent exited {returncode}: {run_dir}/collector.log; "
+                            "partial capture kept, rerun with --retry-partial")
+-    validate_episode(job, policy_version=job["batch"], server_sha256=server_sha,
++    validate_episode(job, policy_version=policy_version(job["batch"]), server_sha256=server_sha,
+                      checkpoint_id=checkpoint_id, served_alias=adapter_alias)
+     return {"run_dir": str(run_dir), "status": "complete"}
+ 
+@@ -331,7 +343,7 @@
+ def collect(args: argparse.Namespace) -> None:
+     if args.server_config is None:
+         raise ValueError("--server-config is required to record BF16 server provenance")
+-    if args.batch != "base" and (not args.adapter_alias or args.adapter_alias == MODEL
++    if policy_version(args.batch) != "base" and (not args.adapter_alias or args.adapter_alias == MODEL
+                                  or not args.checkpoint_id
+                                  or not re.fullmatch(r"[0-9a-f]{64}", args.checkpoint_id)):
+         raise ValueError("Updated collection requires a distinct --adapter-alias and adapter SHA256 --checkpoint-id")
+@@ -374,13 +386,13 @@
+         raise ValueError("Collection lacks a frozen BF16 base checkpoint digest")
+     server_sha = collection["server_config_sha256"]
+     for job in batch_jobs:
+-        validate_episode(job, policy_version=args.batch, checkpoint_id=args.checkpoint_id,
++        validate_episode(job, policy_version=policy_version(args.batch), checkpoint_id=args.checkpoint_id,
+                          server_sha256=server_sha,
+                          served_alias=collection["served_model_alias"])
+     args.output.parent.mkdir(parents=True, exist_ok=True)
+     temporary = args.output.with_name(args.output.name + ".tmp")
+     command = [sys.executable, str(ROOT / "benchmarks/resum_training.py"),
+-               "prepare", "--policy-version", args.batch,
++               "prepare", "--policy-version", policy_version(args.batch),
+                "--base-checkpoint-sha256", collection["base_checkpoint_sha256"],
+                "--output", str(temporary),
+                *(str(job["run_dir"]) for job in batch_jobs)]
+@@ -394,7 +406,7 @@
+ def main() -> None:
+     parser = argparse.ArgumentParser(description=__doc__)
+     parser.add_argument("command", choices=["plan", "collect", "prepare"])
+-    parser.add_argument("--batch", choices=["base", "update-1"], required=True)
++    parser.add_argument("--batch", choices=["base", "update-1", EXTENSION_BATCH], required=True)
+     parser.add_argument("--output-root", type=Path, default=RESULTS)
+     parser.add_argument("--base-url", help="Existing BF16 vLLM server URL")
+     parser.add_argument("--server-config", type=Path)

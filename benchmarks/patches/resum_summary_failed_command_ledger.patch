@@ -1,0 +1,159 @@
+--- a/benchmarks/resum_context.py
++++ b/benchmarks/resum_context.py
+@@ -3,7 +3,9 @@
+ from __future__ import annotations
+ 
+ import copy
++import hashlib
+ import json
++import re
+ import time
+ from pathlib import Path
+ from urllib.request import Request, urlopen
+@@ -63,6 +65,60 @@
+                                f"\n[... {len(content) - observation_chars} characters omitted from this prompt ...]\n" +
+                                content[-(observation_chars - head):])
+     return item
++
++
++def command_result_anchors(entries: list[dict], limit: int = 3) -> str:
++    """Keep compact, matched evidence of nonzero results and zero-exit Bash diagnostics."""
++    commands: dict[str, str] = {}
++    findings = []
++    for entry in entries:
++        if entry.get("role") == "assistant":
++            for call in entry.get("tool_calls") or []:
++                function = call.get("function") or {}
++                if function.get("name") != "bash":
++                    continue
++                try:
++                    arguments = json.loads(function["arguments"])
++                    command = arguments.get("command") if isinstance(arguments, dict) else None
++                    if isinstance(command, str) and command:
++                        commands[call["id"]] = command
++                except (KeyError, TypeError, json.JSONDecodeError):
++                    continue
++        elif entry.get("role") == "tool":
++            content = entry.get("content") or ""
++            match = re.match(r"\s*<returncode>(-?\d+)</returncode>", content)
++            command = commands.get(entry.get("tool_call_id"))
++            if not match or not command:
++                continue
++            code = int(match.group(1))
++            output_match = re.search(r"<output>(.*?)</output>", content, re.DOTALL)
++            if (code == 1 and re.match(r"^\s*(?:grep|rg)\b", command)
++                    and output_match and not output_match.group(1).strip()):
++                continue  # A search with no matches is expected.
++            output = output_match.group(1) if output_match else content
++            lines = [line.strip() for line in output.splitlines() if line.strip()]
++            if code == 0:
++                lines = [line for line in lines if re.match(
++                    r"^bash: .*?(?:command not found|warning: here-document)", line)]
++                if not lines:
++                    continue
++            findings.append((command.splitlines()[0][:160],
++                             hashlib.sha256(command.encode()).hexdigest(),
++                             code, " | ".join(lines[-2:])[-350:]))
++    if not findings:
++        return ""
++    recent = findings[-limit:]
++    rows = ["Observed nonzero command results:" if all(code != 0 for _, _, code, _ in recent)
++            else "Observed command results requiring review:"]
++    for head, digest, code, detail in recent:
++        label = "error tail" if code else "diagnostic tail"
++        rows.append(f"- bash command: {head} [command SHA256 {digest}]; "
++                    f"exit code {code}; {label}: {detail}")
++    rows.append("For any affected edit, state whether a later syntax check or test verified "
++                "it; otherwise mark the edit unverified.")
++    if any(code == 0 for _, _, code, _ in recent):
++        rows.append("A zero-exit shell diagnostic alone does not prove the entire edit failed.")
++    return "\n\n" + "\n".join(rows)
+ 
+ 
+ class ContextManager:
+@@ -150,7 +206,8 @@
+             {"role": "system", "content": SUMMARY_SYSTEM},
+             {"role": "user", "content": "Original task:\n" + str(full[1].get("content", "")) +
+              "\n\nPrevious summary:\n" + self.summary +
+-             "\n\nNew interactions:\n" + json.dumps(payload, ensure_ascii=False)},
++             "\n\nNew interactions:\n" + json.dumps(payload, ensure_ascii=False) +
++             command_result_anchors(entries)},
+         ]
+ 
+     def _summarize(self, full: list[dict], entries: list[dict], *, source_end: int) -> None:
+--- a/benchmarks/tests/test_resum_context.py
++++ b/benchmarks/tests/test_resum_context.py
+@@ -9,7 +9,7 @@
+ 
+ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+ 
+-from resum_context import ContextManager
++from resum_context import ContextManager, command_result_anchors
+ 
+ 
+ class FakeContext(ContextManager):
+@@ -112,6 +112,64 @@
+     assert "Known: parser.py changed" in second["messages"][2]["content"]
+     assert_complete_pairs(second["messages"])
+     assert context.summary_cursor == len(full_messages(*groups)) - 2
++
++
++def test_failed_command_anchor_matches_tool_call_and_respects_summary_budget(tmp_path):
++    failed = interaction(0)
++    failed[1]["content"] = (" \n<returncode>2</returncode>\n<output>"
++                            "unexpected EOF in rich/logging.py</output>")
++    unrelated = {"role": "tool", "tool_call_id": "not-a-matching-call",
++                 "content": "<returncode>3</returncode><output>ignore me</output>"}
++    echoed = interaction(3)
++    echoed[1]["content"] = "<output>literal <returncode>9</returncode> from a file</output>"
++    nonstring = interaction(4)
++    nonstring[0]["tool_calls"][0]["function"]["arguments"] = json.dumps({"command": ["cat", "file4"]})
++    nonstring[1]["content"] = "<returncode>2</returncode><output>bad command</output>"
++    no_match = interaction(5)
++    no_match[0]["tool_calls"][0]["function"]["arguments"] = json.dumps(
++        {"command": "grep -r KeyboardException ."})
++    no_match[1]["content"] = "<returncode>1</returncode><output>\n</output>"
++    anchor = command_result_anchors(failed + [unrelated] + echoed + nonstring + no_match)
++    assert "cat file0" in anchor
++    assert "exit code 2" in anchor
++    assert "unexpected EOF" in anchor
++    assert "ignore me" not in anchor
++    assert "cat file3" not in anchor and "bad command" not in anchor
++    assert "KeyboardException" not in anchor
++
++    context = manager(tmp_path)
++    context.query(full_messages(failed, interaction(1), interaction(2)))
++    requests = [json.loads(line) for line in (tmp_path / "context_requests.jsonl").read_text().splitlines()]
++    summary = next(record for record in requests if record["kind"] == "summary")
++    assert "Observed nonzero command results" in summary["messages"][-1]["content"]
++    assert "cat file0" in summary["messages"][-1]["content"]
++    assert summary["input_tokens"] + summary["max_tokens"] <= context.context - context.safety_margin
++
++
++def test_failed_command_anchor_keeps_only_three_short_recent_failures():
++    groups = [interaction(index) for index in range(5)]
++    for group in groups:
++        group[1]["content"] = "<returncode>1</returncode><output>" + "x" * 2000 + "</output>"
++    anchor = command_result_anchors([message for group in groups for message in group])
++    assert "cat file0" not in anchor and "cat file1" not in anchor
++    assert all(f"cat file{index}" in anchor for index in (2, 3, 4))
++    assert anchor.count("exit code 1") == 3
++    assert len(anchor) < 2200
++
++
++def test_zero_exit_bash_diagnostic_is_reported_without_claiming_edit_failed():
++    group = interaction(0)
++    group[0]["tool_calls"][0]["function"]["arguments"] = json.dumps(
++        {"command": "cat <<EOF > src/httpx/_network.py\ncontent\nEOF"})
++    group[1]["content"] = ("<returncode>0</returncode><output>"
++                           "bash: line 1: None: command not found\n</output>")
++    anchor = command_result_anchors(group)
++    assert "Observed command results requiring review" in anchor
++    assert "exit code 0" in anchor
++    assert "None: command not found" in anchor
++    assert "does not prove the entire edit failed" in anchor
++    group[1]["content"] = "<returncode>0</returncode><output>plain output</output>"
++    assert command_result_anchors(group) == ""
+ 
+ 
+ def test_large_observation_is_bounded_in_all_modes_but_full_trace_survives(tmp_path):

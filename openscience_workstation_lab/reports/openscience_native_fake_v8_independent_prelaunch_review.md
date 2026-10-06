@@ -1,0 +1,27 @@
+# OpenScience native fake v8 independent prelaunch review
+
+Reviewed 2026-09-29. **PASS for one bounded parent-admitted fake-provider native CLI diagnostic using the exact v8 candidate bytes, subject to fresh admission and terminal ownership reconciliation.** No v8 Docker, GPU, service, lease, guest, or native CLI action was run by this reviewer. V7 remains a failed diagnostic.
+
+## Exact artifacts and CPU checks
+
+| Artifact | SHA-256 |
+| --- | --- |
+| `tests/native_cli_fake_v8.py` | `13af63b0e93d94154d2bb767ab4ef9c162b6956aa78fa386320cce49f90a64dd` |
+| `tests/test_native_cli_fake_v8.py` | `c84e30e891c7433b7fb319736fdbfb8051496463f01960d4142f92ca2a15ff9d` |
+| `configs/openscience_native_fake_v8_proposal.json` | `d3f15a4a7408a8782f99d0f7d73bfaec0055b6ffcdd96087c9f56cdbbeb671d4` |
+| `configs/openscience_native_fake_v8_lease_manifest_candidate.json` | `8002bdab6e3d2fac048affd8a8dc89256a9c850af8a3c9a54db789118179fd47` |
+| Imported v1 adapter / v3 relay / native binary | `404cd2f607aa35f4b6a515e44cd44677e25334c23002b5d0566d23d15fa19805` / `d22059b685b59facfb8d2ab3db641ae8000f7cdbcd3df60060fce86340c84266` / `892a0e4b43ea39ff4dadca6defa4064f7c9de68472558f1acaf4da490e88ccab` |
+
+The lease candidate's proposal digest matches actual proposal bytes, and their command arrays match exactly. The reviewed command is `/usr/bin/timeout -k 5s 120s /home/kd/anaconda3/bin/python3.12 /home/kd/Desktop/proj/gemma_swe/openscience_workstation_lab/tests/native_cli_fake_v8.py --execute --output-dir /home/kd/Desktop/proj/gemma_swe/openscience_workstation_lab/experiments/OPENSCIENCENATIVEFAKEV8`. The create-only output and separate `OPENSCIENCENATIVEFAKEV8_LEASE` artifact root were absent at review. The vendor checkout reports pinned commit `f1bdf2524cd28f5e0f33641fc5cd38eee2a7ca58`. Current Docker image identity was not checked by this no-Docker review and remains a parent/runtime preflight condition.
+
+`PYTHONDONTWRITEBYTECODE=1 CUDA_VISIBLE_DEVICES='' /home/kd/anaconda3/bin/python3.12 -m unittest openscience_workstation_lab.tests.test_native_cli_fake_v8 -v` passed **8/8** in 6.19 seconds using the exact proposed interpreter. The direct script invocation with that interpreter and proposed output but without `--execute` exited 1 at the inert guard and left the output absent. The tests mock Docker and perform only a local long-path AF_UNIX socket bind and cleanup.
+
+## V7 failure closure and remaining limits
+
+The source diff against reviewed v7 changes the versioned paths/name and one inspection expression. For configured `HostConfig.Mounts`, missing `ReadOnly` now evaluates as false. This accepts the v7-observed omission on only the two expected writable targets, because the expected mount map is still checked target by target. A writable mount with explicit `ReadOnly=true` fails. Each of the three expected read-only mounts still requires `ReadOnly=true`; omission or false fails. Separately, all five live `Mounts.RW` values must be explicit and opposite the expected read-only mode. The new test passes the observed omitted-false representation and rejects wrong configured true, missing read-only true, and wrong live RW; the inherited fifteen inspect mutations still reject changed sources, modes, image, isolation, privileges, limits, and environment. This repairs the reproduced v7 validator false rejection on CPU. Actual Docker inspect and guest behavior remain unobserved for v8.
+
+The inherited launch path keeps the short `/proc/self/fd/<directory-fd>/model.sock` host bind while the Docker mount uses the real private relay directory; it verifies the socket, then unlinks it and closes the FD after relay shutdown. It fsyncs intended name/marker and attempted Docker argv before launch. Timeout/nonzero/malformed Docker returns are reconciled by exact name and full marker; only a validated 64-hex ID with the pinned image, mount, isolation and limits is removed, while an unproved or absent ambiguous name leaves `unresolved_container` for parent action. The test suite exercises those paths, but abrupt kill can bypass Python cleanup and a successful `docker rm` call still needs parent post-run confirmation.
+
+The proposal requests four host CPU threads, 12 GiB total host RAM reservation, one Docker slot, no GPU or port, 1 GiB output allowance, 120 seconds external timeout plus 5 seconds kill grace, 135 seconds unit runtime plus 10 seconds stop, and 155 seconds estimated terminal lease reservation. The native CLI has a 45-second internal deadline and a 60-second outer subprocess bound. These are ceilings/estimates, not observed use. A successful v8 result must include strict inspect, guest readiness/writes, fake `bash` value 42 returned to the fake provider, zero native exit, a completed JSONL `done` with no child sessions, and exact owned-container removal. It would not establish a real task, verifier, Gemma model, or solve rate.
+
+Parent should copy the exact reviewed candidate manifest bytes to the separate lease root, compare all four candidate digests before launch, verify pinned image and current resource availability, run at most one bounded unit, and reconcile exact container name/marker/ID, unit/process, socket, receipt and lease before releasing the Docker slot. `status=candidate_pending_independent_review` is descriptive; the shared lease launcher does not enforce it as authorization. Any edit to command, resource request, script, proposal, or manifest requires a new exact-byte review.

@@ -1,0 +1,64 @@
+"""CPU admission and integration-contract checks for one bounded task."""
+
+import json
+import subprocess
+import sys
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "openscience_workstation_lab/adapters"))
+import agentic_fp8_first_task_v1 as subject  # noqa: E402
+
+
+class FirstTaskTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.manifest = json.loads(subject.MANIFEST.read_text())
+
+    def test_dry_run_exact_contract(self):
+        subject.validate(self.manifest)
+        output = subprocess.check_output([sys.executable, str(Path(subject.__file__)), "--dry-run"], text=True)
+        plan = json.loads(output)
+        self.assertEqual(plan["task_id"], "fastapi_14492")
+        self.assertEqual(plan["admission"], "candidate_pending_independent_review")
+        self.assertEqual(plan["resource_request"]["docker_slots"], 1)
+        self.assertEqual(plan["resource_request"]["physical_gpu_indices"], [2, 3, 4])
+        self.assertEqual(plan["server_argv"][2], str(ROOT / "models/agentic-27b"))
+        self.assertIn("--max-steps", plan["runner_argv"])
+        self.assertIn("--tool-timeout-seconds", plan["runner_argv"])
+        self.assertIn("--served-model-alias", plan["runner_argv"])
+
+    def test_review_gate_prevents_any_gpu_or_docker_process(self):
+        with patch.object(subject.subprocess, "Popen") as popen:
+            with self.assertRaisesRegex(RuntimeError, "Independent task review pending"):
+                subject.execute(self.manifest)
+            popen.assert_not_called()
+
+    def test_manifest_drift_fails(self):
+        changed = json.loads(json.dumps(self.manifest))
+        changed["runner_argv"][-1] = "/tmp/unrelated"
+        with self.assertRaisesRegex(RuntimeError, "command or controls differ"):
+            subject.validate(changed)
+        changed = json.loads(json.dumps(self.manifest))
+        changed["resource_request"]["docker_slots"] = 0
+        with self.assertRaisesRegex(RuntimeError, "resource request differs"):
+            subject.validate(changed)
+
+    def test_predeclared_shortest_first24_task_and_original_runner(self):
+        cohort = json.loads((ROOT / "openscience_workstation_lab/cohorts_v1.json").read_text())
+        baseline = {row["instance_id"]: row for row in cohort["agentic_baseline_48"]}
+        shortest = min(cohort["stage_one_24"], key=lambda task: baseline[task]["elapsed_seconds"])
+        self.assertEqual(shortest, subject.TASK_ID)
+        self.assertEqual(cohort["stage_one_24"].index(shortest) + 1, 9)
+        argv = subject.runner_args()
+        self.assertEqual(argv[1], str(ROOT / "benchmarks/run_one.py"))
+        self.assertEqual(argv[argv.index("--model") + 1], "agentic-27b")
+        self.assertEqual(argv[argv.index("--harness") + 1], "mini-swe-agent")
+        self.assertEqual(argv[argv.index("--instance") + 1], subject.TASK_ID)
+
+
+if __name__ == "__main__":
+    unittest.main()

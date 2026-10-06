@@ -1,0 +1,24 @@
+# Independent live evaluation: VLLM30V2NATURAL1
+
+**Outcome: resident-witness qualification failure on all three PP ranks.** The short ZeroMQ path removed NATURAL0's startup exception, but the fail-closed resident hook stopped the engine after model load and before any resident or request receipt. No natural token, task outcome, adapter update, or GRPO result exists. This reviewer made read-only observations only.
+
+## Frozen decision rule
+
+The `configs/vllm30_v2_natural1_contract_v1.json` and `experiments/VLLM30V2NATURAL1/live_gates_plan.json` require the exact local QAT base, source-pinned PP3 worker imports and three selected-resident/zero-adapter receipts, exact frozen 1,302-token live tokenize result, one independently sampled token with a finite raw selected score, all-PP same-native-ID request receipts, native terminal/HTTP join, resource limits, and exact cleanup. A load or tokenize-only attempt cannot pass. The one-token diagnostic has no K=6, optimizer, compaction, or 65,536-token stress claim even if all its gates pass.
+
+## Observed execution and failure
+
+- `launch.json` and `lease_invocation.json` record the exact bounded NATURAL1 systemd launch at 2026-09-29 03:44:42 UTC on RTX 5090 UUIDs for physical GPUs 0/1/5, main PID 503026, invocation `f9c5ae76221e4d36884db1489d8543e9`. The configured model path, PP size 3, `max_model_len=65536`, LoRA rank-32 **capacity**, and `compressed-tensors` load are visible in `unit.log`; configured settings do not prove successful execution.
+- `unit.log` records vLLM distributed initialization using `file:///tmp/grpo-v2n1-u1000/...`, with workers 503789/503790/503791 assigned PP ranks 0/1/2. It records checkpoint shard loading and PP0 `Loading weights took 1.49 seconds`. All three workers reached the staged `model_runner.load_model → after_model_load → capture_base_resident` hook and raised `ValueError: resident model or quantization class differs` at `adapters/vllm30_v2_resident_identity_v1.py:139`. The engine and API exceptions are consequences of that worker failure. `unit.log` SHA256: `2fdfb6dc03b534d57a3045cb65718a2fe2a847b68e5c0135f58c64d81ba39303`.
+- The source predicate at lines 133–139 combines the runtime model class, nested model class, quantization-config class, and quantization-config name. The log does not record their individual runtime values, so this audit cannot identify the differing predicate. vLLM's resolved `Gemma4ForConditionalGeneration` log is a clue about the class expectation, not proof of the exact mismatch. This is a witness/code compatibility failure, not evidence that the selected model's effective weights are correct or incorrect.
+- Three staged worker import receipts and the API output-processor import receipt exist, but `resident/` and `capture/` are empty. There is no pre-request witness, actor admission, tokenize or action HTTP body, one-token join, or post-request witness. `actor.log` is empty. Thus the all-PP resident gate and every later call/score gate failed or was never reached.
+
+## Resource and terminal audit
+
+- `systemctl --user show` returned `ActiveState=failed`, `Result=exit-code`, `ExecMainStatus=1`, `MainPID=0`, the same invocation, `MemoryPeak=23764529152` bytes (22.13 GiB), and `MemorySwapPeak=0`. The NATURAL1 monitor and telemetry units were inactive/dead; port 8023 had no listener. `orchestration/state.json` showed no active lab jobs and marked this lease ended at 03:45:51 UTC. A read-only compute-process query showed only unrelated GPU-de4ab831 processes, not selected GPUs 0/1/5.
+- Nine saved telemetry samples from 03:44:50–03:45:31 UTC show selected GPU maximum used memory 13,844, 13,844, and 14,059 MiB for GPUs 0/1/5, respectively. Active-unit samples show zero cgroup swap. These are sampled peaks, not guaranteed absolute peaks; the unit's separately reported host-memory peak is above. The recorded lease span was 69.03 seconds, or about 207 reserved RTX 5090 GPU-seconds, charged as setup/failed compatibility cost rather than throughput.
+- `short_tmp_cleanup.json` records the exact marker-bound cleanup command returning 0 after the unit stopped; `/tmp/grpo-v2n1-u1000` was absent on read-only inspection. Its receipt SHA256 is `b541c567c1c7a738eb8b7b05f90c542e82ab6b8578d00d57cbf0531bdf822788`.
+
+## Promotion decision
+
+**Do not promote or rerun the same source.** The 107-byte IPC failure is resolved for this attempt, and the next dependency is to determine which resident class/quantization predicate disagreed. A bounded CPU/source repair or a new diagnostic receipt that records only the actual class/name strings before failing is needed; any GPU retry requires a new frozen source/control set and fresh lease. Keep the current exact model, checkpoint provenance, rank 32, K=6 objective, primary binary verifier reward, compaction, and 32,768-input plus 32,768-output requirement unchanged. This attempt supplies no training-quality evidence.

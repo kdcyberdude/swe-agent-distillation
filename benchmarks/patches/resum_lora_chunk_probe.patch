@@ -1,0 +1,93 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -25,6 +25,7 @@
+ ROOT = Path(__file__).resolve().parents[1]
+ BASE = ROOT / "models/gemma-4-31b-it"
+ GROUP_CHECKPOINT_HELPER = ROOT / "benchmarks/patches/resum_group_checkpoint_candidate.py"
++CHUNKED_LORA_HELPER = ROOT / "benchmarks/patches/resum_lora_chunk_candidate.py"
+ 
+ 
+ def base_checkpoint_sha256(base: Path) -> str:
+@@ -660,6 +661,11 @@
+     if getattr(args, "group_checkpoint_four", False):
+         from patches.resum_group_checkpoint_candidate import install_group_checkpoint
+         install_group_checkpoint(policy.text_model)
++    args.chunked_lora_delta_count = 0
++    if getattr(args, "chunked_lora_delta", False):
++        from patches.resum_lora_chunk_candidate import install_chunked_lora
++        install_chunked_lora(policy, chunk_size=args.lora_delta_chunk_size)
++        args.chunked_lora_delta_count = policy._chunked_lora_delta_count
+     policy, mesh = init_fsdp2_policy(policy, Path(args.base))
+     optimizer = torch.optim.AdamW((p for p in policy.parameters() if p.requires_grad),
+                                   lr=args.learning_rate)
+@@ -850,8 +856,12 @@
+ 
+     if args.group_checkpoint_four and (args.rank != 32 or args.alpha != 64):
+         raise ValueError("group checkpoint probe requires rank 32 and alpha 64")
++    if args.chunked_lora_delta and (args.rank != 32 or args.alpha != 64):
++        raise ValueError("chunked LoRA probe requires rank 32 and alpha 64")
+     group_helper_sha = (_file_sha256(GROUP_CHECKPOINT_HELPER)
+                         if args.group_checkpoint_four else None)
++    chunked_lora_sha = (_file_sha256(CHUNKED_LORA_HELPER)
++                        if args.chunked_lora_delta else None)
+     unpinned_cpu_offload = getattr(args, "unpinned_cpu_offload", False)
+     lengths = tuple(int(item) for item in args.probe_lengths.split(","))
+     if lengths not in ((8192,), (32768,), (8192, 32768)):
+@@ -912,6 +922,11 @@
+             print(json.dumps({"event": "memory_diagnostic_stage", "stage": "forward",
+                               "rank": dist.get_rank(), "sequence_tokens": length,
+                               "group_checkpoint_four": args.group_checkpoint_four,
++                              "chunked_lora_delta": args.chunked_lora_delta,
++                              "chunked_lora_delta_count": args.chunked_lora_delta_count,
++                              "lora_delta_chunk_size": (args.lora_delta_chunk_size
++                                                        if args.chunked_lora_delta else None),
++                              "chunked_lora_helper_sha256": chunked_lora_sha,
+                               "cpu_offload_pinned": not unpinned_cpu_offload,
+                               "saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                               "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
+@@ -942,6 +957,11 @@
+             print(json.dumps({"event": "memory_diagnostic_stage", "stage": "backward",
+                               "rank": dist.get_rank(), "sequence_tokens": length,
+                               "group_checkpoint_four": args.group_checkpoint_four,
++                              "chunked_lora_delta": args.chunked_lora_delta,
++                              "chunked_lora_delta_count": args.chunked_lora_delta_count,
++                              "lora_delta_chunk_size": (args.lora_delta_chunk_size
++                                                        if args.chunked_lora_delta else None),
++                              "chunked_lora_helper_sha256": chunked_lora_sha,
+                               "cpu_offload_pinned": not unpinned_cpu_offload,
+                               "saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                               "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
+@@ -965,6 +985,11 @@
+                   "selected_loss_tokens": len(positions), "rank": dist.get_rank(),
+                   "group_checkpoint_four": args.group_checkpoint_four,
+                   "group_checkpoint_helper_sha256": group_helper_sha,
++                  "chunked_lora_delta": args.chunked_lora_delta,
++                  "chunked_lora_delta_count": args.chunked_lora_delta_count,
++                  "lora_delta_chunk_size": (args.lora_delta_chunk_size
++                                            if args.chunked_lora_delta else None),
++                  "chunked_lora_helper_sha256": chunked_lora_sha,
+                   "activation_offload_to_cpu": activation_offload,
+                   "cpu_offload_pinned": not unpinned_cpu_offload,
+                   "forward_seconds": forward_seconds, "backward_seconds": backward_seconds,
+@@ -983,6 +1008,11 @@
+                 "sequence_tokens": length, "selected_loss_tokens": len(positions),
+                 "group_checkpoint_four": args.group_checkpoint_four,
+                 "group_checkpoint_helper_sha256": group_helper_sha,
++                "chunked_lora_delta": args.chunked_lora_delta,
++                "chunked_lora_delta_count": args.chunked_lora_delta_count,
++                "lora_delta_chunk_size": (args.lora_delta_chunk_size
++                                          if args.chunked_lora_delta else None),
++                "chunked_lora_helper_sha256": chunked_lora_sha,
+                 "cpu_offload_pinned": not unpinned_cpu_offload,
+                 "lora_rank": args.rank, "lora_alpha": args.alpha,
+                 "local_saved_tensor_count": stats["cuda_tensors"],
+@@ -1257,6 +1287,9 @@
+         if name == "probe":
+             command.add_argument("--group-checkpoint-four", action="store_true",
+                                  help="Opt-in four-layer outer checkpoints on all 60 text layers")
++            command.add_argument("--chunked-lora-delta", action="store_true",
++                                 help="Opt-in bounded-memory FP32 LoRA delta")
++            command.add_argument("--lora-delta-chunk-size", type=int, default=1024)
+             command.add_argument("--selected-tokens", type=int, default=256)
+             command.add_argument("--probe-lengths", default="8192,32768",
+                                  help="Explicit sequence gates: 8192 or 8192,32768; "

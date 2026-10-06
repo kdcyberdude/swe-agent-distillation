@@ -1,0 +1,96 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -640,7 +640,7 @@
+     return result
+ 
+ 
+-def _init_distributed() -> Any:
++def _init_distributed(*, three_5090_rank_diagnostic: bool = False) -> Any:
+     import torch
+     import torch.distributed as dist
+ 
+@@ -651,8 +651,9 @@
+     local_rank = int(os.environ["LOCAL_RANK"])
+     torch.cuda.set_device(local_rank)
+     dist.init_process_group("nccl")
+-    if dist.get_world_size() != 6:
+-        raise RuntimeError("This feasibility probe requires exactly six FSDP ranks")
++    expected_ranks = 3 if three_5090_rank_diagnostic else 6
++    if dist.get_world_size() != expected_ranks:
++        raise RuntimeError(f"This feasibility probe requires exactly {expected_ranks} FSDP ranks")
+     if not torch.cuda.is_bf16_supported():
+         raise RuntimeError("BF16 is unavailable on this GPU")
+     return torch.device("cuda", local_rank)
+@@ -684,7 +685,8 @@
+         print(json.dumps({"event": "model_loaded", "seconds": time.monotonic() - start,
+                           "trainable_parameters": sum(p.numel() for p in policy.parameters() if p.requires_grad),
+                           "lora_rank": args.rank, "lora_alpha": args.alpha,
+-                          "base": str(args.base), "dtype": "bfloat16", "ranks": 6,
++                          "base": str(args.base), "dtype": "bfloat16",
++                          "ranks": torch.distributed.get_world_size(),
+                           "attention_backend": args.attention_backend}), flush=True)
+     return policy, mesh, optimizer
+ 
+@@ -981,6 +983,12 @@
+                         if args.group_checkpoint_four else None)
+     chunked_lora_sha = (_file_sha256(CHUNKED_LORA_HELPER)
+                         if args.chunked_lora_delta else None)
++    three_5090_rank_diagnostic = getattr(args, "three_5090_rank_diagnostic", False)
++    if three_5090_rank_diagnostic:
++        if not args.memory_diagnostic or args.rank != 32 or args.alpha != 64:
++            raise ValueError("three-5090-rank diagnostic requires --memory-diagnostic, rank 32, and alpha 64")
++        if os.environ.get("CUDA_VISIBLE_DEVICES") != "0,1,5":
++            raise ValueError("three-5090-rank diagnostic requires CUDA_VISIBLE_DEVICES=0,1,5")
+     unpinned_cpu_offload = getattr(args, "unpinned_cpu_offload", False)
+     if args.fsdp_cpu_offload_first_layers and not args.memory_diagnostic:
+         raise ValueError("FSDP parameter CPU offload requires --memory-diagnostic")
+@@ -1005,12 +1013,15 @@
+     if args.memory_diagnostic and args.min_host_available_gib < 32:
+         raise ValueError("memory diagnostic requires at least 32 GiB host reserve")
+     extra_host_gib = 128 if lengths == (32768,) else 32
++    if (three_5090_rank_diagnostic and args.fsdp_cpu_offload_first_layers == 60
++            and lengths == (32768,)):
++        extra_host_gib = 64
+     if args.memory_diagnostic and host_available_gib() < args.min_host_available_gib + extra_host_gib:
+         raise RuntimeError(f"Less than {extra_host_gib} GiB extra host headroom "
+                            f"before the {lengths[0] // 1024}k diagnostic")
+     if args.selected_tokens < 1 or args.selected_tokens >= min(lengths):
+         raise ValueError("selected_tokens must fit within each probe sequence")
+-    device = _init_distributed()
++    device = _init_distributed(three_5090_rank_diagnostic=three_5090_rank_diagnostic)
+     if args.attention_backend == "flex_attention":
+         attention_parity_preflight(device, Path(args.base))
+         dist.barrier()
+@@ -1019,11 +1030,11 @@
+         _diagnostic_collective_file_cache_reclaim(device, reclaim_gib)
+     if args.fsdp_cpu_offload_first_layers in (48, 60):
+         # Six ranks saved 126.017 GiB of forward tensors in the prior 32k run.
++        # Three-rank first60 diagnostics budget 64 GiB for the expected ~63 GiB.
+         # Require a finite cgroup limit with activation allowance and 16 GiB slack.
+-        activation_allowance = 128 if lengths == (32768,) else 32
+         _diagnostic_collective_memory_guard(
+-            device, min_cgroup_gib=activation_allowance + 16,
+-            min_system_gib=args.min_host_available_gib + activation_allowance,
++            device, min_cgroup_gib=extra_host_gib + 16,
++            min_system_gib=args.min_host_available_gib + extra_host_gib,
+             stage="pre_forward", offloaded_layers=args.fsdp_cpu_offload_first_layers)
+     for length in lengths:
+         dist.barrier()
+@@ -1163,7 +1174,7 @@
+                 "local_saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                 "local_model_saved_tensor_gib": model_saved_bytes / 2**30,
+                 "local_head_saved_tensor_gib": (stats["cuda_bytes"] - model_saved_bytes) / 2**30,
+-                "global_six_rank_saved_tensor_gib": saved.item() / 2**30,
++                f"global_{dist.get_world_size()}_rank_saved_tensor_gib": saved.item() / 2**30,
+                 **({"linear_32k_projection_gib": saved.item() * 4 / 2**30,
+                     "projection_note": "Fourfold token scaling is a diagnostic estimate, not a fit claim"}
+                    if length == 8192 else {}),
+@@ -1440,6 +1451,8 @@
+                                       "isolated 32768 requires --memory-diagnostic")
+             command.add_argument("--memory-diagnostic", action="store_true",
+                                  help="Count offloaded tensors in an isolated 8k or 32k probe")
++            command.add_argument("--three-5090-rank-diagnostic", action="store_true",
++                                 help="Diagnostic only: three FSDP ranks on CUDA_VISIBLE_DEVICES=0,1,5")
+             command.add_argument("--unpinned-cpu-offload", action="store_true",
+                                  help="Diagnostic only: use pageable saved-tensor CPU copies")
+             command.add_argument("--fsdp-cpu-offload-first-layers", type=int,

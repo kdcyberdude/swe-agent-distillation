@@ -1,0 +1,9 @@
+# OpenScience harness and quantization study
+
+Add the user-named OpenScience harness as a sixth stage-one harness for the existing Gemma QAT model. Compare on the original first 24 strictly calibrated tasks from `benchmarks/focused_tasks.json`, with the same verifier and explicit generation/episode limits. Evaluate safe verified resolutions, failures, cost, and operational reliability against the existing harness rows; preserve the pre-existing 48-task winner and results.
+
+On the same predeclared 24 tasks, compare the existing local `models/agentic-27b` checkpoint in its original serving representation and up to three additional technically qualified quantized representations, prioritizing FP8 and considering NVFP4 only on supported GPUs/backends. Use the existing winning `mini-swe-agent` harness for this quantization comparison so that only the serving representation changes; the OpenScience harness screen is a separate arm. Document actual effective weights, quantization method/calibration, disk and VRAM size, throughput, context limits, and any API or sampler differences. Do not silently swap models.
+
+Using the actual verified-failure set from the saved 48 Agentic-27B mini-SWE-agent episodes, run 20 independent temperature-1 attempts per task under identical verifier/reset semantics and fixed, predeclared seeds with the selected FP8 representation. Report per-task single-attempt rate, pass-at-k (including k=6 and k=20), confidence and failure modes; preserve all attempts and costs. The current files show 12 failures rather than the user-recalled 14; the exact frozen cohort must be derived from saved results before any repeat.
+
+No arbitrary overall campaign deadline. Use bounded individual jobs, hangs/retry controls, safety headroom, and adaptive promotion. A CPU integration or short smoke is progress, not a completed study.

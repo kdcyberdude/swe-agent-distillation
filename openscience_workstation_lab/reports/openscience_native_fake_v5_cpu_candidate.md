@@ -1,0 +1,21 @@
+# OpenScience native fake-model v5: admission repair
+
+**Status:** CPU prepared for independent exact-byte review. No Docker container, native OpenScience process, GPU, task, verifier, service, or shared lease was launched for v5. Frozen v3/v4 sources remain untouched.
+
+The [v4 independent review](openscience_native_fake_v4_independent_prelaunch_review.md) found that a spoofed `docker inspect` with `/workspace` sourced from `/home/kd/.aws`, intended read-only mounts writable, `CapDrop=[]`, and zero memory/PID limits could still pass. The new `tests/native_cli_fake_v5.py` checks Docker's **full actual inspection** before starting the guest bridge or native CLI. It requires the pinned image ID and tag, network `none`, no privileged mode or added capabilities, all capabilities dropped, no-new-privileges, exact 2 CPU / 8 GiB RAM and swap / 128 PID limits, no host PID/IPC/device access, the complete five-mount set with exact host source, guest target, bind type and read/write mode in both configured `HostConfig.Mounts` and live `Mounts`, plus the isolated environment and absence of selected provider/host credentials. The guest readiness and write probes assert the numeric host UID:GID actually executes inside Docker. A failed inspection enters the exact-container cleanup path before any `docker exec`.
+
+The script keeps v4's deterministic fake OpenAI-compatible `bash` calculation and native JSONL/cleanup checks. It snapshots its own source, imported v1 config adapter, reviewed v3 relay, and the proposal JSON into `source_snapshot_v5` before Docker; the receipt records each SHA256. It also checks the exact pinned native binary, vendor revision, relay/v1 bytes, and sandbox image ID before creating the container. The parent must independently preflight exact source and proposal digests because the shared lease launcher does not automatically snapshot imported OpenScience files.
+
+`benchmarks/.venv/bin/python -m unittest openscience_workstation_lab.tests.test_native_cli_fake_v5 -v` passed **4/4**. Fifteen injected inspect faults, including the independently reproduced v4 attack shape, fail validation; an integration mock confirms a bad mount source stops before bridge/CLI and removes only the owned container. Other tests verify snapshot integrity and that the direct absolute script path without `--execute` exits before creating output or invoking Docker. Python compile passed.
+
+| Artifact | SHA256 |
+| --- | --- |
+| `tests/native_cli_fake_v5.py` | `83c679d2a3961a6b47498d28c884777955931fac8a39d5b076e39e76eccef17b` |
+| `tests/test_native_cli_fake_v5.py` | `b51ae7828a06dabe95f1e32e93fb8c97f4d1ab4fbdd58359115e0727ebdd1923` |
+| `adapters/openscience_socket_relay_v3.py` | `d22059b685b59facfb8d2ab3db641ae8000f7cdbcd3df60060fce86340c84266` |
+| `adapters/run_one_openscience_v1.py` | `404cd2f607aa35f4b6a515e44cd44677e25334c23002b5d0566d23d15fa19805` |
+| `configs/openscience_native_fake_v5_proposal.json` | `065f35c448fef3e2dc0da7eadec326aa405ebce54bfb3bf5a621b91dba8cc55d` |
+
+The [proposal](/home/kd/Desktop/proj/gemma_swe/openscience_workstation_lab/configs/openscience_native_fake_v5_proposal.json) uses an **absolute `.py` entry script** as required by the shared lease launcher's code-snapshot logic. The script inserts its own lab adapters directory, so no ambient `PYTHONPATH` is required. It requests no GPU, four host CPU threads, 12 GiB host RAM, one Docker slot, a 120-second external process cap, 135-second unit cap plus 10-second stop, and 155-second proposed terminal reservation. Only the parent may admit and execute that one-shot command after independent review and fresh resource reconciliation. A passing receipt must be cross-checked against live Docker/process state; hard external termination can bypass Python `finally`.
+
+This gate is still a fake provider and a disposable one-tool calculation. It cannot establish SRE solve rate, long context, or readiness of the current real-task adapter. In particular, this diagnostic runs the native CLI as host numeric UID:GID, while v3 real-task transport still runs it as guest root. A real-task adapter must be versioned to align the proven identity and writable state layout, validate the frozen first24 task/model/source/image plan, and reserve bootstrap, episode, verifier and cleanup time.

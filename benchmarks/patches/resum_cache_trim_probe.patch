@@ -1,0 +1,87 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -824,4 +824,23 @@
+     attention_parity_preflight(torch.device("cuda", 0), _.base)
+ 
+ 
++def _probe_forward_gpu_headroom(device: Any, *, trim_cache: bool) -> dict[str, float]:
++    """Measure the forward peak and the usable reservation before backward."""
++    import torch
++
++    total = torch.cuda.get_device_properties(device).total_memory / 2**30
++    peak_reserved = torch.cuda.max_memory_reserved(device) / 2**30
++    if not trim_cache:
++        return {"peak_reserved_gib": peak_reserved,
++                "headroom_gib": total - peak_reserved}
++    torch.cuda.empty_cache()
++    torch.cuda.synchronize(device)
++    current_reserved = torch.cuda.memory_reserved(device) / 2**30
++    device_free = torch.cuda.mem_get_info(device)[0] / 2**30
++    return {"peak_reserved_gib": peak_reserved,
++            "current_reserved_gib": current_reserved,
++            "device_free_gib": device_free,
++            "headroom_gib": min(total - current_reserved, device_free)}
++
++
+ def gpu_probe(args: argparse.Namespace) -> None:
+@@ -836,5 +855,8 @@
+     if args.memory_diagnostic and (lengths not in ((8192,), (32768,))
+                                    or args.output is not None):
+         raise ValueError("memory diagnostic requires one isolated length and no adapter export")
++    trim_cache = getattr(args, "trim_cache_before_backward", False)
++    if trim_cache and (not args.memory_diagnostic or lengths != (32768,)):
++        raise ValueError("allocator trim requires an isolated 32768 memory diagnostic")
+     if unpinned_cpu_offload and not args.memory_diagnostic:
+         raise ValueError("unpinned CPU offload requires --memory-diagnostic")
+@@ -882,10 +904,9 @@
+         torch.cuda.synchronize(device)
+         forward_seconds = time.monotonic() - start
+         host_after_forward = host_available_gib() if args.memory_diagnostic else None
+-        forward_peak_reserved_gib = (torch.cuda.max_memory_reserved(device) / 2**30
+-                                     if args.memory_diagnostic else None)
+-        forward_gpu_headroom_gib = (
+-            torch.cuda.get_device_properties(device).total_memory / 2**30
+-            - forward_peak_reserved_gib if args.memory_diagnostic else None)
++        gpu_memory = (_probe_forward_gpu_headroom(device, trim_cache=trim_cache)
++                      if args.memory_diagnostic else None)
++        forward_peak_reserved_gib = gpu_memory["peak_reserved_gib"] if gpu_memory else None
++        forward_gpu_headroom_gib = gpu_memory["headroom_gib"] if gpu_memory else None
+         if args.memory_diagnostic:
+             print(json.dumps({"event": "memory_diagnostic_stage", "stage": "forward",
+@@ -896,10 +917,15 @@
+                               "saved_tensor_gib": stats["cuda_bytes"] / 2**30,
+                               "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
+                               "peak_reserved_gib": forward_peak_reserved_gib,
++                              **({"allocator_cache_trimmed": True,
++                                  "current_reserved_gib": gpu_memory["current_reserved_gib"],
++                                  "device_free_gib": gpu_memory["device_free_gib"]}
++                                 if trim_cache else {}),
+                               "host_available_gib": host_after_forward}), flush=True)
+         if args.memory_diagnostic and length == 32768 and host_after_forward < args.min_host_available_gib:
+             raise RuntimeError("32k forward exhausted host available reserve")
+         if args.memory_diagnostic and forward_gpu_headroom_gib < 1:
+-            raise RuntimeError(f"{length // 1024}k forward left under 1 GiB "
+-                               "reserved-memory GPU headroom")
++            reason = ("GPU headroom after allocator trim" if trim_cache
++                      else "reserved-memory GPU headroom")
++            raise RuntimeError(f"{length // 1024}k forward left under 1 GiB {reason}")
+         loss = clipped_grpo_loss(new, new.detach(), 1.0, clip_epsilon=0.2) / len(positions)
+@@ -976,6 +1002,11 @@
+                 "peak_allocated_gib": record["peak_allocated_gib"],
+                 "peak_reserved_gib": record["peak_reserved_gib"],
+                 **({"forward_peak_reserved_gib": forward_peak_reserved_gib,
+-                    "forward_gpu_reserved_headroom_gib": forward_gpu_headroom_gib,
++                    **({"forward_gpu_reserved_headroom_gib": forward_gpu_headroom_gib}
++                       if not trim_cache else {}),
++                    **({"forward_gpu_trimmed_headroom_gib": forward_gpu_headroom_gib,
++                        "forward_gpu_current_reserved_gib": gpu_memory["current_reserved_gib"],
++                        "forward_gpu_device_free_gib": gpu_memory["device_free_gib"]}
++                       if trim_cache else {}),
+                     "backward_gpu_reserved_headroom_gib": backward_gpu_headroom_gib}
+                    if length == 32768 else {}),
+@@ -1235,3 +1266,5 @@
+             command.add_argument("--unpinned-cpu-offload", action="store_true",
+                                  help="Diagnostic only: use pageable saved-tensor CPU copies")
++            command.add_argument("--trim-cache-before-backward", action="store_true",
++                                 help="32k diagnostic only: release unused CUDA cache before backward")
+             command.add_argument("--min-host-available-gib", type=float, default=32)

@@ -1,0 +1,260 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -24,7 +24,9 @@
+ BASE = ROOT / "models/gemma-4-31b-it"
+ # The installed Flex Triton kernel exceeds 99 KiB shared memory at its
+ # default three pipeline stages with Gemma 4 global head dimension 512.
+-FLEX_KERNEL_OPTIONS = {"num_stages": 1}
++FLEX_KERNEL_OPTIONS = {"num_stages": 1, "BLOCK_M": 32, "BLOCK_N": 32,
++                       "bwd_BLOCK_M1": 16, "bwd_BLOCK_N1": 16,
++                       "bwd_BLOCK_M2": 16, "bwd_BLOCK_N2": 16}
+ 
+ 
+ @dataclass(frozen=True)
+@@ -592,86 +594,143 @@
+     return policy, mesh, optimizer
+ 
+ 
+-def attention_parity_preflight(device: Any) -> dict[str, Any]:
+-    """CUDA BF16 Flex/SDPA parity using Gemma's 256/512 head dimensions."""
+-    import torch
++def real_parity_config(base: Path) -> Any:
++    """A checkpoint-shaped sliding layer 0 followed by full layer 5."""
++    from transformers import AutoConfig
+     from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
+-    from transformers.models.gemma4.modeling_gemma4 import Gemma4TextModel
+-
+-    common = dict(vocab_size=128, hidden_size=512, intermediate_size=1024,
+-                  num_hidden_layers=2, num_attention_heads=4,
+-                  num_key_value_heads=2, num_global_key_value_heads=2,
+-                  head_dim=256, global_head_dim=512,
+-                  layer_types=["sliding_attention", "full_attention"],
+-                  sliding_window=1024, hidden_size_per_layer_input=0,
+-                  attention_k_eq_v=True, attention_dropout=0.0)
+-    configs = [Gemma4TextConfig(**common), Gemma4TextConfig(**common)]
+-    configs[0]._attn_implementation = "sdpa"
+-    configs[1]._attn_implementation = "flex_attention"
+-    torch.manual_seed(314)
+-    reference = Gemma4TextModel(configs[0]).to(device=device, dtype=torch.bfloat16)
+-    candidate = Gemma4TextModel(configs[1]).to(device=device, dtype=torch.bfloat16)
+-    candidate.load_state_dict(reference.state_dict())
+-    ids = torch.randint(3, common["vocab_size"], (1, 1056), device=device)
+-    torch.cuda.synchronize(device)
+-    start = time.monotonic()
+-    expected = reference(input_ids=ids, use_cache=False).last_hidden_state
+-    actual = candidate(input_ids=ids, use_cache=False,
+-                       kernel_options=FLEX_KERNEL_OPTIONS).last_hidden_state
+-    # A fixed random cotangent exercises the attention Jacobian. The norm of
+-    # RMSNorm's output is almost constant, so a squared-output loss is weak.
+-    cotangent = torch.randn(expected.shape, device=device, dtype=torch.float32)
+-    (expected.float() * cotangent).sum().backward()
+-    (actual.float() * cotangent).sum().backward()
+-    torch.cuda.synchronize(device)
+-    output_delta = (actual.float() - expected.float()).abs()
+-    gradients = [(reference.layers[index].self_attn.q_proj.weight.grad.float(),
+-                  candidate.layers[index].self_attn.q_proj.weight.grad.float())
+-                 for index in (0, 1)]
+-    gradient_deltas = [(left - right).abs() for left, right in gradients]
+-    gradient_norms = [(left.norm().item(), right.norm().item())
+-                      for left, right in gradients]
+-    gradient_relative_l2 = [delta.norm().item() / max(left.norm().item(), 1e-30)
+-                            for (left, _), delta in zip(gradients, gradient_deltas)]
+-    gradient_cosines = [torch.nn.functional.cosine_similarity(left.flatten(), right.flatten(), dim=0).item()
+-                        for left, right in gradients]
+-    output_relative_l2 = output_delta.norm().item() / max(expected.float().norm().item(), 1e-30)
++
++    source = AutoConfig.from_pretrained(base).text_config
++    if source.layer_types[:6] != ["sliding_attention"] * 5 + ["full_attention"]:
++        raise ValueError("Expected Gemma 4 31B layer 0 sliding and layer 5 full")
++    data = source.to_dict()
++    data["num_hidden_layers"] = 2
++    data["layer_types"] = ["sliding_attention", "full_attention"]
++    full = source.per_layer_config[5]
++    data["per_layer_config"] = {
++        "1": {"head_dim": full.head_dim, "num_key_value_heads": full.num_key_value_heads}
++    }
++    data["use_cache"] = False
++    return Gemma4TextConfig.from_dict(data)
++
++
++def parity_metrics(candidate: Any, reference: Any) -> dict[str, float]:
++    """Scale-free comparison; use float64 for accurate cosine near one."""
++    import torch
++
++    candidate = candidate.double()
++    reference = reference.double()
++    if not torch.isfinite(candidate).all() or not torch.isfinite(reference).all():
++        raise RuntimeError("Nonfinite attention parity tensor")
++    candidate_norm = candidate.norm().item()
++    reference_norm = reference.norm().item()
++    if min(candidate_norm, reference_norm) <= 0:
++        raise RuntimeError("Zero attention parity tensor norm")
++    diff = candidate - reference
++    diff_norm = diff.norm().item()
++    return {"relative_l2": diff_norm / reference_norm,
++            "cosine": ((candidate_norm**2 + reference_norm**2 - diff_norm**2)
++                       / (2 * candidate_norm * reference_norm)),
++            "max_abs_diagnostic_only": diff.abs().max().item(),
++            "reference_norm": reference_norm, "candidate_norm": candidate_norm}
++
++
++def attention_parity_preflight(device: Any, base: Path = BASE) -> dict[str, Any]:
++    """BF16 SDPA/Flex parity on actual Gemma 4 embed and text layers 0 and 5."""
++    import torch
++    from safetensors import safe_open
++    from torch import nn
++    from transformers.models.gemma4.modeling_gemma4 import Gemma4TextModel, Gemma4TextRotaryEmbedding
++
++    config = real_parity_config(base)
++    index_path = base / "model.safetensors.index.json"
++    weight_map = json.loads(index_path.read_text())["weight_map"]
++    generator = torch.Generator(device=device).manual_seed(314)
++    ids = torch.randint(10, config.vocab_size - 10, (1, 1056),
++                        device=device, generator=generator)
++    cotangent = torch.randn((1, 1056, config.hidden_size), device=device,
++                             dtype=torch.float32, generator=generator)
++
++    def run(backend: str) -> dict[str, Any]:
++        config._attn_implementation = backend
++        with torch.device("meta"):
++            model = Gemma4TextModel(config)
++        loaded = {}
++        for name, target in model.state_dict().items():
++            source = "model.language_model." + name.replace("layers.1.", "layers.5.")
++            file = weight_map.get(source)
++            if file is None:
++                raise KeyError(f"Missing parity checkpoint tensor {source}")
++            with safe_open(base / file, framework="pt", device="cpu") as reader:
++                value = reader.get_tensor(source)
++            if tuple(value.shape) != tuple(target.shape):
++                raise ValueError(f"Parity checkpoint shape differs for {name}")
++            loaded[name] = value.to(device=device, dtype=torch.bfloat16)
++            del value
++        model.load_state_dict(loaded, strict=True, assign=True)
++        del loaded
++        model.embed_tokens.embed_scale = nn.Buffer(
++            torch.tensor(math.sqrt(config.hidden_size), device=device), persistent=False
++        )
++        fresh_rotary = Gemma4TextRotaryEmbedding(config)
++        for name, value in fresh_rotary.named_buffers():
++            setattr(model.rotary_emb, name, nn.Buffer(value.to(device), persistent=False))
++        if meta := [name for name, value in list(model.named_parameters()) + list(model.named_buffers())
++                    if value.is_meta]:
++            raise RuntimeError(f"Unloaded parity meta tensors: {meta}")
++        for param in model.parameters():
++            param.requires_grad_(False)
++        for layer in model.layers:
++            layer.self_attn.q_proj.weight.requires_grad_(True)
++        layer_outputs = {}
++        handles = [layer.register_forward_hook(
++            lambda module, inputs, output, index=index: layer_outputs.__setitem__(
++                index, output.detach().float().cpu()))
++            for index, layer in enumerate(model.layers)]
++        torch.cuda.reset_peak_memory_stats(device)
++        torch.cuda.synchronize(device)
++        start = time.monotonic()
++        options = {"kernel_options": FLEX_KERNEL_OPTIONS} if backend == "flex_attention" else {}
++        output = model(input_ids=ids, use_cache=False, **options).last_hidden_state
++        (output.float() * cotangent).sum().backward()
++        torch.cuda.synchronize(device)
++        result = {"seconds": time.monotonic() - start,
++                  "peak_allocated_gib": torch.cuda.max_memory_allocated(device) / 2**30,
++                  "final": output.detach().float().cpu(),
++                  "layers": layer_outputs,
++                  "q_gradients": {index: layer.self_attn.q_proj.weight.grad.detach().float().cpu()
++                                  for index, layer in enumerate(model.layers)}}
++        for handle in handles:
++            handle.remove()
++        del model, output
++        torch.cuda.empty_cache()
++        return result
++
++    reference = run("sdpa")
++    candidate = run("flex_attention")
+     rank = torch.distributed.get_rank() if torch.distributed.is_initialized() else 0
+-    result = {"event": "attention_parity", "rank": rank,
++    result = {"event": "checkpoint_attention_parity", "rank": rank,
++              "gpu": torch.cuda.get_device_name(device),
+               "visible_gpu": os.environ.get("CUDA_VISIBLE_DEVICES"),
++              "base": str(base), "base_index_sha256": hashlib.sha256(index_path.read_bytes()).hexdigest(),
++              "dtype": "bfloat16", "sequence_tokens": 1056,
++              "sliding_window": config.sliding_window,
++              "layer_mapping": {"0": "checkpoint layer 0 sliding", "1": "checkpoint layer 5 full"},
+               "flex_kernel_options": FLEX_KERNEL_OPTIONS,
+-              "gpu": torch.cuda.get_device_name(device), "dtype": "bfloat16",
+-              "sequence_tokens": 1056, "sliding_window": 1024,
+-              "sliding_head_dim": 256, "full_head_dim": 512,
+-              "output_mean_abs_delta": output_delta.mean().item(),
+-              "output_max_abs_delta": output_delta.max().item(),
+-              "output_relative_l2": output_relative_l2,
+-              "sliding_gradient_mean_abs_delta": gradient_deltas[0].mean().item(),
+-              "sliding_gradient_max_abs_delta": gradient_deltas[0].max().item(),
+-              "sliding_gradient_norms": gradient_norms[0],
+-              "sliding_gradient_relative_l2": gradient_relative_l2[0],
+-              "sliding_gradient_cosine": gradient_cosines[0],
+-              "full_gradient_mean_abs_delta": gradient_deltas[1].mean().item(),
+-              "full_gradient_max_abs_delta": gradient_deltas[1].max().item(),
+-              "full_gradient_norms": gradient_norms[1],
+-              "full_gradient_relative_l2": gradient_relative_l2[1],
+-              "full_gradient_cosine": gradient_cosines[1],
+-              "seconds": time.monotonic() - start,
+-              "output_max_tolerance": 0.2, "output_relative_l2_tolerance": 0.05,
+-              "gradient_max_tolerance": 0.1, "gradient_relative_l2_tolerance": 0.05,
+-              "gradient_cosine_minimum": 0.995}
++              "sdpa_seconds": reference["seconds"], "flex_seconds": candidate["seconds"],
++              "sdpa_peak_allocated_gib": reference["peak_allocated_gib"],
++              "flex_peak_allocated_gib": candidate["peak_allocated_gib"],
++              "final": parity_metrics(candidate["final"], reference["final"]),
++              "layers": {str(i): parity_metrics(candidate["layers"][i], reference["layers"][i])
++                         for i in (0, 1)},
++              "q_gradients": {
++                  str(i): parity_metrics(candidate["q_gradients"][i], reference["q_gradients"][i])
++                  for i in (0, 1)},
++              "relative_l2_limit": 0.05, "cosine_minimum": 0.995,
++              "max_abs_is_diagnostic_only": True}
+     print(json.dumps(result), flush=True)
+-    if not torch.isfinite(output_delta).all() \
+-            or any(not torch.isfinite(delta).all() for delta in gradient_deltas) \
+-            or result["output_max_abs_delta"] > 0.2 \
+-            or output_relative_l2 > 0.05 \
+-            or any(min(norms) <= 0 for norms in gradient_norms) \
+-            or any(delta.max().item() > 0.1 for delta in gradient_deltas) \
+-            or any(value > 0.05 for value in gradient_relative_l2) \
+-            or any(value < 0.995 for value in gradient_cosines):
+-        raise RuntimeError(f"Flex/SDPA Gemma CUDA parity failed: {result}")
+-    del reference, candidate, expected, actual, cotangent, output_delta, gradients, gradient_deltas
+-    torch.cuda.empty_cache()
++    measurements = [result["final"], *result["layers"].values(), *result["q_gradients"].values()]
++    if any(item["relative_l2"] > 0.05 or item["cosine"] < 0.995 for item in measurements):
++        raise RuntimeError(f"Real-weight Flex/SDPA Gemma parity failed: {result}")
+     return result
+ 
+ 
+@@ -684,7 +743,7 @@
+     if not torch.cuda.is_available() or not torch.cuda.is_bf16_supported():
+         raise RuntimeError("A BF16 CUDA GPU is required")
+     torch.cuda.set_device(0)
+-    attention_parity_preflight(torch.device("cuda", 0))
++    attention_parity_preflight(torch.device("cuda", 0), _.base)
+ 
+ 
+ def gpu_probe(args: argparse.Namespace) -> None:
+@@ -699,7 +758,7 @@
+         raise ValueError("selected_tokens must fit within each probe sequence")
+     device = _init_distributed()
+     if args.attention_backend == "flex_attention":
+-        attention_parity_preflight(device)
++        attention_parity_preflight(device, Path(args.base))
+         dist.barrier()
+     policy, _, optimizer = _build_distributed(args)
+     for length in lengths:
+@@ -966,7 +1025,8 @@
+     prepare.add_argument("--policy-version", required=True)
+     prepare.add_argument("run_dirs", type=Path, nargs="+")
+     prepare.set_defaults(func=prepare_rollouts)
+-    parity = sub.add_parser("attention-parity", help="one-GPU BF16 Flex/SDPA output and gradient gate")
++    parity = sub.add_parser("attention-parity", help="one-GPU BF16 real-weight Flex/SDPA gate")
++    parity.add_argument("--base", type=Path, default=BASE)
+     parity.set_defaults(func=gpu_parity_only)
+     for name, handler in (("probe", gpu_probe), ("train-step", train_step)):
+         command = sub.add_parser(name)

@@ -1,0 +1,105 @@
+--- a/benchmarks/tests/test_resum_training.py
++++ b/benchmarks/tests/test_resum_training.py
+@@ -16,7 +16,8 @@
+                             make_policy, materialize_nonpersistent_buffers,
+                             compaction_denominators, request_compaction_map,
+                             verify_adapter_manifest, _file_sha256, BASE,
+-                            FLEX_KERNEL_OPTIONS)
++                            FLEX_KERNEL_OPTIONS, real_parity_config, parity_metrics,
++                            attention_parity_preflight)
+ 
+ 
+ def segment(mask):
+@@ -231,40 +232,28 @@
+         self.assertEqual(forwarded_options, [FLEX_KERNEL_OPTIONS])
+         self.assertTrue(torch.allclose(actual, expected, atol=1e-5, rtol=1e-5))
+ 
+-    @unittest.skipUnless(os.environ.get("RESUM_TEST_GPU") == "1", "GPU parity is an explicit integration gate")
+-    def test_flex_attention_matches_sdpa_small_gemma_cuda_gradient(self):
+-        from transformers.models.gemma4.configuration_gemma4 import Gemma4TextConfig
+-        from transformers.models.gemma4.modeling_gemma4 import Gemma4TextModel
++    def test_real_parity_config_maps_checkpoint_layers(self):
++        config = real_parity_config(BASE)
++        self.assertEqual(config.layer_types, ["sliding_attention", "full_attention"])
++        self.assertEqual(config.per_layer_config[0].head_dim, 256)
++        self.assertEqual(config.per_layer_config[1].head_dim, 512)
++        self.assertEqual(config.per_layer_config[1].num_key_value_heads, 4)
++
++    def test_parity_metrics_are_scale_free_and_reject_zero_norm(self):
++        reference = torch.tensor([1000.0, -2000.0])
++        candidate = torch.tensor([1001.0, -1999.0])
++        result = parity_metrics(candidate, reference)
++        self.assertLess(result["relative_l2"], 0.001)
++        self.assertGreater(result["cosine"], 0.999)
++        self.assertEqual(result["max_abs_diagnostic_only"], 1.0)
++        with self.assertRaisesRegex(RuntimeError, "Zero"):
++            parity_metrics(torch.zeros(2), reference)
+ 
+-        kwargs = dict(vocab_size=128, hidden_size=64, intermediate_size=128,
+-                      num_hidden_layers=2, num_attention_heads=4,
+-                      num_key_value_heads=2, head_dim=16, global_head_dim=16,
+-                      num_global_key_value_heads=2,
+-                      layer_types=["sliding_attention", "full_attention"],
+-                      sliding_window=32, hidden_size_per_layer_input=0,
+-                      attention_k_eq_v=True)
+-        config_a = Gemma4TextConfig(**kwargs)
+-        config_a._attn_implementation = "sdpa"
+-        config_b = Gemma4TextConfig(**kwargs)
+-        config_b._attn_implementation = "flex_attention"
+-        torch.manual_seed(11)
+-        sdpa = Gemma4TextModel(config_a).to(device="cuda", dtype=torch.bfloat16)
+-        flex = Gemma4TextModel(config_b).to(device="cuda", dtype=torch.bfloat16)
+-        flex.load_state_dict(sdpa.state_dict())
+-        ids = torch.randint(3, 128, (1, 64), device="cuda")
+-        expected = sdpa(input_ids=ids, use_cache=False).last_hidden_state
+-        actual = flex(input_ids=ids, use_cache=False,
+-                      kernel_options=FLEX_KERNEL_OPTIONS).last_hidden_state
+-        self.assertTrue(torch.allclose(actual, expected, atol=0.05, rtol=0.05))
+-        cotangent = torch.randn(expected.shape, device="cuda", dtype=torch.float32)
+-        (expected.float() * cotangent).sum().backward()
+-        (actual.float() * cotangent).sum().backward()
+-        for layer in range(2):
+-            a = sdpa.layers[layer].self_attn.q_proj.weight.grad.float()
+-            b = flex.layers[layer].self_attn.q_proj.weight.grad.float()
+-            self.assertGreater(a.norm().item(), 0)
+-            self.assertGreater(b.norm().item(), 0)
+-            self.assertLess((a - b).norm().item() / a.norm().item(), 0.05)
++    @unittest.skipUnless(os.environ.get("RESUM_TEST_GPU") == "1", "GPU parity is an explicit integration gate")
++    def test_flex_attention_matches_sdpa_real_checkpoint_cuda_gradient(self):
++        result = attention_parity_preflight(torch.device("cuda"), BASE)
++        self.assertLess(result["final"]["relative_l2"], 0.05)
++        self.assertGreater(result["q_gradients"]["1"]["cosine"], 0.995)
+ 
+ 
+ if __name__ == "__main__":
+--- a/benchmarks/resum_training_guide.md
++++ b/benchmarks/resum_training_guide.md
+@@ -25,13 +25,21 @@
+ but the 32k forward exhausted the 24 GiB cards under SDPA's dense sliding
+ mask. The queued probe explicitly selects FlexAttention, whose Transformers
+ mask path uses sparse block masks. Before loading the 31B model, each GPU
+-compares BF16 FlexAttention with SDPA on a 1,056-token Gemma containing both
+-sliding and full layers with the real 256/512 attention head dimensions. It
+-checks output and both layers' q-projection gradients using a fixed random
+-output cotangent, nonzero gradient norms, maximum absolute error, relative L2
+-error, and gradient cosine similarity. The predeclared relative L2 limit is
+-5% and the cosine minimum is 0.995. GPU peak, CUDA-synchronized forward/backward time, sequence
+-length, selected loss-token count, and adapter checksum are reported per rank.
++compares BF16 FlexAttention with SDPA on 1,056 tokens using actual checkpoint
++embeddings, final norm, sliding layer 0, and full layer 5. The context crosses
++the 1,024-token sliding-window boundary and retains the real 256/512 attention
++head dimensions. The comparison uses the same token IDs and fixed random output
++cotangent for both backends, then checks final and per-layer outputs plus both
++layers' q-projection gradients. Float64 relative L2 error must be at most 5%
++and cosine similarity at least 0.995, with nonzero finite norms. Maximum absolute
++error is recorded for diagnosis but is not a gate because it changes with the
++checkpoint tensor scale; the earlier randomly initialized tiny model had
++unrepresentative attention logits. Flex forward tiles are 32 by 32 and backward
++tiles are 16 by 16 with one pipeline stage to fit the 4090 Triton shared-memory
++limit. A patched-trainer one-GPU 4090 parity run passed before the six-GPU rerun;
++that result checks attention numerics, not 32k training memory. GPU peak,
++CUDA-synchronized forward/backward time, sequence length, selected loss-token
++count, and adapter checksum are reported per rank.
+ 
+ ## Exact training records
+ 

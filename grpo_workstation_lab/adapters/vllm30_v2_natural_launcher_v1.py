@@ -1,0 +1,194 @@
+"""Lab-scoped, pinned direct vLLM launcher for one V2 natural-call probe.
+
+Dry-run is read-only. Only the parent-owned, bounded systemd lease may pass
+--execute; this script does not acquire GPUs, ports, or a lease by itself.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+
+ROOT = Path(__file__).resolve().parents[2]
+LAB = ROOT / "grpo_workstation_lab"
+EXPERIMENT_ID = "VLLM30V2NATURAL0"
+UNIT = "grpo-lab-vllm30v2natural0.service"
+ARTIFACT = LAB / "experiments" / EXPERIMENT_ID
+MODEL = ROOT / "models/gemma-4-31b-it-qat-w4a16-ct"
+VLLM = ROOT / "benchmarks/.venv/bin/vllm"
+SITE = LAB / "adapters/vllm30_v2_activation_site_v1"
+ADAPTERS = LAB / "adapters"
+
+# The 23-GB weight hash was previously recorded in inventory. This launcher
+# checks its file identity and size, but does not claim a fresh full-file hash.
+WEIGHT_SIZE = 23_265_352_448
+WEIGHT_SHA256_RECORDED = "1b9b1d622a93f02c0d33f98e502f233b5d707443af6ddc464ed0bf5498506c20"
+PINNED_SHA256 = {
+    "models/gemma-4-31b-it-qat-w4a16-ct/config.json": "b100d85e571c25b688e82919d819253063a1defb0e6cee3b9b1c1fbad99bd0c2",
+    "models/gemma-4-31b-it-qat-w4a16-ct/generation_config.json": "70110aa886fa7ee25ce47346d102dd29ca5f967500490b4362fc72068e1db70a",
+    "models/gemma-4-31b-it-qat-w4a16-ct/processor_config.json": "32bdf45d2ad4cc29a0822ddd157a182de76644f0419a6228d151495256e9813c",
+    "models/gemma-4-31b-it-qat-w4a16-ct/tokenizer.json": "cc8d3a0ce36466ccc1278bf987df5f71db1719b9ca6b4118264f45cb627bfe0f",
+    "models/gemma-4-31b-it-qat-w4a16-ct/tokenizer_config.json": "a284d1243b62be31faa9c13e1c28cece940c4abaa7bd9ad87b94f61b40687200",
+    "models/gemma-4-31b-it-qat-w4a16-ct/chat_template.jinja": "94899c0f917d93f6fe81c95744d1e8ddab2d21d39228d2e4aec1fb2a25bff413",
+    "grpo_workstation_lab/inventory/model_safetensors.sha256": "b54f68f84e4c56674d8e1aca62803a4b907fa0f3ffb7ce3430f67a8624930510",
+    "benchmarks/.venv/bin/vllm": "39a26dab319f89f1d16c2b14d6b9df15bbef690d85473278bbfb1eda82244d09",
+    "grpo_workstation_lab/adapters/vllm30_v2_activation_v1.py": "fca8bf14409247ef8dba991f18331797f73918cec2781bc7de9ef0433977b48d",
+    "grpo_workstation_lab/adapters/vllm30_v2_activation_site_v1/sitecustomize.py": "e2eeaade8c8e39554b9a5c84f196a28eb188b2ed068dbc7d001ea346ff289e7e",
+    "grpo_workstation_lab/adapters/vllm30_v2_capture_patch_v1.py": "f12b7924e3789ef7390ac83e1d39f04e0eda7857e9cc1902292afcab4ad71a30",
+    "grpo_workstation_lab/adapters/vllm30_v2_capture_tap_v1.py": "c4c28bf740a62a68f3e3c309d111ba3eb5b90f736634a3d7b89da33b51a47057",
+    "grpo_workstation_lab/adapters/vllm30_capture_tap_v1.py": "e3697eece282ed8a27b8b4f10de703043b494a5f20869c48631110f1347e73f0",
+    "grpo_workstation_lab/adapters/live_sampler_binding_v1.py": "c618f4b02161ba1c5014b3c06cd0b50cf94e3afa5c024ee74a7a1474470c993d",
+    "grpo_workstation_lab/adapters/vllm30_v2_capture_staged_v1/vllm/v1/worker/gpu/model_runner.py": "8f5e60cdf1345932a8ec51f7288b6ae8a049f8e71fe9805375deedad8b1a950f",
+    "grpo_workstation_lab/adapters/vllm30_v2_capture_staged_v1/vllm/v1/engine/output_processor.py": "da707e147d5caf544f919b362429c7a3333882a831c16776846b71c6c93c0a81",
+}
+
+
+def sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def verify_sources() -> None:
+    if MODEL.is_symlink() or not MODEL.is_dir():
+        raise RuntimeError("local model path changed")
+    for relative, expected in PINNED_SHA256.items():
+        path = ROOT / relative
+        if not path.is_file() or path.is_symlink() or sha256(path) != expected:
+            raise RuntimeError(f"pinned source changed: {relative}")
+    weights = MODEL / "model.safetensors"
+    if not weights.is_file() or weights.is_symlink() or weights.stat().st_size != WEIGHT_SIZE:
+        raise RuntimeError("local QAT weight file identity/size changed")
+    inventory_line = (LAB / "inventory/model_safetensors.sha256").read_text().strip()
+    if inventory_line != f"{WEIGHT_SHA256_RECORDED}  models/gemma-4-31b-it-qat-w4a16-ct/model.safetensors":
+        raise RuntimeError("recorded local weight digest changed")
+
+
+def argv() -> list[str]:
+    # Mirrors the archived APV3SERVE0 zero-adapter PP3 server, without the
+    # shared-write benchmarks/serve_model.py wrapper.
+    return [
+        str(VLLM), "serve", str(MODEL),
+        "--served-model-name", "gemma-4-31b-it-qat-w4a16-ct",
+        "--host", "127.0.0.1", "--port", "8023",
+        "--pipeline-parallel-size", "3", "--max-model-len", "65536",
+        "--gpu-memory-utilization", "0.75", "--max-num-seqs", "1",
+        "--enable-prefix-caching", "--enable-auto-tool-choice",
+        "--tool-call-parser", "gemma4", "--reasoning-parser", "gemma4",
+        "--default-chat-template-kwargs", '{"enable_thinking": true}',
+        "--language-model-only", "--enable-lora", "--max-lora-rank", "32",
+        "--logprobs-mode", "raw_logprobs",
+    ]
+
+
+def launch_env(parent: dict[str, str]) -> dict[str, str]:
+    # Do not inherit arbitrary service/framework flags or provider credentials.
+    inherited = ("PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "TZ",
+                 "XDG_RUNTIME_DIR", "LD_LIBRARY_PATH", "INVOCATION_ID")
+    env = {key: parent[key] for key in inherited if key in parent}
+    env.update({
+        "PYTHONPATH": f"{SITE}:{ADAPTERS}",
+        "PYTHONDONTWRITEBYTECODE": "1",
+        "GRPO_LAB_V2_CAPTURE_ENABLE": "1",
+        "GRPO_LAB_V2_IMPORT_DIR": str(ARTIFACT / "imports"),
+        "GRPO_LAB_CAPTURE_DIR": str(ARTIFACT / "capture"),
+        "CUDA_DEVICE_ORDER": "PCI_BUS_ID",
+        "CUDA_VISIBLE_DEVICES": "0,1,5",
+        "HF_HUB_OFFLINE": "1",
+        "TRANSFORMERS_OFFLINE": "1",
+        "XDG_CACHE_HOME": str(ARTIFACT / "cache"),
+        "HF_HOME": str(ARTIFACT / "cache/huggingface"),
+        "TRITON_CACHE_DIR": str(ARTIFACT / "cache/triton"),
+        "TORCHINDUCTOR_CACHE_DIR": str(ARTIFACT / "cache/torchinductor"),
+        "TORCH_EXTENSIONS_DIR": str(ARTIFACT / "cache/torch_extensions"),
+        "CUDA_CACHE_PATH": str(ARTIFACT / "cache/cuda"),
+        "VLLM_CACHE_ROOT": str(ARTIFACT / "cache/vllm"),
+        "TMPDIR": str(ARTIFACT / "tmp"),
+    })
+    return env
+
+
+def plan() -> dict:
+    verify_sources()
+    selected_env = launch_env(os.environ)
+    return {
+        "schema_version": 1,
+        "experiment_id": EXPERIMENT_ID,
+        "artifact_root": str(ARTIFACT),
+        "service_unit_required": UNIT,
+        "argv": argv(),
+        "environment": selected_env,
+        "source_sha256": PINNED_SHA256,
+        "model_weight_sha256_recorded_not_rehashed": WEIGHT_SHA256_RECORDED,
+        "model_weight_size_bytes_checked": WEIGHT_SIZE,
+        "context_total_configured_tokens": 65536,
+        "input_ceiling_tokens": 32768,
+        "output_ceiling_tokens": 32768,
+        "adapter_state": "none_loaded; rank_32_serving_cap_only",
+        "generation_or_context_qualification": False,
+    }
+
+
+def require_parent_lease() -> None:
+    if not os.environ.get("INVOCATION_ID"):
+        raise RuntimeError("systemd lease invocation ID is required")
+    cgroup = Path("/proc/self/cgroup").read_text()
+    if UNIT not in cgroup:
+        raise RuntimeError(f"not running inside the owned {UNIT} cgroup")
+
+
+def private_directory(path: Path) -> None:
+    path.mkdir(mode=0o700)
+    info = path.lstat()
+    if (not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or
+            stat.S_IMODE(info.st_mode) != 0o700):
+        raise RuntimeError(f"lab output is not private: {path}")
+
+
+def prepare_artifacts() -> None:
+    if ARTIFACT.resolve() != LAB / "experiments" / EXPERIMENT_ID:
+        raise RuntimeError("artifact root escaped lab")
+    info = ARTIFACT.lstat()  # Created first by the parent lease launcher.
+    if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid():
+        raise RuntimeError("artifact root is not an owned directory")
+    for relative in ("imports", "capture", "cache", "tmp"):
+        private_directory(ARTIFACT / relative)
+    for relative in ("cache/huggingface", "cache/triton", "cache/torchinductor",
+                     "cache/torch_extensions", "cache/cuda", "cache/vllm"):
+        private_directory(ARTIFACT / relative)
+
+
+def create_plan_file(data: dict) -> None:
+    output = ARTIFACT / "server_config.json"
+    raw = (json.dumps(data, indent=2, sort_keys=True) + "\n").encode()
+    fd = os.open(output, os.O_CREAT | os.O_EXCL | os.O_WRONLY | os.O_NOFOLLOW, 0o600)
+    try:
+        os.write(fd, raw)
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser()
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--dry-run", action="store_true", help="print exact read-only plan")
+    mode.add_argument("--execute", action="store_true", help="requires the parent-owned bounded systemd lease")
+    args = parser.parse_args()
+    if args.execute:
+        require_parent_lease()
+    data = plan()
+    if args.dry_run:
+        print(json.dumps(data, indent=2, sort_keys=True))
+        return
+    prepare_artifacts()
+    create_plan_file(data)
+    print(json.dumps({"argv": data["argv"], "artifact_root": data["artifact_root"]}), flush=True)
+    os.execve(str(VLLM), data["argv"], data["environment"])
+
+
+if __name__ == "__main__":
+    main()

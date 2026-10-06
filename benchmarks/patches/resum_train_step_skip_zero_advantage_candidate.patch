@@ -1,0 +1,75 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -218,7 +218,8 @@
+ 
+ 
+ def segment_schedule(rollouts: list[Rollout], advantages: dict[tuple[str, str], float],
+-                     *, rank: int, world_size: int) -> list[tuple[Rollout, Segment, float, bool]]:
++                     *, rank: int, world_size: int,
++                     shortest_padding: bool = False) -> list[tuple[Rollout, Segment, float, bool]]:
+     """One segment per rank/round; zero-loss padding keeps FSDP collectives aligned."""
+     if not 0 <= rank < world_size:
+         raise ValueError("Invalid rank/world_size")
+@@ -226,6 +227,7 @@
+             for r in rollouts for segment in r.segments]
+     if not flat:
+         raise ValueError("No segments")
++    padding = min(flat, key=lambda item: len(item[1].input_ids)) if shortest_padding else flat[0]
+     rounds = math.ceil(len(flat) / world_size)
+     result = []
+     for iteration in range(rounds):
+@@ -234,7 +236,7 @@
+             rollout, segment, advantage = flat[index]
+             result.append((rollout, segment, advantage, True))
+         else:
+-            result.append((flat[0][0], flat[0][1], 0.0, False))
++            result.append((padding[0], padding[1], 0.0, False))
+     return result
+ 
+ 
+@@ -1406,8 +1408,12 @@
+                      if guarded_memory else None)
+     action_denominators, compaction_count = compaction_denominators(rollouts)
+     call_count = sum(len(r.segments) for r in rollouts)
+-    schedule = segment_schedule(rollouts, advantages, rank=dist.get_rank(),
+-                                world_size=dist.get_world_size())
++    train_rollouts = ([r for r in rollouts if advantages[(r.task_id, r.rollout_id)] != 0]
++                      if args.skip_zero_advantage_segments else rollouts)
++    trained_call_count = sum(len(r.segments) for r in train_rollouts)
++    schedule = segment_schedule(train_rollouts, advantages, rank=dist.get_rank(),
++                                world_size=dist.get_world_size(),
++                                shortest_padding=args.skip_zero_advantage_segments)
+     for rollout, segment, advantage, is_real in schedule:
+         compaction_key = (rollout.task_id, rollout.rollout_id, segment.resum_segment_index)
+         if guarded_memory:
+@@ -1501,6 +1507,10 @@
+             "base_checkpoint_sha256": actual_base_sha256,
+             "rank": args.rank, "alpha": args.alpha,
+             **task_group_metadata,
++            "original_call_count": call_count,
++            "trained_call_count": trained_call_count,
++            "skipped_zero_advantage_call_count": call_count - trained_call_count,
++            "skip_zero_advantage_segments": args.skip_zero_advantage_segments,
+             **({"memory_configuration": {
+                 "three_5090_rank_train_step": True,
+                 "cuda_visible_devices": os.environ["CUDA_VISIBLE_DEVICES"],
+@@ -1532,7 +1542,9 @@
+                       "rank": dist.get_rank(),
+                       "policy_version": args.policy_version, **task_group_metadata,
+                       "rollouts": len(rollouts), "segments": len(losses),
+-                      "global_calls": call_count, "compaction_segments": compaction_count,
++                      "global_calls": call_count, "trained_calls": trained_call_count,
++                      "skipped_zero_advantage_calls": call_count - trained_call_count,
++                      "compaction_segments": compaction_count,
+                       "action_tokens": sum(r.action_count for r in rollouts),
+                       "grad_norm_before_clip": grad_norm_before_clip,
+                       "grad_clip_scale": clip_scale, "logprob_parity": parity,
+@@ -1694,6 +1706,8 @@
+             command.add_argument("--resume", type=Path)
+             command.add_argument("--diagnostic-one-task-group", action="store_true",
+                                  help="One complete four-rollout task group; discard adapter and restart full update from base")
++            command.add_argument("--skip-zero-advantage-segments", action="store_true",
++                                 help="Skip zero-advantage calls after preserving full-batch GRPO denominators")
+             command.add_argument("--three-5090-rank-train-step", action="store_true",
+                                  help="Opt in to guarded three-rank training on physical GPUs 0,1,5")
+             command.add_argument("--fsdp-cpu-offload-first-layers", type=int,

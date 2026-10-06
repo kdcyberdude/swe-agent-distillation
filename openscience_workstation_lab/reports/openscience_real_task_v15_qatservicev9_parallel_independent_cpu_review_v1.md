@@ -1,0 +1,11 @@
+# Native15 independent prelaunch review
+
+Decision: **conditionally approved**, marker `APPROVED_OPENSCIENCEREALTASKV15QATV9LIVE1`. Exact package_v2 SHA `b547fe3bf266a02c3d293b7a44fd60505d78bca57c77242dbce03ef83f044f0b` and manifest_v2 SHA `21e6594011e14f73ddbe683dbe73b561a226000038730c017605f80a7f59c956`.
+
+All128 live pins,126 copied archives and two remaining large-source full SHA/stat checks pass. All122 common pins match native14; its full source/archive map and review remain unchanged. Normalized implementation changes are limited to canonical **#2 rich_3676 TRAIN**, versioned entry/import paths and pin. Resource, service, helper, actor isolation, strict original-ID cleanup and hidden-verifier ordering are unchanged.
+
+37 focused CPU controls, actual9-config dry run and actual exact-manifest entry up to mocked live-await plus temporary preparation/contract validation pass first attempt. Actual plan32768combined/2048requested output/24steps/900s, helper mode0500 in existing private cache, seven actor mounts. The independently qualified actual offline2 prerequisite and all its bound raw artifacts are rechecked unchanged; its models.dev fetch warning remains disclosed.
+
+**Native14 must finish and exact actor/verifier/cgroup/lease cleanup must be independently qualified before admission.** Then root must freshly recheck exact original9 ownership/config/source/resident/promotion and **at least1890s remaining lifetime**, current secondary24 ownership and slots, noSwap/disk/ports and aggregate reservation. Planned aggregate26CPU204GiB/two Docker slots includes both service supports; refresh it against actual state. Main8CPU24GiB/noSwap1800+90s; actor2CPU8GiB/noSwap/pids128/networknone/capdropALL/hostUID1000. One attempt, no retry or bound relaxation.
+
+This review does not qualify native14 terminal outcome or any native15 result, learning/training/K6/capacity/reliability/improvement/all-six overlap. Inherited missing full verifier-ID receipt remains a terminal-audit limitation. No real model/GPU/HTTP request, Docker launch, unit or lease mutation occurred. The JSON binds full source/evidence maps; independent audit SHA `6f1587bf7636c91c6cef7ae5ba8d490f09657ddb892334980da50330d2135531`.

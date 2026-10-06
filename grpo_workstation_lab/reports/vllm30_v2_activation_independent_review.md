@@ -1,0 +1,30 @@
+# vLLM V2 staged-module activation: independent CPU review
+
+**Verdict:** PASS the narrow opt-in, source-pinned CPU import mechanism. **FAIL admission of the proposed one-natural-call command as written:** `benchmarks/serve_model.py` overwrites a pre-existing shared server-config file outside the lab. A lab-scoped launch command, pinned manifest and live worker/API receipts are still required. No GPU, Docker, service, installed package, or implementation file was changed in this review.
+
+## Exact reviewed bytes and executed checks
+
+| Artifact | SHA256 |
+| --- | --- |
+| `adapters/vllm30_v2_activation_v1.py` | `fca8bf14409247ef8dba991f18331797f73918cec2781bc7de9ef0433977b48d` |
+| `adapters/vllm30_v2_activation_site_v1/sitecustomize.py` | `e2eeaade8c8e39554b9a5c84f196a28eb188b2ed068dbc7d001ea346ff289e7e` |
+| `tests/test_vllm30_v2_activation_v1.py` | `d19786beadeea3c414aa7b9a118b06a8d1b631254f022d088dfede68d4e94a16` |
+| staged V2 worker / output processor | `8f5e60cdf1345932a8ec51f7288b6ae8a049f8e71fe9805375deedad8b1a950f` / `da707e147d5caf544f919b362429c7a3333882a831c16776846b71c6c93c0a81` |
+| current repaired V2 tap | `c4c28bf740a62a68f3e3c309d111ba3eb5b90f736634a3d7b89da33b51a47057` |
+| existing `benchmarks/serve_model.py` | `bceeed8f1071ca30e45430a47863567f8c75b305c72f86073269acdd0cad6fa1` |
+
+`timeout 120s benchmarks/.venv/bin/python -m unittest discover -s grpo_workstation_lab/tests -p test_vllm30_v2_activation_v1.py -v` returned **7 tests OK in 16.907 seconds**. A fresh `CUDA_VISIBLE_DEVICES=''` subprocess imported both targeted installed module names and reported their `module.__file__` as the two exact staged paths with matching SHA. It produced one activation and two module-import receipts from the same PID. An unopted subprocess imported installed files and produced no receipt. Subprocess tests showed exit 86 for a missing import directory and wrong opt-in value. Direct CPU unit tests rejected pinned-version drift and changed installed or staged source. The exec test produced two distinct activation receipts across an `execv` under one PID. These are CPU import tests; no vLLM engine or model was started.
+
+## Activation route
+
+The bootstrap acts only when `GRPO_LAB_V2_CAPTURE_ENABLE=1`; any other set value exits 86 (`sitecustomize.py:5-14`). `activate` checks the resolved `benchmarks/.venv` prefix, vLLM distribution version `0.30.0`, installed package root, absence of prior target-module imports, required import/capture directories, and pinned installed/staged hashes before placing a finder at the front of `sys.meta_path` (`vllm30_v2_activation_v1.py:116-149`). The finder redirects only `vllm.v1.worker.gpu.model_runner` and `vllm.v1.engine.output_processor`. Its loader recompiles rechecked staged source bytes instead of trusting `.pyc`, then writes create-only, fsynced per-PID module path/hash receipts; targeted import failure exits 86 (`activation_v1.py:62-113`). The installed `gpu_worker.py:475` imports the V2 worker route, while installed `async_llm.py:51` and `llm_engine.py:34` import the shared output processor. This supports an isolated overlay route, but it does not demonstrate those imports in the actual API, engine and three PP workers.
+
+The proposed `PYTHONPATH=<sitecustomize-dir>:<adapters-dir>` and opt-in environment are compatible with `benchmarks/serve_model.py` copying `os.environ` and `execvpe` into `benchmarks/.venv/bin/vllm` (`serve_model.py:141-149,187-190`); that CLI's shebang names the same venv Python. The wrapper accepts the proposed Gemma QAT model, `--gpus 0,1,5`, PP3, `--max-model-len 65536`, `--enable-lora --max-lora-rank 32`, and `--raw-logprobs` flags (`serve_model.py:17-22,58-85,92-124`). Its GPU-selection probe is a child interpreter and may write an activation-only receipt; a live monitor must distinguish it from an enduring worker. The CPU test proves `execv` inheritance, not vLLM's multiprocess worker environment propagation. Require exact activation plus staged-import receipts for the API/engine process and each of the three live PP workers, joined to PID start time, cgroup, invocation ID and GPU UUID.
+
+## Blocking proposed-command side effect
+
+The command in `reports/vllm30_v2_activation_cpu_v1.md` invokes `benchmarks/serve_model.py`. That wrapper unconditionally creates `benchmarks/results/<model>` and writes `server_config.json`, `server_config_gpus_<layout>.json`, and a timestamped config there before `execvpe` (`serve_model.py:151,173-190`). A pre-existing `benchmarks/results/gemma-4-31b-it-qat-w4a16-ct/server_config.json` exists and currently hashes to `8acf862c1b66f69e05287f8bfb0aaecdbf832d59500bd87522e2c6c4f0c41bcc`. Launching the proposed command would overwrite that unrelated/shared file. This conflicts with the lab's required project-root-subdirectory isolation and preservation of existing work. **Do not launch that command unchanged.** Use a lab-owned thin launcher or direct pinned `vllm serve` invocation under the parent's lease, writing the resolved argv/config and all receipts inside a new experiment directory; retain any needed GPU ordering check without changing shared results.
+
+## Remaining gates
+
+The overlay checks ownership and directory type but not mode 0700 for `GRPO_LAB_V2_IMPORT_DIR` and `GRPO_LAB_CAPTURE_DIR` (`activation_v1.py:131-140`). The proposed setup says to create them 0700; a live preflight/monitor must assert private modes to keep receipts trustworthy. Activation receipts pin only the two staged modules, not the activation code, `sitecustomize`, lazy-imported tap, wrapper/launch code, or model/adapter bytes; freeze and recheck those in the manifest. No live process has yet demonstrated the staged import on every required PID, resident QAT and adapter identity, one final-token worker/native/HTTP join, complete receipt coverage or tap overhead. V2 registration lifecycle cleanup is still open before K=6. The primary binary verifier reward, real rank-32 GRPO update/resume/evaluation, compaction, and 32,768-input plus 32,768-output call remain separate unqualified gates.

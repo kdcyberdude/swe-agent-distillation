@@ -1,0 +1,9 @@
+# Tiled CUDA candidate v5: numerical execution globals repaired
+
+Current status: rejected_old_output_writer_binding_no_GPU_attempt. Separate [kernel6 correction](gemma_tiled_kernel_probe_v6_cpu_readout.md) is pending exact-byte review. Historical candidate/tests remain unchanged.
+
+A separate frozen 17-source candidate preserves the original numerical run globals while selecting the new validation, original-process controls and FP32 attention work. Kernel4 lacked `uuid`, `SimpleNamespace`, `metrics` and `shutil`; it remains unlaunched. The original kernel2 actual gradient failure and later rejected packages remain unchanged.
+
+The fourth focused CPU check verifies all loaded globals and executes the actual numerical routine through algorithm import, mocked ownership and device identity/properties, stopping deliberately before the first tensor allocation. It passes in the benchmark venv. Three existing source/precision/original-unit checks passed initially. Two failures in the new synthetic fixture are preserved alongside initial/intermediate source snapshots: CUDA import/descriptor mock errors (and wrong symlink-resolved interpreter), then missing synthetic GPU properties. Only the affected new check was rerun after each correction. The final worker dry run passes.
+
+[Machine record](gemma_tiled_kernel_probe_v5_cpu_candidate.json) binds the candidate/control/source hashes and raw CPU records. Independent exact-byte prelaunch review is pending. No GPU, model values or optimizer has run. The original native BF16 reference, seed, full/sliding cases on both GPU types, numerical thresholds and efficient forward/recompute/backward dispatch gates are unchanged. Passing this primitive would still require a new matching full-model BF16 factory/learner/replay and actual model/32k qualification.

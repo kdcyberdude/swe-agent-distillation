@@ -1,0 +1,96 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -646,29 +646,74 @@
+ 
+ 
+ def audit_old_logprobs(policy: Any, rollouts: list[Rollout], *, device: Any,
+-                       chunk_size: int, mean_limit: float, max_limit: float) -> dict[str, float]:
++                       chunk_size: int, mean_limit: float, max_limit: float) -> dict[str, Any]:
+     """Compare captured BF16 vLLM raw logprobs with the loaded HF policy."""
+     import torch
++    import torch.distributed as dist
+ 
+-    segment = min((s for r in rollouts for s in r.segments), key=lambda s: len(s.input_ids))
+-    ids = torch.tensor(segment.input_ids, dtype=torch.long, device=device)
+-    positions = torch.tensor([i for i, active in enumerate(segment.action_mask) if active][:32],
+-                             dtype=torch.long, device=device)
+-    old = torch.tensor([segment.old_logprobs[i] for i in positions.tolist()],
+-                       dtype=torch.float32, device=device)
++    segments = [(rollout, segment) for rollout in rollouts for segment in rollout.segments]
++    if not segments:
++        raise ValueError("Old-logprob audit needs at least one segment")
++    candidates = (min(range(len(segments)), key=lambda i: len(segments[i][1].input_ids)),
++                  max(range(len(segments)), key=lambda i: len(segments[i][1].input_ids)),
++                  next((i for i, (_, segment) in enumerate(segments)
++                        if segment.resum_segment_index > 0), None))
++    sample_indices = []
++    for candidate in candidates:
++        if candidate is not None and candidate not in sample_indices:
++            sample_indices.append(candidate)
++
++    was_training = policy.training
+     policy.eval()
+-    with torch.no_grad():
+-        hidden = policy(ids.unsqueeze(0)).squeeze(0)
+-        new = selected_logprobs(hidden, policy.lm_head, ids, positions,
+-                                chunk_size=chunk_size,
+-                                softcap=policy.config.final_logit_softcapping)
+-    policy.train()
+-    delta = (new - old).abs()
+-    result = {"sequence_tokens": len(ids), "selected_tokens": len(positions),
+-              "mean_abs_logprob_delta": delta.mean().item(),
+-              "max_abs_logprob_delta": delta.max().item()}
+-    if not torch.isfinite(delta).all() or result["mean_abs_logprob_delta"] > mean_limit \
+-            or result["max_abs_logprob_delta"] > max_limit:
++    results = []
++    total_delta = 0.0
++    total_tokens = 0
++    maximum_delta = 0.0
++    finite = True
++    exceeded = False
++    try:
++        with torch.no_grad():
++            # Every FSDP rank runs the same forwards before any threshold vote.
++            for index in sample_indices:
++                rollout, segment = segments[index]
++                ids = torch.tensor(segment.input_ids, dtype=torch.long, device=device)
++                positions = torch.tensor(
++                    [i for i, active in enumerate(segment.action_mask) if active][:32],
++                    dtype=torch.long, device=device)
++                old = torch.tensor([segment.old_logprobs[i] for i in positions.tolist()],
++                                   dtype=torch.float32, device=device)
++                hidden = policy(ids.unsqueeze(0)).squeeze(0)
++                new = selected_logprobs(hidden, policy.lm_head, ids, positions,
++                                        chunk_size=chunk_size,
++                                        softcap=policy.config.final_logit_softcapping)
++                delta = (new - old).abs()
++                sample_finite = torch.isfinite(delta).all().item()
++                mean_delta = delta.mean().item()
++                max_delta = delta.max().item()
++                finite &= sample_finite
++                exceeded |= mean_delta > mean_limit or max_delta > max_limit
++                total_delta += delta.sum().item()
++                total_tokens += len(positions)
++                maximum_delta = max(maximum_delta, max_delta)
++                results.append({"task_id": rollout.task_id, "rollout_id": rollout.rollout_id,
++                                "resum_segment_index": segment.resum_segment_index,
++                                "sequence_tokens": len(ids), "selected_tokens": len(positions),
++                                "mean_abs_logprob_delta": mean_delta,
++                                "max_abs_logprob_delta": max_delta})
++                del hidden, new, delta
++    finally:
++        policy.train(was_training)
++    result = {"samples": results, "sample_count": len(results),
++              "selected_tokens": total_tokens,
++              "mean_abs_logprob_delta": total_delta / total_tokens,
++              "max_abs_logprob_delta": maximum_delta}
++    failed = (not finite or exceeded or result["mean_abs_logprob_delta"] > mean_limit or
++              result["max_abs_logprob_delta"] > max_limit)
++    if dist.is_available() and dist.is_initialized():
++        vote = torch.tensor(int(failed), dtype=torch.int32, device=device)
++        dist.all_reduce(vote, op=dist.ReduceOp.MAX)
++        failed = bool(vote.item())
++    if failed:
+         raise RuntimeError(f"HF/vLLM raw logprob drift exceeds limits: {result}")
+     return result
+ 

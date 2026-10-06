@@ -1,0 +1,9 @@
+# QATSERVICEV7 competition32k serving candidate
+
+A separately versioned service changes the reviewed V6 maximum model length from65536 to32768, matching the latest user request and local competition harness. Fresh V7 service/output/environment/TMP/plan identities preserve the same PP3 evaluation configuration on physical5090 GPUs0/1/5, port8023, rank32 LoRA capacity without an adapter, raw logprobs and activation scope that suppresses strict training capture. Request budgets count prompt plus reasoning plus output together. No model or training behavior is claimed from configuration.
+
+Fourteen CPU controls pass, including exact32k argv, private/full-hash source guards, returned invocation/original PID and process turnover, bounded support, listener compilation races, and actual selected-resident witness over archived receipts. The V7 witness fixture uses injected32k argv and does not claim those archived processes actually served32k. Five exact interpreter dry runs pass. No CUDA, live unit, HTTP or Docker operation occurred in candidate preparation.
+
+The23GB QAT hash receipts are byte-identical copies of V6 evidence, validated against unchanged current device/inode/size/mtime. V6 independent review rehashed the same model after the current reset; V7 does not claim a new model-file hash. Installed activation and model implementations remain pinned and unchanged.
+
+Limits:7200+90-second service,8 CPU threads,48+32GiB main host reservation, support caps1CPU/2GiB each, zeroDocker/swap. Stop V6 only after the active combined32k request reaches a terminal boundary; verify exact original cleanup and available disjoint resources before V7 admission. Independent prelaunch approval and live promotion remain required. Prepare the first compatible request before replacement to minimize idle time. This service alone does not qualify policy parity, backward, GRPO, task quality or actual32k boundary behavior.

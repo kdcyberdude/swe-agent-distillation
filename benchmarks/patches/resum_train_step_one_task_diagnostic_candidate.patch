@@ -1,0 +1,77 @@
+--- a/benchmarks/resum_training.py
++++ b/benchmarks/resum_training.py
+@@ -1326,6 +1326,23 @@
+         raise RuntimeError("Collective pre-backward finite-loss guard failed")
+ 
+ 
++def _train_task_group_metadata(rollouts: list[Rollout], *, diagnostic: bool) -> dict[str, Any]:
++    task_groups = len({rollout.task_id for rollout in rollouts})
++    if diagnostic:
++        if len(rollouts) != 4 or task_groups != 1:
++            raise ValueError("One-task diagnostic requires exactly four original rollouts from one task")
++        observed_compactions = sum(max(segment.resum_segment_index for segment in rollout.segments)
++                                   for rollout in rollouts)
++        return {"task_groups": 1, "diagnostic_only": True,
++                "discard_adapter_after_smoke": True, "full_update_restart_from_base": True,
++                "compaction_count": observed_compactions,
++                "segmented_resum_validation": ("compaction_exercised" if observed_compactions
++                                               else "not_exercised")}
++    if task_groups != 4:
++        raise ValueError("The smoke update requires four task groups")
++    return {"task_groups": task_groups, "diagnostic_only": False}
++
++
+ def train_step(args: argparse.Namespace) -> None:
+     """One update from four independent rollouts per task; external collection required."""
+     import torch
+@@ -1334,8 +1351,10 @@
+     guarded_memory = _validate_train_memory_flags(args)
+     rollouts = load_rollouts(Path(args.rollouts), expected_group_size=4,
+                             expected_policy_version=args.policy_version)
+-    if len({r.task_id for r in rollouts}) != 4:
+-        raise ValueError("The smoke update requires four task groups")
++    diagnostic = args.diagnostic_one_task_group
++    task_group_metadata = _train_task_group_metadata(rollouts, diagnostic=diagnostic)
++    if diagnostic and (args.policy_version != "base" or args.resume is not None):
++        raise ValueError("One-task diagnostic must start from the base policy without --resume")
+     splits = json.loads((ROOT / "benchmarks/resum_task_splits.json").read_text())
+     allowed = {x["instance_id"] for x in splits["training_smoke"]}
+     if not {r.task_id for r in rollouts} <= allowed:
+@@ -1351,6 +1370,8 @@
+     policy, _, optimizer = _build_distributed(args)
+     if args.resume:
+         metadata = json.loads((args.resume / "training_state.json").read_text())
++        if metadata.get("diagnostic_only"):
++            raise ValueError("Diagnostic smoke adapter must be discarded; restart the full update from base")
+         if metadata["policy_version"] != args.policy_version:
+             raise ValueError("Rollout policy_version does not match the resumed adapter")
+         if rollouts[0].policy_checkpoint != metadata["adapter_sha256"]:
+@@ -1479,6 +1500,7 @@
+             "base_model": "gemma-4-31b-it", "base_precision": "bf16",
+             "base_checkpoint_sha256": actual_base_sha256,
+             "rank": args.rank, "alpha": args.alpha,
++            **task_group_metadata,
+             **({"memory_configuration": {
+                 "three_5090_rank_train_step": True,
+                 "cuda_visible_devices": os.environ["CUDA_VISIBLE_DEVICES"],
+@@ -1506,8 +1528,9 @@
+     _prepare_adapter_reload(optimizer, device)
+     if not verify_adapter_reload(policy, Path(args.output), rank=dist.get_rank()):
+         raise RuntimeError("Adapter export/reload changed the output")
+-    print(json.dumps({"event": "real_grpo_update", "rank": dist.get_rank(),
+-                      "policy_version": args.policy_version, "task_groups": 4,
++    print(json.dumps({"event": ("diagnostic_grpo_update" if diagnostic else "real_grpo_update"),
++                      "rank": dist.get_rank(),
++                      "policy_version": args.policy_version, **task_group_metadata,
+                       "rollouts": len(rollouts), "segments": len(losses),
+                       "global_calls": call_count, "compaction_segments": compaction_count,
+                       "action_tokens": sum(r.action_count for r in rollouts),
+@@ -1669,6 +1692,8 @@
+             command.add_argument("--parity-mean-tolerance", type=float, default=0.1)
+             command.add_argument("--parity-max-tolerance", type=float, default=0.5)
+             command.add_argument("--resume", type=Path)
++            command.add_argument("--diagnostic-one-task-group", action="store_true",
++                                 help="One complete four-rollout task group; discard adapter and restart full update from base")
+             command.add_argument("--three-5090-rank-train-step", action="store_true",
+                                  help="Opt in to guarded three-rank training on physical GPUs 0,1,5")
+             command.add_argument("--fsdp-cpu-offload-first-layers", type=int,

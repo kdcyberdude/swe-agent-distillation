@@ -1,0 +1,89 @@
+"""Opt-in all-PP resident and zero-LoRA request receipts for staged vLLM V2."""
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+from pathlib import Path
+import stat
+
+from vllm30_v2_resident_identity_v1 import (
+    VLLM_ROOT, capture_base_resident, require_base_request, write_receipt,
+)
+
+
+def _rank() -> int:
+    from vllm.distributed.parallel_state import get_pp_group
+    return get_pp_group().rank_in_group
+
+
+def _directory() -> Path:
+    value = os.environ.get("GRPO_LAB_V2_RESIDENT_DIR")
+    if not value:
+        raise ValueError("resident receipt directory not configured")
+    path = Path(value)
+    info = path.lstat()
+    if (not path.is_absolute() or not stat.S_ISDIR(info.st_mode) or
+            info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700):
+        raise ValueError("resident receipt directory is not private")
+    return path
+
+
+def _boot_id() -> str:
+    from vllm30_v2_activation_v2 import BOOT_ID
+    return BOOT_ID
+
+
+def after_model_load(runner: object) -> dict:
+    """Installed load_model insertion: after LoRA wrapper, before model state."""
+    directory = _directory()
+    if hasattr(runner, "_grpo_resident_identity_v2"):
+        raise ValueError("resident witness already recorded")
+    rank = _rank()
+    record = capture_base_resident(runner, pp_rank=rank, vllm_root=VLLM_ROOT)
+    record["boot_id"] = _boot_id()
+    path = write_receipt(directory, rank, record)
+    runner._grpo_resident_identity_v2 = record
+    runner._grpo_resident_receipt_v2 = str(path)
+    return record
+
+
+def before_request(runner: object, request: object, native_request_id: str) -> dict:
+    """Installed new-request insertion: before req_states/lora_state mutation."""
+    directory = _directory()
+    record = getattr(runner, "_grpo_resident_identity_v2", None)
+    if (not isinstance(record, dict) or record.get("pid") != os.getpid() or
+            record.get("pp_rank") != _rank() or
+            record.get("boot_id") != _boot_id() or
+            record.get("invocation_id") != os.environ.get("INVOCATION_ID")):
+        raise ValueError("resident witness missing or process identity changed")
+    require_base_request(request)
+    if runner.lora_manager.list_adapters():
+        raise ValueError("adapter became loaded after resident witness")
+    if (not isinstance(native_request_id, str) or not native_request_id or
+            getattr(request, "req_id", None) != native_request_id):
+        raise ValueError("native request identity differs")
+    ids = getattr(request, "prompt_token_ids", None)
+    if not isinstance(ids, list) or not ids or any(type(x) is not int or x < 0 for x in ids):
+        raise ValueError("exact request prompt IDs missing")
+    encoded_ids = json.dumps(ids, separators=(",", ":")).encode()
+    request_digest = hashlib.sha256(native_request_id.encode()).hexdigest()
+    resident_raw = json.dumps(record, sort_keys=True, separators=(",", ":")).encode()
+    row = {"schema_version": 1, "event": "zero_adapter_request_registered",
+           "pid": os.getpid(), "boot_id": record["boot_id"],
+           "invocation_id": record["invocation_id"], "pp_rank": record["pp_rank"],
+           "native_request_id": native_request_id, "policy_version": "base",
+           "lora_request": None, "loaded_lora_adapter_ids": [],
+           "prompt_token_count": len(ids),
+           "prompt_sha256": hashlib.sha256(encoded_ids).hexdigest(),
+           "resident_receipt_sha256": hashlib.sha256(resident_raw + b"\n").hexdigest()}
+    path = directory / f"request-pp{record['pp_rank']}-{os.getpid()}-{request_digest}.json"
+    raw = (json.dumps(row, sort_keys=True, separators=(",", ":")) + "\n").encode()
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    try:
+        if os.write(fd, raw) != len(raw):
+            raise OSError("short zero-adapter request receipt write")
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+    return row
