@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 23:43 IST. **Focus only on large SFT.**
+Updated: 10 October 2026, 00:08 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -114,15 +114,26 @@ cannot do that. This planning rejection does not prove a hardware limit.
   training owners/leases, no running/pending job and no ready admitted work.
   The scheduling gap is preparation after a failed quality decision, not a
   hardware limit or active GPU work. Preserve failures and frozen sources.
-- The combined diagnostic is now dispatched: original warmup/reset/update1
-  in both raw and qualified-native arms, full local110 LoRA-B gradients before
-  unchanged FSDP foreach_reduce on all six, and native attention QKV/Y/gO/input
-  gradients on rank1 layers1/5. Source inverses, namespaces and failure cleanup
-  pass; actual fixtures and closure remain pending. Worker150s, child180s,
-  controller330s, queue360s, artifacts3GiB; maximum allocation cost0.6GPU-hours.
-  Preserve BF16 gradient reduction and Adam. The next numerical operation uses
-  captured inputs and an independent FP32 reference; the unadmitted V1 ULP-zero
-  verifier defect is retained and a minimal policy-preserving successor prepared.
+- The combined diagnostic retained a completed raw update1 child, but its
+  native observer failed checkpoint bookkeeping: the finite checks recorded
+  extra saved tensors. A CPU checkpoint reproduction confirmed that `no_grad`
+  observation fixes this without changing gradients. Only the native capture
+  was repeated; its repaired outer job closed C0 at23:58:33 IST, with both
+  rank1 attention fixtures and all six observer-cleanup records.
+- The separately admitted CPU43 reader closed C0 at00:03:52 IST in3.12s,
+  reading774,298,944B once within its1GiB budget. Both original update1 children,
+  initial220 adapters, masks, leases, state geometry and observer cleanup join.
+  Local LoRA-B differences already occur before FSDP reduction. This locates
+  the boundary; it does not identify an erroneous operator or establish
+  absolute numerical accuracy. The raw terminal pilot remains rejected.
+- The native attention operation uses these represented inputs and a declared
+  independent FP32 reference. Frozen operationV1 remains held for its zero-ULP
+  verifier defect; V2 fixes it but is held by recorded `position_ids` metadata.
+  A minimal source-joined V3 must prove this keyword is ignored at the native
+  attention boundary, preserve the metadata and retain every numerical gate.
+  No new training capture is needed. Operation budget: one matching GPU1,
+  worker180s/queue210s, RAM4GiB, allocator3GiB, references512MiB. Full training
+  remains dependent on numerical qualification and actual source admission.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
