@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 22:39 IST. **Focus only on large SFT.**
+Updated: 09 October 2026, 23:17 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -67,9 +67,9 @@ honest separate cohorts and equivalent-quality checks.
 
 | Priority | Decision | Evidence / next action |
 | --- | --- | --- |
-| 1 | Qualify resident packed-weight ownership, then remove remaining avoidable movement. | The exclusive original6 pair completed: candidate55.062s /11.6804% usefulMFU versus119.858s /5.3659% matching control, +117.680% loop throughput and -35.094% loop board energy. This remains provisional. All six initial220 adapter bytes and geometry match; training allocation20,668,244,992B fits the21GiB4090 envelope. Retained6820 tensor pairs pass finite/zero-initial-LoRA-A/nonnegative-Adam-v/step6 structural checks; native-relative metrics do not numerically or quality qualify it. Score the saved terminal adapters through one common native implementation before promotion. |
+| 1 | Find the first local divergence before advancing resident packed-weight ownership. | The original6 candidate55.062s /11.6804% usefulMFU versus119.858s /5.3659% control is now rejected by the fresh terminal pilot: common-native NLL2.674930 versus2.655449, delta+.019481 and repo-bootstrap upper95+.021517 exceed the original .01 margin. Retain its +117.680% loop throughput and -35.094% board energy as unqualified measurements. Source/lease/state-copy joins pass; finite arrays and matching initial220 adapter bytes do not establish equivalent training. Prepare the smallest common-checkpoint local-gradient diagnostic; do not repeat full training or quality scoring without a new decision. |
 | 2 | Retain the qualified grouped-output change and address the larger movement bottleneck. | The operation screen halves full-group GEMMs12→6 and measures +52.77% operation rate. Closed original six-update qualification supports +4.636% loop throughput and -10.658% loop board energy, scoped earned pilot reused. CPU verifier declaration failure is retained; the exact declaration-only adapter passes without rerunning training. The operation gain is not transferred; fresh numerical/NLL, broader quality and long stability remain unknown. |
-| 3 | Measure defensible sustainable bounds and identify the next critical path. | Retain nominal BF16 useful MFU as a clearly scoped reference, not the acceptance threshold. After ownership changes, profile complete updates and calibrate actual kernel shapes/precision and required transfer patterns. Quantify dependencies, waits and overlap. Overlapping trace unions cannot be added as removable time or treated as a physics bound. The previous50% headroom calculation is historical evidence only. |
+| 3 | Remove the source-supported attention backward CPU round trips. | All12 current-profile readouts and the small aggregate pass. Actual factory25→22→18→17→9 selects attentionv8: reverse query/head chunks copy gradients to CPU, accumulate gK/gV there and copy back. Rank2 backward has1.945/1.743s GPU-untracked gaps; attribution remains partial. A minimal same-order GPU-accumulation candidate is frozen, with at most126,091,264B added gradient-buffer/cast storage at actualT1924. Capture qualified-native represented QKV/incoming gradients and declare FP32-reference tolerances before an operation screen. Keep this separate from the failed raw base. |
 | 4 | Specialize and fuse the measured critical path, then qualify sustained training. | Choose megakernel scheduling/fusion from actual4090/5090 compute, storage and PCIe dependencies after structural bytes are removed. Preserve original continuous Adam updates and assistant-loss objective. Screen operation numerics, then matched complete-training throughput/energy and appropriate quality; reserve two productive hours for a qualified milestone. |
 
 Immutable CPU layout reuse is qualified within its declared scope: fresh matched
@@ -97,18 +97,20 @@ cannot do that. This planning rejection does not prove a hardware limit.
 - Full six-GPU performance comparisons exclude other GPU experiments and
   substantial CPU/storage work. Root coordinates bounded CPU44/45/46 analyses;
   root and quiet dashboard metadata use CPU47.
-- The raw original6 pair closed at21:58:03 IST and complete two-update profile
-  closed at22:13:22 IST. All12 traces/companions and original18,793 input /849
-  target-token profile scope join actual sources and exclusive leases. Streaming
-  CPU45 readout checks one trace per bounded process; first rank0 update1+2
-  cover all phases. Its9.14–9.42s updates have4.35–4.57s compute union and
-  6.70–8.05s NCCL union, which overlap. NCCL residence is mostly reduce-scatter
-  and may include peer waits; it is not a wire-bound conclusion. CPU46 retained
-  arrays pass finite/structural gates in12.63s. CPU43 prepares terminal-only
-  common-native pilot with no new training; CPU42 aggregates small profiles;
-  CPU44 reviews next forward-transfer preparation. GPUs are held for these
-  necessary quality/causal dependencies until a useful bounded packet is admitted.
-  Preserve prior failed observations and all frozen running/retained sources.
+- The raw pair closed at21:58:03 IST and complete profile at22:13:22 IST.
+  All12 traces cover all update phases; unions overlap and do not quantify
+  removable critical-path time. CPU array screening took12.63s. The common-native
+  saved-adapter scorer closed at23:04:42 IST with zero training updates; actual
+  CPU pilot rejection closed at23:08:38 IST. The separate generic GPU-activation
+  warmup/reset+original-update1 fit closed at23:05:39 IST; metadata and exactly
+  5280B of Adam step scalars are being verified before a first-update fit claim.
+  This fit does not remove attentionv8's explicit CPU gradient accumulation and
+  cannot qualify quality, full-six-update memory or speed. CPU43 prepares the
+  rejection diagnostic; CPU42 prepares qualified-native attention fixtures;
+  CPU44 finishes fit readout. At23:15 IST the queue reports GPUs0–5 free from
+  training owners/leases, no running/pending job and no ready admitted work.
+  The scheduling gap is preparation after a failed quality decision, not a
+  hardware limit or active GPU work. Preserve failures and frozen sources.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
