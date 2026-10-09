@@ -1,0 +1,11 @@
+# Private raw frozen-weight owner, large SFT
+
+The default-off implementation removes native frozen weight registrations after the original selector, retains one raw q/scales representation per checkpoint stem, stages one layer through the original Marlin operations, and reconstructs the original BF16 weight only for the unchanged input-gradient matmul. Original factory, native implementation and running workers are unchanged.
+
+The source-only proof passes25 stdlib fake checks:410 frozen registrations removed,220 trainable names/objects/order and tied residual identities preserved, exact inverse and failure rollback, raw cap/mutation/descriptor guards, original cache behavior and discrete rowcat/transpose layout. The original input-VJP matmul AST is identical. This does not qualify actual Torch/FSDP, model topology, GPU arithmetic, memory fit, training quality or speed.
+
+The held next experiment is one gate module end-to-end on the retained original full1024 and tail13 X/Y/gO/gI. Actual X/Y keys/hashes/layouts are joined from the existing rank2/rank0 capture source and small metadata; payload verification remains a runtime gate. The next source packet will contain its executable worker. One4090 proposed limits are90s worker/120s queue,4GiB board,2.5GiB allocator,8GiB host RAM, one math thread; no full-model raw preload.
+
+Raw residency would add16,473,784,320B/rank while removal would remove58,573,455,360B global dense native weights from FSDP registration. The source mean six-rank shard is9,762,242,560B; actual padding/peak remain unknown. Residual replicated embedding is2.625GiB; original layer cache306,561,024B, transient gate W231,211,008B and staging/activation/workspace costs remain. No24GB/32GB fit, bandwidth, speedup or MFU claim follows from this ledger.
+
+Full training stays held for actual loader/FSDP discovery, the old managed410 wrapper, frozen-state/serialization sentinels, weight-dependent FLOP hooks, activation/replay/lifetime and memory guards. The useful FLOP numerator stays unchanged. CUBLAS workspace ownership is accounted separately and cleared only at final worker teardown; v2 observed8,519,680B from that framework owner. The historical two full1024 higher-reference outliers and unknown tail higher-reference coverage remain visible.
