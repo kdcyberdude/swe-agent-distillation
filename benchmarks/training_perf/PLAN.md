@@ -1,12 +1,13 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 17:16:45 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 17:35 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
 1. Rank work by measured critical-path cost and blocking dependencies. Prioritize
-   combined structural routes toward 10× comparable whole-job speed. A 10× target
-   requires 90% less total time; distinguish budgets and hypotheses from gains.
+   useful compute utilization, GPU memory bandwidth and PCIe communication.
+   Faster matching training is the result; do not force a 10× time budget through
+   workload or quality changes. Distinguish useful work from device activity.
 2. Prepare independent source changes and diagnostics in parallel.
 3. Admit a bounded experiment with pinned sources, owners, leases and limits.
 4. Retain the result, including failures. Separate numerical checks, pilot
@@ -17,32 +18,34 @@ Every item must state the decision it resolves. Before longer evaluation, record
 its cost and why cheaper retained evidence is insufficient. Keep the next useful
 experiment prepared. Source checkpoints and cleanup use focused commits.
 
-## Tenfold target
+## Utilization target
 
-The user chose the current qualified best. Freeze these baselines at the
-09 October 2026 decision; future improvements do not reset the 10× target.
+The user chose the current qualified best as the comparison baseline, then
+clarified that 10× describes better hardware use and less communication overhead,
+not a forced whole-job time target. The earlier tenfold time-budget receipts are
+retained historical interpretations; they are superseded as decision criteria.
 
-- Small SFT: current 87.159 s worker → 8.716 s target. Its 15.512 s nonloop
-  remainder must shrink too. At unchanged useful FLOP accounting, BF16 utilization
-  alone cannot provide a 10× loop; supported precision and algorithm changes need
-  qualification. These estimates are not a verified hardware floor.
-- Large SFT: current 337.498 s child → 33.750 s target. Its 86.053 s nonloop
-  remainder already exceeds the target. Layout reuse is a structural milestone;
-  combine it with startup/warmup and compute/transfer changes before claiming 10×.
-  Keep the older dense-initializer baseline separate.
-- Small and large GRPO: complete-cycle baselines and 10× time budgets remain
-  unknown until genuine learner updates and full cycles are measured. Prioritize
-  rollout, context growth, learner capacity and synchronization; writer or kernel
-  microbenchmarks cannot establish a whole-cycle 10× gain.
-- Park isolated small gains unless they remove a demonstrated dependency or form
-  a necessary part of a credible combined route. Validate BF16/FP8/supported FP4
-  per GPU family; no new FP64 training or reference GEMMs.
+- Small SFT baseline: 25.13% useful MFU against nominal dense BF16 peak, on the
+  matching 48-update workload. Large SFT baseline: 2.558% on original six updates.
+  These are useful-work proxies, not measured tensor-instruction utilization.
+  Keep their operation counts and measurement scopes fixed when comparing gains.
+- Use precision- and GPU-family-appropriate compute references for BF16, FP8 and
+  supported FP4. Do not claim that a 10× percentage increase fits every physical
+  ceiling. Local masked-work removal preserves the original useful FLOP count.
+- GPU memory and PCIe bandwidth remain unknown where bytes and timing have not
+  been measured. NCCL residency includes waiting; it is not achieved wire rate.
+- Both GRPO recipes still need genuine learner updates and complete-cycle
+  measurements. Rollout, prefill/decode, learner capacity and synchronization are
+  the priorities; operation measurements cannot establish complete-cycle gains.
+- Prioritize measured bottlenecks with substantial resource headroom. Park small
+  unrelated gains. Preserve workloads, objectives and quality requirements;
+  no new FP64 training or reference GEMMs.
 
 ## Current cycle
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Large SFT / root; CPU agent after closure | Layout reuse passed exact-input, lifecycle and runtime-binding checks. Root admitted a fresh current-control/candidate six-update pair to measure this structural milestone toward 10×. Recovered CPU layout cost: 23.53–27.56 s within a roughly 43.4 s profiled update. | GPUs0–5 exclusively; CPU24/math4; RAM208 GiB; queue1440 s; no new heldout calls. Current baseline and target stay frozen. Compare whole-child, loop and energy separately; qualify actual immutable caches, complete state and isolation after closure. |
+| 1 | Large SFT / root; CPU readout agent | Current-control/candidate six-update layout pair closed C0 at17:28:02 IST. Provisional candidate child206.069 s / loop124.768 s; fresh current control415.038 s / loop328.775 s. Cache receipts report all240 immutable layouts, restored methods and cleanup. | Six leases released. Admit bounded retained CPU source/state/isolation readout before promotion. Compare useful MFU, throughput and board energy with separate loop/whole-child scopes. DRAM/PCIe bandwidth remains unmeasured. |
 | 2 | Small SFT / root | Current all-six profile and readout closed; selected losses, gradients, cache and runtime guards pass. GPU1 has 97.64% source attribution and is the last local producer, about 140 ms after GPU4. Target attention layout/replay across both GPU families. | Other ranks fail the original 95% source gate; complete-update critical rank remains unknown. GPU1-only changes soon meet another rank if arrivals stay fixed. Logical collective bytes are not wire bandwidth; the old 2.22% component gain stays parked. |
 | 3 | Small GRPO / capacity agent after quiet window | Query128 outputs independently checked on CPU: 79 native and 9 candidate coordinate failures; all row checks pass. Keep strict failures, missing source tier and uncertain memory baseline. Genuine TRAIN29 K6 has six zero rewards; retain the original skip. | CPU reader v3 closed C0 in 4.91 s, without GPU rerun. The 7437-token SFT fixture cannot qualify genuine GRPO, all-head reduction or 16k capacity. Learner's 8192 guard stays unchanged; next canonical TRAIN task is #31 fastapi_9425. Prioritize real learner capacity and complete-cycle evidence. |
 | 4 | Large GRPO / runtime agent after quiet window | CPU capability v3 passes both event and duration stops, exact process ownership, continuing application and empty cgroups. Next bind this diagnostic to the dominant native actor path. The tenfold roadmap prioritizes prefill/decode/context and actual learner work over writer microtasks. | Actual actor/request/native-library ownership and total trace quota remain held. No original episode or GPU call from the CPU test. No qualified complete cycle or numerical tenfold target yet. |
@@ -67,9 +70,10 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
   substantial host/storage work. Keep running sources stable.
 - Storage comparisons need a quiet filesystem window. The current screen has
   closed; its window is released for dashboard validation and source preparation.
-- The current large-SFT profile closed C1 at16:22:53 IST after343.73 s; all
-  six leases are released. Retained CPU analysis and GRPO preparation are active;
-  the next useful GPU screen awaits exact fixture/source/capacity admission.
+- The current large-SFT layout pair closed C0 at17:28:02 IST after628.19 s;
+  all six leases are released. Retained CPU qualification and independent source
+  preparation continue. The next small-SFT precision screen needs binary/source
+  admission; it resolves BF16/FP8 intermediate precision, not performance.
   Record preparation time separately from active work without a verified gain.
 - The retained large-SFT reader completed in 164.30 s with 450 MB peak RSS.
   Its first decision is immutable CPU layout reuse. GPU arithmetic changes follow

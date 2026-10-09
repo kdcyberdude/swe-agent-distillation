@@ -1,0 +1,15 @@
+# Held CPU readout handoff
+
+Pair: `sft31_current_cached6_layout_reuse_pair_resume_20261009_v1`. This is a source-only preparation while its controlled comparison runs. It reads no job outputs, tensor/reference payloads, model, archive or traces. Actual analysis remains held until root releases the quiet window and admits the next bounded CPU readout.
+
+The new [source checker](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-cached6-layout-reuse-readout-resume-20261009-reader-v1.py) defaults off and verifies the literal [current AP](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-cached6-layout-reuse-resume-20261009-admitted-plan-v1.json), [MF](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-cached6-layout-reuse-resume-20261009-manifest-admitted-v1.json), source routes, both row-only initializers, resource bounds and small pins. The [preparation](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-cached6-layout-reuse-readout-resume-20261009-preparation-v1.json) lists the remaining receipt/cache/state/isolation gates. It is not an actual result reader or qualification claim.
+
+The old reader cannot be reused unchanged: it assumes dense control and candidate-only row initialization. Here both arms execute2149ba52...; both require row-only initializer receipts. The inherited `original_selected_control_source_exact` field is literally `mode == control`, so its name no longer proves dense-source execution. Preserve that field as mode metadata and verify the executed SHA/inverse instead. Both new arms must map to the old row-only candidate implementation for any earned pilot reuse.
+
+After release, bind the actual closed outer/child clocks, exact AP/MF/source archive and all-six ancestor lease/startup/runtime receipts. Validate all12 new cache lifecycle receipts, candidate version/cap240/restoration/cleanup and original control cleanup semantics. Reuse original full-state/protocol/export checks with a newly admitted bounded streaming tensor reader; this payload step is held. No fresh NLL/numerical/broader qualification or time-to-equivalent-quality claim follows from source preparation. Floating hashes remain diagnostics.
+
+The old runtime/full-state proof and source seams stay pinned. Drift in a reader or runtime dependency requires actual source-snapshot provenance; do not change a frozen running file, overwrite hashes, or bypass admission. Report the small CPU44 preparation in the eventual host-isolation assessment.
+
+The fixed user tenfold baseline is337.49835587899724s whole child, target33.749835587899724s. Future qualified gains must not reset it. Actual cache gain uses its fresh row-only control; loop, whole child, conditioning/controller time and quality scopes stay separate.
+
+CPU44/math1/256MiB/90s; each source/hash <=4MiB. No dispatch or framework import is permitted in this preparation. Root owns post-closure output binding, tensor-reader cost admission and final qualification.
