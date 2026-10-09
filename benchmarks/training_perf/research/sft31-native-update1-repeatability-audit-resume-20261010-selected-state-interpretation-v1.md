@@ -1,0 +1,3 @@
+Retained native update1 states differ despite identical forward losses and initial adapters. Selected B parameter relative L2 is1.5828% at q58 and0.4711% at q59; first moments differ1.5211% and1.5185%, with cosine about0.9999925. These moments already include clipping and BF16 storage.
+
+The admitted CPU read used exactly6,291,456 selected payload bytes and908,320 header bytes; this interpretation reads only its scalar result. Different observers and schedules remain confounded. Two observations do not define a tolerance or explain the raw candidate’s rejected pilot; no quality or performance promotion follows.

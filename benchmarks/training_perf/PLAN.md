@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 00:49 IST. **Focus only on large SFT.**
+Updated: 10 October 2026, 01:54 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -163,6 +163,70 @@ cannot do that. This planning rejection does not prove a hardware limit.
   attention fixtures contain rank1 layers1/5, so cannot reconstruct the missing
   rank3 layers58/59 projection inputs. Prepare one qualified-native update1
   fixture, followed by a common-input operation replay; no raw training repeat.
+- The strict paired residency diagnostic closed C0 at01:07:39 IST in13.21s.
+  All native/candidate repeats and pairs are exact for Y/gQ/gK/gV on both
+  retained cases. Shared absolute-reference failures remain, so no numerical,
+  training-quality or performance promotion. Preserve the original output-path
+  mistake and relocation receipt; the scalar report was copied byte-for-byte
+  into its closed job without rerunning GPU work or rewriting source/receipts.
+- Native q59 fixtureV1 stopped before launching training: root added an extra
+  source pin beyond the controller's exact registry. Namespace-only V2 with
+  the corrected manifest closed C0 at01:10:23 IST in105.79s. Four complete
+  q59/q58 chunk records contain498,407,888B of represented BF16 observations.
+  CPU metadata/header/Adam-step/source/lease/cleanup qualification comes first.
+  The next common-input VJP diagnostic must bind the actual V2 entry rather
+  than a historical V1 dependency, preserve real incoming strides/offsets,
+  verify full reconstructed W equality and execute original BF16 matmuls.
+  Source-contract flags and directly observed flags remain distinct; capture
+  CUBLAS environment and second-chunk original W layout are unknown.
+- The actual same-input VJPV2 diagnostic closed C0 at01:22:19 IST in4.85s.
+  Both full q59/q58 reconstructed weights match the retained native weights;
+  repeats, native/raw pairs and captured-native gradient replays are exact for
+  all four chunks. All16 original BF16 matmuls completed with allocator0→0,
+  peak661,796,352B. The q59 first1024 gradient norm is zero, so its exact result
+  is scoped accordingly. There is no local decoder/GEMM difference on these
+  inputs; the broader raw training-quality cause remains unknown.
+- Next decision: compare actual raw projection inputs/LoRA intermediates and
+  incoming gradients with the earned native fixture using one raw-only update1;
+  no native training repeat. In parallel audit retained native-to-native
+  variability and prepare a bounded q58 actual-shape compute reference. The
+  rejected raw profile identifies Marlin as the largest visible compute kernel;
+  dense input-VJP ownership and qualified-native removable time remain unknown.
+  A short phase calibration cannot establish whole-training speed or a limit.
+- Retained native update1 metadata joins match all242 common source pins,
+  initial220 adapters, reset/Adam1 and batch0. All six forward losses match
+  exactly, while reduced gradient norm changes4.773644→4.705159, or−1.43464%.
+  Different observers mean these are two native observations, not a controlled
+  repeatability distribution; this cannot excuse the raw pilot failure.
+  The raw-only counterpart source is frozen for independent source/queue
+  review. A short actualq58 BF16 compute calibration has passed root's real
+  admission and concrete-output check, held until the fullsix capture closes.
+- The short q58 BF16 compute reference closed C0 at01:39:49 IST. Three
+  regular cuBLAS batches achieved137.800 TFLOP/s, or83.4% of the nominal
+  shape proxy, over2.639 event seconds. This is a short operation reference,
+  not whole-training MFU, measured DRAM bandwidth or a sustainable ceiling.
+  It ran before the still-unready fullsix capture; the scheduling decision is
+  retained and there was no overlapping GPU work.
+- Raw-only counterpart capture closed C0 at01:42:35 IST in46.14s. The actual
+  CPU metadata/headers/1320 Adam-step gate passed, including all six source,
+  lease, checkpoint, initial220 and cleanup joins. Independent paired-value
+  analysis then read996,815,776B exactly once in2.02s, with full-file and
+  represented-tensor hashes and finite checks. All16 forward boundaries and
+  six first-chunk gradient observations match. Tail201 incoming gradients
+  differ: q59 has10 changed BF16 coordinates across8 rows, relativeL2
+  8.5169e-6; q58 has17,602 across14 rows, relativeL2 .00142287. This locates
+  an upstream backward difference; the frozen VJP sees different inputs.
+  The raw terminal quality pilot remains rejected.
+- A6,291,456B selected native-state check completed in0.117s: q58/q59 B
+  parameters and Adam first moments vary between the retained native runs.
+  These post-reduction/clipping states do not prove independent local errors
+  or define a same-observer repeat distribution. No quality waiver follows.
+- Next decision: a scoped strict-attention-backward native/raw counterpart
+  using matching observers and one original update per arm. Source design
+  brackets only the existing attention autograd call and restores deterministic
+  flags before linear cuBLAS. Implementation, admission and actual mixed-GPU
+  support are held. Existing absolute-reference failures remain unchanged;
+  the singleton cancellation audit supplies no retrospective tolerance pass.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing

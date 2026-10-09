@@ -1,0 +1,7 @@
+Held CPU-only comparison of two named native LoRA-B parameters and Adam first moments. No retained array or header has been read during preparation.
+
+Read 6,291,456 selected payload bytes across twelve local files after complete bounded headers, metadata, source and file-stat joins. Only q58/q59 B parameter and exp_avg are authorized; all other arrays and whole-file hashes are excluded. Explicit FP32 diagnostics give relative L2, cosine, global-row outliers and bit/value disagreement. First moments already include original clipping and BF16 storage. Different observers remain a confounder; this cannot establish an acceptable training error or reverse the raw pilot rejection.
+
+Root clones selected-state-preparation-v1.json into the exact selected-state-admitted-plan-v1.json, changes default_off/dispatch_allowed, and adds root_cpu_admission with its exact SHA. The root review records reader_source_approved:true and reviewed_reader_sha256. The AP source map is exactly the preparation source map plus preparation and root-review hashes. Execute the preparation expected_command only after root cost admission, retaining a direct CPU launch/receipt/log. CPU45, math1, AS512MiB,20s, report256KiB; no GPU or framework.
+
+Source proof exercised complete toy header coverage and rejected overlap/duplicate keys. Actual NumPy metrics, headers, arrays and admission remain unexecuted. The result contains diagnostics only; no numerical, pilot or performance promotion.
