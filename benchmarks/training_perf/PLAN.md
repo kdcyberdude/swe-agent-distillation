@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 04:14 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 04:19 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -75,8 +75,10 @@ source/AP pins and actual controller/queue admission before dispatch. Both
 architecture prerequisites, actual allsix inherited leases, checkpoint stat
 and header, commoninitial220,220Adam1 scalars perrank and cleanup pass.
 Root closure read62.6MB in0.091s; job artifacts968.9MB fit1.5GiB. The observer
-producer wholepayload SHA matches strict raw; an independent two-file CPU
-comparison is prepared on CPU45, reusing prior native/raw exactness.
+producer wholepayload SHA matches strict raw. The independent two-file CPU
+comparison completed in2.642s with996,815,776B read exactly once: all28
+observed BF16 tensors and all represented/whole-file hashes match, with finite
+values. Native strict4 is reused from prior complete-byte/all28 correspondence.
 
 The instrumented update loop is11.909s/8.7795% nominal usefulMFU/16,270.372J
 board energy; child44.542s/40,785.617J. These are separate single-update
@@ -87,8 +89,14 @@ fresh terminal-pilot gates remain. An observer-free original6 design requires
 120warmup+720productive regions and420complete backwards perrank, rather
 than reusing the update1 installer's hard-coded counts.
 
-Prepare the next numeric operation on CPU44 and original6 design on CPU46
-while root admits the CPU value reader. GPUs0–5 are released after completion;
+Prepare the next numeric operation on CPU44, original6 packet on CPU46 and
+shared-native two-terminal pilot on CPU45 concurrently. The original6 design
+derives every rank's120warmup+720productive regions/420backwards from actual
+schedule lengths. One provisional trajectory and fresh quality screen can
+resolve the genuine learner regression while inherited primitive gates stay
+held. A fresh default timing control or strict-native attribution trajectory
+answers a separate decision; do not repeat them without that need.
+GPUs0–5 are released after completion;
 there is no useful admitted GPU job during these dependencies. This gap does
 not establish a hardware limit. Other recipes remain parked.
 
@@ -109,8 +117,10 @@ Strict update1 exactness does not waive that failed terminal pilot.
 
 Instrumented strict update1 costs37.759s native /29.699s raw versus earned
 default19.590s /9.840s. Forward remains similar; added backward cost predicts
-failure to improve the qualified default best. Do not run a longer strict
-trajectory merely to get a quality result while this cost remains unresolved.
+failure to improve the qualified default best for the unchanged four-head
+strict path. Its longer trajectory remains held. Replica32 reduced that cost
+in both operation and complete-update diagnostics; the next short original6
+trajectory tests changing-state/quality behavior, with no speed promotion.
 
 ## Hardware and resource rules
 
