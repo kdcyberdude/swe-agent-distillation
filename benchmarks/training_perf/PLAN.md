@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 00:21 IST. **Focus only on large SFT.**
+Updated: 10 October 2026, 00:49 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -143,6 +143,26 @@ cannot do that. This planning rejection does not prove a hardware limit.
   the failure to GPU accumulation. The conditional training entry remains
   held. Next: isolate native backward determinism and reference outliers on
   these retained inputs without changing tolerances or repeating training.
+- The native-only localization's actual root CPU admission caught a string
+  passed to the inherited Path-only plan loader before any GPU dispatch.
+  Preserve that failed V2 admission; V3 changes only the Path conversion and
+  immutable namespace. Root must execute full actual admission before enqueue.
+  The bounded diagnostic reuses both represented fixtures and FP32 references:
+  one GPU1, worker60s/queue90s, RAM4GiB, allocator3GiB, scalar report1MiB.
+  Its completion alone cannot qualify numerical accuracy or training quality.
+- Actual localizationV3 closed C0 at00:48:01 IST in10.42s with flags restored
+  and owned allocator0→0. Strict repeats are exact for all four components in
+  both cases; default gQ repeats vary. Shared absolute-reference and exact-zero
+  failures persist, including the isolated one-key case. Retain this separation:
+  strict determinism does not repair those errors and its timings are diagnostic.
+  Prepare a strict paired residency comparison on the retained inputs to test
+  the accumulation change separately; full training remains held.
+- The q59/q58 observer's tiny BF16 CPU checkpoint proof passed with identical
+  outputs/gradients and saved-tensor counts, two original VJP calls and complete
+  restoration. Actual CUDA geometry and fixture admission remain held. Earlier
+  attention fixtures contain rank1 layers1/5, so cannot reconstruct the missing
+  rank3 layers58/59 projection inputs. Prepare one qualified-native update1
+  fixture, followed by a common-input operation replay; no raw training repeat.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
