@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 13:35 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 13:53 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
@@ -21,7 +21,7 @@ experiment prepared. Source checkpoints and cleanup use focused commits.
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
 | 1 | Large SFT / qualification agent; root reviews | Isolated cached6 pair completed: candidate 337.50 s, matching control 850.28 s, provisional 2.52× whole-job rate. Bind actual source, leases, six updates, gradients/Adam/exports, host isolation and scoped reuse of earned pilot quality. | CPU44/math1, bounded held reader. Same six-update workload on GPUs0–5; both arms omit quality evaluation. Old NLL-inclusive timings are incompatible. Training-loop, time-to-quality and broader qualification are separate. |
-| 2 | Small GRPO / qualification agent; root admits | Corrected original TRAIN29 attempt0 completed in 90.35 s: eight real calls, 2223 captured actions, actual strict-grader reward0. Independently verify source, q, reset and cleanup before preparing original suffix1–5. | Released GPU0; completed caps5 CPU/math2, 64 GiB RAM, 30,000 MiB added VRAM, 1320 s outer. Original seed731731/task#29. No K6 variance or learner admission from one diagnostic; no speed gain presumed. |
+| 2 | Small GRPO / preparation agent; root admits | Corrected TRAIN29 attempt0 completed in 90.35 s and independent source/q/grader/reset/cleanup checks pass: eight calls, 2223 actions, actual reward0. Prepare original suffix1–5 without recollecting attempt0. | Released GPU0; completed caps5 CPU/math2, 64 GiB RAM, 30,000 MiB added VRAM, 1320 s outer. Original seed731731/task#29. Actual maxfull9227 exceeds original learner8192 guard: capacity remains blocked even after collection. No K6 variance or learner/speed claim. |
 | 3 | Small SFT / preparation agent; root admits | Rank current selected workload's exposed compute, memory, PCIe and dependency costs for structural gains. Prepare the next useful bounded profile from current source composition. | CPU45/math1, 2 GiB. Older AV fusion's 2.22% component gain is parked; it does not compound with the selected pointer AV/compact-backward baseline. No whole-job, energy or bandwidth gain established. |
 | 4 | Large GRPO / profiling preparation agent; root admits | Prepare correlated native CPU/CUDA trace on the next already-required ACTING request. Rank same-budget K6 concurrency, dominant SM120 operations and legal tool/SUMMARY overlap from exposed stage costs. | CPU46/math1, 1 GiB source preparation; trace held pending inverse/native import binding/admission, at most64 actions/30 s/256 MiB. Original durability and scheduler remain intact. No qualified complete cycle. |
 
