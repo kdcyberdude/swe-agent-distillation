@@ -1,0 +1,7 @@
+Native localization closed C0 at 19:18:01.171000Z in 10.420 seconds. All 45 source/AP/MF/archive/command/clock joins pass. Original GPU1 inherited leases and pinned UUID/SM120 guards were reached; capability was not separately exported. CUBLAS configuration stayed None. Flags restored, allocator cleanup 0→0, peak 2,164,829,696 bytes below 3GiB, no secondary errors. Exact RAM/NVML peaks remain unknown. Retained FP32 references were reused without recomputation or payload rereads by this review.
+
+Strict mode makes all four component repeats exactly stable in both local/global cases; default gQ repeats still fail. This supports the pinned key-split explanation but does not observe binary dispatch. Strict/default gradients are different reduction cohorts. All four absolute-reference screens still fail in both modes, including 19 local/24 global gQ zero-row failures. No numerical, pilot or performance promotion follows.
+
+The one-valid-key theorem gives Y=V and dQ=dK=0. Native full q0 and singleton T1 report tiny nonzero gQ; singleton also nonzero gK, although Y=V exactly. The separate FP32 dot-minus-delta probe has small residuals. This is evidence of differing reduction organization, not direct internal-kernel instrumentation. Full gK includes other-query contributions; shared gV remains unqualified. Original policy and quality limits remain unchanged.
+
+CPU45 source/metadata-only proof completed without framework, GPU, tensor or reference payload reads. Availability and next admissions remain root-owned.
