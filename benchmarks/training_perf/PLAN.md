@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 16:01 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 16:38 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
@@ -20,10 +20,10 @@ experiment prepared. Source checkpoints and cleanup use focused commits.
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Large SFT / root; dashboard agent | Isolated cached6 performance qualifies: candidate337.50 s/control850.28 s, 2.52× whole-job rate; loop throughput +32.38%, loop board energy −16.87%. Source/lease/update/Adam/export/isolation checks pass with scoped earned pilot reuse. Next measure current exposed gather/layout/host costs before prefetch-aware compressed ownership. | CPU reader C0, 0.94 s/55.5 MB; separate current performance-only cohort, same6 updates/GPUs0–5. Fresh NLL, full numerical, broader quality and earliest quality crossing remain unknown. Stage new dashboard bytes without changing live pinned sources. |
-| 2 | Small SFT / readout agent; root admits | Current all-six causal profile completed C0 in27.84 s. Analyze retained traces for exposed compute, memory, communication and CPU gaps before preparing a structural candidate. | CPU45/math1, 2 GiB/180 s reader. Original arithmetic/DDP unchanged; profiled timings cannot become a best. Native collective bytes are logical payload, not wire traffic. Older AV fusion's2.22% component gain stays parked. |
-| 3 | Small GRPO / root | Six genuine original TRAIN29 attempts qualify across two actual epochs. All rewards zero; retain original zero-variance skip. Prepare a useful eligible next K6 and learner capacity route before dispatch. | Same initial policy/original seeds/task#29;90.35 s attempt0 and282.15 s suffix remain separate scopes. Four genuine records exceed learner8192; no truncation, learner update or complete-cycle speed claim. |
-| 4 | Large GRPO / profiling preparation agent; root admits | Trace v2 source checks pass27 CPU guards. Prepare a minimal profiler-survival/ownership test and actual ACTING body/rendered-prompt join on the original request. | CPU46/math1, 1 GiB source preparation; native trace held, at most64 actions/30 s/256 MiB. Original durability/scheduler preserved. Full profiler reservation23 CPU/146 GiB includes monitor. No qualified complete cycle. |
+| 1 | Large SFT / layout reuse agent | Qualified isolated cached6 remains 2.52× whole-job rate, +32.38% loop throughput and −16.87% loop board energy, with scoped pilot qualification. All six retained traces recovered: CPU layout preparation takes 23.53–27.56 s within a 43.42–43.49 s update. Prepare reuse of immutable packed-weight layouts. | CPU44, one math thread, 1 GiB source preparation. Check cache lifetime, exact bytes and host residency before a bounded matched screen. Nested timings are not additive or removable-time estimates. Preserve the failed run; exporter regression now passes without rerunning training. |
+| 2 | Small SFT / root | Current all-six profile and readout closed; selected losses, gradients, cache and runtime guards pass. GPU1 has 97.64% source attribution and is the last local producer, about 140 ms after GPU4. Target attention layout/replay across both GPU families. | Other ranks fail the original 95% source gate; complete-update critical rank remains unknown. GPU1-only changes soon meet another rank if arrivals stay fixed. Logical collective bytes are not wire bandwidth; the old 2.22% component gain stays parked. |
+| 3 | Small GRPO / capacity agent | Genuine TRAIN29 K6 has six zero rewards; retain the original skip. Prepare a query128/recomputation screen on retained BF16 Q/K/V/incoming gradients and matching existing references. Next canonical TRAIN task: #31 fastapi_9425, selected without reading outcomes. | CPU45, one math thread, 2 GiB preparation. Root reviews GPU0 admission. The 7437-token SFT fixture cannot qualify genuine GRPO, all-head reduction or 16k capacity. Four TRAIN29 records exceed the learner's 8192 guard; no truncation or invented updates. |
+| 4 | Large GRPO / runtime preparation agent; root admits | CPU test v2 passes the 64-event capture stop and verifies application survival with actual CPU46 affinity. Its 30-second case fails a MainPID identity check; inspect retained receipts before another change. ACTING request/source joins remain held. | CPU42, one math thread, 512 MiB preparation. Both test cgroups are closed. No original episode or GPU call. Native trace still needs ownership, duration-stop and quota evidence; no qualified complete cycle. |
 
 Completed decisions: KEEP_SIZE storage allocation was rejected after all four
 pairs slowed down; original durability is preserved. Stat-based manifest hashing
@@ -45,10 +45,14 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
   substantial host/storage work. Keep running sources stable.
 - Storage comparisons need a quiet filesystem window. The current screen has
   closed; its window is released for dashboard validation and source preparation.
-- The current small-SFT profile closed at15:58:50 IST; all six leases are
-  released. Retained CPU analysis and large-SFT/GRPO preparation are active;
-  the next useful GPU diagnostic awaits those concrete source/runtime decisions.
+- The current large-SFT profile closed C1 at16:22:53 IST after343.73 s; all
+  six leases are released. Retained CPU analysis and GRPO preparation are active;
+  the next useful GPU screen awaits exact fixture/source/capacity admission.
   Record preparation time separately from active work without a verified gain.
+- The retained large-SFT reader completed in 164.30 s with 450 MB peak RSS.
+  Its first decision is immutable CPU layout reuse. GPU arithmetic changes follow
+  this screen because compute kernels occupy only 6.07–8.09 s of that update.
+  These profiled observations do not establish a hardware limit or predicted gain.
 - The host restarted between earlier closed jobs and the15:43 IST service
   reconciliation. Preserve the known dispatch gap; uninterrupted work and GPU
   availability during the unobserved interval are unknown.
