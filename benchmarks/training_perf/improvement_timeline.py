@@ -72,7 +72,7 @@ def recipe(label,decision=''):
     if re.search(r'grpo31|31b[_ -]grpo|large[_ -]grpo|31b.*acting|original_base.*31',text) or ('31b' in text and 'grpo' in text):return 'large_grpo'
     if re.search(r'e2b_next_train|e2b_graph_cycle|e2b_resident|e2b_decode|e2b_head_|e2b_actor_|small[_ -]grpo|e2b.*grpo',text):return 'small_grpo'
     if re.search(r'sft31|31b[_ -]sft|large[_ -]sft',text):return 'large_sft'
-    if 'e2b' in text or 'small sft' in text:return 'small_sft'
+    if 'e2b' in text or 'small sft' in text or label.lower().startswith(('low_precision_native_wide_down_capture_resume_','low_precision_actual_wide_fp8_screen_resume_')):return 'small_sft'
     return None
 
 
@@ -151,6 +151,37 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
                     scope='original6 warm-cache whole child',time_kind='Actual child launch inside one exclusive pair')
     except (KeyError,TypeError,ValueError) as error:
         meta.warnings.append(str(error)+': '+str(arm));return None
+
+
+
+def fp8_operation_pair(data,meta,jobs):
+    """Retain the declared rejected operation screen; never a training metric."""
+    try:
+        if data.get('status')!='EAGER_FP8_CANDIDATE_REJECTED_SLOWER_AND_ORIGINAL_POLICY_FAILED':
+            raise ValueError('Unrecognized FP8 operation decision')
+        directory=Path(data['evidence']['job.json']['path']).parent;job=jobs.get(directory.name,{})
+        measured=data['measurement'];qual=data['qualification'];links=[]
+        if job.get('status')!='completed' or job.get('gpus')!=[1] or measured.get('physical_GPU')!=1 or not job.get('finish_utc'):
+            raise ValueError('Actual closed GPU1 FP8 operation binding missing')
+        for name in ('job.json','launch.json','receipt.json','worker/screen-result.json'):
+            declared=data['evidence'][name];path=directory/name;link=meta.evidence(path)
+            if declared.get('path')!=str(path) or not link or declared.get('sha256')!=link['sha256']:
+                raise ValueError('FP8 operation metadata SHA/path join missing')
+            links.append(link)
+        native=data['native_fixture_provenance'];native_link=meta.evidence(native['path'])
+        if not native_link or native.get('sha256')!=native_link['sha256']:
+            raise ValueError('Actual native fixture readout SHA join missing')
+        values={arm:measured[field] for arm,field in (('control','native_wall_ms'),('candidate','candidate_wall_ms'))}
+        at=instant(data.get('completed_UTC'));decision=instant(data.get('created_utc'))
+        if at!=job['finish_utc'] or not decision or decision<at or not all(finite(v) and v>0 for v in values.values()):
+            raise ValueError('FP8 operation actual clocks/measurements missing')
+        if not measured.get('allocation_inclusive') is True or not measured.get('dynamic_quantization_included') is True:
+            raise ValueError('FP8 operation complete-cost scope missing')
+        if any(qual.get(k) is not False for k in ('numerical','pilot_training_quality','broader_quality')) or data['arithmetic_discrepancy'].get('original_policy_unchanged') is not True or values['candidate']<=values['control']:
+            raise ValueError('FP8 operation declared rejection/qualification inconsistent')
+        return dict(at=at,decision_utc=decision,values=values,job=job,evidence=[*links,native_link],measurement_scope=measured['scope'])
+    except (KeyError,TypeError,ValueError) as error:
+        meta.warnings.append(str(error)+': FP8 operation screen');return None
 
 
 def collect():
@@ -261,6 +292,12 @@ def collect():
             row=point(panel,path.stem+' · '+arm,cohort,at,metrics,[*(atomic['evidence'] if atomic else []),*evidence,*sum((jobs[x]['evidence'] for x in matched),[])],status,qualifiers,note=cfg.get('note','')+' '+quality_status+'; '+v.get('scope','')+'; MFU estimates useful FLOPs / nominal dense BF16 peak, not measured instruction utilization. GPU energy is six-board measured-loop energy, excluding CPU/RAM/PSU. Original strict numerical failures and broader quality remain separate.',scope=atomic['scope'] if atomic else 'observed quality endpoint' if cfg.get('primary_metric')=='job_seconds' else 'training loop',run_labels=matched,qualification_utc=(atomic['qualification_utc'] if atomic else qual_time) if pilot else None,primary=cfg.get('primary_metric'),metric_sources=atomic['metric_sources'] if atomic else {k:performance_path.replace('{arm}',arm)+('.'+arm if '{arm}' not in performance_path else '')+'.'+k for k in v if finite(v[k])})
             if row:row.update(source_readout=key,updates=v.get('updates'),arm=arm,throughput_comparable=cfg.get('throughput_comparable',True),input_tokens=v.get('input_tokens'),target_tokens=v.get('target_tokens'),measurement_scope=v.get('scope'))
             if row and atomic:row.update(atomic_loader_pair=True,time_kind=atomic['time_kind'],measurement_closure_utc=atomic['finish'],performance_eligible=atomic['performance_eligible'],metric_units=atomic['metric_units'],whole_child_board_energy=atomic['whole_child_board_energy'],checkpoint_conditioning=atomic['checkpoint_conditioning'],outer_pair_seconds=atomic['outer_pair_seconds'],outer_pair_receipt=atomic['outer_pair_receipt'],concurrent_host_work=atomic['host_work'])
+        if cfg.get('fp8_operation_pair'):
+            pair=fp8_operation_pair(d,meta,jobs)
+            if pair:
+                for arm,value in pair['values'].items():
+                    row=point(panel,'Actual layer15 down projection · '+('BF16' if arm=='control' else 'FP8 rejected'),cohort,pair['at'],dict(operation_ms=value),[*evidence,*pair['evidence']],status='rejected' if arm=='candidate' else 'provisional',note=cfg.get('note',''),scope='frozen down projection forward + input VJP operation pair',run_labels=[pair['job']['label']],primary='operation_ms',metric_sources={'operation_ms':'measurement.'+('native_wall_ms' if arm=='control' else 'candidate_wall_ms')})
+                    if row:row.update(source_readout=key,arm=arm,time_kind='Actual queue receipt; arm clocks unrecorded',measurement_scope=pair['measurement_scope'],measurement_closure_utc=pair['at'],qualification_utc=pair['decision_utc'] if arm=='candidate' else None,performance_eligible=False,metric_units={'operation_ms':'operation pair ms; allocations and dynamic quantization included'},independent_decision_status=d['status'])
         if cfg.get('component') and d.get('timings'):
             qualified=d.get('all8_candidate_arithmetic_qualified') is True
             component_job=jobs.get(d.get('actual_GPU_receipt',{}).get('label'),{})
