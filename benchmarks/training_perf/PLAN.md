@@ -102,12 +102,15 @@ cannot do that. This planning rejection does not prove a hardware limit.
   removable critical-path time. CPU array screening took12.63s. The common-native
   saved-adapter scorer closed at23:04:42 IST with zero training updates; actual
   CPU pilot rejection closed at23:08:38 IST. The separate generic GPU-activation
-  warmup/reset+original-update1 fit closed at23:05:39 IST; metadata and exactly
-  5280B of Adam step scalars are being verified before a first-update fit claim.
+  warmup/reset+original-update1 fit closed at23:05:39 IST; actual CPU readout
+  passes all six source/lease/memory/cleanup/220-adapter/880-state/header gates
+  and exactly1320 Adam-step1 scalars (5280B). This is first-update fit only.
   This fit does not remove attentionv8's explicit CPU gradient accumulation and
   cannot qualify quality, full-six-update memory or speed. CPU43 prepares the
   rejection diagnostic; CPU42 prepares qualified-native attention fixtures;
-  CPU44 finishes fit readout. At23:15 IST the queue reports GPUs0–5 free from
+  combine compatible capture hooks in one bounded original-update1 pair after
+  source review. CPU45 prepares the dashboard's linked pilot rejection.
+  At23:15 IST the queue reports GPUs0–5 free from
   training owners/leases, no running/pending job and no ready admitted work.
   The scheduling gap is preparation after a failed quality decision, not a
   hardware limit or active GPU work. Preserve failures and frozen sources.

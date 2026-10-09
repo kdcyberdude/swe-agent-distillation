@@ -1,0 +1,15 @@
+Default-off CPU first-update fit readout, held for root admission after actual GPU closure.
+
+The only positive decision is `FIRSTUPDATEFIT_ONLY`: one separate warmup, restore initial adapter/Adam state, and one productive original update with GPU activation storage. It checks actual all-six source/command/clock/ancestor leases, raw410 ownership and cleanup, grouped sibling lifetimes, initial220 adapter digests, original masks, finite runtime/exporter checks, allocator peaks, full adapter geometry, 880 local-state records per rank and all220 Adam step values per rank equal to1. This does not qualify numerical accuracy, pilot quality, performance, fullsix fit or sustained utilization.
+
+Root creates `readout-admitted-plan-v1.json` with `root_admitted: true`, exact preparation path/SHA, `reader_sha256`, `header_and_Adam_step_scalar_read_admitted: true`, `step_scalar_limit_bytes: 5280`, and `actual_metadata` mapping exact closed small JSON/source paths to SHA256. C0 paths are enumerated in the preparation; bind the prior closed original6 derivation/result/state metadata and the current grouped control only by their frozen referenced SHA. The reader validates its ten small source pins. Root may extend its admission source overlay with this preparation, source-proof and review pins; no frozen GPU source is altered. For actual C1, bind the closed outer receipt plus available named failure/startup/packed-rank JSON; absent exports, peaks or cleanup stay unknown.
+
+Run only after root cost admission:
+
+```sh
+taskset -c 44 env OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 CUDA_VISIBLE_DEVICES= /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-raw-resident-GPU-activation-fit-resume-20261009-readout-v1.py --run --plan /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-raw-resident-GPU-activation-fit-resume-20261009-readout-admitted-plan-v1.json
+```
+
+Budget: CPU44, one math thread, AS512MiB,90s whole worker, no GPU/framework calls, each JSON≤4MiB and all metadata≤16MiB; each header≤4MiB and all cached headers≤16MiB; output≤4MiB. It reads no input/archive/reference/checkpoint payload and hashes no safetensors payload. After all six metadata/header complete-offset/file-extent/220name/880key/shape/dtype gates, the only tensor values read are exactly220×6 F32 Adam-step offsets=5280B. Headers are separately counted. Failure branches read zero such values. Finite non-step state evidence is the original pinned exporter checks, not a new array-value verification.
+
+Cheap proof passed in0.015s: entire lifted export/grouped function inverses, unchanged historical lease function, actual adapted export invocation on a tiny synthetic step1, wrong-step2 and header-gap rejection, default-off invocation, and failure/missing-export unknown scope. It read no actual fit results or tensor payload; it does not certify the new fit job. Root retains an actual bounded CPU receipt and append-only `readout-result-v1.json`; a CPU verifier failure does not imply a GPU numerical failure or justify another training run.
