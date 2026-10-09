@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 19:21 IST. **Focus only on large SFT.**
+Updated: 09 October 2026, 20:08 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -52,9 +52,9 @@ honest separate cohorts and equivalent-quality checks.
 
 | Priority | Decision | Evidence / next action |
 | --- | --- | --- |
-| 1 | Remove repeated frozen-weight transfers and dense FSDP communication without changing gradients. | The current native forward consumes packed weights, but input backward saves and multiplies the original dense BF16 weight. Retained original gate-projection full1024/tail13 incoming and input gradients have been identified. Prepare exact BF16 reconstruction plus the original dense backward multiply before removing that owner; up/current-update6 joins remain unknown. |
-| 2 | Establish a safe prepared-weight lifetime for the structural route. | One-group gate/up operation and independent CPU readout closed successfully in 10.368 s / 0.065 s. All original Y/prepared witnesses, immutable lifetime and cleanup pass. The fixed control/candidate/candidate/control lifecycle measures 41.381 → 30.168 ms, a provisional operation-rate gain of 37.17%. This forward-only result cannot qualify VJP, training, MFU or sustained performance. |
-| 3 | Quantify what >50% requires under the current useful-work definition. | Reuse the qualified readout and six-rank attribution. Derive target update duration, identify compute/communication dependencies and assess batch sizing. Overlapping trace unions cannot be added as removable time or treated as a physics bound. |
+| 1 | Remove repeated frozen-weight transfers and dense FSDP communication without changing gradients. | The current native forward consumes packed weights, but input backward saves and multiplies the original dense BF16 weight. Exact BF16 reconstruction plus the original dense backward multiply passes the retained gate full1024/tail13 regression. V1 cleanup failed at 8,519,680 bytes; V2 proves named cuBLAS workspace release to the unchanged zero baseline. The same historical higher-reference outliers and unknown tail accuracy remain. Integrate a default-off raw-only owner; all410/FSDP/current-update6 joins remain required. |
+| 2 | Establish a safe prepared-weight lifetime for the structural route. | One-group retention passes original witnesses/lifecycle (+37.17% operation rate). A subsequent grouped-output gate passes all witnesses and halves full group GEMMs: 12 → 6. Its matched ABBA intervals are 33.829 → 22.143 ms (+52.77% operation rate), including source compilation/hashing in both arms. Integrate the original training gate/up expression and checkpoint-recompute generation guard; no training/MFU promotion yet. |
+| 3 | Quantify what >50% requires under the current useful-work definition. | The fixed-work headroom audit requires a mean update below 2.144 seconds, versus 20.795 seconds currently, to exceed 50%: 9.700× useful throughput. Preserve that denominator while removing frozen ownership and redundant group computation; assess batch sizing only as a separate quality cohort. Overlapping trace unions cannot be added as removable time or treated as a physics bound. |
 | 4 | Select the next matched training candidate. | Only after representation, gradients, memory lifetime and expected whole-update gain pass their cheap gates. Preserve original continuous Adam updates and assistant-loss objective; measure unprofiled throughput, board energy and appropriate quality before promoting a best. |
 
 Immutable CPU layout reuse is qualified within its declared scope: fresh matched
@@ -82,8 +82,10 @@ cannot do that. This planning rejection does not prove a hardware limit.
 - Full six-GPU performance comparisons exclude other GPU experiments and
   substantial CPU/storage work. Root coordinates bounded CPU44/45/46 analyses;
   root and quiet dashboard metadata use CPU47.
-- At 19:07:48 IST, the queue reported GPUs0–5 free, no running/pending job and
-  `no-ready-work`. The gap is preparation/admission time, not a hardware limit.
+- At 20:07:52 IST, after the V2 gate completed, the lease-aware queue reported
+  GPUs0–5 free, no running/pending job and
+  `no-ready-work`. The next training bindings are being prepared and validated on CPU44/45;
+  no eligible GPU experiment is ready yet. This gap does not establish a hardware limit.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
