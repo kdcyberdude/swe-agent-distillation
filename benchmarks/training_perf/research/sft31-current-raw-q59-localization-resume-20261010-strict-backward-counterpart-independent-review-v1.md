@@ -1,0 +1,7 @@
+Source review passes; root admission and actual fullcontext CUDA eligibility remain held.
+
+Both private entry inverses and the one v8 nested-gradient seam preserve the original tensor formulas, masks, forward/head/tile order, CPU FP32 accumulation, BF16 casts and original 220-adapter Adam update1. Strict True/warn False surrounds only the detached Q/K/V nested autograd.grad graph, then restores False5 before accumulation and outer projection backward. The exact registered v8 class, CUBLASNone, class ownership and all-rank warmup/productive/return counters are guarded.
+
+Actual scalar fakes exercised region success, primary gradient failure and secondary restoration failure without masking the primary. Both private native/raw routes preserve original-ready, strict-install, reset-step and observer callback ordering; completed cleanup succeeds, report-only failure rejects, and a report failure cannot replace the original failure. Generated controllers bind the new entry, exact perarm AP/mode/output and MF source map equal to AP registry plus AP hash only. Original six-GPU memory/time/artifact caps remain.
+
+No framework, arrays, actual admission or GPU execution was used. Fresh whole-source hashing, queue validation and six-rank checkpoint/flags/cleanup/finite capture remain root/runtime gates. Process-global flag policy is not a measured kernel-grid or fulltraining determinism proof. Different reduction cohorts, shared absolute primitive failures and the failed raw terminal pilot retain their prior scopes; no numerical, quality or performance promotion.

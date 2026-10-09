@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 01:54 IST. **Focus only on large SFT.**
+Updated: 10 October 2026, 02:28 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -67,7 +67,7 @@ honest separate cohorts and equivalent-quality checks.
 
 | Priority | Decision | Evidence / next action |
 | --- | --- | --- |
-| 1 | Find the first local divergence before advancing resident packed-weight ownership. | The original6 candidate55.062s /11.6804% usefulMFU versus119.858s /5.3659% control is now rejected by the fresh terminal pilot: common-native NLL2.674930 versus2.655449, delta+.019481 and repo-bootstrap upper95+.021517 exceed the original .01 margin. Retain its +117.680% loop throughput and -35.094% board energy as unqualified measurements. Source/lease/state-copy joins pass; finite arrays and matching initial220 adapter bytes do not establish equivalent training. Prepare the smallest common-checkpoint local-gradient diagnostic; do not repeat full training or quality scoring without a new decision. |
+| 1 | Qualify the full strict-attention native/raw trajectory after the matched update1 discrepancy cleared. | The original6 candidate55.062s /11.6804% usefulMFU versus119.858s /5.3659% control is now rejected by the fresh terminal pilot: common-native NLL2.674930 versus2.655449, delta+.019481 and repo-bootstrap upper95+.021517 exceed the original .01 margin. Retain its +117.680% loop throughput and -35.094% board energy as unqualified measurements. Source/lease/state-copy joins pass; finite arrays and matching initial220 adapter bytes do not establish equivalent training. Prepare the smallest common-checkpoint local-gradient diagnostic; do not repeat full training or quality scoring without a new decision. |
 | 2 | Retain the qualified grouped-output change and address the larger movement bottleneck. | The operation screen halves full-group GEMMs12→6 and measures +52.77% operation rate. Closed original six-update qualification supports +4.636% loop throughput and -10.658% loop board energy, scoped earned pilot reused. CPU verifier declaration failure is retained; the exact declaration-only adapter passes without rerunning training. The operation gain is not transferred; fresh numerical/NLL, broader quality and long stability remain unknown. |
 | 3 | Remove the source-supported attention backward CPU round trips. | All12 current-profile readouts and the small aggregate pass. Actual factory25→22→18→17→9 selects attentionv8: reverse query/head chunks copy gradients to CPU, accumulate gK/gV there and copy back. Rank2 backward has1.945/1.743s GPU-untracked gaps; attribution remains partial. A minimal same-order GPU-accumulation candidate is frozen, with at most126,091,264B added gradient-buffer/cast storage at actualT1924. Capture qualified-native represented QKV/incoming gradients and declare FP32-reference tolerances before an operation screen. Keep this separate from the failed raw base. |
 | 4 | Specialize and fuse the measured critical path, then qualify sustained training. | Choose megakernel scheduling/fusion from actual4090/5090 compute, storage and PCIe dependencies after structural bytes are removed. Preserve original continuous Adam updates and assistant-loss objective. Screen operation numerics, then matched complete-training throughput/energy and appropriate quality; reserve two productive hours for a qualified milestone. |
@@ -221,7 +221,7 @@ cannot do that. This planning rejection does not prove a hardware limit.
   parameters and Adam first moments vary between the retained native runs.
   These post-reduction/clipping states do not prove independent local errors
   or define a same-observer repeat distribution. No quality waiver follows.
-- Next decision: a scoped strict-attention-backward native/raw counterpart
+- Previous decision: a scoped strict-attention-backward native/raw counterpart
   using matching observers and one original update per arm. Source design
   brackets only the existing attention autograd call and restores deterministic
   flags before linear cuBLAS. Implementation, admission and actual mixed-GPU
@@ -240,3 +240,23 @@ cannot do that. This planning rejection does not prove a hardware limit.
 
 Evidence and current status: `../results/training_perf/optimization-stage-status.json`.
 [Open progress in the browser](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
+
+- Scoped strict native/raw update1 captures closed C0 at02:19:32/02:23:05 IST.
+  Actual all-six source/lease/commoninitial220/Adam/header/observer/owner cleanup
+  eligibility passes; each rank restores960warmup+960productive regions and120
+  complete backwards. One CPU pass996,815,776B/1.924s verifies all28 observed
+  finiteBF16 boundaries exact; all6 reduced/clipped gradient digests and global
+  norm4.715810000821177 match. This removes the observed discrepancy in this
+  matched strict cohort, not absolute numerical failures or the rejected old
+  raw pilot. Instrumented job times148.557/85.875s do not qualify performance.
+  CPU43 prepares the full original6 strict native/raw trajectory and fresh
+  terminal pilot; root owns source/cost review and actual queue admission.
+- Local Q/V forward sibling reuse is source-feasible with at most15,761,408B
+  selectedV output atT1924. K uses whole-input geometry; global attention has
+  no separateV; backward checkpoint recomputation remains unchanged. The
+  source-only20% localQKV row-work reduction has unknown whole-training gain.
+  Actual alias/checkpoint/retained-byte/owned-cost screens are pending.
+- The quiet dashboard refreshed at02:26:43 IST: all4 panels have489 actual
+  date points;1427 unique point/new-evidence links returnHTTP200. Renderer and
+  builder remain unchanged. Current qualifiedMFU5.3364% and rejected11.6804%
+  remain separate; no strict diagnostic promotion or hardware-limit claim.
