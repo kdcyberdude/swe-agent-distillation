@@ -1,0 +1,5 @@
+Source review passes; root admission and actual raw CUDA capture eligibility remain held.
+
+The 33 exact seams reproduce the frozen native V2 entry as the raw-only candidate route. The exact selected worker keeps CPU activation storage, original warmup/reset, batch0, 220 LoRA parameters, Adam update1 and BF16/native arithmetic. The observer retains the original forward and input-VJP bodies; its actual private installer fake preserves a constructor error when rollback also fails. The actual common-input prerequisite passes both full-W byte witnesses and all 16 original VJP calls, and the earned native fixture retains its seven structural gates.
+
+Runtime raw installation, checkpoint counts, finite tensors, initial state, source/leases, caps and cleanup still require the actual candidate capture. The stale descriptive child worker/control placeholder is not executed; generated code chooses worker/candidate. CPU42 owns the exact queue/manifest review. No numerical, pilot or performance promotion follows from this source review.
