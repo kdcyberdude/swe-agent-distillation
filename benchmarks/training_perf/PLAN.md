@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 12:25 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 12:50 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
@@ -19,10 +19,10 @@ experiment prepared. Source checkpoints and cleanup use focused commits.
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Small GRPO / precision agent; root admits | TRAIN29 stopped at a graph-route guard with one prompt token remaining. Inspect the native FULL-mode dispatch rule and retained witness; prepare a targeted regression if the guard misclassifies a legal route. | Resolve the first local failure before another collector. CPU45, 1 GiB; no GPU retry or full reader merely to confirm missing grades. |
-| 2 | Large GRPO / root | Completed request counters report 373.46 s journal persistence in a failed 1810.33 s episode. One-request integrity audit passed. KEEP_SIZE allocation replay was slower; reject it. Inspect whether independent compute can overlap persistence while preserving the acknowledgment contract. | Preserve every fsync-before-ack and exact bytes/recovery. Completed screen: CPU21, 1 GiB, 2.87 s; 512 action fsyncs. All four pairs were slower (median +3.94% time), so no source integration. |
-| 3 | Small SFT / kernel preparation agent; root admits | Retained GPU4 profile has 0.512 s attention BMM and 0.192 s row kernels in a 1.980 s kernel union. Prepare narrow attention fusion from retained inputs and incoming gradients. | Establish removable work and forward/backward correctness before a short component screen. Whole-job gain remains unknown. BF16 baseline; no new FP64 training. |
-| 4 | Large SFT / source preparation agent; root admits | Cached6 pilot NLL is noninferior; provisional loop rate is 23.45% higher, but the prior timing has concurrent host work. Prepare an isolated performance comparison reusing earned quality evidence where valid. | Same workload, hardware and objective; reserve GPUs0–5. Bound cost and avoid repeating the held-out quality test without a new reason. |
+| 1 | Small GRPO / precision agent; root admits | Installed native dispatch and retained continuity identify a legal one-token prompt tail misclassified by the original guard. Targeted correction passes both retained chats and rejects 13 invalid cases; finish its bounded runtime route. | Resolve the first local failure before another collector. CPU45, 1 GiB; no full reader merely to confirm missing grades. Runtime correctness and a genuine learner cycle remain unknown. |
+| 2 | Large GRPO / persistence preparation agent; root admits | Integrity audit passed; KEEP_SIZE allocation replay was slower and rejected. The synchronous callback blocks the next dispatch while persisting actions. Inspect caching of repeated immutable manifest hashing and prepare a narrow timestamp decision. | Preserve every fsync-before-ack and exact bytes/recovery. CPU46, 1 GiB; no async protocol integration. Completed replay: 2.87 s, 512 fsyncs; all four pairs slower (median +3.94% time). The 373.46 s writer counter is not verified GPU-idle time. |
+| 3 | Small SFT / kernel agent plus independent reviewer; root admits | BF16 softmax/AV packing fusion prepared. CPU arithmetic/layout proof passed; v2 reference binding corrects a caught digest typo without rerunning GPU work. Admit its retained-input screen after independent review. | GPU4 only, 10 GiB GPU, 2 CPU/math1, 8 GiB RAM, 240 s; compile150 s/screen60 s. Exact output and all Q/K/V VJPs first; stop clearly slower pairs. Whole-job gain remains unknown. |
+| 4 | Large SFT / root; source preparation complete | Cached6 pilot NLL is noninferior; prior timing remains provisional. An isolated performance-only two-arm route is ready with 190 source pins checked; reuse earned quality evidence only with valid actual joins. | Same six-update workload and GPUs0–5, 24 CPU/math4, 208 GiB RAM, 2700 s maximum. Dispatch after the short GPU4 screen and all heavy preparation settle. New whole-job cohort omits quality evaluation in both arms; older NLL-inclusive jobs are incompatible. |
 
 Completed decisions: KEEP_SIZE storage allocation was rejected after all four
 pairs slowed down; original durability is preserved.
