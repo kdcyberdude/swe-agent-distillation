@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 04:39 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 05:03 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -108,13 +108,38 @@ layout and reduction execution remain unobserved. Accuracy gates stay held.
 The original6 V2 source successor preserves primary failures and normal
 receipts, with118 source/cleanup checks; independent review precedes admission.
 
-Prepare the next numeric operation on CPU44, original6 packet on CPU46 and
-shared-native two-terminal pilot on CPU45 concurrently. The original6 design
-derives every rank's120warmup+720productive regions/420backwards from actual
-schedule lengths. One provisional trajectory and fresh quality screen can
-resolve the genuine learner regression while inherited primitive gates stay
-held. A fresh default timing control or strict-native attribution trajectory
-answers a separate decision; do not repeat them without that need.
+The observer-free replica32 original6 trajectory completed C0 at04:48:57 IST
+in109.643s. It performed six genuine Adam updates from commoninitial220, with
+the original batches and warmup reset. Loop71.695s /821.671 input tokens/s /
+8.9705% nominal usefulMFU /100,022.685J is provisional. Whole child105.082s /
+124,754.965J has a different scope. Root still requires fresh terminal/state
+integrity and the current-default6 versus new replica6 shared-native pilot;
+no numerical, quality or controlled performance promotion is earned yet.
+
+The actual CPU terminal reader V1 stopped before payload on a missing module
+binding: retained validate_witness uses pathlib.Path. Its immutable V2 adds the
+module binding and checks allsix actual metadata witnesses before payload.
+The actual CPU pass completed C0 in7.255s:351,104,240B read once, full220 BF16
+terminal and allsix880-tensor Adam6 states finite, represented/whole hashes
+and terminal-to-rank-shard joins pass. All eight source/runtime/resource gates
+pass. The fresh integrity derives from that same pass; training did not rerun.
+The shared-native two-terminal quality pilot was admitted and dispatched at
+05:03:56 IST after260 source pins and actual worker/controller/queue admission.
+Its .01 point and upper95 repository-bootstrap decision remains pending.
+
+The same-rank critical-step phase totals put83.334% of productive time in
+backward and16.195% in forward; optimizer updates take0.041%. These wall
+intervals include waits and do not establish GPU occupancy or bandwidth.
+Prepare a complete-update profile to separate attention launch/compute,
+gradient movement, communication and CPU dispatch before choosing another
+kernel. The retained512-operand CPU screen shows compensated FP32 reduction
+helps one selected row but not both; it is not a complete accuracy repair.
+
+Prepare the profile on CPU44, corrected runtime reader on CPU46 and pilot
+admission review on CPU45 concurrently. Root runs the one-pass closure on
+CPU47, then admits the saved-terminal pilot after fresh owners/lease checks.
+A fresh default timing control or strict-native attribution trajectory answers
+a separate decision; do not repeat them without that need.
 GPUs0–5 are released after completion;
 there is no useful admitted GPU job during these dependencies. This gap does
 not establish a hardware limit. Other recipes remain parked.
