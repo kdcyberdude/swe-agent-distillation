@@ -110,9 +110,10 @@ def known_result_paths():
 
 def loader_pair_arm(data,arm,meta,jobs,qualification_time):
     """Declared atomic pair only; retain child scopes without outer-job fallback."""
-    expected=QUEUE/'sft31_row_only_cached6_matched_pair_resume_20261009_v1'
+    isolated=data.get('schema')=='sft31_isolated_cached6_performance_only_readout_v1'
+    expected=QUEUE/('sft31_row_only_cached6_isolated_perf_pair_resume_20261009_v1' if isolated else 'sft31_row_only_cached6_matched_pair_resume_20261009_v1')
     try:
-        if data.get('schema')!='sft31_loader_only_matched_original_cached6_readout_v1' or arm not in ('control','candidate'):
+        if data.get('schema') not in ('sft31_loader_only_matched_original_cached6_readout_v1','sft31_isolated_cached6_performance_only_readout_v1') or arm not in ('control','candidate'):
             raise ValueError('Unrecognized atomic loader-pair schema/arm')
         binding=data['operation'];directory=Path(binding['job']);job=jobs.get(directory.name,{})
         if directory!=expected or job.get('status')!='completed' or not job.get('finish_utc') or job.get('gpus')!=list(range(6)):
@@ -127,7 +128,7 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
             raise ValueError('Atomic loader-pair child arm/path/completion mismatch')
         if not start or not finish or not job.get('start_utc') or not job['start_utc']<=start<finish<=job['finish_utc']:
             raise ValueError('Atomic loader-pair actual child clocks outside outer receipt')
-        if not finite(seconds) or seconds<=0 or seconds!=declared or data.get('actual_whole_queue_wall',{}).get(arm)!=seconds:
+        if not finite(seconds) or seconds<=0 or seconds!=declared or (not isolated and data.get('actual_whole_queue_wall',{}).get(arm)!=seconds):
             raise ValueError('Atomic loader-pair whole-child timing scope mismatch')
         board=receipt.get('complete_child_board_energy',{});warm=receipt.get('checkpoint_conditioning',{})
         if data.get('complete_child_board_energy',{}).get(arm)!=board or data.get('checkpoint_conditioning',{}).get(arm)!=warm:
@@ -138,17 +139,55 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
         eligible=data.get('performance_qualified') is True
         qt=instant(qualification_time)
         if qt and qt<job['finish_utc']:qt=None
+        links=[link]
+        if isolated:
+            cpu=jobs.get('sft31_row_only_cached6_isolated_perf_pair_CPU_readout_resume_20261009_v1',{})
+            if cpu.get('kind')!='cpu' or cpu.get('status')!='completed' or cpu.get('gpus')!=[] or not qt or qt!=cpu.get('finish_utc'):
+                raise ValueError('Isolated pair actual CPU decision clock missing')
+            links.insert(0,meta.evidence(RESEARCH/'sft31-row-only-cached6-isolated-perf-readout-resume-20261009-result-v3.json'))
+            created=instant(data.get('created_utc'))
+            if not created or not cpu['start_utc']<=created<=qt or qt<job['finish_utc']:
+                raise ValueError('Isolated pair readout clock outside actual CPU decision')
+            if data.get('status')!='ISOLATED_COMPARABLE_PERFORMANCE_WITH_SCOPED_EARNED_PILOT_REUSE' or not eligible:
+                raise ValueError('Isolated pair performance decision unrecognized')
+            reuse=data['pilot_quality_reuse']
+            if any(reuse.get(k) is not True for k in ('earned_old_pilot','scoped_reuse_supported','unchanged_source_protocol_initialization_and_Adam_export_contract_verified')) or reuse.get('fresh_pilot') is not False:
+                raise ValueError('Isolated pair scoped earned-pilot reuse missing')
+            if any(data.get(k) is not False for k in ('fresh_training_quality_qualified','numerical_qualified','broader_quality_qualified','automatic_promotion','physics_limit')) or data.get('equivalent_quality_observation') is not None:
+                raise ValueError('Isolated pair unearned fresh or broader qualification')
+            host=data['concurrent_host_work'];assessment=host['assessment']
+            for declared_link in (host['evidence'],reuse['evidence']):
+                actual_link=meta.evidence(declared_link['path'])
+                if not actual_link or actual_link['sha256']!=declared_link.get('sha256'):
+                    raise ValueError('Isolated pair isolation/pilot SHA join missing')
+                links.append(actual_link)
+            if meta.load(host['evidence']['path'])!=assessment or assessment.get('operation')!=binding or assessment.get('violations')!=[] or any(assessment.get(k) is not True for k in ('no_competing_GPU_jobs','no_competing_heavy_host_work','watcher_refresh_deferred','no_duration_subtraction')):
+                raise ValueError('Isolated pair actual isolation assessment mismatch')
+            for name in ('receipt.json','launch.json','job.json'):
+                outer=directory/name;outer_link=meta.evidence(outer)
+                if not outer_link or data['evidence_SHA256'].get(str(outer))!=outer_link['sha256']:
+                    raise ValueError('Isolated pair outer receipt/source SHA join missing')
+                links.append(outer_link)
+            if meta.load(directory/'receipt.json')!=data['outer_pair_receipt'] or data['outer_pair_wall_seconds']!=data['outer_pair_receipt']['wall_seconds']:
+                raise ValueError('Isolated pair outer receipt scope mismatch')
+            protocol=data['original_protocol']
+            if protocol.get('input_tokens')!=58910 or protocol.get('target_tokens')!=2365 or protocol['scope'].get('measured_batch_indices')!=list(range(6)) or len(protocol['scope'].get('batch_sha256',[]))!=6:
+                raise ValueError('Isolated pair represented original6 protocol mismatch')
+            if any(flag in receipt['command'] for flag in ('--quality-inputs','--quality-inputs-sha256')) or not finite(loop.get('seconds')) or loop['seconds']<=0 or not math.isclose(loop['input_tokens_per_second'],58910/loop['seconds'],rel_tol=1e-10):
+                raise ValueError('Isolated pair loop/evaluation scope mismatch')
+            links.extend(cpu['evidence'])
         metrics={k:loop.get(k) for k in ('input_tokens_per_second','mean_update_seconds','target_tokens_per_second','input_tokens_per_joule')}
         metrics.update(gpu_joules=loop.get('joules'),useful_mfu_pct=loop.get('estimated_mfu_pct_of_nominal_dense_bf16'),
                        job_seconds=seconds,whole_child_gpu_joules=board.get('joules'))
         sources={k:'performance.'+arm+'.'+k for k in loop if finite(loop[k])}
         sources.update(gpu_joules='performance.'+arm+'.joules',useful_mfu_pct='performance.'+arm+'.estimated_mfu_pct_of_nominal_dense_bf16',
                        job_seconds='arms.'+arm+'.receipt.whole_child_wall_seconds',whole_child_gpu_joules='arms.'+arm+'.receipt.complete_child_board_energy.joules')
-        return dict(at=start,finish=finish,metrics=metrics,metric_sources=sources,evidence=[link],qualification_utc=qt,
+        return dict(at=start,finish=finish,metrics=metrics,metric_sources=sources,evidence=links,qualification_utc=qt,
                     performance_eligible=eligible,whole_child_board_energy=board,checkpoint_conditioning=warm,
                     outer_pair_seconds=data.get('outer_pair_wall_seconds'),outer_pair_receipt=data.get('outer_pair_receipt'),
                     host_work=data.get('concurrent_host_work'),metric_units={'job_seconds':'whole child seconds','gpu_joules':'measured-loop GPU board J'},
-                    scope='original6 warm-cache whole child',time_kind='Actual child launch inside one exclusive pair')
+                    scope='original6 warm-cache whole child',time_kind='Actual child launch inside one exclusive pair',
+                    baseline_arm='control',pilot_quality_reuse=data.get('pilot_quality_reuse'),equivalent_quality_observation=data.get('equivalent_quality_observation'))
     except (KeyError,TypeError,ValueError) as error:
         meta.warnings.append(str(error)+': '+str(arm));return None
 
@@ -250,6 +289,8 @@ def collect():
         if not path.exists():continue
         d=meta.load(path,large=key in {x['path'] for x in catalog.get('readouts',[])});panel=cfg.get('recipe')
         if not d or not panel:continue
+        if cfg.get('required_sha256') and meta.evidence(path)['sha256']!=cfg['required_sha256']:
+            meta.warnings.append('Declared readout SHA mismatch; no point inferred: '+key);continue
         evidence=[meta.evidence(path)];selection=meta.load(ROOT/cfg['selection']) if cfg.get('selection') else None
         if selection:evidence.append(meta.evidence(ROOT/cfg['selection']))
         qualification_receipt=meta.load(ROOT/cfg['qualification_receipt']) if cfg.get('qualification_receipt') else None
@@ -291,7 +332,7 @@ def collect():
             if atomic:metrics=atomic['metrics']
             row=point(panel,path.stem+' · '+arm,cohort,at,metrics,[*(atomic['evidence'] if atomic else []),*evidence,*sum((jobs[x]['evidence'] for x in matched),[])],status,qualifiers,note=cfg.get('note','')+' '+quality_status+'; '+v.get('scope','')+'; MFU estimates useful FLOPs / nominal dense BF16 peak, not measured instruction utilization. GPU energy is six-board measured-loop energy, excluding CPU/RAM/PSU. Original strict numerical failures and broader quality remain separate.',scope=atomic['scope'] if atomic else 'observed quality endpoint' if cfg.get('primary_metric')=='job_seconds' else 'training loop',run_labels=matched,qualification_utc=(atomic['qualification_utc'] if atomic else qual_time) if pilot else None,primary=cfg.get('primary_metric'),metric_sources=atomic['metric_sources'] if atomic else {k:performance_path.replace('{arm}',arm)+('.'+arm if '{arm}' not in performance_path else '')+'.'+k for k in v if finite(v[k])})
             if row:row.update(source_readout=key,updates=v.get('updates'),arm=arm,throughput_comparable=cfg.get('throughput_comparable',True),input_tokens=v.get('input_tokens'),target_tokens=v.get('target_tokens'),measurement_scope=v.get('scope'))
-            if row and atomic:row.update(atomic_loader_pair=True,time_kind=atomic['time_kind'],measurement_closure_utc=atomic['finish'],performance_eligible=atomic['performance_eligible'],metric_units=atomic['metric_units'],whole_child_board_energy=atomic['whole_child_board_energy'],checkpoint_conditioning=atomic['checkpoint_conditioning'],outer_pair_seconds=atomic['outer_pair_seconds'],outer_pair_receipt=atomic['outer_pair_receipt'],concurrent_host_work=atomic['host_work'])
+            if row and atomic:row.update(atomic_loader_pair=True,time_kind=atomic['time_kind'],measurement_closure_utc=atomic['finish'],performance_eligible=atomic['performance_eligible'],metric_units=atomic['metric_units'],whole_child_board_energy=atomic['whole_child_board_energy'],checkpoint_conditioning=atomic['checkpoint_conditioning'],outer_pair_seconds=atomic['outer_pair_seconds'],outer_pair_receipt=atomic['outer_pair_receipt'],concurrent_host_work=atomic['host_work'],baseline_arm=atomic['baseline_arm'],is_baseline=arm==atomic['baseline_arm'],pilot_quality_reuse=atomic['pilot_quality_reuse'],equivalent_quality_observation=atomic['equivalent_quality_observation'])
         if cfg.get('fp8_operation_pair'):
             pair=fp8_operation_pair(d,meta,jobs)
             if pair:
