@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 04:19 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 04:39 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -18,9 +18,9 @@ The original optimization goal remains active.
 
 | Priority | Decision | Verification |
 | --- | --- | --- |
-| 1 | Verify the wider native-order path in a complete update. | Both architectures preserve all Y/gQ/gK/gV operation pairs/repeats. The raw-only original update1 completed on GPUs0–5, reusing both strict4 controls. All six gradient digests/norms, common initial220, Adam1,120warmup+120productive strict regions,120backward returns and owned registry/observer/owner cleanup pass. Independently compare observer28 saved values before accepting the integration. No controlled whole-training gain is inferred. |
+| 1 | Verify the wider native-order path in a complete update. | Both architectures preserve all Y/gQ/gK/gV operation pairs/repeats. The raw-only original update1 completed on GPUs0–5, reusing both strict4 controls. All six gradient digests/norms, common initial220, Adam1,120warmup+120productive strict regions,120backward returns and owned registry/observer/owner cleanup pass. Independent observer28 saved-value comparison is exact and finite. No controlled whole-training gain is inferred. |
 | 2 | Verify arithmetic and gradients before promotion. | Compare strict4/private32 repeats and retained independent FP32 references; inspect significant and zero-row errors. Grouping GQA contributions can change rounding, so the old residency-pair tolerance is diagnostic. Existing absolute-reference failures remain unresolved. No new FP64 reference contractions or retrospective tolerance change. |
-| 3 | Recover the raw-owner whole-training gain with quality. | Scoped strict native/raw update1 diagnostics make all28 observed BF16 boundaries, all6 reduced/clipped gradient digests and gradient norm exact. Hold the observer-free original6 packet until favorable strict-backward cost and appropriate numerical evidence. Then qualify genuine continuous Adam updates and fresh common-native terminal pilot, including strict versus default quality. |
+| 3 | Recover the raw-owner whole-training gain with quality. | Scoped strict native/raw update1 diagnostics make all28 observed BF16 boundaries, all6 reduced/clipped gradient digests and gradient norm exact. The replica32 cost screen supports one provisional observer-free original6 trajectory while primitive accuracy stays held. Fix the demonstrated failure-reporting defect before admission; then verify six genuine Adam updates and fresh common-native terminal pilot. Strict-native versus default attribution requires its own genuine terminal if that decision becomes necessary. |
 | 4 | Remove remaining movement and qualify sustained performance. | Same-order GPU gradient-buffer accumulation has a passing strict operation pair on SM120 but unresolved absolute-reference and SM89 coverage. Local Q/V forward reuse is source-feasible; K uses whole-input geometry, and global attention has no separateV. Rank these against complete-update profiles once the larger dependency is resolved. |
 
 The strict cost profile closed C0 at02:49:03 IST in10.632s. The earlier profile
@@ -88,6 +88,25 @@ The launch-cost obstacle is substantially reduced; inherited numerical and
 fresh terminal-pilot gates remain. An observer-free original6 design requires
 120warmup+720productive regions and420complete backwards perrank, rather
 than reusing the update1 installer's hard-coded counts.
+
+The internalFP32out/delta V1 queue job stopped C1 at04:36:57 IST after2.040s,
+before fixture extraction or Torch import: the reused load_reader accepts two
+arguments, while its caller passed three. Root renewed all33 source/AP archive
+pins, actual argv and inherited lease descriptors; zero native calls completed.
+Prepare an immutable V2 with the corrected call and real helper-signature checks.
+The original6 V1 source review also found that a final grouped-receipt write
+could mask a training failure. Its successor must preserve the original error
+and record secondary cleanup errors. Neither failure permits qualification.
+
+The corrected internalFP32 diagnostic completed C0 at04:43:16 IST in4.832s.
+Both native gQ rows exactly reproduce their captured values in both repeats;
+all41 sources/archives, argv/GPU1 UUID/leases and four full calls pass.
+Allocator230.3MB returned to0 and flags restored. Against Decimal120u, row21
+operand-dot error is2.834e-12 and source-expression reduction error2.339e-11;
+row1 errors4.469e-11 and-2.518e-11 partly cancel. Actual native temporary,
+layout and reduction execution remain unobserved. Accuracy gates stay held.
+The original6 V2 source successor preserves primary failures and normal
+receipts, with118 source/cleanup checks; independent review precedes admission.
 
 Prepare the next numeric operation on CPU44, original6 packet on CPU46 and
 shared-native two-terminal pilot on CPU45 concurrently. The original6 design
