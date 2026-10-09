@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 00:08 IST. **Focus only on large SFT.**
+Updated: 10 October 2026, 00:21 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -134,6 +134,15 @@ cannot do that. This planning rejection does not prove a hardware limit.
   No new training capture is needed. Operation budget: one matching GPU1,
   worker180s/queue210s, RAM4GiB, allocator3GiB, references512MiB. Full training
   remains dependent on numerical qualification and actual source admission.
+- Actual operationV3 closed C1 at00:13:54 IST in10.45s. Both local/global
+  cases and reusable FP32 references were retained. Source, represented-input,
+  lease and cleanup joins pass; owned allocator returns0→0, peak2.309GB.
+  Native and candidate Y/gK/gV repeat and paired comparisons are exact, but
+  gQ repeats vary in the second query chunk and both implementations fail the
+  declared absolute/reference and zero-row screens. This does not attribute
+  the failure to GPU accumulation. The conditional training entry remains
+  held. Next: isolate native backward determinism and reference outliers on
+  these retained inputs without changing tolerances or repeating training.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
