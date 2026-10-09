@@ -1,10 +1,11 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 12:50 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 13:35 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
-1. Rank work by measured critical-path cost and blocking dependencies.
+1. Rank work by measured critical-path cost and blocking dependencies. Prioritize
+   credible paths to 1.5×–2× whole-job speed; distinguish estimates from gains.
 2. Prepare independent source changes and diagnostics in parallel.
 3. Admit a bounded experiment with pinned sources, owners, leases and limits.
 4. Retain the result, including failures. Separate numerical checks, pilot
@@ -19,13 +20,16 @@ experiment prepared. Source checkpoints and cleanup use focused commits.
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Small GRPO / precision agent; root admits | Installed native dispatch and retained continuity identify a legal one-token prompt tail misclassified by the original guard. Targeted correction passes both retained chats and rejects 13 invalid cases; finish its bounded runtime route. | Resolve the first local failure before another collector. CPU45, 1 GiB; no full reader merely to confirm missing grades. Runtime correctness and a genuine learner cycle remain unknown. |
-| 2 | Large GRPO / persistence preparation agent; root admits | Integrity audit passed; KEEP_SIZE allocation replay was slower and rejected. The synchronous callback blocks the next dispatch while persisting actions. Inspect caching of repeated immutable manifest hashing and prepare a narrow timestamp decision. | Preserve every fsync-before-ack and exact bytes/recovery. CPU46, 1 GiB; no async protocol integration. Completed replay: 2.87 s, 512 fsyncs; all four pairs slower (median +3.94% time). The 373.46 s writer counter is not verified GPU-idle time. |
-| 3 | Small SFT / kernel agent plus independent reviewer; root admits | BF16 softmax/AV packing fusion prepared. CPU arithmetic/layout proof passed; v2 reference binding corrects a caught digest typo without rerunning GPU work. Admit its retained-input screen after independent review. | GPU4 only, 10 GiB GPU, 2 CPU/math1, 8 GiB RAM, 240 s; compile150 s/screen60 s. Exact output and all Q/K/V VJPs first; stop clearly slower pairs. Whole-job gain remains unknown. |
-| 4 | Large SFT / root; source preparation complete | Cached6 pilot NLL is noninferior; prior timing remains provisional. An isolated performance-only two-arm route is ready with 190 source pins checked; reuse earned quality evidence only with valid actual joins. | Same six-update workload and GPUs0–5, 24 CPU/math4, 208 GiB RAM, 2700 s maximum. Dispatch after the short GPU4 screen and all heavy preparation settle. New whole-job cohort omits quality evaluation in both arms; older NLL-inclusive jobs are incompatible. |
+| 1 | Large SFT / qualification agent; root reviews | Isolated cached6 pair completed: candidate 337.50 s, matching control 850.28 s, provisional 2.52× whole-job rate. Bind actual source, leases, six updates, gradients/Adam/exports, host isolation and scoped reuse of earned pilot quality. | CPU44/math1, bounded held reader. Same six-update workload on GPUs0–5; both arms omit quality evaluation. Old NLL-inclusive timings are incompatible. Training-loop, time-to-quality and broader qualification are separate. |
+| 2 | Small GRPO / qualification agent; root admits | Corrected original TRAIN29 attempt0 completed in 90.35 s: eight real calls, 2223 captured actions, actual strict-grader reward0. Independently verify source, q, reset and cleanup before preparing original suffix1–5. | Released GPU0; completed caps5 CPU/math2, 64 GiB RAM, 30,000 MiB added VRAM, 1320 s outer. Original seed731731/task#29. No K6 variance or learner admission from one diagnostic; no speed gain presumed. |
+| 3 | Small SFT / preparation agent; root admits | Rank current selected workload's exposed compute, memory, PCIe and dependency costs for structural gains. Prepare the next useful bounded profile from current source composition. | CPU45/math1, 2 GiB. Older AV fusion's 2.22% component gain is parked; it does not compound with the selected pointer AV/compact-backward baseline. No whole-job, energy or bandwidth gain established. |
+| 4 | Large GRPO / profiling preparation agent; root admits | Prepare correlated native CPU/CUDA trace on the next already-required ACTING request. Rank same-budget K6 concurrency, dominant SM120 operations and legal tool/SUMMARY overlap from exposed stage costs. | CPU46/math1, 1 GiB source preparation; trace held pending inverse/native import binding/admission, at most64 actions/30 s/256 MiB. Original durability and scheduler remain intact. No qualified complete cycle. |
 
 Completed decisions: KEEP_SIZE storage allocation was rejected after all four
-pairs slowed down; original durability is preserved.
+pairs slowed down; original durability is preserved. Stat-based manifest hashing
+was rejected after a changed-byte metadata collision. Storage microtasks are
+parked. Eliminating all reported completed-request writer counters gives only a
+conditional 1.272× failed-episode scenario, not a complete-cycle bound.
 
 The eager FP8 forward/input-VJP pair was slower: 2.790759 versus 2.525603 ms.
 Keep it rejected. Attribute conversion/GEMM costs before proposing fusion;
@@ -41,6 +45,11 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
   substantial host/storage work. Keep running sources stable.
 - Storage comparisons need a quiet filesystem window. The current screen has
   closed; its window is released for dashboard validation and source preparation.
+- The full-six comparison closed at 13:17 IST; its quiet hold is released. The
+  GPU0 diagnostic closed at 13:35 IST and released its lease. Current useful work
+  is CPU qualification and structural profiling preparation; no next GPU job is
+  ready for admission yet. Record this dispatch gap separately from active work
+  without a verified gain.
 - Dashboard refresh and GPU monitoring remain local and quiet. No chat telemetry.
 
 ## Decisions and stopping rules
