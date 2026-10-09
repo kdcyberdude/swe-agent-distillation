@@ -1,0 +1,13 @@
+# Strict original6 reference packet — held
+
+The prepared comparison runs the unchanged warmup/reset and six genuine Adam updates on the original six batches. Both native and raw ownership arms use the earned private strict nested-attention backward helper. No q59 observation or extra adapter digest is added to training timing. Native retains 410 dense FSDP projections and 240 CPU layouts; raw retains the existing 410 packed owners. The original 220 LoRA parameters, global norm, clip and Adam are unchanged.
+
+**Do not dispatch this packet yet.** Root observed a large strict backward cost in the oneupdate captures. Those timings are diagnostic; they are not a qualified performance comparison. This is `HELD_REFERENCE_QUALITY_DIAGNOSTIC`, `GPU_ready=false`. Actual admission additionally requires `strict_backward_cost_screen_passed=true` after a favorable bounded screen. Profile or resolve that cost first.
+
+The wholefile inverse is exactly 11 worker seams and 3 controller seams. The generated training source in each arm differs from earned original6 only by the first productive scalar marker after the existing reset/digest guard. The helper restores False5 before the original outer linear VJP/clip/Adam. Completion requires 420 full attention backwards per rank (60 layers × warmup+6 updates), restoration and all original source/lease/export contracts. The stdlib proof covers actual outer/inner namespaces, ready/marker functions and primary/secondary cleanup failures; it grants no tensor or training qualification.
+
+The future root AP must preserve the prep and original prerequisite contracts. The MF contains exactly the AP source registry plus AP itself. Its command uses `--output {output}`; the queue expands that once to `<job>/worker`, with candidate/control children below it. Root must run actual entry admission and queue validation on the final concrete arguments before any enqueue.
+
+Budget remains exclusive GPUs0–5 (6 excluded), 24 CPUs/math4, 208 GiB RAM; 600s/rank,630s/child,1380s/controller,1440s/queue,2GiB artifacts and unchanged perboard caps. Keep sources stable while running.
+
+Oneupdate exactness cannot establish sixupdate or heldout quality. The held terminal-pilot contract reuses the original shared native forward-only scorer and 44-example masks, with zero new learner updates and its original bounded cost. Fresh full6 closure/state/terminal hashes are required. Strict-native versus default quality is an independent gate; two strict scores cannot promote over the current defaultbest. Absolute numerical accuracy, broader quality, time to equivalent quality, sustained speed and hardware limits remain unknown. No longer pilot worker is prepared or run at this stage.
