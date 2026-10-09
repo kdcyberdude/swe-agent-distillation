@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 03:49 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 04:14 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -18,7 +18,7 @@ The original optimization goal remains active.
 
 | Priority | Decision | Verification |
 | --- | --- | --- |
-| 1 | Verify the wider native-order path in a complete update. | Both SM89 and SM120 preserve all Y/gQ/gK/gV pairs/repeats, including hashes. Backward falls414.376→93.403ms locally and729.842→145.899ms globally on SM89;400.908→95.488ms and699.869→140.013ms on SM120. Prepare one raw-only original update1, reusing both earned strict4 controls and observer28. Bind private forward through an owned attention registry entry and restore it on all exits. No whole-training gain is inferred. |
+| 1 | Verify the wider native-order path in a complete update. | Both architectures preserve all Y/gQ/gK/gV operation pairs/repeats. The raw-only original update1 completed on GPUs0–5, reusing both strict4 controls. All six gradient digests/norms, common initial220, Adam1,120warmup+120productive strict regions,120backward returns and owned registry/observer/owner cleanup pass. Independently compare observer28 saved values before accepting the integration. No controlled whole-training gain is inferred. |
 | 2 | Verify arithmetic and gradients before promotion. | Compare strict4/private32 repeats and retained independent FP32 references; inspect significant and zero-row errors. Grouping GQA contributions can change rounding, so the old residency-pair tolerance is diagnostic. Existing absolute-reference failures remain unresolved. No new FP64 reference contractions or retrospective tolerance change. |
 | 3 | Recover the raw-owner whole-training gain with quality. | Scoped strict native/raw update1 diagnostics make all28 observed BF16 boundaries, all6 reduced/clipped gradient digests and gradient norm exact. Hold the observer-free original6 packet until favorable strict-backward cost and appropriate numerical evidence. Then qualify genuine continuous Adam updates and fresh common-native terminal pilot, including strict versus default quality. |
 | 4 | Remove remaining movement and qualify sustained performance. | Same-order GPU gradient-buffer accumulation has a passing strict operation pair on SM120 but unresolved absolute-reference and SM89 coverage. Local Q/V forward reuse is source-feasible; K uses whole-input geometry, and global attention has no separateV. Rank these against complete-update profiles once the larger dependency is resolved. |
@@ -60,14 +60,37 @@ with all four complete-file hashes and represented gQ hashes verified. Complete
 row IDs are retained: local19zero failures; global24zero and5nonzero failures,
 with no threshold-borderline rows. Captured-native and strict gQ hashes differ,
 so these are separate output cohorts. Selected global rows[0,21,1298] and
-[0,1,989] will receive exact BF16 integer dots and Decimal80/120 softmax/VJP;
-precision convergence is diagnostic, not a certified interval or gate waiver.
+[0,1,989] completed exact BF16 integer dots and Decimal80/120 softmax/VJP
+at04:03:08 IST in2.520s, reading567.4MB once and4.698MB selected numeric values.
+Native relative errors13.1769%/3.3294% still fail the unchanged1% criterion;
+retainedFP32 errors0.06923%/0.31351% pass that row diagnostic. Precision
+convergence is about1e-74, not a certified interval or gate waiver. The
+whole-component RMS needed for the coordinate predicate was not retained.
+Nearly saturated probabilities suggest subtraction cancellation; the native
+internal rounding stage remains unknown. Prepare an original four-head-tile
+internalFP32out/delta diagnostic without substituting the public BF16 output.
 
-Prepare the raw-only full-update installer/registry cleanup proof on CPU45 and
-selected-reference sources on CPU44 concurrently. GPUs0–5 have no training
-owners/leases or pending jobs after the operation screens. No useful GPU job
-is admitted during these source/numerical dependencies; the gap does not
-establish a hardware limit. Other recipes remain parked.
+The replica32 update1 closed C0 at04:10:22 IST in48.915s. Root renewed277
+source/AP pins and actual controller/queue admission before dispatch. Both
+architecture prerequisites, actual allsix inherited leases, checkpoint stat
+and header, commoninitial220,220Adam1 scalars perrank and cleanup pass.
+Root closure read62.6MB in0.091s; job artifacts968.9MB fit1.5GiB. The observer
+producer wholepayload SHA matches strict raw; an independent two-file CPU
+comparison is prepared on CPU45, reusing prior native/raw exactness.
+
+The instrumented update loop is11.909s/8.7795% nominal usefulMFU/16,270.372J
+board energy; child44.542s/40,785.617J. These are separate single-update
+diagnostic measurements, not a promotion against the qualified six-update
+baseline. Strict4 raw instrumented loop29.699s is retained as a cost screen.
+The launch-cost obstacle is substantially reduced; inherited numerical and
+fresh terminal-pilot gates remain. An observer-free original6 design requires
+120warmup+720productive regions and420complete backwards perrank, rather
+than reusing the update1 installer's hard-coded counts.
+
+Prepare the next numeric operation on CPU44 and original6 design on CPU46
+while root admits the CPU value reader. GPUs0–5 are released after completion;
+there is no useful admitted GPU job during these dependencies. This gap does
+not establish a hardware limit. Other recipes remain parked.
 
 ## Qualified and provisional evidence
 
