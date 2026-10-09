@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 03:18 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 03:49 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -18,7 +18,7 @@ The original optimization goal remains active.
 
 | Priority | Decision | Verification |
 | --- | --- | --- |
-| 1 | Preserve original gradient grouping while retaining wider strict launches. | The actual private32-head screen reduces backward414.10→78.06ms locally and729.65→119.97ms globally. Kernels16→2 and blocks4→32; all repeats and local pairs are exact. GlobalY/gQ match, but gK/gV change after GQA regrouping. Prepare detachedKV replicas for separate4Qhead partials, then original reverse CPU accumulation. Source does not guarantee CUDA rounding; an actual operation screen is required. |
+| 1 | Verify the wider native-order path in a complete update. | Both SM89 and SM120 preserve all Y/gQ/gK/gV pairs/repeats, including hashes. Backward falls414.376→93.403ms locally and729.842→145.899ms globally on SM89;400.908→95.488ms and699.869→140.013ms on SM120. Prepare one raw-only original update1, reusing both earned strict4 controls and observer28. Bind private forward through an owned attention registry entry and restore it on all exits. No whole-training gain is inferred. |
 | 2 | Verify arithmetic and gradients before promotion. | Compare strict4/private32 repeats and retained independent FP32 references; inspect significant and zero-row errors. Grouping GQA contributions can change rounding, so the old residency-pair tolerance is diagnostic. Existing absolute-reference failures remain unresolved. No new FP64 reference contractions or retrospective tolerance change. |
 | 3 | Recover the raw-owner whole-training gain with quality. | Scoped strict native/raw update1 diagnostics make all28 observed BF16 boundaries, all6 reduced/clipped gradient digests and gradient norm exact. Hold the observer-free original6 packet until favorable strict-backward cost and appropriate numerical evidence. Then qualify genuine continuous Adam updates and fresh common-native terminal pilot, including strict versus default quality. |
 | 4 | Remove remaining movement and qualify sustained performance. | Same-order GPU gradient-buffer accumulation has a passing strict operation pair on SM120 but unresolved absolute-reference and SM89 coverage. Local Q/V forward reuse is source-feasible; K uses whole-input geometry, and global attention has no separateV. Rank these against complete-update profiles once the larger dependency is resolved. |
@@ -43,13 +43,31 @@ The first launch's incorrect base-interpreter failure is retained; corrected
 V2 preserves the exact worker/AP and uses the venv path without resolving its
 symlink. No training, new reference contractions or FP64 work ran.
 
-Prepare native-order KV replicas and the bounded captured-native/reference CPU
-row scan concurrently. The scan's rows are a separate output cohort because
-strict operation tensors were not saved. At most two selected rows then receive
-exact BF16 integer dots and Decimal softmax/VJP; no old gate is relaxed.
-At03:17 IST GPUs0–5 have no training owners/leases or pending jobs. No useful
-GPU experiment is admitted while these source/numerical dependencies are
-prepared; the gap does not establish a hardware limit.
+The native-order replica screen closed C0 at03:40:21 IST in10.643s. Eight
+operations preserve every strict4/private32 pair and repeat; the earlier global
+gK/gV grouping regression is removed. Four trace hashes/summaries, all44 source
+and admitted-plan pins, actual interpreter/UUID/leases and cleanup pass. Allocator
+peak2.131GB returned to0. Native and candidate absolute-reference errors are
+identical and remain held. A decorator closure defect was fixed before admission,
+with rejected source history and real installed-Torch constructor proof retained.
+
+SM120 closed C0 at03:44:42 IST in10.412s. All50 source/AP pins, four trace
+hashes/summaries and cleanup pass; allocator2.131GB returned to0. Its inherited
+gQ errors remain19local zero rows and24global zero plus5nonzero rows.
+
+The captured-native CPU row scan closed C0 in0.915s after one945.7MB pass,
+with all four complete-file hashes and represented gQ hashes verified. Complete
+row IDs are retained: local19zero failures; global24zero and5nonzero failures,
+with no threshold-borderline rows. Captured-native and strict gQ hashes differ,
+so these are separate output cohorts. Selected global rows[0,21,1298] and
+[0,1,989] will receive exact BF16 integer dots and Decimal80/120 softmax/VJP;
+precision convergence is diagnostic, not a certified interval or gate waiver.
+
+Prepare the raw-only full-update installer/registry cleanup proof on CPU45 and
+selected-reference sources on CPU44 concurrently. GPUs0–5 have no training
+owners/leases or pending jobs after the operation screens. No useful GPU job
+is admitted during these source/numerical dependencies; the gap does not
+establish a hardware limit. Other recipes remain parked.
 
 ## Qualified and provisional evidence
 
