@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 23:17 IST. **Focus only on large SFT.**
+Updated: 09 October 2026, 23:43 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -114,6 +114,15 @@ cannot do that. This planning rejection does not prove a hardware limit.
   training owners/leases, no running/pending job and no ready admitted work.
   The scheduling gap is preparation after a failed quality decision, not a
   hardware limit or active GPU work. Preserve failures and frozen sources.
+- The combined diagnostic is now dispatched: original warmup/reset/update1
+  in both raw and qualified-native arms, full local110 LoRA-B gradients before
+  unchanged FSDP foreach_reduce on all six, and native attention QKV/Y/gO/input
+  gradients on rank1 layers1/5. Source inverses, namespaces and failure cleanup
+  pass; actual fixtures and closure remain pending. Worker150s, child180s,
+  controller330s, queue360s, artifacts3GiB; maximum allocation cost0.6GPU-hours.
+  Preserve BF16 gradient reduction and Adam. The next numerical operation uses
+  captured inputs and an independent FP32 reference; the unadmitted V1 ULP-zero
+  verifier defect is retained and a minimal policy-preserving successor prepared.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
