@@ -349,6 +349,56 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
 
 
 
+def raw_provisional_pair_arm(data,arm,meta,jobs):
+    """Exact closed original6 observation; quality and source arithmetic stay pending."""
+    try:
+        path=RESEARCH/'sft31-current-raw-resident-original6-training-resume-20261009-provisional-closed-observation-v1.json'
+        directory=QUEUE/'sft31_current_raw_resident_original6_training_pair_resume_20261009_v1';job=jobs.get(directory.name,{})
+        if data.get('schema')!='raw_resident_original6_provisional_closed_observation_v1' or data.get('status')!='COMPLETE_SIX_UPDATE_PAIR_PROVISIONAL_GRADIENT_QUALITY_QUALIFICATION_PENDING' or arm not in ('control','candidate') or data.get('recipe')!='large_sft' or meta.evidence(path)['sha256']!='218cf66a8b20bbac0871d32b98c2a66cbac70e3b5e6198bcda95056ed1159959' or meta.load(path)!=data:
+            raise ValueError('Unrecognized pinned raw original6 provisional observation')
+        if any(data.get(k) is not False for k in ('numerical_qualified','pilot_training_quality_qualified','broader_quality_qualified','performance_qualified','performance_promotion','hardware_limit')) or any(data.get(k) is not None for k in ('equivalent_quality_observation','DRAM_bandwidth','PCIe_bandwidth','hours_long_stability')):
+            raise ValueError('Unearned raw observation qualification, bandwidth or stability')
+        links=[meta.evidence(path)]
+        def joined(ref,expected):
+            if ref.get('path')!=str(expected) or not (link:=meta.evidence(expected)) or link['sha256']!=ref.get('sha256'):
+                raise ValueError('Raw provisional metadata path/SHA join missing')
+            links.append(link);return meta.load(expected)
+        launch=joined(data['outer_launch'],directory/'launch.json');outer=joined(data['outer_receipt'],directory/'receipt.json');summary=joined(data['summary'],directory/'worker/result.json')
+        ap=RESEARCH/'sft31-current-raw-resident-original6-training-resume-20261009-admitted-plan-v1.json';plan=joined(data['admission'],ap)
+        manifest=joined(data['manifest'],RESEARCH/'sft31-current-raw-resident-original6-training-resume-20261009-manifest-admitted-v1.json')
+        if job.get('status')!='completed' or job.get('gpus')!=list(range(6)) or outer.get('exit_code')!=0 or outer.get('timed_out') is not False or instant(outer.get('finished_utc'))!=job.get('finish_utc') or instant(data.get('outer_closed_utc'))!=job['finish_utc'] or data.get('actual_outer_pair_seconds')!=outer.get('wall_seconds'):
+            raise ValueError('Raw observation needs actual closed exclusive all-six receipt')
+        if manifest.get('label')!=directory.name or manifest.get('gpus')!=list(range(6)) or manifest.get('diagnostic_timing') is not False or launch.get('job_sha256')!=data['manifest']['sha256'] or launch.get('source_sha256')!=manifest.get('source_sha256') or manifest.get('source_sha256')!={**plan['source_sha256'],str(ap):data['admission']['sha256']} or plan.get('endpoint_updates')!={'control':6,'candidate':6} or plan['worker_arguments_by_arm']['control']!=plan['worker_arguments_by_arm']['candidate'] or not plan['grouped_forward_reuse']['both_arms']:
+            raise ValueError('Raw original6 source/allocation/workload closure mismatch')
+        matching=data['matching_scope']
+        if any(matching.get(k)!=v for k,v in dict(updates=6,input_tokens=58910,target_tokens=2365,all6_exclusive=True,useful_work_FLOPs=7229557560377344,nominal_dense_BF16_TF_per_second=1124.1).items()) or len(matching.get('batch_sha256',[]))!=6:
+            raise ValueError('Raw original6 comparable denominator missing')
+        receipts={x['mode']:x for x in summary['arm_receipts']};selected={}
+        for name in ('control','candidate'):
+            value=data['arms'][name];worker=directory/'worker'/name;receipt=joined(value['child_receipt'],worker/'receipt.json');result=joined(value['result'],worker/'result.json');loop=data['performance'][name]
+            start,finish=instant(receipt.get('started_utc')),instant(receipt.get('finished_utc'));seconds=receipt.get('whole_child_wall_seconds')
+            command=[str(ROOT/'benchmarks/.venv/bin/torchrun'),'--standalone','--nproc-per-node=6','--',str(RESEARCH/'sft31-current-raw-resident-original6-training-resume-20261009-entry-v1.py'),'--run','--plan',str(ap),'--mode',name,'--output',str(worker)]
+            if value.get('job')!=str(directory) or receipt!=receipts.get(name) or receipt.get('mode')!=name or receipt.get('exit_code')!=0 or receipt.get('command')!=command or receipt.get('plan_SHA256')!=data['admission']['sha256'] or not start or not finish or not job['start_utc']<=start<finish<=job['finish_utc'] or start!=instant(value.get('actual_child_launch_utc')) or finish!=instant(value.get('actual_child_finished_utc')) or not finite(seconds) or seconds<=0 or seconds!=value.get('whole_child_wall_seconds'):
+                raise ValueError('Raw actual child receipt/source/clocks/scope mismatch')
+            scope=result['measurement_scope'];ranks=result['per_rank']
+            if result.get('diagnostic_timing') is not False or result.get('world_size')!=6 or result.get('uuids')!=plan['GPU_UUIDs'] or result.get('measured_loop')!=loop or {x['rank'] for x in ranks}!=set(range(6)) or scope.get('batch_sha256')!=matching['batch_sha256'] or scope.get('measured_batch_indices')!=list(range(6)) or scope.get('objective')!=matching['objective']:
+                raise ValueError('Raw actual complete six-update result binding mismatch')
+            for rank in ranks:
+                measured=[x for x in rank['rows'] if not x['warmup']]
+                if len(measured)!=6 or [x['repetition'] for x in measured]!=list(range(1,7)) or [x['optimizer_step'] for x in measured]!=list(range(1,7)) or [x['batch_sha256'] for x in measured]!=matching['batch_sha256']:
+                    raise ValueError('Raw genuine six learner updates missing')
+            if any(loop.get(k)!=v for k,v in dict(updates=6,input_tokens=58910,target_tokens=2365,useful_model_training_flops_estimate_total=7229557560377344).items()) or not finite(loop.get('seconds')) or loop['seconds']<=0 or not math.isclose(loop['input_tokens_per_second'],58910/loop['seconds'],rel_tol=1e-10) or not math.isclose(loop['estimated_mfu_pct_of_nominal_dense_bf16'],7229557560377344/loop['seconds']/1e12/1124.1*100,rel_tol=1e-10):
+                raise ValueError('Raw loop rate/useful work scope mismatch')
+            selected[name]=(start,finish,seconds,receipt,loop)
+        start,finish,seconds,receipt,loop=selected[arm];board=receipt['complete_child_board_energy']
+        metrics={k:loop.get(k) for k in ('input_tokens_per_second','mean_update_seconds','target_tokens_per_second','input_tokens_per_joule')}
+        metrics.update(gpu_joules=loop.get('joules'),useful_mfu_pct=loop.get('estimated_mfu_pct_of_nominal_dense_bf16'),job_seconds=seconds,whole_child_gpu_joules=board.get('joules'))
+        sources={k:'performance.'+arm+'.'+k for k in loop if finite(loop[k])};sources.update(gpu_joules='performance.'+arm+'.joules',useful_mfu_pct='performance.'+arm+'.estimated_mfu_pct_of_nominal_dense_bf16',job_seconds='arms.'+arm+'.whole_child_wall_seconds')
+        return dict(at=start,finish=finish,metrics=metrics,metric_sources=sources,evidence=links,qualification_utc=None,performance_eligible=False,whole_child_board_energy=board,checkpoint_conditioning=receipt.get('checkpoint_conditioning'),outer_pair_seconds=outer['wall_seconds'],outer_pair_receipt=outer,host_work=None,metric_units={'job_seconds':'whole child seconds','gpu_joules':'measured-loop GPU board J'},scope='original6 warm-cache whole child',time_kind='Actual child launch; provisional quality pending',baseline_arm='control',pilot_quality_reuse=None,equivalent_quality_observation=None)
+    except (KeyError,TypeError,ValueError) as error:
+        meta.warnings.append(str(error)+': raw provisional '+str(arm));return None
+
+
 def fp8_operation_pair(data,meta,jobs):
     """Retain the declared rejected operation screen; never a training metric."""
     try:
@@ -472,7 +522,10 @@ def collect():
         arm_rows=[(arm,v) for arm,v in performance.items() if isinstance(v,dict) and finite(v.get('input_tokens_per_second')) and finite(v.get('mean_update_seconds'))]
         for arm,v in arm_rows:
             atomic=None
-            if cfg.get('atomic_loader_pair'):
+            if cfg.get('raw_provisional_pair'):
+                atomic=raw_provisional_pair_arm(d,arm,meta,jobs)
+                if atomic is None:continue
+            elif cfg.get('atomic_loader_pair'):
                 atomic=loader_pair_arm(d,arm,meta,jobs,qual_time if d.get('schema') in ('sft31_current_cached6_immutable_layout_performance_readout_v2','sft31_current_grouped_forward_training_binding_performance_readout_v2') else output_times.get(str(path.resolve())))
                 if atomic is None:continue
             matched=[]
