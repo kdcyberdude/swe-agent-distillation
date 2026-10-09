@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 13:53 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 16:01 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
@@ -20,10 +20,10 @@ experiment prepared. Source checkpoints and cleanup use focused commits.
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Large SFT / qualification agent; root reviews | Isolated cached6 pair completed: candidate 337.50 s, matching control 850.28 s, provisional 2.52× whole-job rate. Bind actual source, leases, six updates, gradients/Adam/exports, host isolation and scoped reuse of earned pilot quality. | CPU44/math1, bounded held reader. Same six-update workload on GPUs0–5; both arms omit quality evaluation. Old NLL-inclusive timings are incompatible. Training-loop, time-to-quality and broader qualification are separate. |
-| 2 | Small GRPO / preparation agent; root admits | Corrected TRAIN29 attempt0 completed in 90.35 s and independent source/q/grader/reset/cleanup checks pass: eight calls, 2223 actions, actual reward0. Prepare original suffix1–5 without recollecting attempt0. | Released GPU0; completed caps5 CPU/math2, 64 GiB RAM, 30,000 MiB added VRAM, 1320 s outer. Original seed731731/task#29. Actual maxfull9227 exceeds original learner8192 guard: capacity remains blocked even after collection. No K6 variance or learner/speed claim. |
-| 3 | Small SFT / preparation agent; root admits | Rank current selected workload's exposed compute, memory, PCIe and dependency costs for structural gains. Prepare the next useful bounded profile from current source composition. | CPU45/math1, 2 GiB. Older AV fusion's 2.22% component gain is parked; it does not compound with the selected pointer AV/compact-backward baseline. No whole-job, energy or bandwidth gain established. |
-| 4 | Large GRPO / profiling preparation agent; root admits | Prepare correlated native CPU/CUDA trace on the next already-required ACTING request. Rank same-budget K6 concurrency, dominant SM120 operations and legal tool/SUMMARY overlap from exposed stage costs. | CPU46/math1, 1 GiB source preparation; trace held pending inverse/native import binding/admission, at most64 actions/30 s/256 MiB. Original durability and scheduler remain intact. No qualified complete cycle. |
+| 1 | Large SFT / root; dashboard agent | Isolated cached6 performance qualifies: candidate337.50 s/control850.28 s, 2.52× whole-job rate; loop throughput +32.38%, loop board energy −16.87%. Source/lease/update/Adam/export/isolation checks pass with scoped earned pilot reuse. Next measure current exposed gather/layout/host costs before prefetch-aware compressed ownership. | CPU reader C0, 0.94 s/55.5 MB; separate current performance-only cohort, same6 updates/GPUs0–5. Fresh NLL, full numerical, broader quality and earliest quality crossing remain unknown. Stage new dashboard bytes without changing live pinned sources. |
+| 2 | Small SFT / readout agent; root admits | Current all-six causal profile completed C0 in27.84 s. Analyze retained traces for exposed compute, memory, communication and CPU gaps before preparing a structural candidate. | CPU45/math1, 2 GiB/180 s reader. Original arithmetic/DDP unchanged; profiled timings cannot become a best. Native collective bytes are logical payload, not wire traffic. Older AV fusion's2.22% component gain stays parked. |
+| 3 | Small GRPO / root | Six genuine original TRAIN29 attempts qualify across two actual epochs. All rewards zero; retain original zero-variance skip. Prepare a useful eligible next K6 and learner capacity route before dispatch. | Same initial policy/original seeds/task#29;90.35 s attempt0 and282.15 s suffix remain separate scopes. Four genuine records exceed learner8192; no truncation, learner update or complete-cycle speed claim. |
+| 4 | Large GRPO / profiling preparation agent; root admits | Trace v2 source checks pass27 CPU guards. Prepare a minimal profiler-survival/ownership test and actual ACTING body/rendered-prompt join on the original request. | CPU46/math1, 1 GiB source preparation; native trace held, at most64 actions/30 s/256 MiB. Original durability/scheduler preserved. Full profiler reservation23 CPU/146 GiB includes monitor. No qualified complete cycle. |
 
 Completed decisions: KEEP_SIZE storage allocation was rejected after all four
 pairs slowed down; original durability is preserved. Stat-based manifest hashing
@@ -45,11 +45,16 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
   substantial host/storage work. Keep running sources stable.
 - Storage comparisons need a quiet filesystem window. The current screen has
   closed; its window is released for dashboard validation and source preparation.
-- The full-six comparison closed at 13:17 IST; its quiet hold is released. The
-  GPU0 diagnostic closed at 13:35 IST and released its lease. Current useful work
-  is CPU qualification and structural profiling preparation; no next GPU job is
-  ready for admission yet. Record this dispatch gap separately from active work
-  without a verified gain.
+- The current small-SFT profile closed at15:58:50 IST; all six leases are
+  released. Retained CPU analysis and large-SFT/GRPO preparation are active;
+  the next useful GPU diagnostic awaits those concrete source/runtime decisions.
+  Record preparation time separately from active work without a verified gain.
+- The host restarted between earlier closed jobs and the15:43 IST service
+  reconciliation. Preserve the known dispatch gap; uninterrupted work and GPU
+  availability during the unobserved interval are unknown.
+- Dashboard v6 published and verified: four panels,1525 HTTP evidence/page links,
+  refresh15:56:46 IST. Retained unchanged graph-render proof remains scoped;
+  no new browser-render claim. Qualified cohorts and rejected points stay separate.
 - Dashboard refresh and GPU monitoring remain local and quiet. No chat telemetry.
 
 ## Decisions and stopping rules
