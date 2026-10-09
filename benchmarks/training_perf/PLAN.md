@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 21:55 IST. **Focus only on large SFT.**
+Updated: 09 October 2026, 22:39 IST. **Focus only on large SFT.**
 The original goal remains active; small SFT and both GRPO recipes are parked
 at the user's request. Preserve their evidence and prepared experiments.
 
@@ -67,7 +67,7 @@ honest separate cohorts and equivalent-quality checks.
 
 | Priority | Decision | Evidence / next action |
 | --- | --- | --- |
-| 1 | Remove repeated frozen-weight transfers and dense FSDP communication without changing gradients. | Actual raw-owner operation passes strict original-control/candidate Y and gI, exact BF16 W reconstruction,410/220 meta contracts and cleanup to zero. Missing historical nativeY payload remains unknown; output hashes are diagnostics. Closed CPU qualification joins all six initialization/source/lease records: all410 raw weights resident, native dense FSDP ownership removed,220 trainables/head tie preserved, allocation18.298GiB within the4090 cap21GiB. The exclusive original6 matched training comparison is running. Training peak, initial adapter byte equivalence and fresh quality remain unqualified. |
+| 1 | Qualify resident packed-weight ownership, then remove remaining avoidable movement. | The exclusive original6 pair completed: candidate55.062s /11.6804% usefulMFU versus119.858s /5.3659% matching control, +117.680% loop throughput and -35.094% loop board energy. This remains provisional. All six initial220 adapter bytes and geometry match; training allocation20,668,244,992B fits the21GiB4090 envelope. Retained6820 tensor pairs pass finite/zero-initial-LoRA-A/nonnegative-Adam-v/step6 structural checks; native-relative metrics do not numerically or quality qualify it. Score the saved terminal adapters through one common native implementation before promotion. |
 | 2 | Retain the qualified grouped-output change and address the larger movement bottleneck. | The operation screen halves full-group GEMMs12→6 and measures +52.77% operation rate. Closed original six-update qualification supports +4.636% loop throughput and -10.658% loop board energy, scoped earned pilot reused. CPU verifier declaration failure is retained; the exact declaration-only adapter passes without rerunning training. The operation gain is not transferred; fresh numerical/NLL, broader quality and long stability remain unknown. |
 | 3 | Measure defensible sustainable bounds and identify the next critical path. | Retain nominal BF16 useful MFU as a clearly scoped reference, not the acceptance threshold. After ownership changes, profile complete updates and calibrate actual kernel shapes/precision and required transfer patterns. Quantify dependencies, waits and overlap. Overlapping trace unions cannot be added as removable time or treated as a physics bound. The previous50% headroom calculation is historical evidence only. |
 | 4 | Specialize and fuse the measured critical path, then qualify sustained training. | Choose megakernel scheduling/fusion from actual4090/5090 compute, storage and PCIe dependencies after structural bytes are removed. Preserve original continuous Adam updates and assistant-loss objective. Screen operation numerics, then matched complete-training throughput/energy and appropriate quality; reserve two productive hours for a qualified milestone. |
@@ -97,13 +97,18 @@ cannot do that. This planning rejection does not prove a hardware limit.
 - Full six-GPU performance comparisons exclude other GPU experiments and
   substantial CPU/storage work. Root coordinates bounded CPU44/45/46 analyses;
   root and quiet dashboard metadata use CPU47.
-- The grouped fullsix pair closed at20:46:57 IST. Corrected raw-owner operation
-  closed successfully at21:29:26 IST; original six-rank init/fullraw residency
-  closed successfully at21:34:03 IST. Closed CPU initialization qualification
-  and the actual original6 admission validator pass; the exclusive matching
-  training pair is running. Prepare its fresh readout and conditional complete
-  update profile concurrently. Retain the earlier missing-key, historical-output-
-  hash and admission-record failures. None establishes a hardware limit.
+- The raw original6 pair closed at21:58:03 IST and complete two-update profile
+  closed at22:13:22 IST. All12 traces/companions and original18,793 input /849
+  target-token profile scope join actual sources and exclusive leases. Streaming
+  CPU45 readout checks one trace per bounded process; first rank0 update1+2
+  cover all phases. Its9.14–9.42s updates have4.35–4.57s compute union and
+  6.70–8.05s NCCL union, which overlap. NCCL residence is mostly reduce-scatter
+  and may include peer waits; it is not a wire-bound conclusion. CPU46 retained
+  arrays pass finite/structural gates in12.63s. CPU43 prepares terminal-only
+  common-native pilot with no new training; CPU42 aggregates small profiles;
+  CPU44 reviews next forward-transfer preparation. GPUs are held for these
+  necessary quality/causal dependencies until a useful bounded packet is admitted.
+  Preserve prior failed observations and all frozen running/retained sources.
 - Parked recipes receive no new preparation or dispatch. Their existing results
   and held packets remain available for a later user-directed resumption.
 - Keep provisional/rejected points and incompatible baselines separate. Missing
