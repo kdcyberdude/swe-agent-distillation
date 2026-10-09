@@ -1,107 +1,99 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 18:25 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 19:21 IST. **Focus only on large SFT.**
+The original goal remains active; small SFT and both GRPO recipes are parked
+at the user's request. Preserve their evidence and prepared experiments.
 
 ## Plan → execute → review
 
-1. Rank work by measured critical-path cost and blocking dependencies. Prioritize
-   useful compute utilization, GPU memory bandwidth and PCIe communication.
-   Faster matching training is the result; do not force a 10× time budget through
-   workload or quality changes. Distinguish useful work from device activity.
-2. Prepare independent source changes and diagnostics in parallel.
-3. Admit a bounded experiment with pinned sources, owners, leases and limits.
-4. Retain the result, including failures. Separate numerical checks, pilot
-   training quality, broader quality and controlled performance.
-5. Refresh the local dashboard and revise this plan at decision boundaries.
+1. Rank changes by measured whole-update cost and blocking dependencies.
+2. Prepare independent source review, representation design and retained-evidence
+   analysis concurrently on bounded CPU resources.
+3. Admit a useful bounded experiment with pinned sources, owners and leases.
+4. Retain successes and failures; separate numerical, pilot training-quality,
+   broader quality and controlled performance qualification.
+5. Refresh the quiet local dashboard and revise this plan after decisions.
 
-Every item must state the decision it resolves. Before longer evaluation, record
-its cost and why cheaper retained evidence is insufficient. Keep the next useful
-experiment prepared. Source checkpoints and cleanup use focused commits.
+Root owns GPU admission. Each expensive evaluation must state its decision,
+cost and why cheaper evidence is insufficient. Keep running sources stable and
+the next useful experiment prepared. Use focused commits for checkpoints.
 
-## Utilization target
+## Sustained utilization target
 
-The user chose the current qualified best as the comparison baseline, then
-clarified that 10× describes better hardware use and less communication overhead,
-not a forced whole-job time target. The earlier tenfold time-budget receipts are
-retained historical interpretations; they are superseded as decision criteria.
+Large SFT must demonstrate **useful MFU above 50% for hours**. The initial
+milestone is at least two hours of productive training, with every complete
+five-minute rolling window above 50% over the full allocated GPU capacity.
+Keep the useful FLOP definition, hardware reference, objective and quality
+requirements fixed within each comparison. GPU-busy percentage or a short
+peak does not qualify. Precision-specific instruction capacity is separate.
 
-- Small SFT baseline: 25.13% useful MFU against nominal dense BF16 peak, on the
-  matching 48-update workload. Large SFT baseline: 2.558% on original six updates.
-  These are useful-work proxies, not measured tensor-instruction utilization.
-  Keep their operation counts and measurement scopes fixed when comparing gains.
-- Use precision- and GPU-family-appropriate compute references for BF16, FP8 and
-  supported FP4. Do not claim that a 10× percentage increase fits every physical
-  ceiling. Local masked-work removal preserves the original useful FLOP count.
-- GPU memory and PCIe bandwidth remain unknown where bytes and timing have not
-  been measured. NCCL residency includes waiting; it is not achieved wire rate.
-- Both GRPO recipes still need genuine learner updates and complete-cycle
-  measurements. Rollout, prefill/decode, learner capacity and synchronization are
-  the priorities; operation measurements cannot establish complete-cycle gains.
-- Prioritize measured bottlenecks with substantial resource headroom. Park small
-  unrelated gains. Preserve workloads, objectives and quality requirements;
-  no new FP64 training or reference GEMMs.
+The current qualified best is the comparison baseline. Its six original
+continuous updates contain 58,910 input / 2,365 supervised tokens, take
+124.768 seconds in the training loop and measure **5.1547% useful MFU** against
+the nominal dense-BF16 aggregate reference. Child time is 206.069 seconds.
+Scoped pilot qualification is reused; fresh NLL, broader quality and time to
+equivalent quality remain unknown. Historical 2.558% and fresh-control 1.956%
+cohorts stay separate; do not compound their gains.
 
-## Current cycle
+Screen correctness and short performance first. Before an hours-long milestone,
+record the productive workload/horizon, quality decision, exclusive allocation,
+sources and setup/export allowance. A two-hour GPUs0–5 window costs 12
+GPU-hours. Do not repeat a tiny benchmark merely to fill two hours, or dispatch
+a long run while short evidence already predicts failure. Longer qualification
+must check clocks, thermals, data stalls, cache/allocator lifetime and quality
+drift. Sustained >50% remains unverified; a flat line is not a hardware limit.
 
-| Priority | Recipe / owner | Evidence and next action | Decision / limits |
-| --- | --- | --- | --- |
-| 1 | Large SFT / root | Immutable CPU layout reuse passed the matched source, state, lifecycle and isolation readout with scoped earned pilot reuse. Fresh matched useful MFU1.956%→5.155%, loop energy−43.4%; child206.069 s / loop124.768 s. Current-cache update6 profile and all-six source/clock joins closed C0; one-pass CPU analysis134.37s/188.8MB. | CPU layout is now0.033–0.040s/update; prioritize repeated preparation/transfers and collective representation. Compute6.3–10.6s, NCCL11.1–19.3s overlap within22.8s updates. Direct source coverage remains partial; GPU clock calibration, DRAM/PCIe bandwidth and fresh/broader quality are unknown. Do not compound the gain with the historical2.558% cohort. |
-| 2 | Small SFT / root; private-kernel preparation | Private SM120 local attention uses forward64×32/backward32×32 and complete101,376-byte shared-storage guards. Original local513/local1025 inputs, incoming gradients and full references are retained. First GPU1 operation closed C1 in7.76s: the upstream `(out,lse)` return was passed incorrectly to backward. | Prepare a new private version that unwraps Y, retaining v1 failure and all strict forward/shared-KV VJP gates. Admit another110s/120s operation only after source review. Actual7–8k model accuracy and training performance remain unqualified; zero new FP64 reference GEMMs. |
-| 3 | Small GRPO / capacity agent after quiet window | Query128 outputs independently checked on CPU: 79 native and 9 candidate coordinate failures; all row checks pass. Keep strict failures, missing source tier and uncertain memory baseline. Genuine TRAIN29 K6 has six zero rewards; retain the original skip. | CPU reader v3 closed C0 in 4.91 s, without GPU rerun. The 7437-token SFT fixture cannot qualify genuine GRPO, all-head reduction or 16k capacity. Learner's 8192 guard stays unchanged; next canonical TRAIN task is #31 fastapi_9425. Prioritize real learner capacity and complete-cycle evidence. |
-| 4 | Large GRPO / runtime agent after quiet window | CPU capability v3 passes both event and duration stops, exact process ownership, continuing application and empty cgroups. Next bind this diagnostic to the dominant native actor path. The tenfold roadmap prioritizes prefill/decode/context and actual learner work over writer microtasks. | Actual actor/request/native-library ownership and total trace quota remain held. No original episode or GPU call from the CPU test. No qualified complete cycle or numerical tenfold target yet. |
+BF16 and qualified lower-precision formats are the focus. No new FP64 training
+or reference contractions. Preserve useful work rather than increasing reported
+utilization through redundant computation. Batch/allocation changes require
+honest separate cohorts and equivalent-quality checks.
 
-Completed decisions: KEEP_SIZE storage allocation was rejected after all four
-pairs slowed down; original durability is preserved. Stat-based manifest hashing
-was rejected after a changed-byte metadata collision. Storage microtasks are
-parked. Eliminating all reported completed-request writer counters gives only a
-conditional 1.272× failed-episode scenario, not a complete-cycle bound.
+## Current large-SFT cycle
 
-The eager FP8 forward/input-VJP pair was slower: 2.790759 versus 2.525603 ms.
-Keep it rejected. Attribute conversion/GEMM costs before proposing fusion;
-byte-preserving fusion alone does not resolve its arithmetic discrepancies.
+| Priority | Decision | Evidence / next action |
+| --- | --- | --- |
+| 1 | Remove repeated frozen-weight transfers and dense FSDP communication without changing gradients. | The current native forward consumes packed weights, but input backward saves and multiplies the original dense BF16 weight. Retained original gate-projection full1024/tail13 incoming and input gradients have been identified. Prepare exact BF16 reconstruction plus the original dense backward multiply before removing that owner; up/current-update6 joins remain unknown. |
+| 2 | Establish a safe prepared-weight lifetime for the structural route. | One-group gate/up operation and independent CPU readout closed successfully in 10.368 s / 0.065 s. All original Y/prepared witnesses, immutable lifetime and cleanup pass. The fixed control/candidate/candidate/control lifecycle measures 41.381 → 30.168 ms, a provisional operation-rate gain of 37.17%. This forward-only result cannot qualify VJP, training, MFU or sustained performance. |
+| 3 | Quantify what >50% requires under the current useful-work definition. | Reuse the qualified readout and six-rank attribution. Derive target update duration, identify compute/communication dependencies and assess batch sizing. Overlapping trace unions cannot be added as removable time or treated as a physics bound. |
+| 4 | Select the next matched training candidate. | Only after representation, gradients, memory lifetime and expected whole-update gain pass their cheap gates. Preserve original continuous Adam updates and assistant-loss objective; measure unprofiled throughput, board energy and appropriate quality before promoting a best. |
 
-## Parallel work and scheduling
+Immutable CPU layout reuse is qualified within its declared scope: fresh matched
+useful MFU 1.956% → 5.155%, loop energy down 43.4%. It now costs only
+33–40 ms per profiled update. Repeating that host-layout work targets a resolved
+bottleneck. The source-bound current-cache profile and CPU attribution closed
+successfully; profiled updates take 22.724–22.788 seconds. Compute unions are
+6.28–10.59 seconds, NCCL unions 11.11–19.27 seconds, and native-preparation GPU
+unions 4.98–5.92 seconds. These overlap. NCCL residence includes waits; it is
+not wire bandwidth. GPU clock calibration, DRAM/PCIe rates and complete causal
+attribution remain unknown.
 
-- Source research/preparation and retained CPU analysis can overlap on assigned
-  resources. Root coordinates admissions and shared CPU/RAM/storage costs.
-- GPU6 and unrelated services stay outside experiments. An idle leased GPU is
-  unavailable; consult `gpu_queue.py status` at dispatch/completion decisions.
-- Full six-GPU performance comparisons exclude competing GPU experiments and
-  substantial host/storage work. Keep running sources stable.
-- Storage comparisons need a quiet filesystem window. The current screen has
-  closed; its window is released for dashboard validation and source preparation.
-- The current large-SFT layout profile closed C0 at17:59:19 IST after209.70 s;
-  all six leases are released. CPU44 retained trace analysis and independent
-  private-kernel source review continue. At18:14:28 IST the local lease-aware
-  queue reported GPUs0–5 free, no pending job and no ready work. This gap is
-  preparation/admission time; it is not a hardware limit or an unobserved lease.
-- The retained large-SFT reader completed in 164.30 s with 450 MB peak RSS.
-  Its first decision is immutable CPU layout reuse. GPU arithmetic changes follow
-  this screen because compute kernels occupy only 6.07–8.09 s of that update.
-  These profiled observations do not establish a hardware limit or predicted gain.
-- The host restarted between earlier closed jobs and the15:43 IST service
-  reconciliation. Preserve the known dispatch gap; uninterrupted work and GPU
-  availability during the unobserved interval are unknown.
-- Dashboard v7 refreshed18:00:45 IST: four panels and1595 HTTP evidence/page links.
-  Fresh isolated Chromium verification passed all16 graphs, shared actual time
-  spacing, the six-hour view and the new point's evidence interaction. The app
-  browser connection was unavailable; the retained proof names its actual scope.
-  Qualified cohorts and rejected points stay separate.
-- Dashboard refresh and GPU monitoring remain local and quiet. No chat telemetry.
+All 240 prepared groups require 15.400 GiB per rank. Adding them beside the
+current dense learner projects about 29.90–29.97 GiB allocated, before staging
+and reserve, and exceeds the 22 GiB envelopes on the 4090 ranks. Full packed
+residency beside unchanged dense FSDP is held. The structural route must remove
+the dense frozen owner as well as preserve its input VJP. Cache lifetime alone
+cannot do that. This planning rejection does not prove a hardware limit.
 
-## Decisions and stopping rules
+## Resource and evidence rules
 
-- Promote a best only with qualification appropriate to the change. Preserve
-  provisional/rejected points and incompatible cohorts separately.
-- GRPO has no qualified complete-cycle result until genuine learner updates and
-  the full rollout/reward/transfer/update/synchronization cycle are measured.
-- Reject clearly slower screens before longer training. A failed admission is a
-  dependency to repair, not a throughput measurement.
-- Build fusion/persistent kernels for measured GPU hot paths. Track compute,
-  local-memory, PCIe-cut and serialized-dependency bounds for each fixed workload;
-  low MFU or a flat line does not prove a hardware limit.
-- Keep the README short; retain experiment details in receipts and historical
-  notes. Remove tests only when coverage is demonstrably preserved.
+- GPUs0–5 only; GPU6 and unrelated services remain excluded. Low utilization
+  does not free an owned card. Check the local lease-aware queue at dispatch
+  and completion decisions.
+- Full six-GPU performance comparisons exclude other GPU experiments and
+  substantial CPU/storage work. Root coordinates bounded CPU44/45/46 analyses;
+  root and quiet dashboard metadata use CPU47.
+- At 19:07:48 IST, the queue reported GPUs0–5 free, no running/pending job and
+  `no-ready-work`. The gap is preparation/admission time, not a hardware limit.
+- Parked recipes receive no new preparation or dispatch. Their existing results
+  and held packets remain available for a later user-directed resumption.
+- Keep provisional/rejected points and incompatible baselines separate. Missing
+  measurements remain unknown. Board power includes device waits and excludes
+  host/PSU energy; report its scope.
+- The existing four-panel dashboard remains local and quiet. Reuse receipts,
+  refresh after decisions, and never rerun training for dashboard population.
+  Do not enable chat telemetry or the GPU notification service.
+- Retain pinned historical implementations and failures. Cleanup only within
+  the requested scope; remove tests only with preserved meaningful coverage.
 
-Current evidence and statuses: `../results/training_perf/optimization-stage-status.json`
-and [the local dashboard](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
+Evidence and current status: `../results/training_perf/optimization-stage-status.json`.
+[Open progress in the browser](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
