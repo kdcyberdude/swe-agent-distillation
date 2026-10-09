@@ -1,0 +1,415 @@
+"""Build an offline four-recipe timeline from retained metadata; no training calls."""
+import argparse
+from datetime import datetime, timezone
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import re
+import resource
+import signal
+import time
+from urllib.parse import quote
+from zoneinfo import ZoneInfo
+from simple_hardware_overview import PROGRESS, counter_sources, make_overview
+
+ROOT=Path(__file__).resolve().parents[2]
+OUTPUT=ROOT/'benchmarks/results/training_perf'
+RESEARCH=ROOT/'benchmarks/training_perf/research'
+QUEUE=OUTPUT/'gpu_queue/jobs'
+CATALOG=Path(__file__).with_name('improvement_timeline_sources.json')
+TEMPLATE=Path(__file__).with_name('improvement_timeline.html')
+SIMPLE_TEMPLATE=Path(__file__).with_name('simple_improvement_timeline.html')
+STATE=OUTPUT/'optimization-stage-status.json'
+QUEUE_STATUS=OUTPUT/'gpu_queue/status.json'
+DISPATCH=RESEARCH/'four-recipe-dispatch-timeline-resume-20261009-v1.json'
+RECIPES={'small_sft':'Small SFT · E2B','large_sft':'Large SFT · Gemma 4 31B QAT','small_grpo':'Small GRPO · E2B','large_grpo':'Large GRPO · Gemma 4 31B QAT'}
+STATE_KEYS=dict(zip(RECIPES,('E2B SFT','Gemma4 31B QAT SFT','E2B GRPO','Gemma4 31B QAT GRPO')))
+IST=ZoneInfo('Asia/Kolkata')
+
+
+def instant(value):
+    if not isinstance(value,str):return None
+    try:
+        d=datetime.fromisoformat(value.replace('Z','+00:00'))
+        return d.astimezone(timezone.utc).isoformat() if d.tzinfo else None
+    except ValueError:return None
+
+
+def finite(value):return isinstance(value,(int,float)) and not isinstance(value,bool) and math.isfinite(value)
+def nested(value,key):
+    for part in key.split('.'):
+        if not isinstance(value,dict):return None
+        value=value.get(part)
+    return value
+
+
+class Metadata:
+    def __init__(self):self.links={};self.warnings=[];self.bytes_read=0;self.cache={}
+    def load(self,path,large=False):
+        path=Path(path)
+        if not path.is_absolute():path=ROOT/path
+        if str(path) in self.cache:return self.cache[str(path)]
+        try:
+            size=path.stat().st_size
+            if size>(32 if large else 8)*2**20 or self.bytes_read+size>160*2**20:
+                self.warnings.append('Metadata budget excludes '+str(path));return None
+            raw=path.read_bytes();self.bytes_read+=len(raw);value=json.loads(raw)
+            self.links[str(path)]=dict(path=str(path),href=quote(os.path.relpath(path,OUTPUT),safe='/'),sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),verification='Exact metadata bytes read by builder')
+            self.cache[str(path)]=value
+            return value
+        except (OSError,ValueError) as e:
+            self.warnings.append(str(path)+': '+str(e));return None
+    def evidence(self,path):
+        path=Path(path);path=path if path.is_absolute() else ROOT/path
+        if str(path) not in self.links:self.load(path)
+        return self.links.get(str(path))
+
+
+def recipe(label,decision=''):
+    text=(label+' '+decision).lower()
+    if re.search(r'grpo31|31b[_ -]grpo|large[_ -]grpo|31b.*acting|original_base.*31',text) or ('31b' in text and 'grpo' in text):return 'large_grpo'
+    if re.search(r'e2b_next_train|e2b_graph_cycle|e2b_resident|e2b_decode|e2b_head_|e2b_actor_|small[_ -]grpo|e2b.*grpo',text):return 'small_grpo'
+    if re.search(r'sft31|31b[_ -]sft|large[_ -]sft',text):return 'large_sft'
+    if 'e2b' in text or 'small sft' in text:return 'small_sft'
+    return None
+
+
+def small_text(value):
+    if isinstance(value,str):return value[:700]
+    return json.dumps(value,ensure_ascii=False)[:700] if value else ''
+
+
+def work_text(value):
+    if not isinstance(value,dict):return small_text(value)
+    fields=('label','job','status','scope','decision','dependency','reason','prepared','queued','required','resources')
+    text='; '.join(k+': '+small_text(value[k]) for k in fields if value.get(k) is not None)
+    return text[:1000] if text else small_text(value)
+
+
+def walk_paths(value):
+    if isinstance(value,dict):
+        for k,v in value.items():
+            if k not in ('source_sha256','evidence_sha256','per_task','per_repo','per_family'):yield from walk_paths(v)
+    elif isinstance(value,list):
+        for v in value:yield from walk_paths(v)
+    elif isinstance(value,str) and '/gpu_queue/jobs/' in value:yield value
+
+
+def known_result_paths():
+    """Only compact, declared decision schemas; no tensor or journal discovery."""
+    groups=(('gQ',QUEUE,'sft31_current_case*_FP64_gQ_*/worker/result.json'),
+        ('gQ_CPU',RESEARCH,'sft31-current-case*-FP64-gQ-independent-readout-resume-*-result-*.json'),
+        ('VJP',QUEUE,'e2b_current_attention_VJP_joined_resume_*/worker/current-full-VJP-result.json'),
+        ('VJP_CPU',QUEUE,'e2b_current_attention_VJP_joined_independent_CPU_*/worker/current-full-VJP-independent-result.json'),
+        ('startup',QUEUE,'sft31_row_only_full_init_*/worker/result.json'))
+    for kind,base,pattern in groups:
+        for path in sorted(base.glob(pattern))[:128]:yield kind,path
+
+
+def loader_pair_arm(data,arm,meta,jobs,qualification_time):
+    """Declared atomic pair only; retain child scopes without outer-job fallback."""
+    expected=QUEUE/'sft31_row_only_cached6_matched_pair_resume_20261009_v1'
+    try:
+        if data.get('schema')!='sft31_loader_only_matched_original_cached6_readout_v1' or arm not in ('control','candidate'):
+            raise ValueError('Unrecognized atomic loader-pair schema/arm')
+        binding=data['operation'];directory=Path(binding['job']);job=jobs.get(directory.name,{})
+        if directory!=expected or job.get('status')!='completed' or not job.get('finish_utc') or job.get('gpus')!=list(range(6)):
+            raise ValueError('Atomic loader-pair actual closed all-six job binding missing')
+        value=data['arms'][arm];receipt=value['receipt'];path=directory/'worker'/arm/'receipt.json'
+        link=meta.evidence(path)
+        if not link or data.get('evidence_SHA256',{}).get(str(path))!=link['sha256'] or meta.load(path)!=receipt:
+            raise ValueError('Atomic loader-pair child receipt/source SHA join missing')
+        start,finish=instant(receipt.get('started_utc')),instant(receipt.get('finished_utc'))
+        seconds=receipt.get('whole_child_wall_seconds');declared=data.get('whole_child_wall_seconds',{}).get(arm)
+        if value.get('job')!=str(directory) or value.get('worker')!=str(path.parent) or receipt.get('mode')!=arm or receipt.get('exit_code')!=0:
+            raise ValueError('Atomic loader-pair child arm/path/completion mismatch')
+        if not start or not finish or not job.get('start_utc') or not job['start_utc']<=start<finish<=job['finish_utc']:
+            raise ValueError('Atomic loader-pair actual child clocks outside outer receipt')
+        if not finite(seconds) or seconds<=0 or seconds!=declared or data.get('actual_whole_queue_wall',{}).get(arm)!=seconds:
+            raise ValueError('Atomic loader-pair whole-child timing scope mismatch')
+        board=receipt.get('complete_child_board_energy',{});warm=receipt.get('checkpoint_conditioning',{})
+        if data.get('complete_child_board_energy',{}).get(arm)!=board or data.get('checkpoint_conditioning',{}).get(arm)!=warm:
+            raise ValueError('Atomic loader-pair energy/conditioning receipt mismatch')
+        loop=data['performance'][arm]
+        if loop.get('updates')!=6 or loop.get('input_tokens')!=58910 or loop.get('target_tokens')!=2365:
+            raise ValueError('Atomic loader-pair original6 denominator mismatch')
+        eligible=data.get('performance_qualified') is True
+        qt=instant(qualification_time)
+        if qt and qt<job['finish_utc']:qt=None
+        metrics={k:loop.get(k) for k in ('input_tokens_per_second','mean_update_seconds','target_tokens_per_second','input_tokens_per_joule')}
+        metrics.update(gpu_joules=loop.get('joules'),useful_mfu_pct=loop.get('estimated_mfu_pct_of_nominal_dense_bf16'),
+                       job_seconds=seconds,whole_child_gpu_joules=board.get('joules'))
+        sources={k:'performance.'+arm+'.'+k for k in loop if finite(loop[k])}
+        sources.update(gpu_joules='performance.'+arm+'.joules',useful_mfu_pct='performance.'+arm+'.estimated_mfu_pct_of_nominal_dense_bf16',
+                       job_seconds='arms.'+arm+'.receipt.whole_child_wall_seconds',whole_child_gpu_joules='arms.'+arm+'.receipt.complete_child_board_energy.joules')
+        return dict(at=start,finish=finish,metrics=metrics,metric_sources=sources,evidence=[link],qualification_utc=qt,
+                    performance_eligible=eligible,whole_child_board_energy=board,checkpoint_conditioning=warm,
+                    outer_pair_seconds=data.get('outer_pair_wall_seconds'),outer_pair_receipt=data.get('outer_pair_receipt'),
+                    host_work=data.get('concurrent_host_work'),metric_units={'job_seconds':'whole child seconds','gpu_joules':'measured-loop GPU board J'},
+                    scope='original6 warm-cache whole child',time_kind='Actual child launch inside one exclusive pair')
+    except (KeyError,TypeError,ValueError) as error:
+        meta.warnings.append(str(error)+': '+str(arm));return None
+
+
+def collect():
+    meta=Metadata();now=datetime.now(timezone.utc).isoformat();state=meta.load(STATE) or {};catalog=meta.load(CATALOG) or {};events=[];activities=[];jobs={};output_times={}
+    queue_status=meta.load(QUEUE_STATUS) or {};dispatch=meta.load(DISPATCH) or {}
+    for directory in sorted(QUEUE.iterdir()) if QUEUE.exists() else []:
+        if not directory.is_dir():continue
+        manifest=meta.load(directory/'job.json');launch=meta.load(directory/'launch.json') if (directory/'launch.json').exists() else None
+        if not manifest or not launch:continue
+        receipt=meta.load(directory/'receipt.json') if (directory/'receipt.json').exists() else None
+        start=instant(launch.get('started_utc'));finish=instant((receipt or {}).get('finished_utc'));kind=manifest.get('kind');panel=recipe(directory.name,manifest.get('decision',''))
+        if not start:meta.warnings.append('Actual launch timestamp missing: '+directory.name);continue
+        cmd=manifest.get('command',[])
+        if kind=='cpu' and finish and receipt.get('exit_code')==0:
+            for i,arg in enumerate(cmd[:-1]):
+                if arg=='--output' and '{output}' not in cmd[i+1]:output_times[str(Path(cmd[i+1]).resolve())]=finish
+        links=[meta.evidence(directory/n) for n in ('job.json','launch.json','receipt.json') if (directory/n).exists()]
+        resource_failure=bool((receipt or {}).get('resource_violation')) or (receipt or {}).get('reason') in ('gpu_memory_limit','host_memory_limit','cpu_limit','resource_limit')
+        row=dict(id=directory.name,label=directory.name,recipe=panel,start_utc=start,finish_utc=finish,gpus=manifest.get('gpus',[]),cpu_threads=manifest.get('cpu_threads'),kind=kind,
+            status='running' if not receipt else 'failed' if receipt.get('exit_code') or receipt.get('timed_out') or resource_failure else 'completed',exit_code=(receipt or {}).get('exit_code'),wall_seconds=(receipt or {}).get('wall_seconds'),resource_failure=resource_failure,closure_reason=(receipt or {}).get('reason'),decision=manifest.get('decision',''),evidence=[x for x in links if x])
+        activities.append(row);jobs[directory.name]=row
+        if panel and kind!='cpu':events.append(dict(id='launch:'+directory.name,recipe=panel,label=directory.name,at_utc=finish or start,time_kind='Actual queue receipt' if finish else 'Actual queue launch',cohort_id=None,scope='GPU experiment',status=row['status'],qualification=dict(numerical=False,pilot=False,broader=False),metrics={},evidence=row['evidence'],run_labels=[directory.name],note='Process closure alone does not establish arithmetic or training quality. '+('Admission resource failure: '+str(row['closure_reason'])+'. ' if resource_failure else '')+row['decision']))
+    def point(panel,label,cohort,at,metrics,evidence,status='provisional',qualification=None,note='',scope='training loop',run_labels=(),qualification_utc=None,primary=None,metric_sources=None):
+        at=instant(at)
+        if not at:return None
+        row=dict(id=hashlib.sha256((panel+label+cohort+scope).encode()).hexdigest()[:18],recipe=panel,label=label,at_utc=at,time_kind='Actual measurement launch' if run_labels else 'Actual readout event',cohort_id=hashlib.sha256((panel+cohort).encode()).hexdigest()[:14],cohort_label=cohort,scope=scope,status=status,
+            qualification=qualification or dict(numerical=False,pilot=False,broader=False),qualification_utc=instant(qualification_utc),metrics={k:v for k,v in metrics.items() if finite(v)},primary_metric=primary or ('input_tokens_per_second' if panel.endswith('sft') else 'job_seconds'),metric_sources=metric_sources or {},note=note,evidence=[x for x in evidence if x],run_labels=list(run_labels))
+        events.append(row);return row
+    # Historical aggregates retain their original cohort fingerprints and limited checks.
+    for filename in ('metrics.json','short-screens.json'):
+        data=meta.load(OUTPUT/filename,large=True) or {}
+        for r in data.get('runs',data.get('records',[])):
+            label=r['label'];panel=recipe(label,str(r.get('cohort',{})))
+            if not panel:continue
+            c=r.get('cohort_id',r.get('cohort_sha256',str(r.get('cohort'))));overall=r.get('overall',r)
+            metrics={k:overall.get(k) for k in ('input_tokens_per_second','joules_per_input_token','useful_mfu_pct')};metrics['input_tokens_per_second']=overall.get('input_tokens_per_second',r.get('loop_tokens_per_second'));metrics['job_seconds']=r.get('charged_seconds')
+            q=r.get('heldout_quality') or {};rejected='EXCEEDS_MARGIN' in small_text(r.get('diagnostic')).upper()
+            status='rejected' if rejected else 'provisional';scope='fixed learner update (rollouts excluded)' if panel.endswith('grpo') else 'training loop'
+            paths=[Path(x['path']) for x in r.get('evidence',[]) if isinstance(x,dict) and x.get('path','').endswith('.json')][:3]
+            evidence=[meta.evidence(OUTPUT/filename),*[meta.evidence(p) for p in paths]]
+            point(panel,label,'Historical '+str(c),r.get('started_utc'),metrics,evidence,status,dict(numerical=False,pilot=False,broader=False),note='Retained historical aggregation; exact native comparisons are diagnostics. '+small_text(r.get('diagnostic') or r.get('uncertainty')),scope=scope,run_labels=[label] if label in jobs else [])
+    readouts={x['path']:x for x in catalog.get('readouts',[])}
+    # Only compact paired readouts are auto-discovered. Large authoritative sources
+    # are explicit catalog entries; trace/HTTP journals are never bulk-scanned.
+    for p in RESEARCH.glob('*.json'):
+        if 'readout' in p.name and 'result' in p.name and 'sft' in p.name and p.stat().st_size<2*2**20 and not any(x in p.name for x in ('profile','bmm','trace','attention','CPU','cpu','critical')):
+            key=str(p.relative_to(ROOT));readouts.setdefault(key,dict(path=key,recipe=recipe(p.name),cohort=p.stem))
+    known={}
+    for kind,path in known_result_paths():
+        if path.stat().st_size>2*2**20:
+            meta.warnings.append('Known decision exceeds compact metadata cap: '+str(path));continue
+        d=meta.load(path)
+        if isinstance(d,dict):known.setdefault(kind,[]).append((path,d))
+        elif d is not None:meta.warnings.append('Unrecognized non-object decision: '+str(path))
+    # Future decisions from the same declared full-VJP writers are joined by
+    # operation path and exact metadata SHA. Unknown statuses remain unassessed.
+    for path,d in known.get('VJP',[]):
+        if d.get('numerical_status')!='FIRST_CURRENT_FULL_F64_VJP_STRICT_FAILURE_RETAINED' or d.get('candidate_full_F64_gates_pass') is not False:
+            meta.warnings.append('Unrecognized full-VJP decision; no qualification inferred: '+str(path));continue
+        key=str(path.relative_to(ROOT));cfg=readouts.setdefault(key,dict(path=key,recipe='small_sft',cohort='Current full-attention original FP64 gate',label='Current full-attention VJP · declared numerical gate failed',numerical_gate_field='candidate_full_F64_gates_pass',run_label=path.parents[1].name))
+        for audit_path,audit in known.get('VJP_CPU',[]):
+            if audit.get('operation_result')==dict(path=str(path),sha256=meta.evidence(path)['sha256']) and audit.get('status')=='CURRENT_JOINED_FULL_F64_VJP_STRICT_FAILURE_RETAINED':
+                cfg=dict(cfg,independent_readout=str(audit_path.relative_to(ROOT)),independent_job=audit_path.parents[1].name);readouts[key]=cfg
+    for key,cfg in readouts.items():
+        path=ROOT/key
+        if not path.exists():continue
+        d=meta.load(path,large=key in {x['path'] for x in catalog.get('readouts',[])});panel=cfg.get('recipe')
+        if not d or not panel:continue
+        evidence=[meta.evidence(path)];selection=meta.load(ROOT/cfg['selection']) if cfg.get('selection') else None
+        if selection:evidence.append(meta.evidence(ROOT/cfg['selection']))
+        qualification_receipt=meta.load(ROOT/cfg['qualification_receipt']) if cfg.get('qualification_receipt') else None
+        if qualification_receipt:evidence.append(meta.evidence(ROOT/cfg['qualification_receipt']))
+        qual_time=output_times.get(str(path.resolve())) or instant((selection or {}).get('UTC')) or instant((qualification_receipt or {}).get('finished_utc')) or instant((qualification_receipt or {}).get('closed_utc')) or instant(d.get('created_utc'))
+        refs=[]
+        for value in walk_paths(d):
+            parts=Path(value).parts
+            try:label=parts[parts.index('jobs')+1]
+            except (ValueError,IndexError):continue
+            if label in jobs and label not in refs:refs.append(label)
+        last_finish=max((jobs[x]['finish_utc'] for x in refs if jobs[x]['finish_utc']),default=None)
+        if qual_time and last_finish and qual_time<last_finish:
+            meta.warnings.append('Stale/unbound readout timestamp ignored: '+key);qual_time=output_times.get(str(path.resolve()))
+        if not qual_time and cfg.get('pilot_quality_field'):meta.warnings.append('Earned pilot qualification clock is unrecorded; no dated best step: '+key)
+        pilot=bool(nested(d,cfg['pilot_quality_field'])) if cfg.get('pilot_quality_field') else bool(cfg.get('pilot_quality',False))
+        quality_status=small_text(d.get('status',''));rejected=any(x in quality_status.upper() for x in ('EXCEEDS_MARGIN','QUALITY_FAILED','POINT_ESTIMATE_FAIL'))
+        cohort=cfg.get('cohort',path.stem);performance=d.get('performance',d.get('actual_training_loop',{}));performance_path='performance' if 'performance' in d else 'actual_training_loop'
+        if cfg.get('performance_path'):
+            performance={a:nested(d,cfg['performance_path'].replace('{arm}',a)) for a in d.get('arms',{})};performance_path=cfg['performance_path']
+        arm_rows=[(arm,v) for arm,v in performance.items() if isinstance(v,dict) and finite(v.get('input_tokens_per_second')) and finite(v.get('mean_update_seconds'))]
+        for arm,v in arm_rows:
+            atomic=None
+            if cfg.get('atomic_loader_pair'):
+                atomic=loader_pair_arm(d,arm,meta,jobs,output_times.get(str(path.resolve())))
+                if atomic is None:continue
+            matched=[]
+            explicit=nested(d,'arms.'+arm+'.job') or nested(d,arm+'.job')
+            if explicit and Path(explicit).name in jobs:matched=[Path(explicit).name]
+            pattern=cfg.get('arm_labels',{}).get(arm)
+            if not matched:
+                for label in (jobs if pattern else refs):
+                    if re.search(pattern or ('(?:^|_)'+re.escape(arm.lower())+'(?:_|$)'),label.lower()):matched.append(label)
+            if len(matched)!=1:matched=[]
+            at=atomic['at'] if atomic else jobs[matched[0]]['start_utc'] if len(matched)==1 else qual_time or last_finish
+            metrics={k:v.get(k) for k in ('input_tokens_per_second','mean_update_seconds','target_tokens_per_second','input_tokens_per_joule')};metrics['gpu_joules']=v.get('joules');metrics['useful_mfu_pct']=v.get('estimated_mfu_pct_of_nominal_dense_bf16');metrics['job_seconds']=d.get('actual_whole_queue_wall',{}).get(arm) or (jobs[matched[0]].get('wall_seconds') if matched else None)
+            qualifiers=dict(numerical=False,pilot=pilot,broader=False)
+            status='rejected' if rejected else 'pilot-qualified' if pilot and (atomic is None or atomic['performance_eligible']) else 'provisional'
+            if atomic:metrics=atomic['metrics']
+            row=point(panel,path.stem+' · '+arm,cohort,at,metrics,[*(atomic['evidence'] if atomic else []),*evidence,*sum((jobs[x]['evidence'] for x in matched),[])],status,qualifiers,note=cfg.get('note','')+' '+quality_status+'; '+v.get('scope','')+'; MFU estimates useful FLOPs / nominal dense BF16 peak, not measured instruction utilization. GPU energy is six-board measured-loop energy, excluding CPU/RAM/PSU. Original strict numerical failures and broader quality remain separate.',scope=atomic['scope'] if atomic else 'observed quality endpoint' if cfg.get('primary_metric')=='job_seconds' else 'training loop',run_labels=matched,qualification_utc=(atomic['qualification_utc'] if atomic else qual_time) if pilot else None,primary=cfg.get('primary_metric'),metric_sources=atomic['metric_sources'] if atomic else {k:performance_path.replace('{arm}',arm)+('.'+arm if '{arm}' not in performance_path else '')+'.'+k for k in v if finite(v[k])})
+            if row:row.update(source_readout=key,updates=v.get('updates'),arm=arm,throughput_comparable=cfg.get('throughput_comparable',True),input_tokens=v.get('input_tokens'),target_tokens=v.get('target_tokens'),measurement_scope=v.get('scope'))
+            if row and atomic:row.update(atomic_loader_pair=True,time_kind=atomic['time_kind'],measurement_closure_utc=atomic['finish'],performance_eligible=atomic['performance_eligible'],metric_units=atomic['metric_units'],whole_child_board_energy=atomic['whole_child_board_energy'],checkpoint_conditioning=atomic['checkpoint_conditioning'],outer_pair_seconds=atomic['outer_pair_seconds'],outer_pair_receipt=atomic['outer_pair_receipt'],concurrent_host_work=atomic['host_work'])
+        if cfg.get('component') and d.get('timings'):
+            qualified=d.get('all8_candidate_arithmetic_qualified') is True
+            component_job=jobs.get(d.get('actual_GPU_receipt',{}).get('label'),{})
+            for arm,v in d['timings'].items():
+                row=point(panel,path.stem+' · '+arm,cohort,component_job.get('start_utc') or qual_time or last_finish,dict(operation_ms=v.get('median_ms')),[*evidence,*component_job.get('evidence',[])],'numerically-qualified' if qualified else 'provisional',dict(numerical=qualified,pilot=False,broader=False),cfg.get('note',''),scope='raw-QK component',run_labels=[component_job['label']] if component_job else [],qualification_utc=qual_time if qualified else None,primary='operation_ms')
+                if row:row.update(source_readout=key,arm=arm)
+        if cfg.get('component') and d.get('comparison',{}).get('control_HTTP_seconds'):
+            for arm,field in (('control','control_HTTP_seconds'),('journal','journal_HTTP_seconds')):
+                point(panel,path.stem+' · '+arm,cohort,qual_time or last_finish,dict(operation_seconds=d['comparison'][field]),evidence,note=cfg.get('note',''),scope='fixed ACTING HTTP component',primary='operation_seconds')
+        if cfg.get('numerical_gate_field') and nested(d,cfg['numerical_gate_field']) is False:
+            gate_job=jobs.get(cfg.get('run_label'),{})
+            audit=meta.load(ROOT/cfg['independent_readout']) if cfg.get('independent_readout') else None
+            audit_job=jobs.get(cfg.get('independent_job'),{})
+            confirmed=bool(audit and audit_job.get('status')=='completed' and audit.get('status')=='CURRENT_JOINED_FULL_F64_VJP_STRICT_FAILURE_RETAINED' and audit.get('operation_result')==dict(path=str(path),sha256=meta.evidence(path)['sha256']) and audit.get('GPU_receipt',{}).get('label')==gate_job.get('label') and audit.get('numerical_qualification') is False and audit.get('identity_join_pass') is True)
+            audit_links=[meta.evidence(ROOT/cfg['independent_readout']),*audit_job.get('evidence',[])] if audit else []
+            gate_time=(audit_job.get('finish_utc') if confirmed else None) or gate_job.get('finish_utc') or qual_time
+            note=cfg.get('note','')+' '+str(d.get('numerical_status',''))+'; '+('independentCPU source/archive and original gate audit confirms rejection.' if confirmed else 'actualGPU report, independentCPU archive/gate audit pending.')+' No timing or quality promotion.'
+            row=point(panel,cfg.get('label',path.stem),cohort,gate_time,{},[*evidence,*gate_job.get('evidence',[]),*audit_links],status='rejected',note=note,scope='current full-attention original FP64 numerical gate')
+            if row:row.update(source_readout=key,time_kind='Actual independent CPU declared-gate decision' if confirmed else 'Actual GPU receipt; declared numerical rejection',qualification_utc=gate_time if confirmed else None,measurement_closure_utc=gate_job.get('finish_utc'),run_labels=[gate_job['label']] if gate_job else [],independent_readout=cfg.get('independent_readout'),gate_status=dict(identity_join_pass=d.get('identity_join_pass'),candidate_full_F64_gates_pass=d.get('candidate_full_F64_gates_pass'),first_candidate_strict_failure_head=d.get('first_candidate_strict_failure_head'),current_full_attention_VJP_qualified=d.get('current_full_attention_VJP_qualified'),precision_flags_restored=d.get('precision_flags_restored'),native_extension_restored=d.get('native_extension_restored'),archived_owned_source_count=len(d.get('actual_owned_sources',{})),numerical_policy=d.get('numerical_policy'),independent_CPU_confirmed=confirmed,independent_status=(audit or {}).get('status')))
+    for path,d in known.get('gQ',[]):
+        job=jobs.get(path.parents[1].name,{})
+        if d.get('schema')!='sft31_current_case1_same_input_FP64_gQ_v2' or d.get('status')!='FIRST_CANDIDATE_HEAD_REFERENCE_FAILURE_RETAINED' or d.get('original_full_gradient_gate') is not False or d.get('same_represented_inputs_and_incoming') is not True:
+            meta.warnings.append('Unrecognized gQ decision; no qualification inferred: '+str(path));continue
+        if not job.get('finish_utc'):continue
+        audit_path=None;audit=None
+        for p,a in known.get('gQ_CPU',[]):
+            if a.get('schema')=='sft31_current_case1_FP64_independent_CPU_readout_v2' and a.get('status')=='ACTUAL_REFERENCE_AND_BF16_ROUTE_AUDIT_PASS_STRICT_HEAD23_FAILURE_RETAINED' and a.get('actual_operation_job')==str(path.parents[1]) and a.get('evidence_SHA256',{}).get(str(path))==meta.evidence(path)['sha256'] and a.get('evidence_SHA256',{}).get(str(path.parents[1]/'receipt.json'))==meta.evidence(path.parents[1]/'receipt.json')['sha256'] and a.get('operation_finished_utc')==job['finish_utc'] and a.get('actual_operation_receipt_exit_code')==job.get('exit_code') and a.get('both_gQ_strict_accuracy_qualified') is False and a.get('original_full_gradient_gate') is False and instant(a.get('finished_utc')) and instant(a['finished_utc'])>=job['finish_utc']:
+                if audit is None or instant(a['finished_utc'])>instant(audit['finished_utc']):audit_path,audit=p,a
+            elif a.get('actual_operation_job')==str(path.parents[1]):
+                meta.warnings.append('Unrecognized/unbound independent gQ decision: '+str(p))
+        heads=[]
+        for h in (audit or d).get('head_reports',[]):
+            metrics=h.get('independent_metrics',h.get('metrics',{}))
+            heads.append(dict(head=h.get('head',h.get('query_head')),arms={arm:{k:v.get(k) for k in ('coordinate_budget_pass','row_budget_pass','coordinate_violations','row_violations')} for arm,v in metrics.items() if isinstance(v,dict)}))
+        at=instant(audit['finished_utc']) if audit else job['finish_utc']
+        head_note='; '.join('head'+str(h['head'])+' '+', '.join(arm+': '+str(v['coordinate_violations'])+' coordinate/'+str(v['row_violations'])+' row violations' for arm,v in h['arms'].items()) for h in heads)
+        row=point('large_sft','Current case1 gQ · original FP64 gate failed','Current case1 represented-input gQ numerical qualification',at,{},[meta.evidence(audit_path) if audit else None,meta.evidence(path),*job['evidence']],status='rejected',note='Native and candidate are assessed against the same represented-input FP64 reference. '+head_note+'. Native failure is retained as a diagnostic. No training-quality, whole-gradient or performance promotion. '+str((audit or d).get('scope','')),scope='current gQ original FP64 numerical gate')
+        if row:row.update(source_readout=str(path.relative_to(ROOT)),independent_readout=str(audit_path.relative_to(ROOT)) if audit else None,time_kind='Actual independent CPU declared-gate decision' if audit else 'Actual GPU receipt; declared numerical rejection',measurement_closure_utc=job['finish_utc'],qualification_utc=at if audit else None,run_labels=[job['label']],gate_status=dict(original_full_gradient_gate=False,both_gQ_strict_accuracy_qualified=False,independent_CPU_confirmed=bool(audit),independent_status=(audit or {}).get('status'),head_reports=heads,numerical_policy=d.get('policy')))
+    for path,d in known.get('startup',[]):
+        job=jobs.get(path.parents[1].name,{});comparisons=d.get('comparisons',[])
+        valid=d.get('status')=='FULL_ROW_ONLY_LOADER_STATE_EXACT_PAIR_CAPTURED' and isinstance(comparisons,list) and len(comparisons)==6 and all(isinstance(x,dict) for x in comparisons) and {x.get('rank') for x in comparisons}==set(range(6)) and all(x.get('all_state_and_aliases_exact') is True and finite(x.get('control_init_seconds')) and finite(x.get('candidate_init_seconds')) for x in comparisons) and d.get('owner_unchanged') is True and d.get('forward_calls')==0 and d.get('order')==['control','candidate'] and d.get('page_cache_or_repeatability_controlled') is False
+        if not valid:
+            meta.warnings.append('Unrecognized startup decision; no metric inferred: '+str(path));continue
+        if job.get('status')!='completed':continue
+        for arm in ('control','candidate'):
+            seconds=max(x[arm+'_init_seconds'] for x in comparisons)
+            if seconds!=d.get('max_'+arm+'_init_seconds'):
+                meta.warnings.append('Startup maximum disagrees with rank reports: '+str(path));continue
+            row=point('large_sft','Full row-only startup · '+arm,'Full row-only startup component · single ordered pair',job['finish_utc'],dict(startup_seconds=seconds),[meta.evidence(path),*job['evidence']],note='All six parameter/buffer/alias/seed states are exact; zero forward calls. One control-then-candidate startup pair; page cache and repeatability uncontrolled. Arm clocks unrecorded: both points use the actual closed receipt. No whole-job, training-numerical, quality or best-recipe promotion.',scope='full model startup component',run_labels=[job['label']],primary='startup_seconds')
+            if row:row.update(source_readout=str(path.relative_to(ROOT)),arm=arm,time_kind='Actual queue receipt; arm clocks unrecorded',state_exact=True,forward_calls=0,order=d['order'],page_cache_or_repeatability_controlled=False)
+    # Retain declared-gate failures even when their independent reader closed C0.
+    strict_path=RESEARCH/'e2b-compact-empirical-numerical-resume-20261008-result-v1.json'
+    strict=meta.load(strict_path)
+    if strict and strict.get('original_strict_dQ_qualified') is False:
+        row=point('small_sft','Compact dQ · original strict numerical gate failed','Original compact dQ strict represented-input qualification',strict.get('created_utc'),{},[meta.evidence(strict_path)],status='rejected',note='Independent reader C0 retained original strict dQ failures. Later limited empirical and curated-population pilot support do not erase this gate; no tolerance relaxation is implied.',scope='original strict numerical gate')
+        if row:row['source_readout']=str(strict_path.relative_to(ROOT))
+    # Original genuine K6 readouts: their zero-variance skip is never a learner update.
+    for path in RESEARCH.glob('e2b-next-TRAIN*-readout-resume-*-result-*.json'):
+        d=meta.load(path)
+        if not d or not d.get('all6_qualified'):continue
+        receipt=d.get('GPU_receipt',{});label=receipt.get('label');job=jobs.get(label,{});at=job.get('start_utc') or instant(receipt.get('finished_utc'))
+        if not at:continue
+        multi_epoch=d.get('explicit_original_multi_epoch_resume') is True
+        note='Six genuinely graded trajectories. Original zero-variance skip; no learner update.' if d.get('original_zero_variance_skip_required') else 'Original genuine group; learner/quality qualification remains separate.'
+        if multi_epoch:note+=' Two actual epochs: plotted wall is suffix2–5 job only, while0/1 remain earned from the earlier failed job. Complete group wall is unmeasured.'
+        row=point('small_grpo',f"Original #{d['task_number']} {d['task_id']}",f"Original K6 task #{d['task_number']} (same-policy, task-specific)",at,dict(job_seconds=receipt.get('wall_seconds')),[meta.evidence(path),*job.get('evidence',[])],status='skipped' if d.get('original_zero_variance_skip_required') else 'provisional',note=note,scope='suffix2–5 queue job + retained0/1; original skip' if multi_epoch else 'K6 collection and original skip',run_labels=[label] if label else [])
+        if row:row.update(source_readout=str(path.relative_to(ROOT)),qualification_utc=output_times.get(str(path.resolve())),multi_epoch=multi_epoch)
+    # Deduplicate legacy points by exact run/cohort/scope; never merge cohorts.
+    unique={}
+    for e in events:unique[(e['id'],e.get('cohort_id'))]=e
+    events=sorted(unique.values(),key=lambda x:(x['at_utc'],x['id']))
+    panels=[]
+    for pid,title in RECIPES.items():
+        rows=[e for e in events if e['recipe']==pid];cohorts={}
+        for e in rows:
+            if e.get('cohort_id'):cohorts.setdefault(e['cohort_id'],dict(id=e['cohort_id'],label=e['cohort_label'],scope=e['scope'],primary_metric=e['primary_metric']))
+        selected=max((e for e in rows if e.get('cohort_id') and e.get('performance_eligible',True) and e['scope'] in ('training loop','observed quality endpoint','original6 warm-cache whole child') and e['qualification']['pilot']),key=lambda x:x.get('qualification_utc') or x['at_utc'],default=None)
+        if selected is None:selected=max((e for e in rows if e.get('cohort_id') and e['metrics']),key=lambda x:x['at_utc'],default=None)
+        st=state.get('stages',{}).get(STATE_KEYS[pid],{});running=[a for a in activities if a['recipe']==pid and a['status']=='running'];current=work_text(st.get('current_experiment')) or ('Running '+running[-1]['label'] if running else small_text(st.get('state','No current measured recipe qualification.')))
+        next_indices={'small_sft':0,'small_grpo':1,'large_sft':2,'large_grpo':3};next_work=state.get('next_work',[]);next_text=work_text(st.get('next_prepared_experiment')) or (next_work[next_indices[pid]] if len(next_work)>next_indices[pid] else 'See retained optimization state.')
+        if pid=='small_grpo' and any(e['status']=='skipped' for e in rows):
+            if 'no fresh repaired cycle has launched' in current:meta.warnings.append('Small-GRPO state summary is stale relative to earned original K6 readouts; dashboard uses the earned groups.');current='Original K6 groups earned; zero variance caused original skip, so genuine learner update remains pending.'
+        blocking=work_text(st.get('blocking_dependency')) or ('Broader training quality and complete hardware lower bounds remain unproven. '+small_text(st.get('qualification','Complete rollout-to-update learner/quality evidence pending.')))
+        panels.append(dict(id=pid,title=title,events=rows,cohorts=list(cohorts.values()),default_cohort=selected.get('cohort_id') if selected else None,current=current,next=next_text,blocking=blocking,complete_cycle_qualified=False if pid.endswith('grpo') else None,evidence=[meta.evidence(STATE)]))
+    overview=make_overview(meta,ROOT,panels,jobs,now,instant)
+    data=dict(schema='four_recipe_improvement_timeline_v1',generated_utc=now,generated_IST=datetime.fromisoformat(now).astimezone(IST).isoformat(),timezone='Asia/Kolkata',panels=panels,activities=activities,simple_overview=overview,
+        goal_status=state.get('goal_status','unknown'),hardware_limit_reached=False,policy=catalog.get('policy',''),state_updated_utc=state.get('updated_utc',state.get('utc')),warnings=meta.warnings,
+        evidence=list(meta.links.values()),scheduling=dict(queue_snapshot=queue_status,dispatch=dispatch,evidence=[x for x in (meta.evidence(QUEUE_STATUS),meta.evidence(DISPATCH)) if x],limitation='Retained snapshot only; blank intervals do not establish GPU availability or utilization.'),refresh=dict(mode='Quiet metadata watcher; receipts/readouts/state changes only',poll_seconds=60,notifications=False,queue_sources_modified=False),metadata_bytes_read=meta.bytes_read)
+    # Exact dates are encoded independently of browser display locale.
+    for p in panels:
+        for e in p['events']:e['at_IST']=datetime.fromisoformat(e['at_utc']).astimezone(IST).isoformat()
+    data['revision']=hashlib.sha256(json.dumps({k:v for k,v in data.items() if k not in ('generated_utc','generated_IST')},sort_keys=True).encode()).hexdigest()
+    return data
+
+
+def signature():
+    paths=[STATE,DISPATCH,CATALOG,Path(__file__),TEMPLATE,SIMPLE_TEMPLATE,Path(__file__).with_name('simple_hardware_overview.py'),ROOT/PROGRESS,OUTPUT/'metrics.json',OUTPUT/'short-screens.json']
+    paths.extend(ROOT/path for _,path in counter_sources(ROOT))
+    paths.extend(QUEUE.glob('*/job.json'));paths.extend(QUEUE.glob('*/receipt.json'));paths.extend(QUEUE.glob('*/launch.json'))
+    paths.extend(p for p in RESEARCH.glob('*.json') if any(x in p.name for x in ('readout','root-selection','result')))
+    paths.extend(path for _,path in known_result_paths())
+    return tuple(sorted((str(p),p.stat().st_size,p.stat().st_mtime_ns) for p in paths if p.exists()))
+
+
+def controlled_job_running():
+    """Defer refresh during full-six reservations or a fully allocated CPU budget."""
+    try:
+        status=json.loads(QUEUE_STATUS.read_text())
+        cpu_threads=0
+        for entry in [*status.get('running',[]),*status.get('pending',[])]:
+            label=entry.get('label') if isinstance(entry,dict) else entry
+            if not isinstance(label,str):continue
+            manifest=json.loads((QUEUE/label/'job.json').read_text())
+            if set(manifest.get('gpus',[]))==set(range(6)):return True
+            if entry in status.get('running',[]):cpu_threads+=manifest.get('cpu_threads',0)
+        if cpu_threads>=status.get('budgets',{}).get('cpu_threads',26):return True
+    except (OSError,ValueError,TypeError):return True
+    return False
+
+
+def build():
+    start=time.monotonic();data=collect();OUTPUT.mkdir(exist_ok=True)
+    encoded=json.dumps(data,ensure_ascii=False,allow_nan=False,separators=(',',':')).replace('</',r'<\/')
+    document=SIMPLE_TEMPLATE.read_text().replace('__DATA__',encoded)
+    detailed=TEMPLATE.read_text().replace('__DATA__',encoded)
+    for name,body in (('improvement_timeline.json',json.dumps(data,indent=2,ensure_ascii=False,allow_nan=False)+'\n'),('improvement_timeline.html',document),('improvement_timeline_details.html',detailed)):
+        target=OUTPUT/name;temporary=target.with_suffix(target.suffix+'.tmp');temporary.write_text(body);temporary.replace(target)
+    return dict(HTML=str(OUTPUT/'improvement_timeline.html'),details=str(OUTPUT/'improvement_timeline_details.html'),data=str(OUTPUT/'improvement_timeline.json'),events=sum(len(p['events']) for p in data['panels']),activities=len(data['activities']),warnings=len(data['warnings']),seconds=time.monotonic()-start,peak_RSS_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,metadata_bytes_read=data['metadata_bytes_read'])
+
+
+def main():
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('--watch',action='store_true');p.add_argument('--interval',type=int,default=60);a=p.parse_args()
+    if not 30<=a.interval<=3600:raise ValueError('Watcher interval must be30–3600s')
+    previous=None
+    while True:
+        if a.watch:
+            try:status=json.loads(STATE.read_text()).get('goal_status')
+            except (OSError,ValueError):status=None
+            if status in ('paused','complete'):return
+        current=signature()
+        if current!=previous and not (a.watch and controlled_job_running()):
+            signal.alarm(120);r=build();signal.alarm(0);previous=current
+            if not a.watch:print(json.dumps(r));return
+        if not a.watch:return
+        # The watcher remains local and silent, and stops with the goal.
+        try:status=json.loads(STATE.read_text()).get('goal_status')
+        except (OSError,ValueError):status=None
+        if status in ('paused','complete'):return
+        time.sleep(a.interval)
+
+
+if __name__=='__main__':main()
