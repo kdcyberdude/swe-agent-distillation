@@ -6,6 +6,8 @@ not proof that a workload has reached its limit.
 
 ## Progress
 
+See the [active optimization plan](PLAN.md) for priorities, owners and the next decisions.
+
 [Open the four-recipe dashboard](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
 It shows MFU, memory/PCIe bandwidth and GPU board power over actual IST time.
 Hover or click points for scope and evidence. Complete-cycle GRPO results stay
