@@ -108,12 +108,78 @@ def known_result_paths():
         for path in sorted(base.glob(pattern))[:128]:yield kind,path
 
 
+def layout_pair_binding(data,meta,job,qualification_time):
+    """Bind this declared layout decision to its direct CPU receipt and six ranks."""
+    links=[];binding=data['operation'];directory=Path(binding['job']);hashes=data['evidence_SHA256']
+    def bound(path,expected=hashes):
+        path=Path(path);link=meta.evidence(path)
+        if not link or expected.get(str(path))!=link['sha256']:
+            raise ValueError('Current layout metadata SHA join missing: '+str(path))
+        links.append(link);return meta.load(path)
+    ap=Path(binding['admitted_plan']);manifest=Path(binding['manifest'])
+    if ap!=RESEARCH/'sft31-current-cached6-layout-reuse-resume-20261009-admitted-plan-v1.json' or manifest!=RESEARCH/'sft31-current-cached6-layout-reuse-resume-20261009-manifest-admitted-v1.json':
+        raise ValueError('Current layout admitted packet path mismatch')
+    plan=bound(ap);mf=bound(manifest);outer=bound(directory/'job.json');launch=bound(directory/'launch.json');receipt=bound(directory/'receipt.json')
+    sources={**plan['source_sha256'],str(ap):meta.evidence(ap)['sha256']}
+    if outer!=mf or any(row.get('gpus')!=list(range(6)) for row in (outer,launch,receipt)) or outer['source_sha256']!=launch['source_sha256'] or sources!=outer['source_sha256'] or launch['job_sha256']!=meta.evidence(manifest)['sha256'] or launch['uuids']!=plan['GPU_UUIDs'] or receipt!=data['outer_pair_receipt'] or receipt.get('exit_code')!=0 or receipt.get('timed_out') is not False or receipt.get('resource_violation') or receipt['wall_seconds']!=data['outer_pair_wall_seconds']:
+        raise ValueError('Current layout actual GPU manifest/source/receipt mismatch')
+    command=[str(directory/'worker') if token=='{output}' else token for token in outer['command']]
+    if outer.get('kind')!='performance' or outer.get('cpu_threads')!=24 or outer.get('worker_threads')!=4 or outer.get('max_ram_gib')!=208 or outer.get('timeout_seconds')!=1440 or any(row.get('command')!=command for row in (launch,receipt)) or plan.get('default_off') is not False or plan.get('dispatch_allowed') is not True:
+        raise ValueError('Current layout actual GPU command/resource envelope mismatch')
+    cpu=OUTPUT/'sft31_current_layout_CPU_readout_resume_20261009_v2';cpu_launch=meta.load(cpu/'launch.json');cpu_receipt=meta.load(cpu/'receipt.json')
+    for path in (cpu/'launch.json',cpu/'receipt.json'):links.append(meta.evidence(path))
+    if not cpu_launch or not cpu_receipt or cpu_receipt.get('launch_sha256')!=meta.evidence(cpu/'launch.json')['sha256']:
+        raise ValueError('Current layout direct CPU launch SHA join missing')
+    cpu_ap=RESEARCH/'sft31-current-cached6-layout-reuse-readout-resume-20261009-admitted-plan-v2.json';cpu_plan=bound(cpu_ap)
+    cpu_mf=RESEARCH/'sft31-current-cached6-layout-reuse-readout-resume-20261009-manifest-admitted-v2.json'
+    if cpu_launch.get('manifest',{}).get('path')!=str(cpu_mf):raise ValueError('Current layout CPU manifest path mismatch')
+    cpu_manifest=bound(cpu_mf,{str(cpu_mf):cpu_launch['manifest']['sha256']})
+    output=RESEARCH/'sft31-current-cached6-layout-reuse-readout-resume-20261009-result-v2.json'
+    command=[str(ROOT/'benchmarks/.venv/bin/python'),str(RESEARCH/'sft31-current-cached6-layout-reuse-readout-resume-20261009-reader-v2.py'),'--run','--plan',str(cpu_ap),'--output',str(output)]
+    if cpu_manifest['source_sha256']!={**cpu_plan['source_sha256'],str(cpu_ap):meta.evidence(cpu_ap)['sha256']} or cpu_plan['operation']!=binding or cpu_plan['expected_result']!=str(output) or cpu_manifest.get('kind')!='cpu' or cpu_manifest.get('gpus')!=[] or any(row.get('command')!=command for row in (cpu_launch,cpu_receipt,cpu_manifest)) or cpu_launch.get('queue_used') is not False or cpu_receipt.get('exit_code')!=0 or cpu_receipt.get('reason')!='completed':
+        raise ValueError('Current layout actual direct CPU command/manifest mismatch')
+    if cpu_manifest.get('cpu_threads')!=1 or cpu_manifest.get('worker_threads')!=1 or cpu_manifest.get('max_ram_gib')!=1 or cpu_manifest.get('timeout_seconds')!=220 or any(row.get('default_off') is not False or row.get('dispatch_allowed') is not True for row in (cpu_plan,cpu_manifest)):
+        raise ValueError('Current layout admitted CPU resource envelope mismatch')
+    start,finish,created=instant(cpu_launch.get('started_utc')),instant(cpu_receipt.get('finished_utc')),instant(data.get('created_utc'))
+    if not start or not finish or not created or not job['finish_utc']<=start<=created<=finish or instant(qualification_time)!=finish:
+        raise ValueError('Current layout actual CPU decision clock mismatch')
+    resources=data['CPU_resources']
+    if any(row.get('CPU_affinity')!=[44] or row.get('math_threads')!=1 or row.get('AS_bytes')!=2**30 or row.get('GPU_calls')!=0 for row in (cpu_launch,cpu_receipt)) or resources.get('affinity')!=[44] or resources.get('math_threads')!=1 or resources.get('GPU_calls')!=0 or resources.get('framework_imports')!=0 or not 0<resources['seconds']<=180 or not 0<cpu_receipt['wall_seconds']<=220 or resources['peak_RSS_bytes']>2**30:
+        raise ValueError('Current layout actual CPU resource scope mismatch')
+    reuse=data['pilot_quality_reuse'];proof=data['initializer_exact_state_proof_reused']
+    if reuse.get('arm_mapping')!={'candidate':'old_row_only_candidate','control':'old_row_only_candidate'} or reuse.get('cache_immutable_source_and_actual_versions_verified') is not True or reuse.get('floating_hashes_are_not_quality_gates') is not True or proof.get('all_six_state_and_aliases_exact') is not True or proof.get('LoRA_seed')!=7 or proof.get('managed_frozen_projections')!=410 or proof.get('forward_calls')!=0 or {x.get('function') for x in data['source_adapter_proofs']}!={'closed','witness','outer','child','pilot_reuse','isolation'} or any(x.get('whole_source_inverse') is not True for x in data['source_adapter_proofs']):
+        raise ValueError('Current layout source/initializer/pilot reuse scope mismatch')
+    peak=data['resource_utilization_reference']['nominal_dense_BF16_TFLOPs']
+    if peak!=1124.1 or data.get('bandwidth_utilization') is not None:raise ValueError('Current layout measured utilization denominator mismatch')
+    for arm in ('control','candidate'):
+        loop=data['performance'][arm]
+        if loop.get('updates')!=6 or loop.get('input_tokens')!=58910 or loop.get('target_tokens')!=2365 or not finite(loop.get('seconds')) or loop['seconds']<=0 or not math.isclose(loop['input_tokens_per_second'],58910/loop['seconds'],rel_tol=1e-10) or not math.isclose(loop['estimated_mfu_pct_of_nominal_dense_bf16'],100*loop['useful_model_training_flops_estimate_total']/(loop['seconds']*peak*1e12),rel_tol=1e-10):
+            raise ValueError('Current layout original6 loop/MFU denominator mismatch')
+        cache_rows=data['layout_receipts'][arm];exports=data['full_export_proofs'][arm]
+        if len(cache_rows)!=6 or len(exports)!=6 or [x.get('rank') for x in cache_rows]!=list(range(6)) or [x.get('rank') for x in exports]!=list(range(6)):
+            raise ValueError('Current layout complete six-rank evidence missing')
+        for rank in range(6):
+            path=directory/'worker'/arm;cache=bound(path/f'layout-reuse-rank{rank}.json');runtime=bound(path/f'packed-retention-rank{rank}.json');init=bound(path/f'row-only-initializer-rank{rank}.json');stats=cache['stats'];witness=runtime['queue_ancestor_lease_witness']
+            if cache!=cache_rows[rank] or cache.get('mode')!=arm or cache.get('completed') is not True or cache.get('plan_sha256')!=meta.evidence(ap)['sha256'] or cache.get('helper_sha256')!=plan['source_sha256'][str(RESEARCH/'sft31-current-cached6-layout-reuse-resume-20261009-helper-v1.py')] or cache.get('native_source_sha256')!=plan['source_sha256'][str(ROOT/'grpo_workstation_lab/adapters/qat_actor_native_marlin_linear_v4.py')] or cache.get('original_functions_restored') is not True or cache.get('no_new_GPU_cache_or_FSDP_scheduler') is not True or cache.get('no_numerical_or_quality_promotion') is not True or stats.get('full_native_source_inverse') is not True or stats.get('methods_restored') is not True or stats.get('new_repack_arithmetic') is not False or any(stats.get(k)!=0 for k in ('new_collectives','new_CUDA_streams','new_CUDA_synchronizations')):
+                raise ValueError('Current layout actual cache/source/lifecycle mismatch')
+            if arm=='candidate' and (stats.get('enabled') is not True or stats.get('immutable_versions_unchanged') is not True or stats.get('owned_cache_empty_after_close') is not True or stats.get('maximum_entries')!=240 or stats.get('cap_bytes')!=16535715840 or stats.get('maximum_CPU_layout_bytes')!=16535715840):
+                raise ValueError('Current layout immutable versions/cap/cleanup mismatch')
+            if arm=='control' and (stats.get('enabled') is not False or stats.get('scope')!='original_one_current_layer' or stats.get('cap_bytes')!=306561024 or stats.get('cache_cleanup_owner')!='original_native_lifecycle'):
+                raise ValueError('Current layout original control cache mismatch')
+            if runtime.get('rank')!=rank or runtime.get('mode')!=arm or runtime.get('completed') is not True or runtime.get('endpoint_updates')!=6 or runtime.get('executed_SFT_source_sha256')!='2149ba52e102297516766c4d9fbbeb492a800bb400a3631c36109f8bb9e8241f' or runtime.get('source_sha256')!=plan['source_sha256'] or runtime.get('actual_UUID')!=launch['uuids'][rank].removeprefix('GPU-') or runtime.get('original_native_methods_restored') is not True or runtime.get('fresh_initial_and_final_NLL') is not False or witness.get('source_closure_exact') is not True or witness.get('outer_launch_sha256')!=meta.evidence(directory/'launch.json')['sha256'] or witness.get('outer_job_sha256')!=launch['job_sha256'] or witness.get('conflict_probes_blocked')!=7 or witness.get('duplicate_lease_acquisition') is not False:
+                raise ValueError('Current layout actual rank source/UUID/lease mismatch')
+            if init.get('initializer_only') is not True or init.get('seed')!=7 or init.get('managed_frozen_projections')!=410 or init.get('earned_full_state_proof')!=proof or init.get('no_additional_state_D2H') is not True or exports[rank].get('all_exported_Adam_steps')!=6 or exports[rank].get('adapter_count')!=220 or hashes.get(str(path/f'rank{rank}.training-state.json'))!=exports[rank].get('metadata_sha256'):
+                raise ValueError('Current layout complete initializer/Adam export mismatch')
+    return finish,links
+
+
 def loader_pair_arm(data,arm,meta,jobs,qualification_time):
     """Declared atomic pair only; retain child scopes without outer-job fallback."""
     isolated=data.get('schema')=='sft31_isolated_cached6_performance_only_readout_v1'
-    expected=QUEUE/('sft31_row_only_cached6_isolated_perf_pair_resume_20261009_v1' if isolated else 'sft31_row_only_cached6_matched_pair_resume_20261009_v1')
+    layout=data.get('schema')=='sft31_current_cached6_immutable_layout_performance_readout_v2'
+    expected=QUEUE/('sft31_current_cached6_layout_reuse_pair_resume_20261009_v1' if layout else 'sft31_row_only_cached6_isolated_perf_pair_resume_20261009_v1' if isolated else 'sft31_row_only_cached6_matched_pair_resume_20261009_v1')
     try:
-        if data.get('schema') not in ('sft31_loader_only_matched_original_cached6_readout_v1','sft31_isolated_cached6_performance_only_readout_v1') or arm not in ('control','candidate'):
+        if data.get('schema') not in ('sft31_loader_only_matched_original_cached6_readout_v1','sft31_isolated_cached6_performance_only_readout_v1','sft31_current_cached6_immutable_layout_performance_readout_v2') or arm not in ('control','candidate'):
             raise ValueError('Unrecognized atomic loader-pair schema/arm')
         binding=data['operation'];directory=Path(binding['job']);job=jobs.get(directory.name,{})
         if directory!=expected or job.get('status')!='completed' or not job.get('finish_utc') or job.get('gpus')!=list(range(6)):
@@ -128,7 +194,7 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
             raise ValueError('Atomic loader-pair child arm/path/completion mismatch')
         if not start or not finish or not job.get('start_utc') or not job['start_utc']<=start<finish<=job['finish_utc']:
             raise ValueError('Atomic loader-pair actual child clocks outside outer receipt')
-        if not finite(seconds) or seconds<=0 or seconds!=declared or (not isolated and data.get('actual_whole_queue_wall',{}).get(arm)!=seconds):
+        if not finite(seconds) or seconds<=0 or seconds!=declared or (not isolated and not layout and data.get('actual_whole_queue_wall',{}).get(arm)!=seconds):
             raise ValueError('Atomic loader-pair whole-child timing scope mismatch')
         board=receipt.get('complete_child_board_energy',{});warm=receipt.get('checkpoint_conditioning',{})
         if data.get('complete_child_board_energy',{}).get(arm)!=board or data.get('checkpoint_conditioning',{}).get(arm)!=warm:
@@ -140,15 +206,19 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
         qt=instant(qualification_time)
         if qt and qt<job['finish_utc']:qt=None
         links=[link]
-        if isolated:
-            cpu=jobs.get('sft31_row_only_cached6_isolated_perf_pair_CPU_readout_resume_20261009_v1',{})
-            if cpu.get('kind')!='cpu' or cpu.get('status')!='completed' or cpu.get('gpus')!=[] or not qt or qt!=cpu.get('finish_utc'):
-                raise ValueError('Isolated pair actual CPU decision clock missing')
-            links.insert(0,meta.evidence(RESEARCH/'sft31-row-only-cached6-isolated-perf-readout-resume-20261009-result-v3.json'))
-            created=instant(data.get('created_utc'))
-            if not created or not cpu['start_utc']<=created<=qt or qt<job['finish_utc']:
-                raise ValueError('Isolated pair readout clock outside actual CPU decision')
-            if data.get('status')!='ISOLATED_COMPARABLE_PERFORMANCE_WITH_SCOPED_EARNED_PILOT_REUSE' or not eligible:
+        if isolated or layout:
+            cpu={}
+            if layout:
+                qt,layout_links=layout_pair_binding(data,meta,job,qualification_time);links.extend(layout_links)
+            else:
+                cpu=jobs.get('sft31_row_only_cached6_isolated_perf_pair_CPU_readout_resume_20261009_v1',{})
+                if cpu.get('kind')!='cpu' or cpu.get('status')!='completed' or cpu.get('gpus')!=[] or not qt or qt!=cpu.get('finish_utc'):
+                    raise ValueError('Isolated pair actual CPU decision clock missing')
+                links.insert(0,meta.evidence(RESEARCH/'sft31-row-only-cached6-isolated-perf-readout-resume-20261009-result-v3.json'))
+                created=instant(data.get('created_utc'))
+                if not created or not cpu['start_utc']<=created<=qt or qt<job['finish_utc']:
+                    raise ValueError('Isolated pair readout clock outside actual CPU decision')
+            if data.get('status')!=('ISOLATED_CURRENT_LAYOUT_PAIR_WITH_SCOPED_EARNED_PILOT_REUSE' if layout else 'ISOLATED_COMPARABLE_PERFORMANCE_WITH_SCOPED_EARNED_PILOT_REUSE') or not eligible:
                 raise ValueError('Isolated pair performance decision unrecognized')
             reuse=data['pilot_quality_reuse']
             if any(reuse.get(k) is not True for k in ('earned_old_pilot','scoped_reuse_supported','unchanged_source_protocol_initialization_and_Adam_export_contract_verified')) or reuse.get('fresh_pilot') is not False:
@@ -175,7 +245,7 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
                 raise ValueError('Isolated pair represented original6 protocol mismatch')
             if any(flag in receipt['command'] for flag in ('--quality-inputs','--quality-inputs-sha256')) or not finite(loop.get('seconds')) or loop['seconds']<=0 or not math.isclose(loop['input_tokens_per_second'],58910/loop['seconds'],rel_tol=1e-10):
                 raise ValueError('Isolated pair loop/evaluation scope mismatch')
-            links.extend(cpu['evidence'])
+            links.extend(cpu.get('evidence',[]))
         metrics={k:loop.get(k) for k in ('input_tokens_per_second','mean_update_seconds','target_tokens_per_second','input_tokens_per_joule')}
         metrics.update(gpu_joules=loop.get('joules'),useful_mfu_pct=loop.get('estimated_mfu_pct_of_nominal_dense_bf16'),
                        job_seconds=seconds,whole_child_gpu_joules=board.get('joules'))
@@ -295,6 +365,8 @@ def collect():
         if selection:evidence.append(meta.evidence(ROOT/cfg['selection']))
         qualification_receipt=meta.load(ROOT/cfg['qualification_receipt']) if cfg.get('qualification_receipt') else None
         if qualification_receipt:evidence.append(meta.evidence(ROOT/cfg['qualification_receipt']))
+        if cfg.get('qualification_receipt_sha256') and (not qualification_receipt or meta.evidence(ROOT/cfg['qualification_receipt'])['sha256']!=cfg['qualification_receipt_sha256']):
+            meta.warnings.append('Declared qualification receipt SHA mismatch; no point inferred: '+key);continue
         qual_time=output_times.get(str(path.resolve())) or instant((selection or {}).get('UTC')) or instant((qualification_receipt or {}).get('finished_utc')) or instant((qualification_receipt or {}).get('closed_utc')) or instant(d.get('created_utc'))
         refs=[]
         for value in walk_paths(d):
@@ -315,7 +387,7 @@ def collect():
         for arm,v in arm_rows:
             atomic=None
             if cfg.get('atomic_loader_pair'):
-                atomic=loader_pair_arm(d,arm,meta,jobs,output_times.get(str(path.resolve())))
+                atomic=loader_pair_arm(d,arm,meta,jobs,qual_time if d.get('schema')=='sft31_current_cached6_immutable_layout_performance_readout_v2' else output_times.get(str(path.resolve())))
                 if atomic is None:continue
             matched=[]
             explicit=nested(d,'arms.'+arm+'.job') or nested(d,arm+'.job')

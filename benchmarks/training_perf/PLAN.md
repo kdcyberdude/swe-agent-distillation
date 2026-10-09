@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 09 October 2026, 17:35 IST. The four-recipe goal is active.
+Updated: 09 October 2026, 18:25 IST. The four-recipe goal is active.
 
 ## Plan → execute → review
 
@@ -45,8 +45,8 @@ retained historical interpretations; they are superseded as decision criteria.
 
 | Priority | Recipe / owner | Evidence and next action | Decision / limits |
 | --- | --- | --- | --- |
-| 1 | Large SFT / root; CPU readout agent | Current-control/candidate six-update layout pair closed C0 at17:28:02 IST. Provisional candidate child206.069 s / loop124.768 s; fresh current control415.038 s / loop328.775 s. Cache receipts report all240 immutable layouts, restored methods and cleanup. | Six leases released. Admit bounded retained CPU source/state/isolation readout before promotion. Compare useful MFU, throughput and board energy with separate loop/whole-child scopes. DRAM/PCIe bandwidth remains unmeasured. |
-| 2 | Small SFT / root | Current all-six profile and readout closed; selected losses, gradients, cache and runtime guards pass. GPU1 has 97.64% source attribution and is the last local producer, about 140 ms after GPU4. Target attention layout/replay across both GPU families. | Other ranks fail the original 95% source gate; complete-update critical rank remains unknown. GPU1-only changes soon meet another rank if arrivals stay fixed. Logical collective bytes are not wire bandwidth; the old 2.22% component gain stays parked. |
+| 1 | Large SFT / root | Immutable CPU layout reuse passed the matched source, state, lifecycle and isolation readout with scoped earned pilot reuse. Fresh matched useful MFU1.956%→5.155%, loop energy−43.4%; child206.069 s / loop124.768 s. Current-cache update6 profile and all-six source/clock joins closed C0; one-pass CPU analysis134.37s/188.8MB. | CPU layout is now0.033–0.040s/update; prioritize repeated preparation/transfers and collective representation. Compute6.3–10.6s, NCCL11.1–19.3s overlap within22.8s updates. Direct source coverage remains partial; GPU clock calibration, DRAM/PCIe bandwidth and fresh/broader quality are unknown. Do not compound the gain with the historical2.558% cohort. |
+| 2 | Small SFT / root; private-kernel preparation | Private SM120 local attention uses forward64×32/backward32×32 and complete101,376-byte shared-storage guards. Original local513/local1025 inputs, incoming gradients and full references are retained. First GPU1 operation closed C1 in7.76s: the upstream `(out,lse)` return was passed incorrectly to backward. | Prepare a new private version that unwraps Y, retaining v1 failure and all strict forward/shared-KV VJP gates. Admit another110s/120s operation only after source review. Actual7–8k model accuracy and training performance remain unqualified; zero new FP64 reference GEMMs. |
 | 3 | Small GRPO / capacity agent after quiet window | Query128 outputs independently checked on CPU: 79 native and 9 candidate coordinate failures; all row checks pass. Keep strict failures, missing source tier and uncertain memory baseline. Genuine TRAIN29 K6 has six zero rewards; retain the original skip. | CPU reader v3 closed C0 in 4.91 s, without GPU rerun. The 7437-token SFT fixture cannot qualify genuine GRPO, all-head reduction or 16k capacity. Learner's 8192 guard stays unchanged; next canonical TRAIN task is #31 fastapi_9425. Prioritize real learner capacity and complete-cycle evidence. |
 | 4 | Large GRPO / runtime agent after quiet window | CPU capability v3 passes both event and duration stops, exact process ownership, continuing application and empty cgroups. Next bind this diagnostic to the dominant native actor path. The tenfold roadmap prioritizes prefill/decode/context and actual learner work over writer microtasks. | Actual actor/request/native-library ownership and total trace quota remain held. No original episode or GPU call from the CPU test. No qualified complete cycle or numerical tenfold target yet. |
 
@@ -70,11 +70,11 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
   substantial host/storage work. Keep running sources stable.
 - Storage comparisons need a quiet filesystem window. The current screen has
   closed; its window is released for dashboard validation and source preparation.
-- The current large-SFT layout pair closed C0 at17:28:02 IST after628.19 s;
-  all six leases are released. Retained CPU qualification and independent source
-  preparation continue. The next small-SFT precision screen needs binary/source
-  admission; it resolves BF16/FP8 intermediate precision, not performance.
-  Record preparation time separately from active work without a verified gain.
+- The current large-SFT layout profile closed C0 at17:59:19 IST after209.70 s;
+  all six leases are released. CPU44 retained trace analysis and independent
+  private-kernel source review continue. At18:14:28 IST the local lease-aware
+  queue reported GPUs0–5 free, no pending job and no ready work. This gap is
+  preparation/admission time; it is not a hardware limit or an unobserved lease.
 - The retained large-SFT reader completed in 164.30 s with 450 MB peak RSS.
   Its first decision is immutable CPU layout reuse. GPU arithmetic changes follow
   this screen because compute kernels occupy only 6.07–8.09 s of that update.
@@ -82,9 +82,11 @@ byte-preserving fusion alone does not resolve its arithmetic discrepancies.
 - The host restarted between earlier closed jobs and the15:43 IST service
   reconciliation. Preserve the known dispatch gap; uninterrupted work and GPU
   availability during the unobserved interval are unknown.
-- Dashboard v6 published and verified: four panels,1525 HTTP evidence/page links,
-  refresh15:56:46 IST. Retained unchanged graph-render proof remains scoped;
-  no new browser-render claim. Qualified cohorts and rejected points stay separate.
+- Dashboard v7 refreshed18:00:45 IST: four panels and1595 HTTP evidence/page links.
+  Fresh isolated Chromium verification passed all16 graphs, shared actual time
+  spacing, the six-hour view and the new point's evidence interaction. The app
+  browser connection was unavailable; the retained proof names its actual scope.
+  Qualified cohorts and rejected points stay separate.
 - Dashboard refresh and GPU monitoring remain local and quiet. No chat telemetry.
 
 ## Decisions and stopping rules
