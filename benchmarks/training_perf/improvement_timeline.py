@@ -349,6 +349,44 @@ def loader_pair_arm(data,arm,meta,jobs,qualification_time):
 
 
 
+def raw_pilot_rejection(meta,cfg):
+    """Typed saved-terminal quality decision; retained training measurement is separate."""
+    try:
+        prefix='sft31-current-raw-resident-retained-numerics-resume-20261009-common-native-'
+        path=RESEARCH/(prefix+'pilot-result-v1.json');cpu=OUTPUT/'sft31_raw_saved_terminal_pilot_CPU_resume_20261009_v1/receipt.json';links=[]
+        wanted={'result':dict(path=str(path),sha256='1f9ac8d217470086ecf0963fd52de4ccfa89232e2aeefeb7649cbf4c7fa73156'),'CPU_receipt':dict(path=str(cpu),sha256='ac122a99429a514118895abb60481291d38201b1ea0f7e036d667b079fb6e08e')}
+        if cfg!=wanted:raise ValueError('Raw pilot catalog decision pin mismatch')
+        def joined(ref):
+            p=Path(ref['path'])
+            if p.suffix=='.py':
+                if p.stat().st_size>4*2**20:raise ValueError('Raw pilot CPU source bound exceeded')
+                raw=p.read_bytes();meta.bytes_read+=len(raw);meta.links[str(p)]=dict(path=str(p),href=quote(os.path.relpath(p,OUTPUT),safe='/'),sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),verification='Exact bounded CPU reader source bytes')
+            link=meta.links.get(str(p)) if p.suffix=='.py' else meta.evidence(p)
+            if not link or link['sha256']!=ref['sha256']:raise ValueError('Raw pilot decision source/SHA join missing')
+            links.append(link);return None if p.suffix=='.py' else meta.load(p)
+        pilot=joined(wanted['result']);receipt=joined(wanted['CPU_receipt']);admission=joined(receipt['admission']);review=joined(receipt['review']);joined(receipt['reader']);joined(review['preparation'])
+        finish=instant(receipt.get('finished_utc'));start=instant(receipt.get('started_utc'))
+        if receipt.get('exit_code')!=0 or receipt.get('timed_out') is not False or receipt.get('result')!=wanted['result'] or not start or not finish or not start<=instant(pilot.get('refresh_utc'))<=finish or finish!='2026-10-09T17:38:38.611647+00:00' or receipt.get('command')!=['/usr/bin/python3',str(RESEARCH/(prefix+'pilot-reader-v1.py')),'--run','--plan',receipt['admission']['path'],'--output',str(path)]:
+            raise ValueError('Raw pilot actual closed CPU decision clock/command mismatch')
+        if admission.get('root_admitted') is not True or admission.get('controlled_GPU_job_closed') is not True or admission.get('reader')!=receipt['reader'] or review.get('reader')!=receipt['reader'] or review.get('status')!='ROOT_METADATA_ONLY_COST_SOURCE_ADMISSION_PASS':raise ValueError('Raw pilot CPU source/admission mismatch')
+        for ref in (receipt['admission'],review['preparation']):
+            if pilot['evidence_SHA256'].get(ref['path'])!=ref['sha256']:raise ValueError('Raw pilot inherited declaration mismatch')
+        plan=joined(admission['scorer_AP']);manifest=joined(admission['scorer_manifest']);directory=QUEUE/'sft31_raw_resident_saved_terminal_common_native_resume_20261009_v2'
+        closed=joined(review['actual_closed_GPU_receipt']);launch=joined(dict(path=str(directory/'launch.json'),sha256=pilot['evidence_SHA256'][str(directory/'launch.json')]))
+        if admission.get('job')!=str(directory) or review['actual_closed_GPU_receipt']['path']!=str(directory/'receipt.json') or closed.get('label')!=directory.name or closed.get('exit_code')!=0 or closed.get('reason')!='completed' or closed.get('timed_out') is not False or closed.get('gpus')!=list(range(6)) or not instant(closed.get('finished_utc'))<=start or launch.get('job_sha256')!=admission['scorer_manifest']['sha256'] or launch.get('source_sha256')!=manifest.get('source_sha256') or manifest.get('source_sha256')!={**plan['source_sha256'],admission['scorer_AP']['path']:admission['scorer_AP']['sha256']}:
+            raise ValueError('Raw pilot actual closed scorer/source binding mismatch')
+        if pilot.get('schema')!='raw_resident_terminal_common_native_pilot_v1' or pilot.get('status')!='PILOT_POINT_NONINFERIORITY_FAILED' or pilot.get('actual_source_lease_cleanup_and_220_copy_join_passed') is not True or pilot.get('point_pass') is not False or pilot.get('upper95_pass') is not False or pilot.get('training_updates_during_scoring')!=0 or plan.get('endpoint_updates')!={'control':0,'candidate':0} or pilot.get('terminal_adapters')!=plan.get('terminal_adapters'):
+            raise ValueError('Unrecognized actual raw terminal pilot rejection')
+        if any(pilot.get(k) is not False for k in ('fresh_pilot_training_quality_qualified','numerical_qualified','broader_quality_qualified','performance_qualified','automatic_promotion','hardware_limit','sustained_stability_qualified')) or pilot.get('time_to_equivalent_quality') is not None:raise ValueError('Unearned raw pilot qualification or equivalent quality')
+        original=RESEARCH/'sft31-current-raw-resident-original6-training-readout-resume-20261009-result-v1.json'
+        if pilot.get('original_training_state_join')!=dict(path=str(original),sha256='ad75b1c7a077f1183ffd857217a86d880bcaebdddc805e09c804fd5a1a101168'):raise ValueError('Raw pilot original pair identity mismatch')
+        joined(pilot['original_training_state_join']);delta=pilot['point_delta_nats_per_target_token'];upper=pilot['bootstrap']['upper95_nats_per_token'];margin=pilot['margin_nats_per_target_token'];policy=plan['quality_policy']
+        if margin!=.01 or policy.get('margin_nats_per_token')!=margin or policy.get('samples')!=10000 or policy.get('seed')!=7 or pilot['bootstrap'].get('draws')!=10000 or pilot['bootstrap'].get('seed')!=7 or not finite(delta) or not finite(upper) or not delta>margin or not upper>margin or not math.isclose(pilot['scores']['candidate']['nll']-pilot['scores']['control']['nll'],delta,rel_tol=1e-12):raise ValueError('Raw pilot original margin/point/bootstrap decision mismatch')
+        return dict(independent_decision_utc=finish,independent_decision_status=pilot['status'],point_delta_nats_per_target_token=delta,upper95_nats_per_target_token=upper,margin_nats_per_target_token=margin,evidence=links,note='Candidate rejected by fresh terminal common-native pilot: NLL delta +0.019481 nats/token, upper95 +0.021517; original margin0.01. Measured provisional speed retained; no time-to-equivalent-quality or numerical promotion.')
+    except (KeyError,TypeError,ValueError) as error:
+        meta.warnings.append(str(error)+': raw pilot rejection');return None
+
+
 def raw_provisional_pair_arm(data,arm,meta,jobs):
     """Exact closed original6 observation; quality and source arithmetic stay pending."""
     try:
@@ -525,6 +563,9 @@ def collect():
             if cfg.get('raw_provisional_pair'):
                 atomic=raw_provisional_pair_arm(d,arm,meta,jobs)
                 if atomic is None:continue
+                if arm=='candidate' and cfg.get('raw_pilot_rejection'):
+                    decision=raw_pilot_rejection(meta,cfg['raw_pilot_rejection'])
+                    if decision:atomic['independent_decision']=decision;atomic['evidence'].extend(decision['evidence'])
             elif cfg.get('atomic_loader_pair'):
                 atomic=loader_pair_arm(d,arm,meta,jobs,qual_time if d.get('schema') in ('sft31_current_cached6_immutable_layout_performance_readout_v2','sft31_current_grouped_forward_training_binding_performance_readout_v2') else output_times.get(str(path.resolve())))
                 if atomic is None:continue
@@ -544,6 +585,8 @@ def collect():
             row=point(panel,path.stem+' · '+arm,cohort,at,metrics,[*(atomic['evidence'] if atomic else []),*evidence,*sum((jobs[x]['evidence'] for x in matched),[])],status,qualifiers,note=cfg.get('note','')+' '+quality_status+'; '+v.get('scope','')+'; MFU estimates useful FLOPs / nominal dense BF16 peak, not measured instruction utilization. GPU energy is six-board measured-loop energy, excluding CPU/RAM/PSU. Original strict numerical failures and broader quality remain separate.',scope=atomic['scope'] if atomic else 'observed quality endpoint' if cfg.get('primary_metric')=='job_seconds' else 'training loop',run_labels=matched,qualification_utc=(atomic['qualification_utc'] if atomic else qual_time) if pilot else None,primary=cfg.get('primary_metric'),metric_sources=atomic['metric_sources'] if atomic else {k:performance_path.replace('{arm}',arm)+('.'+arm if '{arm}' not in performance_path else '')+'.'+k for k in v if finite(v[k])})
             if row:row.update(source_readout=key,updates=v.get('updates'),arm=arm,throughput_comparable=cfg.get('throughput_comparable',True),input_tokens=v.get('input_tokens'),target_tokens=v.get('target_tokens'),measurement_scope=v.get('scope'))
             if row and atomic:row.update(atomic_loader_pair=True,time_kind=atomic['time_kind'],measurement_closure_utc=atomic['finish'],performance_eligible=atomic['performance_eligible'],metric_units=atomic['metric_units'],whole_child_board_energy=atomic['whole_child_board_energy'],checkpoint_conditioning=atomic['checkpoint_conditioning'],outer_pair_seconds=atomic['outer_pair_seconds'],outer_pair_receipt=atomic['outer_pair_receipt'],concurrent_host_work=atomic['host_work'],baseline_arm=atomic['baseline_arm'],is_baseline=arm==atomic['baseline_arm'],pilot_quality_reuse=atomic['pilot_quality_reuse'],equivalent_quality_observation=atomic['equivalent_quality_observation'])
+            if row and atomic and atomic.get('independent_decision'):
+                decision=atomic['independent_decision'];row.update(status='rejected',independent_decision_utc=decision['independent_decision_utc'],independent_decision_status=decision['independent_decision_status'],pilot_decision={k:decision[k] for k in ('point_delta_nats_per_target_token','upper95_nats_per_target_token','margin_nats_per_target_token')});row['note']+=' '+decision['note']
         if cfg.get('fp8_operation_pair'):
             pair=fp8_operation_pair(d,meta,jobs)
             if pair:
