@@ -1,0 +1,42 @@
+# Added-link primary research, 8 October 2026
+
+This append-only addendum preserves the earlier 19-work review. It covers three new papers and three duplicate/version endpoints. Reading used one CPU thread, bounded network requests and less than 1 GiB RAM; no training, GPU calls, installation or compilation occurred.
+
+The nearest new candidate is BF16 fused local attention, with a concrete SM120 head-256 shared-memory blocker to resolve first. Puro-2B is actual RTX 5090 training evidence, but its FP8 recipe is a separate precision milestone.
+
+| Supplied endpoint | Verified work and version | Result for this goal |
+| --- | --- | --- |
+| [2603.05451 PDF](https://arxiv.org/pdf/2603.05451) | FlashAttention-4: Algorithm and Kernel Pipelining Co-Design for Asymmetric Hardware Scaling; v1, 5 March 2026 | Forward/backward attention, measured on B200. Current official consumer support needs shape-level inspection. |
+| [2407.08608](https://arxiv.org/abs/2407.08608) | FlashAttention-3: Fast and Accurate Attention with Asynchrony and Low-precision; v1 11 July 2024, latest v2 12 July 2024 | Hopper H100 measurements; official release requires H100/H800. BF16/FP16 backward exists; FP8 release is forward-only. |
+| [2608.27370v1 HTML](https://arxiv.org/html/2608.27370v1) | Puro-2B: Poor Lab's Qwen2-1.5B Trained on RTX 5090 within $5090; v1 27 August 2026, latest v2 3 September 2026 | Actual consumer pretraining and post-training; not a measured Gemma LoRA/QAT recipe. The requested v1 was read explicitly. |
+| [alphaXiv 2608.27370](https://www.alphaxiv.org/abs/2608.27370) | Same Puro-2B arXiv identifier/title | Duplicate discovery endpoint; its AI overview was not used as evidence. |
+| [RoundPipe v1 HTML](https://arxiv.org/html/2604.27085v1) | Efficient Training on Multiple Consumer GPUs with RoundPipe; only v1 listed, 29 April 2026 | Same edition as the previously reviewed unversioned abstract. Synchronous variant remains the objective-preserving direction; asynchronous staleness-1 is a different training contract. |
+| [ThunderEP PDF](https://arxiv.org/pdf/2609.40093) | Efficient Expert-Parallel Communication on PCIe-Connected Consumer GPUs; 16 pages, only v1 listed, 30 September 2026 | Same paper as the reviewed v1 HTML. Consumer PCIe communication evidence remains MoE inference rather than dense SFT backward. |
+
+[FA4](https://arxiv.org/html/2603.05451v1) analyzes separate tensor-core, shared-memory and exponential limits, pipelines forward/backward, and provides deterministic backward on its datacenter target. Its B200 result and TMEM/2-CTA design are not an RTX 5090 performance prediction. [FA3](https://arxiv.org/html/2407.08608v2) overlaps data movement, MMA and softmax on Hopper; its FP8 quantization changes arithmetic. These are training-capable attention kernels, rather than full-model training megakernels.
+
+## Exact upstream consumer readiness
+
+Official FlashAttention source is pinned to commit `94e22c906678e5483fa0e9e24d8e787bc2c0ed4c`, committed 7 October 2026. The [CuTe interface](https://github.com/Dao-AILab/flash-attention/blob/94e22c906678e5483fa0e9e24d8e787bc2c0ed4c/flash_attn/cute/interface.py) selects SM120 backward using SM80 MMA, 64-by-64 tiles, single Q/dO stages and `V_in_regs=False`. Its top-level backward assertion excludes SM89. SM120 rejects deterministic backward, custom score/mask modifiers and block sparsity. FP8 is forward-only and restricted to SM100.
+
+For our BF16 head-256 case, the [SM120 implementation's capacity formula](https://github.com/Dao-AILab/flash-attention/blob/94e22c906678e5483fa0e9e24d8e787bc2c0ed4c/flash_attn/cute/flash_bwd_sm120.py) requires four operand buffers, `4 * 64 * 256 * 2 = 131072` bytes, already above its 99-KiB/101376-byte limit. P/dS/statistics add storage. `can_implement` therefore returns false; the interface instead has a TODO and directly compiles. This is a source feasibility finding, not a GPU failure measurement. A smaller-tile/register-sharing implementation needs complete storage and warp-layout accounting before any compilation or screen.
+
+The pinned [official README](https://github.com/Dao-AILab/flash-attention/blob/94e22c906678e5483fa0e9e24d8e787bc2c0ed4c/README.md) separately declares FA2 BF16 on Ada/RTX 4090, including head-256 backward without dropout. Its [training API](https://github.com/Dao-AILab/flash-attention/blob/94e22c906678e5483fa0e9e24d8e787bc2c0ed4c/flash_attn/flash_attn_interface.py) supports fewer KV heads and inclusive local windows. Consequently the prospective group is FA2 on SM89 plus a separately qualified SM120 implementation; an unmodified FA4 mixed-card training group is not ready.
+
+The local metadata shows Python 3.12.2, Torch 2.13.0, CUTLASS DSL 4.7.1, quack 0.6.5, TVM FFI 0.1.11 and CUDA toolkit metadata 13.2.1. FA2/FA4 packages are absent. These satisfy relevant declared minimum package versions in the pinned [FA4 project file](https://github.com/Dao-AILab/flash-attention/blob/94e22c906678e5483fa0e9e24d8e787bc2c0ed4c/flash_attn/cute/pyproject.toml), but establish neither import/JIT compatibility nor head-256 feasibility.
+
+## Puro scope and transfer limits
+
+[Puro v1](https://arxiv.org/html/2608.27370v1) uses multi-node eight-RTX-5090 servers, DP/PP, no TP, topology-aware ordering and an invocation-shape microbatch search. Its approximately 73% MFU uses a 72%-FP8/28%-BF16 precision-weighted peak, not our BF16-equivalent useful-FLOP convention. E4M3 linear operands use online block scales; surrounding state and sensitive operations stay BF16/FP32. Modified-driver P2P/GDR and Gen5 results do not predict our negotiated Gen4 paths. Full-model pretraining and LoRA on frozen W4 Gemma have different saved activations, trainable gradients and memory costs.
+
+The pinned [Puro-Megatron repository](https://github.com/thu-pacman/Puro-Megatron/tree/a7b80e873a0b5e1820ae425b9abd1b9ec578dc5c) adds blockwise FP8, memory-balanced optimizer state and a shape/FLOP report to Megatron Core 0.16.0. Its optimizer, curriculum and model-averaging changes are separate learning experiments. None is an authorized replacement for our continuous AdamW, QAT forward/STE backward or raw-density GRPO protocol.
+
+## Cheapest useful decisions
+
+1. Finish the current compact backward quality readout and prepared shared-K/V QK/dP component screen. Local retained evidence shows 130.189 ms in 84 broadcast-copy kernels; compact complete backward already measures 2.32–2.37 times faster on two retained SM89 inputs while preserving a strict dQ failure. These are stronger immediate evidence than another broad attention rewrite.
+2. Prepare an exact local fused-attention contract and SM120 storage feasibility ledger. Local Q/K/V are BF16, head dimension 256, GQA 8:1, scale 1.0, no dropout or softcap. For equal full lengths, native `k <= q` and `k > q-512` maps to `causal=True, window_size=(511,0)`, not `(512,0)`. Convert only the layout view needed by each API, account for any mandatory copies, and keep global attention separate.
+3. If feasible, screen FA2/SM89 and the adapted SM120 path as arithmetic-changing candidates against the same represented Q/K/V and incoming gY, with a predeclared FP64 forward and dQ/dK/dV/GQA reference. Fused FP32 score/softmax statistics remove native BF16 score/probability boundaries, and grouped backward changes summation order. Preserve strict failures, inspect cancellation and row errors, and include layout, preprocessing, backward scratch and GQA cost. Only then a matched short training/native-heldout pilot under the unchanged 0.01 margin. No component timing predicts whole-model speedup.
+4. For 31B, finish incoming-gradient divergence attribution before a new precision path. Puro's shape-driven batch/parallelism model can inform a CPU schedule and RAM ledger; FP8 requires its own numerical and equivalent-quality milestone. Existing large-model staging/dependency evidence is more direct than assuming PCIe saturation.
+5. Apply serving or communication ideas to GRPO only after the current full-cycle protocol is admitted and measured. Preserve the stage order and raw actor/learner density contract.
+
+Current per-rank SFT phase times contain NCCL waiting, so a slow backward rank is not a causal attention attribution. Existing E2B PCIe traffic is small, and Puro/ThunderEP link results do not establish a cable bottleneck here. This addendum declares no ready GPU experiment, training promotion or absolute hardware limit.

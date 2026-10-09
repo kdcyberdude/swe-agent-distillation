@@ -1,0 +1,132 @@
+--- /home/kd/Desktop/proj/gemma_swe/grpo_workstation_lab/adapters/qat_actor_native_marlin_linear_v4.py
++++ /home/kd/Desktop/proj/gemma_swe/grpo_workstation_lab/adapters/qat_actor_native_marlin_linear_v4.py
+@@ -9,6 +9,7 @@
+ from pathlib import Path
+ import struct
+ from types import MethodType
++import weakref
+ 
+ import torch
+ 
+@@ -23,11 +24,15 @@
+ _CPU_INPUT_LAYOUT_CACHE_ENABLED = False
+ _CPU_INPUT_LAYOUT_CACHE = {}
+ _CPU_INPUT_LAYOUT_LAYER = None
++_GPU_GATE_UP_OUTPUT_REUSE_ENABLED = False
++_GPU_GATE_UP_OUTPUT_CELL = None
++GPU_GATE_UP_OUTPUT_LIMIT_BYTES = 1024 * 43008 * 2
+ _METRICS = {'CPU_prepared_bytes': 0, 'CPU_peak_prepared_bytes': 0,
+     'GPU_current_layer_bytes': 0, 'GPU_peak_layer_bytes': 0,
+     'GPU_layer_transitions': 0, 'CPU_layer_evictions': 0, 'native_forward_calls': 0, 'native_repack_calls': 0,
+     'CPU_input_layout_bytes': 0, 'CPU_input_peak_layout_bytes': 0,
+-    'CPU_input_layout_hits': 0, 'CPU_input_layout_misses': 0, 'CPU_input_layer_evictions': 0}
++    'CPU_input_layout_hits': 0, 'CPU_input_layout_misses': 0, 'CPU_input_layer_evictions': 0,
++    'GPU_gate_up_output_hits': 0, 'GPU_gate_up_output_bytes': 0, 'GPU_gate_up_output_peak_bytes': 0}
+ 
+ 
+ def require(ok, message):
+@@ -62,6 +67,65 @@
+         and _NO_CPU_MIRROR_DEVICE is None and _METRICS['native_forward_calls'] == 0,
+         'CPU input layout cache requires gpu_only mode selected before native use')
+     _CPU_INPUT_LAYOUT_CACHE_ENABLED = True
++
++
++def enable_native_marlin_gate_up_output_reuse():
++    """Opt in before native use; one adjacent gate/up pair in gpu_only mode."""
++    global _GPU_GATE_UP_OUTPUT_REUSE_ENABLED
++    require(not _CPU_PREPARED_MIRROR_ENABLED and _METRICS['native_forward_calls'] == 0
++        and _GPU_GATE_UP_OUTPUT_CELL is None, 'Gate/up output reuse must precede native use in gpu_only mode')
++    _GPU_GATE_UP_OUTPUT_REUSE_ENABLED = True
++
++
++def _clear_gate_up_output_cell():
++    global _GPU_GATE_UP_OUTPUT_CELL
++    _GPU_GATE_UP_OUTPUT_CELL = None
++    _METRICS['GPU_gate_up_output_bytes'] = 0
++
++
++def _gate_up_output_key(inputs, spec, q, scales):
++    group = tuple(spec['group_stems'])
++    if (tuple(spec['group_shape']) != (43008, 5376) or len(group) != 2
++            or not group[0].endswith('.mlp.gate_proj') or not group[1].endswith('.mlp.up_proj')
++            or spec['stem'] not in group or not 2 <= inputs.numel() // 5376 <= 1024):
++        return None
++    return (spec['path'], spec['checkpoint_stat'], spec['layer'], group, tuple(spec['group_shape']),
++        inputs.device, inputs.dtype, tuple(inputs.shape), tuple(inputs.stride()), inputs.storage_offset(),
++        inputs.untyped_storage()._cdata, inputs.untyped_storage().data_ptr(), inputs._version,
++        tuple((t.untyped_storage()._cdata, t.untyped_storage().data_ptr(), t._version) for t in (q, scales)),
++        torch.cuda.current_stream(inputs.device).cuda_stream if inputs.is_cuda else None)
++
++
++def _take_gate_up_output(inputs, spec, key):
++    cell = _GPU_GATE_UP_OUTPUT_CELL
++    _clear_gate_up_output_cell()  # Exactly one consumer opportunity, never model-wide retention.
++    if (cell is not None and key is not None and spec['stem'].endswith('.mlp.up_proj')
++            and tuple(spec['output_slice']) == (21504, 43008)
++            and cell['input_ref']() is inputs and cell['key'] == key
++            and cell['input_pin']._version == inputs._version):
++        _METRICS['GPU_gate_up_output_hits'] += 1
++        return cell['output']
++    return None
++
++
++def _publish_gate_up_output(inputs, spec, key, value):
++    global _GPU_GATE_UP_OUTPUT_CELL
++    if key is None or not spec['stem'].endswith('.mlp.gate_proj') or tuple(spec['output_slice']) != (0, 21504):
++        return
++    output_bytes = inputs.numel() // 5376 * 21504 * 2
++    input_storage_bytes = inputs.untyped_storage().nbytes()
++    # Include the entire pinned parent storage, including a long-context input view.
++    if output_bytes + input_storage_bytes > GPU_GATE_UP_OUTPUT_LIMIT_BYTES:
++        return
++    require(value.grad_fn is None and not value.requires_grad, 'Raw native output must stay outside autograd')
++    output = value[..., 21504:43008].contiguous().detach()
++    require(output.untyped_storage().nbytes() == output_bytes and output.grad_fn is None,
++        'Only the consumed up half may be retained')
++    _GPU_GATE_UP_OUTPUT_CELL = {'key': key, 'input_ref': weakref.ref(inputs),
++        'input_pin': inputs.detach(), 'output': output}
++    size = output_bytes + input_storage_bytes
++    _METRICS['GPU_gate_up_output_bytes'] = size
++    _METRICS['GPU_gate_up_output_peak_bytes'] = max(_METRICS['GPU_gate_up_output_peak_bytes'], size)
+ 
+ 
+ def cache_readout():
+@@ -75,10 +139,13 @@
+         'CPU_input_layout_cache_enabled': _CPU_INPUT_LAYOUT_CACHE_ENABLED,
+         'CPU_input_layout_scope': 'one_current_layer',
+         'CPU_input_layout_layer': _CPU_INPUT_LAYOUT_LAYER,
+-        'CPU_input_layout_entries': len(_CPU_INPUT_LAYOUT_CACHE)}
++        'CPU_input_layout_entries': len(_CPU_INPUT_LAYOUT_CACHE),
++        'GPU_gate_up_output_reuse_enabled': _GPU_GATE_UP_OUTPUT_REUSE_ENABLED,
++        'GPU_gate_up_output_limit_bytes': GPU_GATE_UP_OUTPUT_LIMIT_BYTES}
+ 
+ 
+ def clear_native_marlin_gpu_cache():
++    _clear_gate_up_output_cell()
+     _GPU_CACHE.clear()
+     _METRICS['GPU_current_layer_bytes'] = 0
+ 
+@@ -236,14 +303,23 @@
+     require(inputs.device.type == 'cuda' and inputs.dtype == torch.bfloat16,
+         'Native frozen-base forward requires actual BF16 CUDA input')
+     n, k = spec['group_shape']; require(inputs.shape[-1] == k, 'Native input width differs')
++    if _GPU_GATE_UP_OUTPUT_REUSE_ENABLED and (not spec['stem'].endswith('.mlp.up_proj')
++            or _GPU_GATE_UP_OUTPUT_CELL is None or _GPU_GATE_UP_OUTPUT_CELL['key'][2] != spec['layer']):
++        _clear_gate_up_output_cell()
+     q, scales = _native_prepared(spec, inputs.device)
+     require(marlin.should_use_atomic_add_reduce(inputs.numel() // k, n, k, inputs.device, inputs.dtype) is False,
+         'Actual native CT text atomic_add must remain False')
++    key = _gate_up_output_key(inputs, spec, q, scales) if _GPU_GATE_UP_OUTPUT_REUSE_ENABLED else None
++    cached = _take_gate_up_output(inputs, spec, key) if _GPU_GATE_UP_OUTPUT_REUSE_ENABLED else None
++    if cached is not None:
++        return cached
+     value = marlin.apply_gptq_marlin_linear(inputs, q, scales,
+         marlin.marlin_make_empty(inputs.device), marlin.marlin_make_workspace_new(inputs.device),
+         scalar_types.uint4b8, output_size_per_partition=n, input_size_per_partition=k,
+         bias=None, use_fp32_reduce=True, input_dtype=torch.bfloat16)
+     _METRICS['native_forward_calls'] += 1
++    if _GPU_GATE_UP_OUTPUT_REUSE_ENABLED:
++        _publish_gate_up_output(inputs, spec, key, value)
+     start, stop = spec['output_slice']
+     return value[..., start:stop].contiguous()
+ 

@@ -1,0 +1,138 @@
+--- a/benchmarks/training_perf/window_attention.py
++++ b/benchmarks/training_perf/window_attention.py
+@@ -80,7 +80,11 @@
+         # for matching arithmetic; full-model qualification remains required.
+         scores, values, mask, tail = packed(query, key, value, mask, 577)
+         probability32, probability16 = extension().forward(scores.contiguous(), mask.contiguous(), tokens)
+-        if getattr(ctx, "packed_av", False):
++        if getattr(ctx, "pointer_av", False):
++            from window_pointer_av import pointer_av
++            output = pointer_av(probability32, value, tokens)
++            output = output.reshape(1, 8, tokens + tail, 256)[:, :, :tokens]
++        elif getattr(ctx, "packed_av", False):
+             av_probability, av_values = extension().pack_av(probability32, value, tokens)
+             output = torch.matmul(av_probability, av_values)
+             output = output.reshape(1, 8, tokens + tail, 256)[:, :, :tokens]
+@@ -166,6 +170,13 @@
+         return WindowForward.compute(ctx, query, key, value, mask, dense_output=True)
+ 
+ 
++class WindowPackedPointerAV(WindowPackedAV):
++    @staticmethod
++    def forward(ctx, query, key, value, mask):
++        ctx.pointer_av = True
++        return WindowPackedAV.forward(ctx, query, key, value, mask)
++
++
+ class WindowPackedDQ(WindowScore):
+     @staticmethod
+     def forward(ctx, query, key, value, mask):
+@@ -235,6 +246,16 @@
+     return WindowPackedAV.apply(query, key, value, attention_mask), None
+ 
+ 
++def attention_window_pointer_av_4090(module, query, key, value, attention_mask, *, scaling,
++                                   dropout=0., softcap=None, **kwargs):
++    if not module.is_sliding or torch.cuda.get_device_capability(query.device) != (8, 9):
++        from fused_softmax import attention_recompute
++        return attention_recompute(module, query, key, value, attention_mask,
++                                   scaling=scaling, dropout=dropout, softcap=softcap, **kwargs)
++    validate(module, query, key, value, attention_mask, scaling, dropout, softcap)
++    return WindowPackedPointerAV.apply(query, key, value, attention_mask), None
++
++
+ def attention_window_dq_4090(module, query, key, value, attention_mask, *, scaling,
+                            dropout=0., softcap=None, **kwargs):
+     if not module.is_sliding or torch.cuda.get_device_capability(query.device) != (8, 9):
+--- a/benchmarks/training_perf/fused_softmax.py
++++ b/benchmarks/training_perf/fused_softmax.py
+@@ -207,10 +207,13 @@
+     return attention(*args, **kwargs, recompute=True)
+ 
+ 
+-def install(native=False, exact_backward=False, exact=False, padded_gemm=False, recompute=False, window=False, window_score=False, window_score_4090=False, window_vjp_4090=False, window_dp_4090=False, window_av_4090=False, window_dq_4090=False):
++def install(native=False, exact_backward=False, exact=False, padded_gemm=False, recompute=False, window=False, window_score=False, window_score_4090=False, window_vjp_4090=False, window_dp_4090=False, window_av_4090=False, window_dq_4090=False, window_pointer_av_4090=False):
+     from transformers.models.gemma4 import modeling_gemma4 as gemma
+     original = gemma.eager_attention_forward
+-    if window_dq_4090:
++    if window_pointer_av_4090:
++        from window_attention import attention_window_pointer_av_4090
++        gemma.eager_attention_forward = attention_window_pointer_av_4090
++    elif window_dq_4090:
+         from window_attention import attention_window_dq_4090
+         gemma.eager_attention_forward = attention_window_dq_4090
+     elif window_av_4090:
+--- a/benchmarks/training_perf/sft.py
++++ b/benchmarks/training_perf/sft.py
+@@ -29,7 +29,7 @@
+     parser.add_argument("--repeats", type=int, default=3)
+     parser.add_argument("--trajectory", action="store_true", help="Keep adapters and AdamW state between measured updates")
+     parser.add_argument("--attention", choices=["eager", "sdpa"], default="eager")
+-    parser.add_argument("--softmax", choices=["torch", "fused", "fused_casts", "exact_backward", "exact", "padded_gemm", "recompute", "window", "window_score", "window_score_4090", "window_vjp_4090", "window_dp_4090", "window_av_4090", "window_dq_4090"], default="torch")
++    parser.add_argument("--softmax", choices=["torch", "fused", "fused_casts", "exact_backward", "exact", "padded_gemm", "recompute", "window", "window_score", "window_score_4090", "window_vjp_4090", "window_dp_4090", "window_av_4090", "window_dq_4090", "window_pointer_av_4090"], default="torch")
+     parser.add_argument("--activation-storage", choices=["gpu", "cpu"], default="gpu")
+     parser.add_argument("--checkpoint-cache", choices=["none", "mlp_small", "mlp_half", "mlp_capacity", "mlp_window_capacity"], default="none")
+     parser.add_argument("--profile", action="store_true")
+@@ -158,7 +158,7 @@
+     policy.train()
+     if args.softmax != "torch":
+         from fused_softmax import install
+-        install(native=args.softmax == "fused_casts", exact_backward=args.softmax == "exact_backward", exact=args.softmax == "exact", padded_gemm=args.softmax == "padded_gemm", recompute=args.softmax == "recompute", window=args.softmax == "window", window_score=args.softmax == "window_score", window_score_4090=args.softmax == "window_score_4090", window_vjp_4090=args.softmax == "window_vjp_4090", window_dp_4090=args.softmax == "window_dp_4090", window_av_4090=args.softmax == "window_av_4090", window_dq_4090=args.softmax == "window_dq_4090")
++        install(native=args.softmax == "fused_casts", exact_backward=args.softmax == "exact_backward", exact=args.softmax == "exact", padded_gemm=args.softmax == "padded_gemm", recompute=args.softmax == "recompute", window=args.softmax == "window", window_score=args.softmax == "window_score", window_score_4090=args.softmax == "window_score_4090", window_vjp_4090=args.softmax == "window_vjp_4090", window_dp_4090=args.softmax == "window_dp_4090", window_av_4090=args.softmax == "window_av_4090", window_dq_4090=args.softmax == "window_dq_4090", window_pointer_av_4090=args.softmax == "window_pointer_av_4090")
+     parameters = [p for p in policy.parameters() if p.requires_grad]
+     if not parameters or any("lora_" not in name for name, p in policy.named_parameters() if p.requires_grad):
+         raise ValueError("Only rank-32 q/v adapters may be trained")
+--- a/benchmarks/gpu_setup/flops.py
++++ b/benchmarks/gpu_setup/flops.py
+@@ -14,10 +14,17 @@
+         self.executed = {"forward": 0, "backward": 0}
+         self.model_forward_and_vjp = 0
+         self.native_calls = {"forward": 0, "backward": 0}
++        self.pointer_av_calls = {"forward": 0, "backward": 0}
+         self.aten_calls = {"forward": 0, "backward": 0}
+ 
+     def __torch_dispatch__(self, func, types, args=(), kwargs=None):
+         name = func._schema.name
++        if name == "gpu_setup::pointer_av":
++            probability, value, tokens = args
++            if probability.device.type == value.device.type == self.device_type:
++                width = 640 + tokens % 64
++                self.executed[self.phase] += 2 * 8 * probability.shape[2] * 64 * width * 256
++                self.pointer_av_calls[self.phase] += 1
+         if name in ("aten::mm", "aten::bmm", "aten::addmm"):
+             left, right = args[1:3] if name == "aten::addmm" else args[:2]
+             if (isinstance(left, torch.Tensor) and isinstance(right, torch.Tensor)
+@@ -75,6 +82,7 @@
+         return {"observed_matrix_flops_by_phase": self.executed,
+                 "observed_native_group_gemm_calls": self.native_calls,
+                 "observed_aten_matrix_calls": self.aten_calls,
++                "observed_pointer_av_calls": self.pointer_av_calls,
+                 "useful_projection_head_lora_forward_and_vjp_flops": self.model_forward_and_vjp,
+                 "algorithmic_attention_forward_and_backward_flops_estimate": attention,
+                 "useful_model_training_flops_estimate": self.model_forward_and_vjp + attention,
+--- /dev/null
++++ b/benchmarks/training_perf/window_pointer_av.py
+@@ -0,0 +1,23 @@
++"""Frozen SM89 pointer-array AV primitive; no runtime compilation."""
++from functools import lru_cache
++import hashlib
++from importlib.util import module_from_spec, spec_from_file_location
++from pathlib import Path
++
++import torch
++
++
++@lru_cache(maxsize=1)
++def extension():
++    path = Path(__file__).parent / "research/pointer-av-binaries-v2/e2b_pointer_av_research_v1.so"
++    if hashlib.sha256(path.read_bytes()).hexdigest() != "9bee0106724b0b4c739b97e08d2b10a492c33c9143e2c0ffd1cdf2f9c96d0bcb":
++        raise ValueError("Frozen pointer AV binary changed")
++    spec = spec_from_file_location("e2b_pointer_av_research_v1", str(path))
++    module = module_from_spec(spec)
++    spec.loader.exec_module(module)
++    return module
++
++
++@torch.library.custom_op("gpu_setup::pointer_av", mutates_args=())
++def pointer_av(probability32: torch.Tensor, value: torch.Tensor, tokens: int) -> torch.Tensor:
++    return extension().forward(probability32, value, tokens)

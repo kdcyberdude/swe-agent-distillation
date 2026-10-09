@@ -1,0 +1,144 @@
+--- /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_byte_collector_v3.cpp
++++ /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_byte_collector_v4.cpp
+@@ -141,6 +141,10 @@
+         last_end = end;
+     }
+ };
++struct FinalTime { uint64_t start, end; };
++void stable_timestamp_gate(FinalTime expected, FinalTime actual) {
++    require(expected.start == actual.start && expected.end == actual.end, "Stopped object timestamp mapping changed during finalization");
++}
+ struct Host {
+     CUpti_Profiler_Host_Object* object = nullptr; std::vector<uint8_t> config; std::string chosen_set;
+     ~Host() { if (object) { PARAM(CUpti_Profiler_Host_Deinitialize_Params, p); p.pHostObject = object; cuptiProfilerHostDeinitialize(&p); } }
+@@ -269,6 +273,8 @@
+     anchor("before_start"); PARAM(CUpti_PmSampling_Start_Params, start); start.pPmSamplingObject = target.object; CALL(cuptiPmSamplingStart(&start)); target.started = true;
+     nvcheck(nvmlDeviceGetMemoryInfo(device, &after)); require(after.used <= before.used + 32 * MiB, "Start device-memory delta exceeds 32 MiB");
+     auto begun = mono(), deadline = begun + uint64_t(seconds * 1e9); Totals sums; size_t cursor = 0; bool stopped = false, ready = false; uint64_t drain_deadline = 0; size_t pending = 0, decode_batch = 0;
++    uint64_t previous_observed_end = 0;
++    std::vector<std::vector<double>> observed_metrics;
+     std::cout << "{\"type\":\"sampling_started\",\"monotonic_ns\":" << begun << "}\n" << std::flush;
+     while (true) {
+         if (!stopped && (interrupted || mono() >= deadline)) { PARAM(CUpti_PmSampling_Stop_Params, stop); stop.pPmSamplingObject = target.object;
+@@ -292,7 +298,7 @@
+             CUptiResult previous_result = cuptiPmSamplingCounterDataGetSampleInfo(&previous);
+             std::cout << "{\"type\":\"previous_boundary_requery\",\"decode_batch\":" << decode_batch
+                 << ",\"index\":" << cursor - 1 << ",\"return_code\":" << int(previous_result)
+-                << ",\"original_accepted_end_cpu_ns\":" << sums.last_end
++                << ",\"original_observed_end_cpu_ns\":" << previous_observed_end
+                 << ",\"current_converted_start_cpu_ns\":" << previous.startTimestamp
+                 << ",\"current_converted_end_cpu_ns\":" << previous.endTimestamp << "}\n" << std::flush;
+             CALL(previous_result); previous_requeried = true;
+@@ -307,12 +313,12 @@
+             stored.structSize = NVPW_PeriodicSampler_CounterData_GetSampleTime_Params_STRUCT_SIZE;
+             stored.pCounterDataImage = image.data(); stored.rangeIndex = cursor;
+             NVPA_Status stored_result = NVPW_PeriodicSampler_CounterData_GetSampleTime(&stored);
+-            std::cout << "{\"type\":\"sample_before_validation\",\"index\":" << cursor
++            std::cout << "{\"type\":\"sample_observation\",\"index\":" << cursor
+                 << ",\"decode_batch\":" << decode_batch << ",\"completed_samples\":" << info.numCompletedSamples
+                 << ",\"start_cpu_ns\":" << sample.startTimestamp << ",\"end_cpu_ns\":" << sample.endTimestamp
+-                << ",\"previous_accepted_end_cpu_ns\":" << sums.last_end
++                << ",\"previous_observed_end_cpu_ns\":" << previous_observed_end
+                 << ",\"nonpositive\":" << (sample.endTimestamp <= sample.startTimestamp ? "true" : "false")
+-                << ",\"overlap_with_original_previous\":" << (sums.last_end && sample.startTimestamp < sums.last_end ? "true" : "false")
++                << ",\"overlap_with_original_previous\":" << (previous_observed_end && sample.startTimestamp < previous_observed_end ? "true" : "false")
+                 << ",\"uint64_max\":" << (sample.startTimestamp == UINT64_MAX || sample.endTimestamp == UINT64_MAX ? "true" : "false")
+                 << ",\"previous_requeried\":" << (previous_requeried ? "true" : "false")
+                 << ",\"current_mapping_previous_start_cpu_ns\":" << current_mapping_previous_start
+@@ -323,14 +329,12 @@
+             for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; }
+             std::cout << "]}\n" << std::flush;
+             require(stored_result == NVPA_STATUS_SUCCESS, "Stored timestamp diagnostic API failed");
+-            sums.add(sample.startTimestamp, sample.endTimestamp, values, cursor == 0);
+-            std::cout << "{\"type\":\"sample\",\"index\":" << cursor << ",\"start_cpu_ns\":" << sample.startTimestamp << ",\"end_cpu_ns\":" << sample.endTimestamp
+-                << ",\"discard_first\":" << (cursor == 0 ? "true" : "false") << ",\"metric_values_bytes\":[";
+-            for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; } std::cout << "]}\n";
++            // Online converted endpoints are observations, never combined across calibration epochs.
++            observed_metrics.push_back(values); previous_observed_end = sample.endTimestamp;
+         }
+         if (!ready && cursor) { nvcheck(nvmlDeviceGetMemoryInfo(device, &after));
+             require(after.used <= before.used + 32 * MiB, "Guard device-memory delta exceeds 32 MiB");
+-            anchor("ready_after_discarded_guard"); ready = true;
++            anchor("ready_after_observed_guard"); ready = true;
+             std::cout << "{\"type\":\"ready\",\"monotonic_ns\":" << mono() << ",\"guard_completed_samples\":" << cursor
+                 << ",\"device_used_after_guard\":" << after.used
+                 << ",\"first_sample_discard\":true,\"whole_training_rate_available\":false}\n" << std::flush; }
+@@ -339,7 +343,67 @@
+         require(!stopped || mono() < drain_deadline, "Stop drain did not finish within two seconds");
+         std::this_thread::sleep_for(std::chrono::milliseconds(100));
+     }
+-    require(sums.accepted && sums.covered_ns, "No accepted complete samples");
++    require(stopped && !target.started && pending == 0, "Finalization requires Stop and complete drain");
++    require(cursor && cursor == observed_metrics.size(), "Incomplete observed metric accounting");
++    auto finalized_begin = mono(); std::vector<uint8_t> before_final = image;
++    { Archive proof(output + "/counter-image-before-final.bin", before_final); proof.save(); }
++    std::cout << "{\"type\":\"finalization_begin\",\"completed_samples\":" << cursor
++        << ",\"monotonic_ns\":" << finalized_begin << ",\"realtime_ns\":" << clock_ns(CLOCK_REALTIME)
++        << ",\"sampling_stopped\":true,\"complete_drain\":true,\"further_decode_calls\":0}\n" << std::flush;
++    auto query_time = [&](size_t index) {
++        PARAM(CUpti_PmSampling_CounterData_GetSampleInfo_Params, p); p.pPmSamplingObject = target.object;
++        p.pCounterDataImage = image.data(); p.counterDataImageSize = image.size(); p.sampleIndex = index;
++        CALL(cuptiPmSamplingCounterDataGetSampleInfo(&p)); return FinalTime{p.startTimestamp, p.endTimestamp};
++    };
++    std::vector<FinalTime> final_times; final_times.reserve(cursor);
++    for (size_t index = 0; index < cursor; ++index) {
++        auto p = query_time(index); final_times.push_back(p);
++        std::cout << "{\"type\":\"final_timestamp_snapshot\",\"index\":" << index
++            << ",\"start_cpu_ns\":" << p.start << ",\"end_cpu_ns\":" << p.end << "}\n";
++    }
++    auto verify_mapping = [&](const char* stage) {
++        for (size_t index = 0; index < cursor; ++index) {
++            auto p = query_time(index);
++            if (p.start != final_times[index].start || p.end != final_times[index].end) {
++                std::cout << "{\"type\":\"final_timestamp_instability\",\"stage\":" << quoted(stage)
++                    << ",\"index\":" << index << ",\"snapshot_start_cpu_ns\":" << final_times[index].start
++                    << ",\"snapshot_end_cpu_ns\":" << final_times[index].end
++                    << ",\"requery_start_cpu_ns\":" << p.start << ",\"requery_end_cpu_ns\":" << p.end << "}\n" << std::flush;
++            }
++            stable_timestamp_gate(final_times[index], p);
++        }
++        std::cout << "{\"type\":\"final_timestamp_stability\",\"stage\":" << quoted(stage)
++            << ",\"samples_requeried\":" << cursor << ",\"all_bit_exact\":true}\n" << std::flush;
++    };
++    // No Decode or cuptiGetTimestamp call occurs in this immutable-image finalization scope.
++    verify_mapping("before_metrics");
++    for (size_t index = 0; index < cursor; ++index) {
++        std::vector<double> values(names.size()); PARAM(CUpti_Profiler_Host_EvaluateToGpuValues_Params, eval);
++        eval.pHostObject = host.object; eval.pCounterDataImage = image.data(); eval.counterDataImageSize = image.size();
++        eval.rangeIndex = index; eval.ppMetricNames = names.data(); eval.numMetrics = names.size(); eval.pMetricValues = values.data();
++        CALL(cuptiProfilerHostEvaluateToGpuValues(&eval));
++        auto p = final_times[index];
++        std::cout << "{\"type\":\"final_sample_before_validation\",\"index\":" << index
++            << ",\"start_cpu_ns\":" << p.start << ",\"end_cpu_ns\":" << p.end
++            << ",\"previous_accepted_end_cpu_ns\":" << sums.last_end
++            << ",\"nonpositive\":" << (p.end <= p.start ? "true" : "false")
++            << ",\"overlap_with_original_previous\":" << (sums.last_end && p.start < sums.last_end ? "true" : "false")
++            << ",\"metric_values_match_online\":" << (values == observed_metrics[index] ? "true" : "false")
++            << ",\"metric_values_bytes\":[";
++        for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; }
++        std::cout << "]}\n" << std::flush;
++        require(values == observed_metrics[index], "Completed sample metric values changed across finalization");
++        sums.add(p.start, p.end, values, index == 0);
++        std::cout << "{\"type\":\"sample\",\"index\":" << index << ",\"start_cpu_ns\":" << p.start
++            << ",\"end_cpu_ns\":" << p.end << ",\"discard_first\":" << (index == 0 ? "true" : "false") << ",\"metric_values_bytes\":[";
++        for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; }
++        std::cout << "]}\n";
++    }
++    verify_mapping("after_metrics");
++    require(image == before_final, "Counter image changed during finalization");
++    std::cout << "{\"type\":\"finalization_end\",\"monotonic_ns\":" << mono()
++        << ",\"counter_image_unchanged\":true,\"all_metric_values_match_online\":true,\"strict_final_intervals_valid\":true}\n" << std::flush;
++    rss_gate(); require(sums.accepted && sums.covered_ns, "No accepted complete samples");
+     raw.save(); PARAM(CUpti_PmSampling_Disable_Params, disable); disable.pPmSamplingObject = target.object;
+     CALL(cuptiPmSamplingDisable(&disable)); target.object = nullptr;
+     std::cout << "{\"type\":\"sampling_disabled\",\"success\":true}\n" << std::flush;
+@@ -365,6 +429,9 @@
+     rejected([] { metrics("unknown", false); });
+     cpu_gate(3, 2, true); cpu_gate(32, 2, true);
+     rejected([] { cpu_gate(33, 2, true); }); rejected([] { cpu_gate(3, 3, true); }); rejected([] { cpu_gate(3, 2, false); });
++    stable_timestamp_gate({1, 2}, {1, 2});
++    rejected([] { stable_timestamp_gate({1, 2}, {1, 3}); });
++    rejected([] { stable_timestamp_gate({1, 2}, {0, 2}); });
+     std::cout << "{\"type\":\"self_test\",\"status\":\"passed\",\"rejection_cases\":" << count << ",\"gpu_calls\":0}\n";
+ }
+ int main(int argc, char** argv) {

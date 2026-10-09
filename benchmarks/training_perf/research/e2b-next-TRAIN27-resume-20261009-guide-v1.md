@@ -1,0 +1,17 @@
+# Held original TRAIN27
+
+The independently selected next task is canonical **#27 `fastapi_14306`**. Canonical #26 `fastapi_14077` is in the frozen test partition and remains excluded. TRAIN25's strict CPU readout earned all six genuine trajectories, rewards0×6 and the original zero-variance skip; there was no optimizer update. No TRAIN27 outcome has been read.
+
+The reset preparation and its source proof are ready. The reset executable differs from the qualified TRAIN25 reset only in task/prespec/output identifiers, the original base commit and CPU45 affinity. Its whole-source inverse is exact. The source preparation did not hash or extract the snapshot, invoke HTTP, run Docker, import a GPU framework, or dispatch work.
+
+Root first reserves CPU45, one math thread,512MiB total process-tree-plus-monitor RSS/AS,210seconds outer/180seconds worker, one primary GitHub request, one temporary directory and4GiB disk. Then run the exact command in `e2b-next-TRAIN27-reset-resume-20261009-preparation-v1.json`. Retain the actual C0/reset result SHA, exact original upstream commit/tree, published snapshot SHA/head/tree, clean reconstructed worktree, temporary cleanup and resource receipt. A prepared reset is not a completed reset.
+
+After that actual reset, bind new metadata facades to the actual reset/result/receipt SHA and the previous earned TRAIN25 result. Clone the five qualified TRAIN25 group/episode/collector/readout/image-alias sources; preserve all original policy, q, graph, summary8192, denominator6, seeds731731–731736, eight steps,120seconds/episode,512output tokens,32768context, grader and cleanup. Prove the exact metadata-only source inverse, actual task/index/partition membership, FastAPI bootstrap and binary pytest routing, current image identity and target-exit/PID-reuse/core/session guards. The seed/skip fixture is a labelled CPU binding fixture, never an episode or a reward source. Do not manufacture positive variance or learner work.
+
+The prospective collector uses physical GPU0 (UUID `GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4`), five CPU threads, two math threads,64GiB host RAM and30000MiB added GPU-memory cap. Original parent/controller/queue limits are1200/1290/1320seconds. It is one original K6 group, with no optimizer admission. Queue manifests must use `kind: diagnostic`, GPU list `[0]`, pinned executable sources and root authority; keep GPU6 excluded.
+
+The strict CPU reader follows actual terminal closure. Its manifest uses `kind: cpu`, GPU list `[]`, one CPU/math thread,2GiB host RAM and110/150seconds reader/queue limits. It must independently establish all six q/graph/reset/image/grader/cleanup/membership gates. If an attempt is indeterminate, retain the failure and any genuinely earned prefix; process C0 and a directory of files do not qualify a group. No summary or optimizer claim is fabricated.
+
+The proposed collector plus a large job using21CPU/144GiB consumes26CPU/208GiB. Root must recheck actual leases and capacity, and defer heavy CPU readers or a16GiB GPU1 diagnostic during that overlap. The retained queue snapshot in the source proof is evidence of that instant, not an admission or proof of future availability.
+
+The selection, reset, and collector/CPU contract remain default-off. No GPU manifest is dispatch-ready until the reset and new facade/source proof are earned and root reviews the complete packet. No completed TRAIN25 trajectory is replayed.

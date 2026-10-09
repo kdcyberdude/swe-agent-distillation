@@ -1,0 +1,86 @@
+--- /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_byte_collector_v2.cpp
++++ /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_byte_collector_v3.cpp
+@@ -7,6 +7,7 @@
+ #include <cupti_profiler_target.h>
+ #include <cupti_target.h>
+ #include <nvml.h>
++#include <nvperf_target.h>
+ #include <algorithm>
+ #include <chrono>
+ #include <cctype>
+@@ -55,11 +56,14 @@
+         else out << c;
+     } return out.str() + '"';
+ }
+-uint64_t mono() { timespec t{}; require(clock_gettime(CLOCK_MONOTONIC, &t) == 0, "clock_gettime failed");
++uint64_t clock_ns(clockid_t clock) { timespec t{}; require(clock_gettime(clock, &t) == 0, "clock_gettime failed");
+     return uint64_t(t.tv_sec) * 1000000000 + t.tv_nsec; }
++uint64_t mono() { return clock_ns(CLOCK_MONOTONIC); }
+ void anchor(const char* name) { uint64_t ts = 0, before = mono(); CALL(cuptiGetTimestamp(&ts)); uint64_t after = mono();
+     std::cout << "{\"type\":\"clock_anchor\",\"name\":" << quoted(name) << ",\"monotonic_before_ns\":" << before
+-        << ",\"cupti_ns\":" << ts << ",\"monotonic_after_ns\":" << after << "}\n"; }
++        << ",\"cupti_ns\":" << ts << ",\"monotonic_after_ns\":" << after
++        << ",\"realtime_ns\":" << clock_ns(CLOCK_REALTIME)
++        << ",\"monotonic_raw_ns\":" << clock_ns(CLOCK_MONOTONIC_RAW) << "}\n"; }
+ void cpu_gate(size_t threads, size_t cores, bool affinity_contained) {
+     require(threads <= 32, "collector exceeds32 SDK/process threads");
+     require(cores > 0 && cores <= 2 && affinity_contained, "collector thread escaped the inherited two-core CPU allocation");
+@@ -264,7 +268,7 @@
+         << ",\"setup_device_used_after\":" << after.used << ",\"period_ns\":" << PERIOD_NS << ",\"trigger\":\"GPU_TIME_INTERVAL\",\"append\":\"KEEP_OLDEST\"}\n";
+     anchor("before_start"); PARAM(CUpti_PmSampling_Start_Params, start); start.pPmSamplingObject = target.object; CALL(cuptiPmSamplingStart(&start)); target.started = true;
+     nvcheck(nvmlDeviceGetMemoryInfo(device, &after)); require(after.used <= before.used + 32 * MiB, "Start device-memory delta exceeds 32 MiB");
+-    auto begun = mono(), deadline = begun + uint64_t(seconds * 1e9); Totals sums; size_t cursor = 0; bool stopped = false, ready = false; uint64_t drain_deadline = 0; size_t pending = 0;
++    auto begun = mono(), deadline = begun + uint64_t(seconds * 1e9); Totals sums; size_t cursor = 0; bool stopped = false, ready = false; uint64_t drain_deadline = 0; size_t pending = 0, decode_batch = 0;
+     std::cout << "{\"type\":\"sampling_started\",\"monotonic_ns\":" << begun << "}\n" << std::flush;
+     while (true) {
+         if (!stopped && (interrupted || mono() >= deadline)) { PARAM(CUpti_PmSampling_Stop_Params, stop); stop.pPmSamplingObject = target.object;
+@@ -278,11 +282,48 @@
+         pending = info.numPopulatedSamples - info.numCompletedSamples;
+         std::cout << "{\"type\":\"counter_info\",\"total_slots\":" << info.numTotalSamples << ",\"populated_samples\":" << info.numPopulatedSamples
+             << ",\"completed_samples\":" << info.numCompletedSamples << ",\"evaluated_cursor_before\":" << cursor << "}\n";
++        anchor("decode_batch_before_evaluation"); ++decode_batch;
++        uint64_t current_mapping_previous_start = 0, current_mapping_previous_end = 0;
++        bool previous_requeried = false;
++        if (cursor && cursor < info.numCompletedSamples) {
++            PARAM(CUpti_PmSampling_CounterData_GetSampleInfo_Params, previous);
++            previous.pPmSamplingObject = target.object; previous.pCounterDataImage = image.data();
++            previous.counterDataImageSize = image.size(); previous.sampleIndex = cursor - 1;
++            CUptiResult previous_result = cuptiPmSamplingCounterDataGetSampleInfo(&previous);
++            std::cout << "{\"type\":\"previous_boundary_requery\",\"decode_batch\":" << decode_batch
++                << ",\"index\":" << cursor - 1 << ",\"return_code\":" << int(previous_result)
++                << ",\"original_accepted_end_cpu_ns\":" << sums.last_end
++                << ",\"current_converted_start_cpu_ns\":" << previous.startTimestamp
++                << ",\"current_converted_end_cpu_ns\":" << previous.endTimestamp << "}\n" << std::flush;
++            CALL(previous_result); previous_requeried = true;
++            current_mapping_previous_start = previous.startTimestamp; current_mapping_previous_end = previous.endTimestamp;
++        }
+         for (; cursor < info.numCompletedSamples; ++cursor) { PARAM(CUpti_PmSampling_CounterData_GetSampleInfo_Params, sample); sample.pPmSamplingObject = target.object;
+             sample.pCounterDataImage = image.data(); sample.counterDataImageSize = image.size(); sample.sampleIndex = cursor; CALL(cuptiPmSamplingCounterDataGetSampleInfo(&sample));
+             std::vector<double> values(names.size()); PARAM(CUpti_Profiler_Host_EvaluateToGpuValues_Params, eval); eval.pHostObject = host.object;
+             eval.pCounterDataImage = image.data(); eval.counterDataImageSize = image.size(); eval.rangeIndex = cursor; eval.ppMetricNames = names.data(); eval.numMetrics = names.size(); eval.pMetricValues = values.data();
+-            CALL(cuptiProfilerHostEvaluateToGpuValues(&eval)); sums.add(sample.startTimestamp, sample.endTimestamp, values, cursor == 0);
++            CALL(cuptiProfilerHostEvaluateToGpuValues(&eval));
++            NVPW_PeriodicSampler_CounterData_GetSampleTime_Params stored{};
++            stored.structSize = NVPW_PeriodicSampler_CounterData_GetSampleTime_Params_STRUCT_SIZE;
++            stored.pCounterDataImage = image.data(); stored.rangeIndex = cursor;
++            NVPA_Status stored_result = NVPW_PeriodicSampler_CounterData_GetSampleTime(&stored);
++            std::cout << "{\"type\":\"sample_before_validation\",\"index\":" << cursor
++                << ",\"decode_batch\":" << decode_batch << ",\"completed_samples\":" << info.numCompletedSamples
++                << ",\"start_cpu_ns\":" << sample.startTimestamp << ",\"end_cpu_ns\":" << sample.endTimestamp
++                << ",\"previous_accepted_end_cpu_ns\":" << sums.last_end
++                << ",\"nonpositive\":" << (sample.endTimestamp <= sample.startTimestamp ? "true" : "false")
++                << ",\"overlap_with_original_previous\":" << (sums.last_end && sample.startTimestamp < sums.last_end ? "true" : "false")
++                << ",\"uint64_max\":" << (sample.startTimestamp == UINT64_MAX || sample.endTimestamp == UINT64_MAX ? "true" : "false")
++                << ",\"previous_requeried\":" << (previous_requeried ? "true" : "false")
++                << ",\"current_mapping_previous_start_cpu_ns\":" << current_mapping_previous_start
++                << ",\"current_mapping_previous_end_cpu_ns\":" << current_mapping_previous_end
++                << ",\"stored_timestamp_return_code\":" << int(stored_result)
++                << ",\"stored_start_ns\":" << stored.timestampStart << ",\"stored_end_ns\":" << stored.timestampEnd
++                << ",\"stored_domain\":\"NVPW image values; not substituted for CPU timestamps\",\"metric_values_bytes\":[";
++            for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; }
++            std::cout << "]}\n" << std::flush;
++            require(stored_result == NVPA_STATUS_SUCCESS, "Stored timestamp diagnostic API failed");
++            sums.add(sample.startTimestamp, sample.endTimestamp, values, cursor == 0);
+             std::cout << "{\"type\":\"sample\",\"index\":" << cursor << ",\"start_cpu_ns\":" << sample.startTimestamp << ",\"end_cpu_ns\":" << sample.endTimestamp
+                 << ",\"discard_first\":" << (cursor == 0 ? "true" : "false") << ",\"metric_values_bytes\":[";
+             for (size_t i = 0; i < values.size(); ++i) { if (i) std::cout << ','; std::cout << values[i]; } std::cout << "]}\n";

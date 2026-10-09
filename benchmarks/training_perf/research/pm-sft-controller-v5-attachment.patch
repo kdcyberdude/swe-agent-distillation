@@ -1,0 +1,54 @@
+--- /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_sft_controller_v1.py
++++ /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/pm_sft_controller_v5.py
+@@ -22,8 +22,8 @@
+ 
+ WORKER = HERE.parent / "sft.py"
+ RANK_WRAPPER = HERE / "pm_sft_rank_v1.py"
+-BUILD = HERE / "pm_byte_collector_v2_build"
+-COLLECTOR = BUILD / "pm_byte_collector_v2"
++BUILD = HERE / "pm_byte_collector_v5_build"
++COLLECTOR = BUILD / "pm_byte_collector_v5"
+ LIBRARIES = str(BUILD) + ":/home/kd/.local/opt/nvidia/nsight-compute/2026.3.1/host/target-linux-x64"
+ 
+ 
+@@ -102,7 +102,21 @@
+             or any(r.get("type") == "error" for r in records)
+             or not any(r.get("type") == "sampling_disabled" and r["success"] for r in records)):
+         raise ValueError("Collector pass/overflow/drain/accounting evidence rejected")
+-    return summaries[0]
++    summary = summaries[0]
++    begins = [r for r in records if r.get("type") == "finalization_begin"]
++    ends = [r for r in records if r.get("type") == "finalization_end"]
++    stability = [r for r in records if r.get("type") == "final_timestamp_stability"]
++    if (summary.get("discarded_guard_samples") != 1 or decodes[-1]["stop_reason"] != 2
++            or len(begins) != 1 or not begins[0]["sampling_stopped"] or not begins[0]["complete_drain"]
++            or begins[0]["further_decode_calls"] != 0 or len(ends) != 1
++            or not all(ends[0][key] for key in ("counter_image_unchanged", "all_metric_values_match_online", "strict_final_intervals_valid"))
++            or [r["stage"] for r in stability] != ["before_metrics", "after_metrics"]
++            or any(not r["all_bit_exact"] or r["samples_requeried"] != begins[0]["completed_samples"] for r in stability)):
++        raise ValueError("V5 stopped-image/whole-guard0 protocol rejected")
++    first, last = records.index(begins[0]), records.index(ends[0])
++    if any(r.get("type") in ("decode", "clock_anchor") for r in records[first + 1:last]):
++        raise ValueError("Decode/clock anchoring inside immutable finalization rejected")
++    return summary
+ 
+ 
+ def process_usage(pid, allocation=None):
+@@ -259,7 +273,7 @@
+     if len(uuids) != 6 or set(uuids) != set(UUIDS):
+         raise ValueError("Require the six existing training UUIDs; GPU6 excluded")
+     descriptors = inherited_leases(LAB, uuids)
+-    manifest = json.loads((HERE / "pm_byte_collector_v2.json").read_text())
++    manifest = json.loads((HERE / "pm-sft-collector-v5-attachment.json").read_text())
+     for path, expected in manifest["runtime_required_sha256"].items():
+         if sha(path) != expected:
+             raise ValueError("Sealed collector runtime/source changed: " + path)
+@@ -272,7 +286,7 @@
+     record = {**plan, "status": "started", "inherited_lease_paths_fds": descriptors,
+         "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "loaded_driver": Path("/proc/driver/nvidia/version").read_text(),
+         "source_sha256": {str(p): sha(p) for p in (Path(__file__), RANK_WRAPPER, WORKER, HERE.parent / "energy.py")},
+-        "collector_manifest_sha256": sha(HERE / "pm_byte_collector_v2.json"),
++        "collector_manifest_sha256": sha(HERE / "pm-sft-collector-v5-attachment.json"),
+         "collector_runtime_sha256": manifest["runtime_required_sha256"],
+         "collection_resource_scope": "Controller+collector+reaped telemetry children; native trainer/ranks are admitted separately and their reaped CPU is excluded. RSS is observed, not a cgroup hard cap."}
+     snapshot = capture / "code"; snapshot.mkdir()
