@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 02:59 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 03:18 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request; retain their existing evidence.
 The original optimization goal remains active.
 
@@ -18,7 +18,7 @@ The original optimization goal remains active.
 
 | Priority | Decision | Verification |
 | --- | --- | --- |
-| 1 | Restore parallelism in strict attention backward. | Actual RTX4090 profiles show default grids `(31/16,4,1)` versus strict `(1,4,1)`. The same16 backward kernels sum17.27→350.04ms locally and31.67→678.81ms globally. Uncovered host gaps remain similar. Screen private32-head backward on retained localD256/globalD512 T1924 inputs. Original forward stays unchanged; both backward head and repeated-KV limits must increase. |
+| 1 | Preserve original gradient grouping while retaining wider strict launches. | The actual private32-head screen reduces backward414.10→78.06ms locally and729.65→119.97ms globally. Kernels16→2 and blocks4→32; all repeats and local pairs are exact. GlobalY/gQ match, but gK/gV change after GQA regrouping. Prepare detachedKV replicas for separate4Qhead partials, then original reverse CPU accumulation. Source does not guarantee CUDA rounding; an actual operation screen is required. |
 | 2 | Verify arithmetic and gradients before promotion. | Compare strict4/private32 repeats and retained independent FP32 references; inspect significant and zero-row errors. Grouping GQA contributions can change rounding, so the old residency-pair tolerance is diagnostic. Existing absolute-reference failures remain unresolved. No new FP64 reference contractions or retrospective tolerance change. |
 | 3 | Recover the raw-owner whole-training gain with quality. | Scoped strict native/raw update1 diagnostics make all28 observed BF16 boundaries, all6 reduced/clipped gradient digests and gradient norm exact. Hold the observer-free original6 packet until favorable strict-backward cost and appropriate numerical evidence. Then qualify genuine continuous Adam updates and fresh common-native terminal pilot, including strict versus default quality. |
 | 4 | Remove remaining movement and qualify sustained performance. | Same-order GPU gradient-buffer accumulation has a passing strict operation pair on SM120 but unresolved absolute-reference and SM89 coverage. Local Q/V forward reuse is source-feasible; K uses whole-input geometry, and global attention has no separateV. Rank these against complete-update profiles once the larger dependency is resolved. |
@@ -29,15 +29,27 @@ local-default trace was reused without repeating that GPU operation. Actual
 flags and allocator cleanup pass. Profiles are ordered and instrumented;
 clock/energy for the reused phase were not saved and remain unknown. These
 kernel timings are not a whole-training gain, DRAM/PCIe bandwidth or MFU.
-Independent source/lease/trace closure is in review.
+Independent source/lease/trace closure passes.
 
-The private32-head screen is default off pending independent source review and
-root admission: GPU3 SM89, CPU1/thread1, host4GiB, allocator3GiB, board
+The private32-head screen closed C0 at03:09:53 IST in10.625s after38 source
+checks and root admission: GPU3 SM89, CPU1/thread1, host4GiB, allocator3GiB, board
 increment4GiB, worker90s/queue120s, four traces and scalar report below64MiB.
 Eight full operations cover strict4/private32 twice for each retained shape.
-No training, new reference contractions or FP64 work. Other cards are free
-from training owners/leases but no other useful admitted experiment is ready;
-this preparation gap does not establish a hardware limit.
+All repeats are exact, allocator peak2.131GB returned to0. GlobalgK/gV paired
+relativeL2 changes1.22645e-5/1.42258e-5; absolute-reference errors remain held.
+ActualSM89gQ has18local zero-row failures,22global zero-row failures and6global
+nonzero failing rows. The earlierSM120 five-row count is a separate cohort.
+The first launch's incorrect base-interpreter failure is retained; corrected
+V2 preserves the exact worker/AP and uses the venv path without resolving its
+symlink. No training, new reference contractions or FP64 work ran.
+
+Prepare native-order KV replicas and the bounded captured-native/reference CPU
+row scan concurrently. The scan's rows are a separate output cohort because
+strict operation tensors were not saved. At most two selected rows then receive
+exact BF16 integer dots and Decimal softmax/VJP; no old gate is relaxed.
+At03:17 IST GPUs0–5 have no training owners/leases or pending jobs. No useful
+GPU experiment is admitted while these source/numerical dependencies are
+prepared; the gap does not establish a hardware limit.
 
 ## Qualified and provisional evidence
 
