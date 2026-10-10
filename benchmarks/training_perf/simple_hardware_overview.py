@@ -90,8 +90,10 @@ def make_overview(meta,root,panels,jobs,now,instant):
             tokens,rate,joules=event.get('input_tokens'),m.get('input_tokens_per_second'),m.get('gpu_joules')
             if all(number(x) and x>0 for x in (tokens,rate,joules)):
                 args['scope']=event.get('scope','')+' · six-board measured-loop average. '+POWER_SCOPE
+                common_interval=event.get('board_energy_common_interval')
+                if common_interval is False:args['scope']='Diagnostic six-board energy / maximum per-rank loop interval. Board endpoints differ; common-boundary power coverage is unknown. Excludes CPU, RAM, PSU and cooling.'
                 p=add(key='power',value=joules/(tokens/rate),denominator=total_power,**args)
-                if p:p.update(derivation='measured-loop GPU joules / (measured-loop input tokens / input tokens per second)',covering_seconds=tokens/rate,board_joules=joules,note=event.get('comparison_note',event.get('note','')))
+                if p:p.update(derivation='measured-loop GPU joules / (measured-loop input tokens / input tokens per second)',covering_seconds=None if common_interval is False else tokens/rate,normalization_seconds=tokens/rate,board_energy_common_interval=common_interval,board_joules=joules,note=event.get('comparison_note',event.get('note','')))
 
     def bound_counter(pid,path,data,label,rows):
         job=jobs.get(label,{})
