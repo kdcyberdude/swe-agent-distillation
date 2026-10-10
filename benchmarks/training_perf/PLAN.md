@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 11 October 2026, 01:00 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 01:26 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -56,18 +56,29 @@ is retained. The [CPU recovery](research/sft31-current-placement-postcheck-recov
 passes every original predicate after changing only the selected-length lookup;
 independent review passes12 gates/70 rejection controls. All42 row witnesses
 and restoration checks are preserved. The failed controller did not save its
-peak-memory summary: those measurements and fit remain unknown. Full source,
-runtime and finite closure remain held. No training rerun is needed merely to
-repair accounting. The
+peak-memory summary: whole-job board/RSS peaks, sensor coverage and fit remain
+unknown. Full current/archive source, runtime accounting and exactly one
+351,104,240-byte finite pass now pass; all1320 Adam counters equal6 and the
+terminal weights match the six ordered local shards. The retained six-update
+measurement is19.0683% MFU over33.7283s,1746.60 input tokens/s and2023.40W
+across the six boards. This remains a short provisional placement cohort;
+numerical, training quality, comparable gain and sustained qualification are
+held. No GPU training rerun was needed to repair accounting. The
 [fresh matching control](research/sft31-current-placement-matching-control-resume-20261011-guide-v1.md)
-has passed independent source/helper review and actual CPU source admission;
-its next bounded run preserves original assignment and every workload flag.
-Comparable timing still needs closed runtime evidence and appropriate numerical
-qualification. The25% milestone requires at least600 productive seconds.
+completed its unprofiled original-assignment run with outer exit0. Its CPU
+readout rejected a relative review path before source/archive/finite phases;
+that rejection is retained. The independently reviewed absolute-entry successor
+now closes current/archive source, runtime and exactly one351,104,240-byte finite
+pass, with all1320 Adam counters equal6 and six ordered terminal shards matched.
+The control measures17.5447% MFU over36.6574s,1607.04 input tokens/s and1909.02W
+across six boards. Comparable qualified gain still requires appropriate numerical
+and training-quality evidence. The25% milestone requires at least600 productive seconds.
 
 The [placement plus replay design](research/sft31-current-placement-replay-combination-resume-20261011-design-v1.md)
 specifies one shared Ready factory, both compiler callbacks, exact remapped
-input witnesses and joint cache lifetimes. Fit remains unknown. Stage-local
+input witnesses and joint cache lifetimes. Its eight-file source packet now
+passes15 author gates with protected negative and42-row marker/accounting
+controls; independent review, root admission and actual fit remain held. Stage-local
 [pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
 is a separate architectural study: resident layers can
 remove weight gathers, but six examples impose fill/drain bubbles and optimizer
@@ -116,7 +127,7 @@ At the same useful workload and denominator, moving17.318% to25% requires
 1.444 times the throughput, or removing30.727% of elapsed cost. This is a
 conditional target, not a measured speedup or a claim that all cost is removable.
 Prioritize checkpoint replay and the distributed critical path. The
-[current application update](research/large-SFT-CMU-application-update-20261011-v4.md)
+[current application update](research/large-SFT-CMU-application-update-20261011-v5.md)
 joins the lecture mechanisms to the actual six-rank disjoint profile and retained
 continuous and short receipts.
 
