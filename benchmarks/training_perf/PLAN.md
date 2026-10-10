@@ -15,6 +15,9 @@ The current 12.0937% provisional result covers only six updates and does not
 meet this milestone. Numerical and quality requirements remain in force.
 Use the same ten-minute interval for all three hardware measurements. Missing
 DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
+The fixed denominator is1124.1TFLOP/s for dense BF16 with FP32 accumulation,
+confirmed against NVIDIA's Ada and Blackwell specification tables. Use the
+dense entries; sparse throughput and FP16 accumulation are different references.
 
 ## Current cycle
 
@@ -51,22 +54,20 @@ It defines a new repeated-corpus cohort. The preparation is not an admitted
 GPU worker; full runtime counts, all-batch fit and board-counter boundaries
 must still be verified. Do not infer a sustained result from a longer repeat count.
 
+The current sharded route has passed the original batch0 Adam1 fit and
+ownership/cleanup screen on all six cards. It retains2.746GB packed weights
+per rank plus a bounded layer frontier and saves activations on GPU. Current
+NCCL evidence confirms P2P/CUMEM transport; FSDP2 has no CPU-offload policy.
+Current gradient returns remain on GPU. Later batches and a sustained run
+still need fit and lifecycle evidence; they cannot inherit a one-update result.
+
 The fixed placement policy is prepared and CPU-verified: longest three intact
 examples per original global batch go to5090 ranks0/1/5. Tokens, targets,
 global normalization and Adam schedule are preserved. Gain and per-card fit
 are unknown; moving examples across architectures needs a separate numerical
-and performance cohort. Actual current NCCL logs confirm P2P/CUMEM transport,
-and FSDP2 has no CPU-offload policy. Explicit attention and activation host
-staging is separate. The larger design shards the16.47GB replicated frozen
-weights and gathers bounded layers directly over P2P, freeing memory for
-GPU-resident saved activations; extra peer traffic and actual fit need checks.
-Actual observed layer frontiers agree across all six ranks, while projection
-order within each layer differs. Use per-layer gathers. Each backward has700
-observed private VJP calls, not an assumed410. Prepared callback chronology
-is unknown because the native cache retains a bound-method alias. OwnerV2
-enforces the same gather/consumer stream; its actual CUDA lifetime and FSDP
-communication joins still need a bounded correctness run. Ordered key-split attention is designed but not implemented, and
-changes floating-point accumulation order even with a deterministic reducer.
+and performance cohort. The ordered key-split reducer is still a design.
+The executable stock split-key candidate changes floating reduction order
+and remains separate from that design.
 
 The nested MLP checkpoint bypass passed the bounded Adam1 screen, retaining
 the outer decoder checkpoint and its backward layer-entry protocol. It remains
@@ -138,6 +139,7 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-trace-reader-result-v3.json`
 - `research/sft31-current-attention-keysplit-resume-20261010-readout-decision-v2.md`
 - `research/sft31-current-ten-minute-sustained-resume-20261010-guide-v1.md`
+- `research/sft31-current-MFU-peak-reference-resume-20261010-v1.md`
 
 ## Execution and resources
 
