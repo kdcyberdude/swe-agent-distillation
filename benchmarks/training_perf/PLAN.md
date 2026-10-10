@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 11:00 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 11:06 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The updated optimization goal remains active: profile and improve consistent
 FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
@@ -26,7 +26,7 @@ dense entries; sparse throughput and FP16 accumulation are different references.
 | 1 | Increase attention parallelism and use BF16 kernels. | Stock key-split screen completed eight operations on each of GPU3/4090 and GPU0/5090. S4 launches128CTAs versus32 for the strict S1 control. Profiled backward GPU union is49.408ms versus103.366ms on4090 and36.712ms versus93.908ms on5090. These are one profiled operation per arm with changing clocks, not a controlled training speedup. Independent source/archive/runtime closure passed on both cards; numerical qualification is held. BF16 V3 completed two operations per card on the same represented inputs. Its actual dtype/strict/cleanup ledgers pass; average relative errors are small but declared coordinate, row and exact-zero-tail gates fail. Keep it provisional and investigate those tails before promotion. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
-| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Sustained corpus/epoch source preparation passes26checks; the executable all-batch6/600s worker passes75 bounded CPU checks, including actual shared int64 stop/accounting and bracketed board-energy integration. Root source admission and actual queue validation pass with410pins; exclusive all-six-original-batch GPU integration is running. Its source/runtime/fit/finite closure is required before600s dispatch. Use600s minimum with all stalls and monotonically increasing Adam steps; report shorter-window variation. |
+| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Sustained corpus/epoch source preparation passes26checks; the executable all-batch6/600s worker passes75 bounded CPU checks, including actual shared int64 stop/accounting and bracketed board-energy integration. Root source admission and actual queue validation pass with410pins; all-six-original-batch integration completed six genuine updates and terminal exports but C0failed at final rank0 accounting: per-card sum differs from the literalpeak by one ULP. V3 corrects only that guard;16 targeted CPU checks accept the actual card sum and reject a different physical integer. Root418-pin source/API/queue admission passes and the bounded accounting retry is dispatched; successful C0/finite/clock closure is required before600s dispatch. Use600s minimum with all stalls and monotonically increasing Adam steps; report shorter-window variation. |
 
 The current rank2 profile covers one original-batch0 update on a4090 with1847
 tokens. Its9.476s complete marker contains7.591s tracked non-NCCL compute,
@@ -61,9 +61,11 @@ The sustained preparation cycles the six original batches in their original
 rank assignment, discards warmup/reset, retains only scalar update rows and one
 terminal state, and includes a coordinated stop broadcast in elapsed time.
 It defines a new repeated-corpus cohort. The executable integration/sustained worker is frozen and the bounded
-six-batch integration has been admitted and dispatched on exclusive GPUs0–5.
-Full runtime counts, all-batch fit, finite terminal state and sampled
-board-power coverage must pass before the separately prepared600s job. Do not infer a sustained result from a longer repeat count.
+six-batch integration ran on exclusive GPUs0–5. All six genuine updates and
+state exports finished, but its final peak guard failed before common-clock
+and sampled-energy publication. Cleanup passed. Preserve the failed result;
+repair the accounting guard and verify actual runtime/count/fit/finite/clock
+closure before the separately prepared600s job. Do not infer a sustained result from a longer repeat count.
 
 The current sharded route has passed the original batch0 Adam1 fit and
 ownership/cleanup screen on all six cards. It retains2.746GB packed weights
