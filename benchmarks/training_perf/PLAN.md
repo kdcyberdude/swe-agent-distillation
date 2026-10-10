@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 09:51 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 10:07 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The updated optimization goal remains active: profile and improve consistent
 FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
@@ -20,18 +20,22 @@ DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Analyze the complete-update profile. | The MLP-only route passed source, runtime and a fresh finite Adam1/state scan, restoring all 60 methods. Its one-update screen measured 8.934 s /11.7028% useful MFU; this does not satisfy the ten-minute target. The focused rank2 profile completed C0, all411 current/archive sources and all-six runtime/lease/cap/cleanup checks. Analyze its retained235.557MB trace once to distinguish attention, input VJP, decoding, launches and collective waits before choosing the next large change. Its instrumented timing stays diagnostic. |
+| 1 | Increase attention parallelism. | The complete-update rank2 profile and source-correlated reader passed. Attention backward occupies3.181s of the9.476s marker; its120 backward kernels launch32CTAs each. Prepare a common-forward key-split operation screen with numerical checks before training integration. Achieved occupancy and the all-rank critical path remain unknown. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
-| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Measure at least ten continuous productive minutes, including variation and stalls, and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
+| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Prepare a genuine continuous learner loop with600s minimum, all stalls and monotonically increasing Adam steps; report shorter-window variation. Compare measured compute, memory and communication against sustainable bounds. |
 
-Backward accounts for83.334% and forward16.195% of the uninstrumented
-same-rank critical-step wall totals; optimizer work is0.041%. These include
-waits. Rank attention compute/launch, frozen input-VJP, gradient movement,
-CPU dispatch and collectives from the new complete-update profile before
-choosing the next kernel. Rank3 has1935 inputtokens on a4090 and6.629s attention-backward host time; peers show3.992–5.250s. Its NCCL union is0.073s while peers show9.42–10.06s, consistent with peer waits. Same-order GPU accumulation passes both card operation screens and the original six-update trajectory. A hardware-aware assignment route is CPU-verified but has no admitted GPU worker. Do not add costs from different ranks or overlapping
-intervals, infer PCIe wire bandwidth from NCCL residence, or call an
-unclassified GEMM adapter work.
+The current rank2 profile covers one original-batch0 update on a4090 with1847
+tokens. Its9.476s complete marker contains7.591s tracked non-NCCL compute,
+1.315s NCCL residence and0.528s without a tracked GPU event. Categories overlap.
+Attention backward's3.181s includes2.817s nested gradients and0.330s recompute;
+frozen input VJP's1.005s includes0.145s decoding. The32-CTA attention launch
+has128threads,226registers/thread and67,840bytes shared memory; this is launch
+geometry, not achieved occupancy. Layer-gather source ancestry covers1.085s
+NCCL residence. Long host synchronize spans mostly overlap GPU work and cannot
+be counted as idle time.2.144s compute lacks target-source ancestry. Do not add
+nested or cross-rank costs, infer wire bandwidth from NCCL residence, or treat
+94.4% tracked GPU busy time as useful MFU. Instrumented timings remain diagnostic.
 
 The fixed placement policy is prepared and CPU-verified: longest three intact
 examples per original global batch go to5090 ranks0/1/5. Tokens, targets,
@@ -50,19 +54,18 @@ enforces the same gather/consumer stream; its actual CUDA lifetime and FSDP
 communication joins still need a bounded correctness run. Ordered key-split attention is designed but not implemented, and
 changes floating-point accumulation order even with a deterministic reducer.
 
-The next larger replay experiment removes only the nested MLP checkpoint,
-retaining the outer decoder-layer checkpoint and its backward layer-entry
-protocol. This can avoid an extra MLP replay while retaining intermediates
-for one current layer. Source-based memory estimates and actual CUDA fit
-must precede performance and quality qualification. Removing the outer
-checkpoint would need a different backward entry and buffer-lifetime design.
+The nested MLP checkpoint bypass passed the bounded Adam1 screen, retaining
+the outer decoder checkpoint and its backward layer-entry protocol. It remains
+provisional. Removing the outer checkpoint requires a new backward entry and
+buffer-lifetime design plus a complete saved-activation memory budget.
 
 A complementary source analysis found 700 private input VJPs but only 410
 distinct weight stems per backward: 290 weights are decoded again for another
 token chunk. A bounded current-layer BF16 cache would require at most 1.068 GB
-according to the retained layout ledger. Its gain and correct cache lifetime
-remain untested. A source-only one-layer cache is being prepared in parallel;
-integration and GPU dispatch depend on the measured decoding cost.
+according to the retained layout ledger. The private source/lifetime proof
+passes37checks, independently replayed by root. GPU dispatch is held: measured
+decoding occupies only0.145s, while attention backward occupies3.181s. Keep the
+cache ready for later composition; its tensor correctness and gain are untested.
 
 ## Current evidence
 
@@ -117,6 +120,8 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-GPU-return-original6-resume-20261010-runtime-independent-readout-v1.json`
 - `research/sft31-current-GPU-return-original6-resume-20261010-pilot-reuse-decision-v1.json`
 - `research/sft31-current-GPU-return-original6-resume-20261010-provisional-closed-observation-v1.json`
+- `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-bottleneck-decision-v1.json`
+- `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-trace-reader-result-v3.json`
 
 ## Execution and resources
 
