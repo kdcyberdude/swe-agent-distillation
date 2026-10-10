@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 20:20 IST. Large SFT only; the other three recipes remain parked.
+Updated: 10 October 2026, 20:31 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -39,7 +39,7 @@ A finite state or a similar loss alone does not establish correct gradients.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
-| 1 | Backward direct-P2P prefetch, V6. | Independent source review and actual CPU admission pass. Its prepared original-six reader is frozen; the six-update GPU job is dispatched while independent reader review runs on CPU. Actual readout waits for that review and released leases. Verify reverse collective order,826 async/1 synchronous raw gathers,1661 broad protocol joins, terminal slot epochs414/413, storage retirement, cleanup, common interval and one finite terminal pass. Advance to600s only for a material supported milestone. |
+| 1 | Backward direct-P2P prefetch, V6. | Independent source review and actual CPU admission pass. The original-six V6 job stopped before training: its rank-script run called the guard before its definition executed. Retain failure; prepare a V7 actual __main__ regression and independent review before retry. No performance/finite result exists for V6. Verify reverse collective order,826 async/1 synchronous raw gathers,1661 broad protocol joins, terminal slot epochs414/413, storage retirement, cleanup, common interval and one finite terminal pass. Advance to600s only for a material supported milestone. |
 | 2 | Exact-input frozen MLP replay cache. | Component V2 review passes; learner integration is being prepared. Preserve native input VJP and fresh autograd contexts, require exact BF16 input equality before each hit, and prove the grouped gate/up sibling lifecycle. Retained inputs/outputs cost11.333GB/rank; actual fit and clone/equality overhead remain unknown. Original-six CUDA fit and semantic/update checks precede sustained timing. |
 | 3 | Profile the current combined route. | Prepare a bounded source-correlated genuine-update profile; reuse older trace readouts without rereading their large raw traces. Use measured critical-path compute/transfer/idle unions to select the next contraction or retention change. Instrumented timing is separate from controlled performance. |
 | 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |

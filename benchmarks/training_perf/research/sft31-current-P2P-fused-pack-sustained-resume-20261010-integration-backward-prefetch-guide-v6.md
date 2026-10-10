@@ -1,0 +1,7 @@
+V6 remains default off. V5's source/metadata runtime proof passed, but its admission declaration omitted the changed layer_sharded_binding key. The inherited pristine-MLP comparison would reject that binding. Frozen V5 is retained as a source-rejected control; no V5 admission or GPU run occurred.
+
+V6 adds only layer_sharded_binding to the explicitly declared earned-key set and its exact ancestor transition guard, plus successor file/job naming. The dedicated guard still requires the original binding dictionary with only backward_prefetch=True and the existing reviewed admission flags. All other workload, math, corpus, objective, caps, mount/ledger identities and budgets remain exact.
+
+The new proof executes the unchanged inherited admission protected-comparison AST with the actual pinned MLP AP metadata supplied by a strict source-only pristine collaborator. V5's omission is rejected, V6 passes, and unrelated protected-field or binding changes are rejected. The frozen V5 six-update dispatch/fence/retention proof and component/Ready V4 proofs are reused; actual normal readiness/context cleanup is exercised for integration, with unchanged sustained readiness reused from V5. Tensor and late outer/main renders remain exact. Counts remain raw119+118N,async118(N+1),sync1; protocol joins2raw+(N+1).
+
+No real admission, framework import, GPU, model materialization, optimizer/math, payload, queue, archive or runtime work executes here. Root owns independent review/admission and any GPU dispatch. CPU43,empty CVD,math1,4GiB,120s,source/metadata32MiB.
