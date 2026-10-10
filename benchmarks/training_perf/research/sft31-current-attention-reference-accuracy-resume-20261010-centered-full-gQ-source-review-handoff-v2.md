@@ -1,0 +1,9 @@
+# Corrected full-tile centered gQ source handoff V2
+
+Independent review correctly held V1 before dispatch: `absolute_metric` omitted the pinned `errors(torch,value,reference,*,paired)` function's explicit Torch argument. The92-check V1 proof did not invoke that API and did not catch this error. V1 source/preparation/proof remain intact; no V1 GPU result exists.
+
+V2 passes Torch through the actual helper and caller and adds an exact64MiB manifest-artifact guard around the inherited private queue contract. New AP/PREP/job names useV2. The candidate arithmetic, original native calls/strides/incoming, retained references, eight-call cap, resources and all held qualification flags remain unchanged. The focused new regression invokes the real V2 helper with a spy bound to the real metric signature by `inspect.signature(...).bind(...)`, reaching a sentinel before tensor operations. It separately reproduces V1's missing-argument TypeError without a framework import.
+
+Actual CPU44/math1/CUDA-disabled V2 source proof passed102 checks in0.036091053s, reading1,954,663B of small source/metadata under512MiB/90s. No retained tensor payload, framework, GPU, admission or queue work occurred. Preparation has61 pins totaling1,808,450B, SHA256 `9a642e2980977e9e1c779db3cb92ca334ceaf8711a7c0593aba14dfa266ae634`. Proof-result SHA256 is `4f5d791764cc8127a13d6a9ad47fa30b3314133d5a0f19d521540b303725039a`.
+
+Numerical policy failures remain retained diagnostic flags, as agreed by root because the retained ordinary FP32 oracle has uncertainty; C0 cannot qualify the hybrid. Structural/finite/spill/cap/repeat/cleanup failures reject C1. Common-forward gradient consistency, higher-reference whole-component accuracy, actual compilation footprint, memory fit, training quality and speed remain held. Root owns fresh independent review, actual admission and GPU1 lease scheduling. CPU44 is released.
