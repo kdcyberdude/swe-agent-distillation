@@ -1,0 +1,7 @@
+# Held E2B LoRA expand CUDA graph screen
+
+The frozen B1/rank32 SM120 candidate and numerical contract are unchanged. Each native/candidate graph captures 100 GPU-resident output resets followed by the original add_inputs=True expand, using stable input, weight, output, base and metadata pointers. One graph replay per CUDA event window removes per-operation host submission; timings include the identical GPU reset cost. Both arms compile outside capture, warm eight graph replays, then run twelve balanced seeded randomized AB/BA pairs. Complete outputs and pointers are checked after warmup and every trial. No repeated add accumulation is admitted.
+
+The three retained shape cases, both scratch dtypes, pointwise tolerances and represented BF16 FP32 reference are inherited exactly. This is a primitive graph diagnostic, not the actor graph, a fused megakernel, a genuine learner cycle or a gain/quality claim. Synthetic operands have retained production shapes, rather than exported production values. Energy is unmeasured.
+
+Default invocation imports no framework. Explicit root admission uses the preparation future_command, exact UUID/source closure and the original CPU3/RSS4GiB/reservedCUDA1GiB/wall180s/output2MiB limits. Interpreter binary/backend/resource/lease closure, independent review and GPU correctness/latency remain held. Root alone dispatches; GPU6 and actor/service edits are excluded.
