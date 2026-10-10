@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 12:34 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 13:25 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -27,7 +27,7 @@ a nominal peak, not proof of a sustainable hardware limit.
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
 | 2 | Accelerate the measured attention bottleneck. | New centered localD256 BF16 completed two operations each onGPU0/GPU3. All declared Y/gQ/gK/gV precision screens pass, including every exact-zero row and the previously failing nonzero tails. Each card actually executed960 BF16 matrix products with FP32 outputs; strict flags/workspace and cleanup pass. This qualifies the retained local operation screen only. Historical stockBF16 failures remain recorded. |
-| 3 | Integrate passing attention operations into genuine training. | GlobalD512/groups8 completed two operations each onGPU0/GPU3: all eight declared precision screens and repeat diagnostics pass,624 actual matrix products/card and2.022GB peak allocator within cap. Source/runtime/cleanup close. CPU46 prepares the private training wrapper for original variable token lengths and scoped workspace. CPU45 batches grouped KV products to reduce launches while preserving ordered sums. Full-model numerical/pilot/controlled performance and sustained MFU remain unknown. |
+| 3 | Integrate passing attention operations into genuine training. | The private unbatched centered learner completed one genuine Adam update on all six cards. Source/archive, new240FW/120VJP/360restores/64320mm, runtime, fit and cleanup close. Its all-rank productive UTC union is6.549684s/15.9634% usefulMFU. Independent state-value validation, full-model numerical/pilot/controlled gain and600s qualification remain unknown. Global grouped-KV passed all operation screens, but fewer launches gave mixed card timings; keep it outside the learner. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
 The six-original-batch integration has closed source/archive, runtime,
@@ -56,6 +56,45 @@ queue640.194s are separate scopes. Missing bandwidth remains unknown.
 For this same represented workload,25% requires2.179 times the current useful
 throughput: about2290 input tokens/s or4.289s per average update. This is an
 accounting target derived from the65-update receipt, not a projected gain.
+
+## Apply the CMU task/event design
+
+The [29-page lecture study](research/large-SFT-megakernel-CMU-lecture-20261010-v1.md)
+maps visually inspected task/event diagrams to our actual training dependencies.
+The next cycle starts with the centered learner's retained result/profile:
+
+1. Close the genuine update and prepare original changing batches plus the
+   needed numerical/quality qualification; verify original useful work, fit,
+   clipping/Adam and separate loop/job scopes before a longer milestone.
+2. Target attention memory traffic and task efficiency. Reuse group-level
+   BF16 high/residual packing of dS between dQ and dK. Then screen fused row
+   mask/softmax and FP32 delta/dS/packing while keeping the tensor-core
+   products. Verify masks, full-row reductions, GQA addition order, zero rows,
+   declared error distributions and bounded scratch on both GPU types.
+3. Prepare a two-buffer packed-weight P2P pipeline. Replace broad joins only
+   with proven producer/consumer events and globally matching collective
+   ordering; verify buffer freshness, every consumer and failed-cleanup
+   lifetimes. Measure exposed communication and complete update time.
+4. Use the resulting profile to choose selective replay/cache changes and
+   whether a persistent task scheduler pays for its queues and resource cost.
+   Verify useful throughput and energy with controlled allocations, then
+   rerun the600s milestone only after a justified implementation milestone.
+
+The serving results are evidence for scheduling mechanisms. Our mixed
+SM89/SM120 cards, PCIe links, backward reductions and sharded storage require
+their own execution design. The old profile's94.4% tracked busy time shows
+why launch-gap removal alone cannot supply the required improvement. Fewer
+kernel events also did not give a clear cross-card gain in the global batching
+screen. Keep arithmetic, communication and scheduling ablations distinct.
+
+Read-only CUDA driver queries report peer access on all30 directed training-GPU
+pairs, but neither full nor partial native peer-atomic support on any pair.
+Direct peer data movement is available; a shared remote atomic task queue cannot
+assume capabilities the driver does not advertise. Use local device queues and
+explicitly ordered peer completion/visibility edges. These property queries
+created no contexts or GPU work and did not test actual remote atomics or
+cross-device visibility. The six boards have170/170/128/128/128/170SMs; that
+resource count alone does not establish achieved occupancy or useful MFU.
 
 ## Measured bottleneck and held candidates
 
@@ -110,6 +149,7 @@ evidence; NCCL residence time is not a wire-bandwidth measurement.
 | Matching cached6 pair |120.520s /488.797input tokens/s /5.3364% useful MFU /137,762.559J; control126.108s, throughput+4.636%, energy−10.658%. | Current qualified best in its cohort; scoped endpoint pilot. Broader quality/time to equivalent quality unknown. |
 | Direct GPU gradient return, original6 |53.180s /1107.746tokens/s /12.0937% useful MFU /90,661.831J. | Source/runtime/finite closure and earned endpoint-pilot reuse pass. No fresh matched timing, numerical, broader or sustained qualification. |
 | Inner MLP checkpoint bypass, batch0 Adam1 |8.934s /1072.393tokens/s /11.7028% useful MFU /14,212.628J. | Runtime/finite/cleanup pass; all60methods restored. Short separate cohort, no comparable gain or600s result. |
+| Centered BF16 attention, batch0 Adam1 |6.549684s all-rank productive UTC union /1462.819input tokens/s /15.9634% useful MFU. Producer max-rank NVML interval6.549193s reports12,100.26J across slightly different per-rank endpoints; full child32.398s and queue37.946s separate. | Source/archive/runtime/fit/count/cleanup pass. Independent state values and numerical/pilot/broader qualification unknown; separate provisional cohort, no matched gain or600s result. Energy has no exact common-boundary coverage claim. |
 | V3 all-original-batch integration |55.539s /1060.691tokens/s /11.5800% useful MFU /86,376.392J; full child81.080s /queue86.059s separate. | Source/runtime/finite/cleanup pass. New common-clock cohort; numerical/pilot/controlled speed/broader/sustained qualification held. |
 | V3 continuous600 learner |607.346s /1051.053input tokens/s /11.4748% useful MFU /979248.807J,1612.340W;65 genuine updates. | Duration/accounting/source/runtime/finite/cleanup verified;25% target missed. Numerical/pilot/controlled-speed/broader qualification held; repeated-corpus stress cohort. |
 
@@ -121,8 +161,8 @@ or preserved training quality.
 ## Execution and evidence
 
 Root owns allocation/admission and global plan/status/catalog onCPU47. CPU45
-reviews the global attention packet and prepares replay-cache work; CPU46 closes
-the local operation evidence and prepares the global attention successor.
+has frozen the lecture/packing design and prepares one bounded CPU finite-state
+pass; CPU46 prepares original changing-batch integration and its phase contracts.
 GPU6 and unrelated services stay excluded. Low utilization does not make an
 owned or leased GPU available. Full-six measurements exclude other probes and
 substantial host/storage contention. Keep imported/pinned running files stable.
@@ -147,6 +187,9 @@ Current source/readout guides and receipts:
 - `research/sft31-current-attention-centered-BF16-resume-20261010-runtime-guide-v1.md`
 - `research/sft31-current-attention-centered-BF16-global-resume-20261010-runtime-guide-v1.md`
 - `research/sft31-current-attention-centered-BF16-global-resume-20261010-readout-decision-v1.md`
+- `research/sft31-current-attention-centered-BF16-batched-KV-global-resume-20261010-readout-decision-v1.md`
+- `research/sft31-current-attention-centered-BF16-training-resume-20261010-guide-short-v1.md`
+- `research/large-SFT-megakernel-CMU-lecture-20261010-v1.md`
 - `research/sft31-current-outer-replay-memory-feasibility-resume-20261010-v1.md`
 - `research/sft31-current-MLP-base-output-cache-resume-20261010-guide-v1.md`
 - `research/sft31-current-NCCL-byte-accounting-resume-20261010-v1.md`
