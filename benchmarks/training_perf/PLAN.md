@@ -1,6 +1,6 @@
 # Active training and GRPO inference optimization plan
 
-Updated: 11 October 2026, 02:43 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
+Updated: 11 October 2026, 03:05 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -40,6 +40,8 @@ DRAM, physical PCIe and P2P bandwidth for this interval remain unknown.
 A finite state or a similar loss alone does not establish correct gradients.
 
 ## Execute, assess, then revise
+
+The placement plus exact-input replay sustained test is now running on exclusive GPUs0–5 (queue start21:29:13.859047UTC). It stops at the first completed Adam update after600 productive seconds, with900s/512-update bounds. Actual root admission and the actual-N CPU reader are reviewed. No sustained result or quality promotion is available while this run is active.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
@@ -136,7 +138,7 @@ complete-cycle result yet**; a fast inference component does not close that gap.
 | --- | --- |
 | Small GRPO / root | The real registered vLLM op and installed Punica.add_expand body pass the CUDA-graph screen: packed12288+12288 is3.002× faster with current FP32 scratch; BF16 scratch is a separate conditional3.972× test. All six represented-input reference checks pass, all12 pairs favor each case,654 eligible eager/warm/capture calls and0 fallbacks. The full Punica constructor/compiler/profile/actor were not exercised. Next verify private pre-capture installation in the original bounded actor, actual inputs, adapter, sampler and request before whole-actor timing. Eager smaller shapes can regress; fullcycle gain remains unknown. |
 | Large GRPO / CPU45 | Serving already retains prepared Marlin weights and merges gate/up. Private original-actor startup assembly passes independent source review8 gates/17 negatives. Reuse the exact current-boot checkpoint fullhash after stat identity; root still admits native-library identity, original UUID/lease/port ownership and externally enforced300s startup. Then obtain actual serving M1 reference. Native resident small-M Marlin→activation→down and graph coverage are the targets. Historical learner M1024 timing is incompatible. Preserve W4A16, rank32, K6 and32768 context. |
-| Large SFT / root; source review CPU43, actual-N reader CPU44 | Combined placement/replay original-six source/runtime/finite closes20.066% MFU. The sustained successor is source-prepared with cyclic placement, per-pass cache retirement and first complete update after600s. Independent review and actual-N reader/root admission precede dispatch;25% over600s remains unmet. |
+| Large SFT / root; source review CPU43, actual-N reader CPU44 | Combined placement/replay original-six source/runtime/finite closes20.066% MFU. The sustained successor is running exclusively with cyclic placement, per-pass cache retirement and first complete update after600s. Actual root source admission and the actual-N reader are reviewed;25% over600s remains unmet pending measurement and qualification. |
 
 For decode, compare useful bytes and actual latency against same-shape sustainable
 memory service as well as useful FLOPs. Batch-one decoding may be bandwidth-bound;
