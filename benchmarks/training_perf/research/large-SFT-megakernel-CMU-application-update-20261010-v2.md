@@ -1,6 +1,6 @@
 # CMU task/event design: current large-SFT application
 
-Updated 10 October 2026, 17:06 IST. The goal remains at least25% weighted
+Updated 10 October 2026, 17:40:55 IST. The goal remains at least25% weighted
 useful MFU over600 continuous productive seconds on GPUs0–5. The latest
 completed sustained observation remains11.4748% over607.346s; the following
 short candidates do not replace it or establish a comparable gain.
@@ -26,8 +26,11 @@ while a second receives the next layer. A slot is identified by owner
 generation, phase, visit, layer and slot epoch. Completion events protect
 promotion; consumer joins protect overwrite/release. Existing FSDP joins
 remain intact in the first implementation, and backward remains synchronous.
-The next profile must determine which waits are actually exposed. An
-async dispatch flag alone does not show useful overlap.
+The retained profile now measures real overlap: 59 forward raw gathers
+have 0.556412 s of NCCL residence, with 0.518008 s overlapping current-layer
+compute. The 59 backward gathers have 0.533187 s of residence with no
+compute overlap. These instrumented rank2 observations identify a
+backward scheduling opportunity; they do not predict a distributed gain.
 
 | Actual experiment | Evidence and remaining limits |
 |---|---|
@@ -64,18 +67,35 @@ hashes are diagnostics, with no reread of the older tensor payload.
 The bounded six-GPU rank2 profile completed with exit0 at16:29:50IST to
 measure the real two-buffer issue/ready/promotion/retirement edges. Its
 independent source/archive/runtime and passive observer closure pass. The
-one903.069MB retained trace analysis exceeded its CPU44/4GiB/300s budget
-and exited142 without an exported report. Raw read completion and actual
-overlap remain unknown; no raw-trace or training retry was performed.
+first 903.069 MB retained trace analysis exceeded its CPU44/4GiB/300s budget
+and exited142 without an exported report. A separately admitted corrected
+parser indexed interval unions once and added bounded progress/failure
+export. One new retained-trace pass completed in 24.599 seconds, including
+raw EOF, digest and source attribution; no training rerun was needed.
 The [retained failure](sft31-current-P2P-two-buffer-prefetch-resume-20261010-profile-trace-timeout-decision-v1.md)
 separates the successful profile capture from failed CPU analysis. A
 source-only audit identifies repeated sorting of the same GPU interval
 lists as a concrete parser scalability cost, not a training bottleneck.
+The [independent profile interpretation](large-SFT-CMU-P2P-profile-interpretation-20261010-v1.md)
+separates generic FSDP prefetch labels from actual raw-buffer issue labels.
 The combined learner's
 [source/runtime and finite-state evidence](sft31-current-P2P-fused-pack-combined-resume-20261010-learner-runtime-readout-v1.md)
-now closes. A sustained composition is preparing on CPU; its current
-one-update owners need explicit multi-update lifetime contracts and a
-six-original-batch integration before a600s run. Measure improvements under
+now closes. Its new multi-update owners pass CPU lifetime/count/cleanup
+checks, but the first six-original-batch integration failed before model
+execution: a late source wrapper dispatched back into itself. No optimizer
+updates completed, so no MFU result exists. Preserve that source snapshot
+and failure, repair the private namespaces, and exercise actual nested
+main/outer rendering after all factory mutations before a new GPU admission.
+An actual Adam6 source/runtime/finite closure remains required before 600 seconds.
+
+Both exact-current-size packed-uint8 all-gather controls pass on GPUs0–5.
+Auto and forced Simple median max-rank completion times are about 9.19 ms
+and 10.24 ms for the two payload sizes; their differences are under 0.05%.
+The modeled ring payload rate is about 24.4 GB/s, not a physical wire-byte
+measurement. Keep the learner protocol unchanged; this screen supports
+investigating overlap and remaining compute rather than a protocol switch.
+
+Measure improvements under
 controlled allocations. Use that evidence to
 choose finer event dependencies, selective replay/cache removal or larger
 tensor-core tasks. Repeat the600s milestone after a meaningful implementation

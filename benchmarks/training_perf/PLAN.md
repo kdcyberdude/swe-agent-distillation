@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 17:06 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 17:40:55 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -26,8 +26,8 @@ a nominal peak, not proof of a sustainable hardware limit.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
-| 2 | Integrate attention traffic reductions with direct P2P prefetch. | The combined original Adam1 finishes exit0 with both controllers' order/count/buffer/fill contracts intact. Its independent current/archive/runtime and single351.104MB finite-state pass close. Short all-rank UTC union5.936112s/17.6134%MFU remains provisional. Prepare explicit multi-update owners and a six-original-batch integration before the600s run; preserve the original512-update cap and coordinated elapsed-time stop. |
-| 3 | Measure exposed communication before changing dependency edges. | Forward two-buffer P2P Adam1 source/runtime/order pass; short all-rank UTC union6.608025s/15.8225%MFU remains provisional. New passive rank2 complete-update profile exits0 and independent source/archive/runtime/observer closure passes. Its one903.069MB CPUtrace analysis exceeds300s and exits142 without a report; rawread completion and actualoverlap remainunknown. Audit repeated GPUinterval sorting and failed-timeout export before any further analysis cost. Existing centered profile remains reusable; no trace timing establishes a matched gain. |
+| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Combined Adam1 closes source/runtime and one finite-state scan; short all-rank UTC union 5.936112 s / 17.6134% MFU remains provisional. The six-original-batch integration stopped before model execution with a late source-wrapper recursion; no updates or MFU result. Preserve its sources and failure. Repair the wrapper namespaces, exercise actual main/outer rendering after factory mutation on CPU, then admit a new bounded Adam1–6 test before 600 seconds. |
+| 3 | Measure exposed communication before changing dependency edges. | The retained rank2 P2P profile now closes in one corrected 24.599 s CPU pass after the earlier parser timeout. Forward raw issue residence is 0.556412 s, with 0.518008 s overlapping current-layer compute; backward residence is 0.533187 s with no compute overlap. These are instrumented rank2 unions, not a distributed speedup. Exact-size packed-uint8 all-gather controls pass; auto versus forced Simple differs by only 0.044% / 0.017% in median completion time. Keep the protocol unchanged and investigate dependency scheduling. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
 The earlier GPU-resident-return six-original-batch integration has closed source/archive, runtime,
@@ -141,14 +141,13 @@ synchronous raw P2P so its effect remains identifiable. Both new candidates'
 six-rank gradient hashes/norms match the earlier centered Adam1, a metadata
 preservation diagnostic with no absolute-gradient or quality promotion.
 
-The source-proven rank2/update1 profile of actual two-buffer issue,
-ready, promotion, byte checks and retirement completed with exit0 at
-16:29:50IST without added synchronization. Its first CPU admission caught an absent metadata key;
-the failure is retained and the corrected actual runtime gates pass before
-any queue launch. All six training leases are released; actual profile
-source/runtime closure and one-pass trace attribution are pending. Prepare
-the combined prefetch/packing learner on CPU with imported sources stable.
-Use it to locate exposed waits and choose narrower dependency edges safely.
+The rank2/update1 profile capture, source/runtime closure and corrected
+one-pass attribution now close. Its 7.789037 s instrumented update has
+5.367521 s compute union, 1.107489 s NCCL union and 1.739777 s with no
+tracked GPU work. Native forward remains material at 1.977098 s in its
+direct-source union. The current fused composition needs its own profile;
+the older P2-only attention/fill counts cannot quantify its remaining cost.
+See the [source-correlated interpretation](research/large-SFT-CMU-P2P-profile-interpretation-20261010-v1.md).
 See the [current CMU application](research/large-SFT-megakernel-CMU-application-update-20261010-v2.md).
 Longer matched and600s measurements follow a meaningful implementation gain.
 The25% average over600s milestone remains unmet; active work has no new
