@@ -669,7 +669,7 @@ def collect():
         rows=[e for e in events if e['recipe']==pid];cohorts={}
         for e in rows:
             if e.get('cohort_id'):cohorts.setdefault(e['cohort_id'],dict(id=e['cohort_id'],label=e['cohort_label'],scope=e['scope'],primary_metric=e['primary_metric']))
-        selected=max((e for e in rows if e.get('cohort_id') and e.get('performance_eligible',True) and e['scope'] in ('training loop','observed quality endpoint','original6 warm-cache whole child') and e['qualification']['pilot']),key=lambda x:x.get('qualification_utc') or x['at_utc'],default=None)
+        selected=max((e for e in rows if e.get('cohort_id') and e.get('performance_eligible',True) and e.get('throughput_comparable',True) and e['scope'] in ('training loop','observed quality endpoint','original6 warm-cache whole child') and e['qualification']['pilot']),key=lambda x:x.get('qualification_utc') or x['at_utc'],default=None)
         if selected is None:selected=max((e for e in rows if e.get('cohort_id') and e['metrics']),key=lambda x:x['at_utc'],default=None)
         st=state.get('stages',{}).get(STATE_KEYS[pid],{});running=[a for a in activities if a['recipe']==pid and a['status']=='running'];current=work_text(st.get('current_experiment')) or ('Running '+running[-1]['label'] if running else small_text(st.get('state','No current measured recipe qualification.')))
         next_indices={'small_sft':0,'small_grpo':1,'large_sft':2,'large_grpo':3};next_work=state.get('next_work',[]);next_text=work_text(st.get('next_prepared_experiment')) or (next_work[next_indices[pid]] if len(next_work)>next_indices[pid] else 'See retained optimization state.')
