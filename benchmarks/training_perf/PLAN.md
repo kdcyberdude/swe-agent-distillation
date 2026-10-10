@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 09:30 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 09:51 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The updated optimization goal remains active: profile and improve consistent
 FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
@@ -20,7 +20,7 @@ DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Profile the checkpoint-only candidate. | The sharded-weight/GPU-activation V4 route passed runtime, fit, cleanup and a single fresh saved-state scan, using 8.05–9.08 GB reserved per card. The MLP-only bypass then passed source, runtime and a fresh finite Adam1/state scan, restoring all 60 methods. Its one-update screen measured 8.934 s /11.7028% useful MFU; this does not satisfy the ten-minute target. Prepare a focused complete productive-update profile to distinguish attention, input VJP, decoding, launches and collective waits before choosing the next large change. |
+| 1 | Analyze the complete-update profile. | The MLP-only route passed source, runtime and a fresh finite Adam1/state scan, restoring all 60 methods. Its one-update screen measured 8.934 s /11.7028% useful MFU; this does not satisfy the ten-minute target. The focused rank2 profile completed C0, all411 current/archive sources and all-six runtime/lease/cap/cleanup checks. Analyze its retained235.557MB trace once to distinguish attention, input VJP, decoding, launches and collective waits before choosing the next large change. Its instrumented timing stays diagnostic. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
 | 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Measure at least ten continuous productive minutes, including variation and stalls, and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
@@ -61,7 +61,8 @@ A complementary source analysis found 700 private input VJPs but only 410
 distinct weight stems per backward: 290 weights are decoded again for another
 token chunk. A bounded current-layer BF16 cache would require at most 1.068 GB
 according to the retained layout ledger. Its gain and correct cache lifetime
-remain untested; prepare it after the checkpoint-only screen.
+remain untested. A source-only one-layer cache is being prepared in parallel;
+integration and GPU dispatch depend on the measured decoding cost.
 
 ## Current evidence
 
