@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 07:17 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 07:47 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The original optimization goal remains active.
 
@@ -8,9 +8,9 @@ The original optimization goal remains active.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Remove dominant CPU staging and device synchronization. | Current NCCL already uses direct P2P/CUMEM; FSDP2 does not offload to CPU. GPU3 direct-return screen completed eight calls with all16 repeat/pair outputs exact and finite; source/lease/cap/restoration closure passed. GPU0 confirmation is next. CPU44 prepares the original-six-update fork. CPU45 prepares a scalar checkpoint/recompute/VJP lifecycle inventory for the source-proven layer-sharded owner. Keep steady-state tensors on GPUs; explicitly budget setup/export. |
+| 1 | Shard frozen weights and keep activations on GPUs. | Direct gradient return passed both card screens and six genuine updates. The next larger route reduces replicated raw storage from16.47GB/card to2.75GB/card plus one300MB layer buffer, preserving native preparation and input-VJP. OwnerV2 source/stream guard passes. Actual six-rank inventory closes the first-update runtime; formal scalar chronology and concrete FSDP/raw collective binding remain admission dependencies. GPU activation fit and reduced replay are the next complete-update decisions. |
 | 2 | Budget a substantial MFU increase. | With unchanged useful work, 30%/40%/45% MFU require six-update loops of21.438/16.079/14.292s versus62.976s observed. Transfer removal alone does not meet this budget under the predecessor compute coverage. Warmup covered matrix work is2.67× useful work; prioritize replay, frozen input-VJP/layouts and GPU-resident activations together. These are design targets, not measured gains or sustainable hardware limits. |
-| 3 | Qualify the new training route. | Original6 GPU accumulation completed C0: 62.976s loop, 935.432 input tokens/s, 10.2125% estimated useful MFU. All332 current/archive source joins, six-rank lifetime/cleanup and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. Terminal and all six state files exactly match prior replica32. Its earned saved-endpoint pilot applies through exact identity; numerical, controlled speed and broader quality remain held. |
+| 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
 | 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. After qualifying a useful implementation, run at least two productive hours and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
 
 Backward accounts for83.334% and forward16.195% of the uninstrumented
@@ -29,7 +29,13 @@ and performance cohort. Actual current NCCL logs confirm P2P/CUMEM transport,
 and FSDP2 has no CPU-offload policy. Explicit attention and activation host
 staging is separate. The larger design shards the16.47GB replicated frozen
 weights and gathers bounded layers directly over P2P, freeing memory for
-GPU-resident saved activations; extra peer traffic and actual fit need checks. Ordered key-split attention is designed but not implemented, and
+GPU-resident saved activations; extra peer traffic and actual fit need checks.
+Actual observed layer frontiers agree across all six ranks, while projection
+order within each layer differs. Use per-layer gathers. Each backward has700
+observed private VJP calls, not an assumed410. Prepared callback chronology
+is unknown because the native cache retains a bound-method alias. OwnerV2
+enforces the same gather/consumer stream; its actual CUDA lifetime and FSDP
+communication joins still need a bounded correctness run. Ordered key-split attention is designed but not implemented, and
 changes floating-point accumulation order even with a deterministic reducer.
 
 ## Current evidence
@@ -39,14 +45,16 @@ changes floating-point accumulation order even with a deterministic reducer.
 | Current grouped native, matched cached6 pair |120.520s /488.797 input tokens/s /5.3364% useful MFU /137762.559J board energy. Matching control126.108s; throughput+4.636%, energy−10.658%. | Current qualified best in this cohort; scoped earned endpoint pilot. Broader quality and time to equivalent quality unknown. |
 | Replica32 original6 |71.695s /821.671 input tokens/s /8.9705% useful MFU /100022.685J board energy. Whole child105.082s /124754.965J; queue109.643s. | Provisional speed; no fresh matched timing control. Six genuine updates, commoninitial220, original batches/reset, all-rank cleanup and terminal/Adam6 finite integrity pass. |
 | GPU accumulation original6 |62.976s /935.432 input tokens/s /10.2125% useful MFU /94591.906J loop board energy. Whole child93.995s /117924.081J; queue98.168s. | Source/runtime/finite closure passed. Existing endpoint pilot reused through byte-identical saved model and optimizer trajectory; no new pilot run. Historical timings do not establish a comparable speed gain. |
-| Direct GPU gradient return, GPU3 | Eight completed operation calls; all16 outputs exact against staged-return control and repeat. Six fewer copy events per profiled call. | Source/archive/lease/cleanup and paired diagnostics pass. Ordered timing, changed CUDA casts and old absolute-reference failures do not establish numerical qualification or a training gain. |
+| Direct GPU gradient return, both architectures | Eight completed operation calls per card; all16 outputs exact against staged-return control and repeat. Six fewer copy events per profiled call. | Source/archive/lease/cleanup and paired diagnostics pass. Ordered timing, changed CUDA casts and old absolute-reference failures do not establish numerical qualification or a training gain. |
+| Direct GPU gradient return, original6 |53.180s /1107.746 input tokens/s /12.0937% useful MFU /90661.831J loop board energy. Whole child81.945s /113644.681J; queue86.701s. | Independent source/runtime/finite closure passed. Earned endpoint pilot reused through exact saved-state and actual scorer-copy joins. No fresh matched speed control, numerical, broader quality or two-hour qualification. |
+| Layer-sharded ownerV2 and actual lifecycle inventory | Source guards pass; inventory C0/all336 current and archived pins/all6 original warm-reset-Adam1, strict counts, caps and cleanup close. Preliminary scalar records show fw0..59/bw59..0 without inter-layer overlap. | Formal admitted chronology and concrete training binding pending. Instrumented timing is diagnostic. Prepared chronology, native internal streams, collective interaction, sharded fit and later batches remain unknown. |
 | Fresh saved-terminal pilot | Native controlNLL2.666686599; replicaNLL2.666830569. Delta+0.000143970; repository-bootstrap upper95+0.001957532, both≤0.01. | One fresh endpoint pilot supported; numerical, broader quality, controlled speed and sustained performance held. Zero learner updates in scoring. |
 | Centered FP32 selected-row probe | Two exact repeats onGPU1. Centered emittedBF16 relative errors0.167335% /0.173773%, both≤1%. Allocator44.24MB returned to0. | Selected-row accuracy diagnostic only; new manualFP32 logits/P cohort. Whole-coordinate RMS and all remaining gradients unknown. |
 
 The earlier default raw-owner candidate remains rejected: its fresh pilot
 exceeded the original0.01-nat margin. The newer pilot does not rewrite that
 failure. Do not compound gains from incompatible baselines or promote the
-8.9705% or10.2125% candidates to the qualified line.
+8.9705%,10.2125% or12.0937% candidates to the qualified line.
 
 Retained receipts and source snapshots hold the full investigation history;
 this plan tracks the current decisions. Key local evidence:
@@ -73,6 +81,12 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-major-MFU-budget-resume-20261010-v1.md`
 - `research/sft31-current-GPU-resident-backward-resume-20261010-closed-readout-v1.json`
 - `research/sft31-current-P2P-layer-sharded-owner-resume-20261010-guide-v1.md`
+- `research/sft31-current-P2P-layer-sharded-owner-resume-20261010-guide-v2.md`
+- `research/sft31-current-P2P-layer-sharded-owner-resume-20261010-inventory-runtime-independent-readout-v2.json`
+- `research/sft31-current-P2P-layer-sharded-owner-resume-20261010-inventory-runtime-reader-guide-v1.md`
+- `research/sft31-current-GPU-return-original6-resume-20261010-runtime-independent-readout-v1.json`
+- `research/sft31-current-GPU-return-original6-resume-20261010-pilot-reuse-decision-v1.json`
+- `research/sft31-current-GPU-return-original6-resume-20261010-provisional-closed-observation-v1.json`
 
 ## Execution and resources
 
