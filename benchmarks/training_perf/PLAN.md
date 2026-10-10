@@ -1,15 +1,22 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 07:57 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 08:36 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The original optimization goal remains active.
+
+The first required milestone is **at least25% sustained useful MFU** on
+GPUs0–5 for qualified large SFT, including forward, backward, communication,
+optimizer work and productive-loop stalls. Verify at least two productive
+hours. Warmup, redundant replay and arithmetic replicas do not count as useful
+model FLOPs. This milestone is not achieved by the current12.0937% provisional
+candidate; numerical and quality requirements remain in force.
 
 ## Current cycle
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Shard frozen weights and keep activations on GPUs. | Direct gradient return passed both card screens and six genuine updates. The next larger route reduces replicated raw storage from16.47GB/card to2.75GB/card plus one300MB layer buffer, preserving native preparation and input-VJP. OwnerV2 source/stream guard passes. Actual six-rank inventory and formal scalar chronology support the observed per-layer first-update order. CPU45 freezes the binding/proof; CPU44 prepares its GPU-activation worker; CPU46 checks lifetime and FSDP/raw collective joins. GPU activation fit and reduced replay are the next complete-update decisions. |
-| 2 | Budget a substantial MFU increase. | With unchanged useful work, 30%/40%/45% MFU require six-update loops of21.438/16.079/14.292s versus62.976s observed. Transfer removal alone does not meet this budget under the predecessor compute coverage. Warmup covered matrix work is2.67× useful work; prioritize replay, frozen input-VJP/layouts and GPU-resident activations together. These are design targets, not measured gains or sustainable hardware limits. |
+| 1 | Shard frozen weights and keep activations on GPUs. | Direct gradient return passed both card screens and six genuine updates. The next larger route reduces replicated raw storage from16.47GB/card to2.75GB/card plus one300MB layer buffer, preserving native preparation and input-VJP. OwnerV2 and bindingV2 source reviews pass; actual six-rank chronology supports the observed first-update layer order. WorkerV1 admission found a modified historical prerequisite namespace; V2 fixed that but omitted its truthful quality-description change from the protected comparison. Both failed before GPU dispatch. Prepare a narrow immutable V3 with an untouched prerequisite namespace and exact policy guard, verify admission, then run bounded original warm/reset/Adam1 for combined GPU-activation fit. |
+| 2 | Budget a substantial MFU increase. | With unchanged useful work, the required25% milestone needs a25.726s six-update loop versus53.180s for the latest provisional candidate. Further30%/40%/45% targets require21.438/16.079/14.292s. Transfer removal alone does not meet this budget under the predecessor compute coverage. Warmup covered matrix work is2.67× useful work; prioritize replay, frozen input-VJP/layouts and GPU-resident activations together. These are design targets, not measured gains or sustainable hardware limits. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
 | 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. After qualifying a useful implementation, run at least two productive hours and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
 
@@ -37,6 +44,13 @@ is unknown because the native cache retains a bound-method alias. OwnerV2
 enforces the same gather/consumer stream; its actual CUDA lifetime and FSDP
 communication joins still need a bounded correctness run. Ordered key-split attention is designed but not implemented, and
 changes floating-point accumulation order even with a deterministic reducer.
+
+The next larger replay experiment removes only the nested MLP checkpoint,
+retaining the outer decoder-layer checkpoint and its backward layer-entry
+protocol. This can avoid an extra MLP replay while retaining intermediates
+for one current layer. Source-based memory estimates and actual CUDA fit
+must precede performance and quality qualification. Removing the outer
+checkpoint would need a different backward entry and buffer-lifetime design.
 
 ## Current evidence
 
@@ -116,7 +130,8 @@ unchanged represented references; stop clearly slower candidates early.
 ## Completion
 
 Maximize sustainable useful complete-training performance for the actual
-workload, precision and GPU hierarchy; the goal has no fixed MFU threshold.
+workload, precision and GPU hierarchy. The user's first required milestone is
+at least25% sustained useful MFU; reaching it does not establish a hardware limit.
 Identify every significant delay and its contribution, qualify complete-training
 gains, verify **at least two productive hours** without unexplained stalls or
 memory growth, and quantify remaining gaps against sustainable compute/memory/
