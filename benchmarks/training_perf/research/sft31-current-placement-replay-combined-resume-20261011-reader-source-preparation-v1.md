@@ -1,0 +1,13 @@
+# Held Arm A original-six reader
+
+The reader joins the frozen cache reader and current placement trajectory callbacks. It retains the canonical TP V5 per-rank initial-state map, full source/archive and lease checks, native cache input VJP, exact represented-input equality, terminal cleanup and the unchanged single-pass Adam6 finite validator. Successful C0 is mandatory; no recovery exemption is introduced.
+
+The CLI uses the frozen contract's literal absolute `--root-runtime-review` command. Its bounded permit stat and 14-key check run before provider binding. The permit is read again through Metadata with its first-read exact SHA/size, and both reads are counted. The root source admission must close all657 PREP sources,659 AP pins and660 MF pins, all four prerequisite maps, both explicit opt-ins and every current mandatory provider. Actual AP/MF pins are future root-owned values; source fixtures use serialized RAM records.
+
+All42 warm/productive rows must carry the fixed policy's example/input/supervised-suffix witness. The controller uses its source-pinned selected-length correction and preserves all other packing/fill predicates. Cache counters and terminal zero-byte retirement remain strict: raw827/async413/sync414, joins1661, slot epochs617/210, native privateVJPs4900, hits/misses1680/equality3360. Original global batches, normalization, reset, checkpoint, initializer and Adam1..6 remain exact. New reduction-cohort numerics and fresh memory fit remain held.
+
+Provider composition admits only the exact27495B policy JSON, whose native policy loader checks its frozen SHA. The historical provider audit otherwise continues to prohibit metadata/model payload imports. Private controller read/write callbacks are restored in finally. Cache compiler callbacks, successful terminal joins, failure retention and native VJP are the unchanged source-proven Arm A composition.
+
+After successful source/runtime closure and fresh released leases, a separate root permit admits CPU46/4GiB/60s,source/archive128MiB+metadata32MiB aggregate160MiB and exactly one351104240B finite payload pass. The <=32KiB gate precedes the <=2MiB report; later export failure preserves the gate and failure receipt. No framework/GPU/raw-trace reads are permitted.
+
+The proof uses source metadata and synthetic records only. Every reserved actual output write is denied; physical CLI/default-off tests sanitize argv and use declared temporary failure/export paths. Existing finite, compiler/lifetime/native-VJP and source review controls are reused by exact pins. Source preparation earns no actual admission, fit, numerical/quality/comparable gain or sustained qualification.
