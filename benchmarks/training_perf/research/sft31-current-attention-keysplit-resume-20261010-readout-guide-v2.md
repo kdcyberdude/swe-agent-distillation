@@ -1,0 +1,5 @@
+Default-off CPU46 metadata/source reader. Root explicitly authorized execution after both actual C0 exits. Six focused checks passed against actual compact scalar schemas plus missing-bound-alias/escaped-flag/failed-floating-policy cases. Actual closure still unknown until --run.
+
+Per card: --run --bound readout-bound-gpuN-v2.json --result readout-gpuN-v2.json, affinity46/CVDempty/math1/AS512MiB/90s/source+metadata32MiB/output1MiB. AP/MF/root admission/queue receipt/launch join exact actual pins. Selected current/archive sources fresh once; no reference/tensor/raw trace hash or parse. Global-only S1/S2/S4/S8, 8operations, ledger4 and strict2+2/return2, restored classes/False5/GPU allocator0 verified. Numerical pass/fail remains a separate reported diagnostic; no qualification promotion.
+
+Operation first-use and profiled-repeat times include retained host-save route/setup/observer costs. Phase unions are same-rank, kernel sums may overlap; achieved occupancy/bandwidth/training usefulMFU/sustained600s remain unknown. Lease FD and actual launch guards establish execution lineage, not current availability. No training rerun.

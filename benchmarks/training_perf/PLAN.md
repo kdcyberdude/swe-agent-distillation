@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 10:07 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 10:29 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The updated optimization goal remains active: profile and improve consistent
 FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
@@ -20,10 +20,10 @@ DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Increase attention parallelism. | The complete-update rank2 profile and source-correlated reader passed. Attention backward occupies3.181s of the9.476s marker; its120 backward kernels launch32CTAs each. Prepare a common-forward key-split operation screen with numerical checks before training integration. Achieved occupancy and the all-rank critical path remain unknown. |
+| 1 | Increase attention parallelism and use BF16 kernels. | Stock key-split screen completed eight operations on each of GPU3/4090 and GPU0/5090. S4 launches128CTAs versus32 for the strict S1 control. Profiled backward GPU union is49.408ms versus103.366ms on4090 and36.712ms versus93.908ms on5090. These are one profiled operation per arm with changing clocks, not a controlled training speedup. Independent source/archive/runtime closure passed on both cards; numerical qualification is held. Prepare a separate BF16 common-forward/VJP screen on the same represented inputs. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
-| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Prepare a genuine continuous learner loop with600s minimum, all stalls and monotonically increasing Adam steps; report shorter-window variation. Compare measured compute, memory and communication against sustainable bounds. |
+| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Sustained corpus/epoch source preparation passes26checks; actual executable worker, energy-boundary coverage, int64 stop control and admission remain dependencies. Use600s minimum with all stalls and monotonically increasing Adam steps; report shorter-window variation. |
 
 The current rank2 profile covers one original-batch0 update on a4090 with1847
 tokens. Its9.476s complete marker contains7.591s tracked non-NCCL compute,
@@ -36,6 +36,20 @@ NCCL residence. Long host synchronize spans mostly overlap GPU work and cannot
 be counted as idle time.2.144s compute lacks target-source ancestry. Do not add
 nested or cross-rank costs, infer wire bandwidth from NCCL residence, or treat
 94.4% tracked GPU busy time as useful MFU. Instrumented timings remain diagnostic.
+
+The stock split-key screen changes backward reduction order. All arms are
+finite and restore the original flags, but tiny repeat differences and old
+absolute-reference/zero-row failures remain visible. The old paired1e-6 gate
+is diagnostic for this arithmetic change; it cannot alone establish an error
+or numerical qualification. S8 provides little extra benefit over S4 in this
+screen. No ten-minute result or25% sustained MFU has been measured.
+
+The sustained preparation cycles the six original batches in their original
+rank assignment, discards warmup/reset, retains only scalar update rows and one
+terminal state, and includes a coordinated stop broadcast in elapsed time.
+It defines a new repeated-corpus cohort. The preparation is not an admitted
+GPU worker; full runtime counts, all-batch fit and board-counter boundaries
+must still be verified. Do not infer a sustained result from a longer repeat count.
 
 The fixed placement policy is prepared and CPU-verified: longest three intact
 examples per original global batch go to5090 ranks0/1/5. Tokens, targets,
@@ -122,6 +136,8 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-GPU-return-original6-resume-20261010-provisional-closed-observation-v1.json`
 - `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-bottleneck-decision-v1.json`
 - `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-trace-reader-result-v3.json`
+- `research/sft31-current-attention-keysplit-resume-20261010-readout-decision-v2.md`
+- `research/sft31-current-ten-minute-sustained-resume-20261010-guide-v1.md`
 
 ## Execution and resources
 
