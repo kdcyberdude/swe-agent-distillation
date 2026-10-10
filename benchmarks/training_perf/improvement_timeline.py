@@ -108,6 +108,8 @@ def known_result_paths():
         for path in sorted(base.glob(pattern))[:128]:yield kind,path
     placement=RESEARCH/'sft31-current-hardware-aware-placement-current-resume-20261011-closed-observation-v1.json'
     if placement.exists():yield 'placement',placement
+    recovered=RESEARCH/'sft31-current-placement-postcheck-recovery-resume-20261011-closed-observation-v2.json'
+    if recovered.exists():yield 'placement',recovered
 
 
 def layout_pair_binding(data,meta,job,qualification_time):
@@ -473,10 +475,12 @@ def placement_observation(data,meta,jobs):
     """A closed original-six placement observation earns no comparison or quality."""
     try:
         cohort='large_SFT_fixed_hardware_aware_rank_placement_v1'
-        if data.get('schema')!='sft31_current_placement_original6_closed_observation_v1' or data.get('status')!='ACTUAL_PLACEMENT_ORIGINAL6_CLOSED_PROVISIONAL' or data.get('cohort')!=cohort:
+        recovered=data.get('schema')=='sft31_current_placement_original6_CPU_recovered_postcheck_closed_observation_v1'
+        expected_status='ACTUAL_PLACEMENT_ORIGINAL6_CPU_RECOVERED_POSTCHECK_CLOSED_PROVISIONAL' if recovered else 'ACTUAL_PLACEMENT_ORIGINAL6_CLOSED_PROVISIONAL'
+        if (not recovered and data.get('schema')!='sft31_current_placement_original6_closed_observation_v1') or data.get('status')!=expected_status or data.get('cohort')!=cohort:
             raise ValueError('Unrecognized closed placement observation')
         directory=Path(data['arms']['candidate']['job']);job=jobs.get(directory.name,{})
-        if directory.parent!=QUEUE or job.get('status')!='completed' or job.get('exit_code')!=0 or job.get('gpus')!=list(range(6)):
+        if directory.parent!=QUEUE or job.get('status')!=('failed' if recovered else 'completed') or job.get('exit_code')!=(1 if recovered else 0) or job.get('gpus')!=list(range(6)):
             raise ValueError('Placement successful original-six C0 required; failed jobs remain activities')
         at=instant(data['measurement_closed_utc']);created=instant(data['created_utc'])
         if not at or at!=job.get('finish_utc') or not created or created<at:
@@ -500,8 +504,65 @@ def placement_observation(data,meta,jobs):
             raise ValueError('Placement queue receipt path mismatch')
         receipt=meta.load(directory/'receipt.json');launch=meta.load(directory/'launch.json')
         uuids=verification['policy_UUIDs']
-        if len(uuids)!=6 or len(set(uuids))!=6 or launch.get('uuids')!=uuids or receipt.get('exit_code')!=0 or receipt.get('timed_out') is not False or receipt.get('resource_violation') or instant(receipt.get('finished_utc'))!=at:
+        if len(uuids)!=6 or len(set(uuids))!=6 or launch.get('uuids')!=uuids or receipt.get('exit_code')!=(1 if recovered else 0) or receipt.get('timed_out') is not False or receipt.get('resource_violation') or instant(receipt.get('finished_utc'))!=at:
             raise ValueError('Placement exact six UUID policy/C0 receipt join missing')
+        if recovered:
+            prefix='sft31-current-placement-postcheck-recovery-resume-20261011-'
+            label='sft31_current_hardware_aware_placement_original6_resume_20261011_v1'
+            scope='configured_sampled_queue_enforcement_no_reported_violation_peaks_coverage_fit_unknown_v1'
+            reader_pin=dict(path=str(RESEARCH/(prefix+'reader-v1.py')),bytes=17429,sha256='fc0e8f51e152918b6bd54f9bbaeeb7b6743e1e2a937c2210b85e0807eae3a70d')
+            queue_pin=dict(path=str(RESEARCH.parent/'gpu_queue.py'),bytes=25281,sha256='f5d6904ef14ab0d935f4ebe6e3674ab5caea5e24f993284a5d4eeace9e77dc06')
+            refs={name:data[name] for name in ('postcheck_recovery','postcheck_recovery_review','recovery_reader_review','child_receipt')}
+            expected={
+                'postcheck_recovery':(RESEARCH/(prefix+'proof-v1.json'),27755,'fb9bfe0b2dff4f0545dd5149fbd9e658a827a76edf5f0ef3a33dff00912203ce'),
+                'postcheck_recovery_review':(RESEARCH/(prefix+'validator-independent-review-v1.json'),23379,'d8c897748e0a978a089478dc727a84e3115fc3832a3ffcdd88f2a34470948257'),
+                'recovery_reader_review':(RESEARCH/(prefix+'reader-independent-review-v1.json'),30999,'d61da3efaba0c2f2e2919de11ce27c9e80b6e2b4e9f026c745d93d77f35ea9c0'),
+                'child_receipt':(directory/'worker/candidate/receipt.json',2457,'05136e4c88649c903e710159ce7ceebe4086172e80b3414f041b7c190d5603f2')}
+            actual={
+                'source_archive_closure':('source-closure',351659,'4b442b42dd1b8ab1feb9b00286aa8ee080cc6eaf50983fea40ccea202c52ee2a'),
+                'runtime_closure':('runtime-closure',96284,'a1690270dd73b4bd1dcd225443458236a025597f0a71b346627e8cd046d2ce86'),
+                'finite_gate':('finite-gate',6180,'b2cb099c88e53c8160ccd514e69a4fd1cbf83cab616d67b15ae4d1110c969fad'),
+                'fresh_tensor_integrity':('finite-closure',1266109,'a4232f9f8ce48a47874adc1eb660502518fe27feca7cd2dd4d6dfcb14cefd2c1'),
+                'root_runtime_review':('root-review',7570,'3b8144f26272aef2a9718e84fffb2785ed5f250116c2a0b6333957c5bdd24434')}
+            if any(data[name]!=dict(path=str(RESEARCH/(prefix+'reader-'+suffix+'-v1.json')),bytes=size,sha256=digest) for name,(suffix,size,digest) in actual.items()):
+                raise ValueError('Only the exact separately permitted completed recovery readout is eligible')
+            if directory.name!=label or data.get('CPU_recovered_postcheck') is not True or data.get('outer_C0_failed_immutable') is not True or data.get('original_outer_exit_code')!=1 or data.get('child_exit_code')!=0 or data.get('resource_scope')!=scope or any(data.get(k) is not None for k in ('peak_resource_observations','sensor_coverage')) or any(data.get(k) is not False for k in ('fit_qualified','recovered_timing_qualified')):
+                raise ValueError('One exact CPU-recovered postcheck; observed resource peaks, coverage and fit remain unknown')
+            if data['queue_receipt']!=dict(path=str(directory/'receipt.json'),bytes=1006,sha256='dbbba0c7bd46304f734f3a4ea7cd756fb9a27ef470505a5bc533627f53ee238d') or receipt.get('reason')!='completed':
+                raise ValueError('Only the immutable known failed outer receipt may be recovered')
+            for name,reference in refs.items():
+                path=Path(reference['path']);link=meta.evidence(path)
+                if name in expected and reference!=dict(zip(('path','bytes','sha256'),(str(expected[name][0]),*expected[name][1:]))) or name=='recovery_reader_review' and path!=RESEARCH/(prefix+'reader-independent-review-v1.json') or not link or any(link[k]!=reference[k] for k in ('bytes','sha256')):
+                    raise ValueError('Exact recovered postcheck evidence missing: '+name)
+                links.append(link)
+            recovery=meta.load(refs['postcheck_recovery']['path']);validator_review=meta.load(refs['postcheck_recovery_review']['path']);reader_review=meta.load(refs['recovery_reader_review']['path']);child=meta.load(refs['child_receipt']['path'])
+            root=meta.load(data['root_runtime_review']['path']);runtime=meta.load(data['runtime_closure']['path']);archive=meta.load(data['source_archive_closure']['path']);gate=meta.load(data['finite_gate']['path']);tensor=meta.load(data['fresh_tensor_integrity']['path']);lease=meta.load(data['released_lease_receipt']['path']);policy=meta.load(data['placement_policy']['path']);admission=meta.load(data['root_actual_admission']['path'])
+            if any(type(record) is not dict for record in (recovery,validator_review,reader_review,child,root,runtime,archive,gate,tensor,lease,policy,admission)):
+                raise ValueError('Every recovered postcheck evidence record must be an object')
+            flags=('passed','packing_postcheck_recovery_passed','outer_C0_failed_immutable','child_metadata_original6_counts_and_cleanup_passed','all42_selected_example_and_global_objective_witnesses_passed','whole_verifier_inverse_only_rank_length_lookup','all_other_original_verifier_predicates_retained')
+            if recovery.get('schema')!='exact_placement_failed_outer_postcheck_CPU_recovery_v1' or recovery.get('job_label')!=label or any(recovery.get(k) is not True for k in flags) or recovery.get('outer_exit_code')!=1 or recovery.get('child_exit_code')!=0 or recovery.get('original_failure_reproduced')!='Exact varying-length packing volume and every fill restoration' or child.get('exit_code')!=0 or child.get('timed_out') or child.get('mode')!='candidate':
+                raise ValueError('Exact independently revalidated failed-parent/clean-child contract required')
+            if any(not r.get('source_review_passed') or r.get('blockers') for r in (validator_review,reader_review)) or validator_review['evidence'][refs['postcheck_recovery']['path']]!=refs['postcheck_recovery'] or reader_review['reviewed_source_sha256'].get(reader_pin['path'])!=reader_pin['sha256']:
+                raise ValueError('Published independent validator and exact recovery reader source maps required')
+            if any(root.get(k) is not True for k in ('source_review_passed','root_authorized_after_C0','leases_released','exact_failed_outer_postcheck_recovery_authorized','sampled_resource_recovery_authorized')) or root.get('reader')!=reader_pin or root.get('job_label')!=label or root.get('recovery_resource_scope')!=scope or root.get('queue_source_provider')!=queue_pin or root.get('postcheck_recovery')!=refs['postcheck_recovery'] or root.get('postcheck_recovery_review')!=refs['postcheck_recovery_review'] or root.get('independent_reader_review')!=refs['recovery_reader_review'] or data['released_lease_receipt']!=data['root_runtime_review']:
+                raise ValueError('Complete root permit and separately acknowledged sampled-enforcement recovery scope required')
+            snapshot=lease['lease_aware_snapshot']
+            if lease!=root or any(root.get(k) is not None for k in ('observed_peak_tree_RSS_bytes','observed_peak_board_increment_MiB','sensor_coverage')) or any(root.get(k) is not False for k in ('fit_qualified','recovered_timing_qualified')) or snapshot.get('paused') is not False or snapshot.get('sensing_error') is not None or any(snapshot.get(k)!=[] for k in ('running','pending','orphaned_jobs')) or any(snapshot['availability'].get(str(i))!=['free',False] for i in range(6)) or uuids!=[g['UUID'] for g in policy['GPUs']] or recovery['evidence'].get(data['placement_policy']['path'])!=data['placement_policy']:
+                raise ValueError('Exact policy UUIDs and fresh all-six released lease evidence required')
+            if not admission.get('passed') or admission.get('AP')!=root.get('GPU_AP') or admission.get('MF')!=root.get('GPU_MF') or child.get('plan_SHA256')!=root['GPU_AP']['sha256'] or archive.get('AP')!=root['GPU_AP'] or archive.get('MF')!=root['GPU_MF'] or archive.get('actual_receipt')!=data['queue_receipt'] or not archive.get('passed') or not archive.get('current_and_archived_sources_closed') or archive.get('schema')!='root_actual_training_source_archive_closure_v1':
+                raise ValueError('Unchanged actual admission and fresh complete current/archive source closure required')
+            if any(root[key]!=recovery['evidence'].get(root[key]['path']) for key in ('GPU_AP','GPU_MF')) or any(r.get('executed_training_source_sha256')!='76e8496828b1a8efb177abf887457e15e738f8f64f5fa0a15696d9dc3dd50c47' or r.get('numerical_cohort')!=cohort for r in (archive,runtime)):
+                raise ValueError('Exact executed placement tensor source and unchanged admitted AP/MF required')
+            if any(runtime.get(k) is not True for k in ('combined_source_and_runtime_closure_passed','packing_fusion_fill_all6_passed','P2_runtime_order_all6_passed','placement_all42_rank_rows_verified','original_outer_C0_failed')) or runtime.get('actual_source_archive')!=data['source_archive_closure'] or runtime.get('exact_postcheck_recovery')!=refs['postcheck_recovery'] or runtime.get('resource_scope')!=scope or runtime.get('peak_resource_observations') is not None or runtime.get('sensor_coverage') is not None or runtime.get('fit_qualified') is not False or runtime.get('recovered_timing_qualified') is not False or len(runtime['per_rank'])!=6 or sorted(r['rank'] for r in runtime['per_rank'])!=list(range(6)) or any(r['actual_updates']!=6 or r['layer']['slot_epochs_at_close']!=[617,210] for r in runtime['per_rank']):
+                raise ValueError('Complete recovered all-six runtime and unknown-fit scope required')
+            if runtime.get('actual_original_batch_indices')!=list(range(6)) or runtime.get('source_runtime_counts_and_cleanup_passed') is not True or any(any(r['layer'].get(k)!=v for k,v in dict(layer_entries=840,private_VJPs=4900,raw_gathers=827).items()) for r in runtime['per_rank']) or any(data['performance']['candidate'].get(k)!=runtime['measured_loop'].get(k) for k in ('updates','seconds','input_tokens','target_tokens','useful_model_training_flops_estimate_total','joules','board_energy')):
+                raise ValueError('Exact seven-pass/all-six counts, ordered original batches and runtime-measured interval required')
+            for record in (gate,tensor):
+                if record.get('actual_source_runtime')!=data['runtime_closure'] or record.get('actual_productive_updates')!=6 or record.get('logical_payload_bytes')!=351104240 or record.get('single_full_payload_pass') is not True or record.get('all1320_Adam_step_scalars_exactly6') is not True or record.get('original_outer_C0_failed') is not True or record.get('exact_postcheck_recovery')!=refs['postcheck_recovery'] or record.get('fit_qualified') is not False or not record.get('qualification') or any(v is not False for v in record['qualification'].values()):
+                    raise ValueError('Exactly one complete Adam6 finite closure bound to the recovered runtime required')
+            if gate.get('tensor_integrity_passed') is not True or gate.get('actual_source_archive')!=data['source_archive_closure'] or tensor.get('source_reader')!=reader_pin:
+                raise ValueError('Tiny finite-return gate and full independently read terminal report both required')
+            links.append(dict(queue_pin,href=quote(os.path.relpath(queue_pin['path'],OUTPUT),safe='/'),verification='Exact source pin carried by reviewed root permit; builder does not read source bytes'))
         loop=data['performance']['candidate'];seconds=loop['seconds'];board=loop['board_energy']
         fixed=dict(updates=6,input_tokens=58910,target_tokens=2365,useful_model_training_flops_estimate_total=7229557560377344)
         if any(loop.get(k)!=v for k,v in fixed.items()) or not finite(seconds) or seconds<=0:
@@ -521,8 +582,8 @@ def placement_observation(data,meta,jobs):
             raise ValueError('Placement six-board energy total mismatch')
         metrics={k:loop[k] for k in ('input_tokens_per_second','target_tokens_per_second','mean_update_seconds')}
         metrics.update(useful_mfu_pct=loop['estimated_mfu_pct_of_nominal_dense_bf16'],gpu_joules=joules,input_tokens_per_joule=58910/joules)
-        return dict(at=at,cohort=cohort,label=directory.name,metrics=metrics,evidence=links,scope=loop['scope'])
-    except (KeyError,TypeError,ValueError) as error:
+        return dict(at=at,cohort=cohort,label=directory.name,metrics=metrics,evidence=links,scope=loop['scope'],CPU_recovered_postcheck=recovered)
+    except (AttributeError,KeyError,TypeError,ValueError) as error:
         meta.warnings.append(str(error)+': placement observation');return None
 
 
@@ -582,8 +643,9 @@ def collect():
         observation=placement_observation(d,meta,jobs)
         if observation:
             row=point('large_sft',observation['label'],observation['cohort'],observation['at'],observation['metrics'],[meta.evidence(path),*observation['evidence']],
-                note='Fixed rank placement changes the reduction cohort. Short original-six screen only; matching-control gain, numerical and training quality remain held. DRAM/PCIe/P2P bandwidth and time to equivalent quality are unknown.',scope=observation['scope'],run_labels=[observation['label']])
+                note=('CPU-recovered postcheck with immutable failed outer receipt and completed child; observed resource peaks, sensor coverage and fit are unknown. ' if observation['CPU_recovered_postcheck'] else '')+'Fixed rank placement changes the reduction cohort. Short original-six screen only; matching-control gain, numerical and training quality remain held. DRAM/PCIe/P2P bandwidth and time to equivalent quality are unknown.',scope=observation['scope'],run_labels=[observation['label']])
             row.update(time_kind='Actual completed measurement UTC',source_readout=str(path.relative_to(ROOT)),updates=6,input_tokens=58910,target_tokens=2365,performance_eligible=False,throughput_comparable=False,board_energy_common_interval=True)
+            if observation['CPU_recovered_postcheck']:row.update(CPU_recovered_postcheck=True,peak_resource_observations=None,sensor_coverage=None,fit_qualified=False,recovered_timing_qualified=False)
     # Future decisions from the same declared full-VJP writers are joined by
     # operation path and exact metadata SHA. Unknown statuses remain unassessed.
     for path,d in known.get('VJP',[]):
@@ -595,7 +657,7 @@ def collect():
                 cfg=dict(cfg,independent_readout=str(audit_path.relative_to(ROOT)),independent_job=audit_path.parents[1].name);readouts[key]=cfg
     for key,cfg in readouts.items():
         path=ROOT/key
-        if path==RESEARCH/'sft31-current-hardware-aware-placement-current-resume-20261011-closed-observation-v1.json':continue
+        if path in (RESEARCH/'sft31-current-hardware-aware-placement-current-resume-20261011-closed-observation-v1.json',RESEARCH/'sft31-current-placement-postcheck-recovery-resume-20261011-closed-observation-v1.json',RESEARCH/'sft31-current-placement-postcheck-recovery-resume-20261011-closed-observation-v2.json'):continue
         if not path.exists():continue
         d=meta.load(path,large=key in {x['path'] for x in catalog.get('readouts',[])});panel=cfg.get('recipe')
         if not d or not panel:continue

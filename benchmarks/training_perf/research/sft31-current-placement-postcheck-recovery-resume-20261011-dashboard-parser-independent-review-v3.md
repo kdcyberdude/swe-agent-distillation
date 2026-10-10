@@ -1,0 +1,5 @@
+Recovery dashboard collector V3 independent source review PASS.
+
+The exact whole-source inverse permits only removal of the two absent top-level runtime timestamp comparisons, named observation discovery from V1 to V2, and exclusion of both immutable V1 and current V2 from generic readout. A synthetic fixture matching the reported runtime shape has timestamps only in its exact board_energy and passes; the retained V2 parser rejects it. Candidate timestamps remain required and exact-board/final interval guards reject shifts, including an internally consistent shifted candidate interval. All other runtime scalars, counts, objective, source/finite/lease, malformed object, qualification and bandwidth guards are retained.
+
+Prior V2 PASS10/80 controls are reused by exact inverse. Actual observation must use nominal1124.1 and the retained root.GPU_source_admission pin, replacing the synthetic PREP placeholder; root must check that pin equality. Source eligibility only: no actual metadata/artifacts, rebuild, restart, stage or observation write. Failed outer C0 and unknown peaks/fit remain visible; comparison and quality remain held.
