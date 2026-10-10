@@ -1,0 +1,7 @@
+Held original-six matching-control readout. The fresh job keeps the original assignment, six global batches, supervised normalization, initializer/checkpoint and Adam order. It uses the exact ReadyV4 reader, canonical TPv5 ordered per-rank state map, original controller/counts/source/lease/descriptor guards and original c1f300 uninstrumented training body. It adds no placement witness or failed-C0 exception.
+
+The reader stays off by default. Root must supply the exact12-key current review, successful matching C0 and released leases before a fresh current/archive/source and all-rank runtime closure. Exactly one351,104,240-byte finite state pass verifies1320 Adam6 tensors. The tiny finite gate is written before the bounded2MiB pretty report; later export failure preserves that gate and a separate32KiB failure receipt.
+
+Future execution costs remain CPU46/math1/empty CUDA,4GiB/60s, source/archive128MiB (single16MiB), metadata/provider32MiB and aggregate160MiB. Full job/timing, matching interval/energy, numerical and training quality/gain remain held until their own actual evidence. No decoder/instrumented run is a control baseline.
+
+Source preparation exercises the actual reader composition, exact protected PREP comparison, upfront keys/pins/provider omissions, physical entry and default-off CLI, and inherited finite/export contracts. Every source-proof output is confined to owned preparation/proof files or declared temporary paths. No current job/runtime/archive/model/state/token/trace payload or GPU/framework reads are allowed in preparation.
