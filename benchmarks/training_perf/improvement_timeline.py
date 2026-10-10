@@ -55,7 +55,7 @@ class Metadata:
             size=path.stat().st_size
             if size>(32 if large else 8)*2**20 or self.bytes_read+size>160*2**20:
                 self.warnings.append('Metadata budget excludes '+str(path));return None
-            raw=path.read_bytes();self.bytes_read+=len(raw);value=json.loads(raw)
+            raw=path.read_bytes();self.bytes_read+=len(raw);value=None if path.suffix=='.md' else json.loads(raw)
             self.links[str(path)]=dict(path=str(path),href=quote(os.path.relpath(path,OUTPUT),safe='/'),sha256=hashlib.sha256(raw).hexdigest(),bytes=len(raw),verification='Exact metadata bytes read by builder')
             self.cache[str(path)]=value
             return value
@@ -676,7 +676,13 @@ def collect():
         if pid=='small_grpo' and any(e['status']=='skipped' for e in rows):
             if 'no fresh repaired cycle has launched' in current:meta.warnings.append('Small-GRPO state summary is stale relative to earned original K6 readouts; dashboard uses the earned groups.');current='Original K6 groups earned; zero variance caused original skip, so genuine learner update remains pending.'
         blocking=work_text(st.get('blocking_dependency')) or ('Broader training quality and complete hardware lower bounds remain unproven. '+small_text(st.get('qualification','Complete rollout-to-update learner/quality evidence pending.')))
-        panels.append(dict(id=pid,title=title,events=rows,cohorts=list(cohorts.values()),default_cohort=selected.get('cohort_id') if selected else None,current=current,next=next_text,blocking=blocking,complete_cycle_qualified=False if pid.endswith('grpo') else None,evidence=[meta.evidence(STATE)]))
+        current_evidence=[]
+        for reference in st.get('current_work_evidence',[]):
+            link=meta.evidence(reference['path'])
+            if link and link['sha256']==reference['sha256'] and link['bytes']==reference['bytes']:
+                current_evidence.append(dict(link,label=reference.get('label',Path(reference['path']).name)))
+            else:meta.warnings.append('Current-work evidence identity mismatch: '+reference['path'])
+        panels.append(dict(id=pid,title=title,events=rows,cohorts=list(cohorts.values()),default_cohort=selected.get('cohort_id') if selected else None,current=current,next=next_text,blocking=blocking,complete_cycle_qualified=False if pid.endswith('grpo') else None,evidence=[meta.evidence(STATE),*current_evidence]))
     overview=make_overview(meta,ROOT,panels,jobs,now,instant)
     data=dict(schema='four_recipe_improvement_timeline_v1',generated_utc=now,generated_IST=datetime.fromisoformat(now).astimezone(IST).isoformat(),timezone='Asia/Kolkata',panels=panels,activities=activities,simple_overview=overview,
         goal_status=state.get('goal_status','unknown'),hardware_limit_reached=False,policy=catalog.get('policy',''),state_updated_utc=state.get('updated_utc',state.get('utc')),warnings=meta.warnings,
