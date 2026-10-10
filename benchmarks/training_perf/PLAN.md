@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 05:56 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 06:03 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The original optimization goal remains active.
 
@@ -9,15 +9,15 @@ The original optimization goal remains active.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Attribute the complete final update. | Six-GPU replica32 update6 profile completed C0 in107.195s. All six source/lease/cleanup, phase coverage and host-clock joins pass;1.374GB traces hashed/parsed once. Same-rank interval unions and source correlations closed; timing remains diagnostic. |
-| 2 | Repair attention numerical accuracy. | Both selected saturated gQ rows pass centered FP32 and emitted BF16 diagnostics against retained Decimal120 under the unchanged1% row criterion. Full gQ/gK/gV, original singleton failures and coordinate requirements remain held. Prepare the cheapest full-operation screen before training. |
-| 3 | Qualify complete training improvement. | Same-order GPU accumulation passes all16 CPU/GPU output and repeat diagnostics on4090; profile backward spans93.534→70.555ms local and144.564→115.795ms global. These ordered operation screens have clock confounds. Check5090 next, then a complete update and controlled training pair. Original6 endpoint pilot remains scoped to its saved terminal. |
+| 2 | Repair attention numerical accuracy. | Selected centered rows pass the unchanged1% diagnostic. Full-tile V1 is held before GPU dispatch: independent review caught a missing Torch argument to the retained error helper. Prepare immutable V2 with a real call-signature regression. Full gradients, singleton failures and common-forward consistency remain held. |
+| 3 | Qualify complete training improvement. | Same-order GPU accumulation passes all16 CPU/GPU output and repeat diagnostics on each4090/5090 screen. Profiled backward:4090 local93.534→70.555ms/global144.564→115.795ms;5090 local108.287→74.001ms/global140.871→131.124ms. Clocks/cache/order confound timing. Prepare one genuine six-GPU update, then a controlled training pair. |
 | 4 | Measure sustainable hardware limits. | After qualifying a useful implementation, run at least two productive hours and compare actual-shape compute, memory and communication against defensible sustainable bounds. A flat line or100% activity does not establish a limit. |
 
 Backward accounts for83.334% and forward16.195% of the uninstrumented
 same-rank critical-step wall totals; optimizer work is0.041%. These include
 waits. Rank attention compute/launch, frozen input-VJP, gradient movement,
 CPU dispatch and collectives from the new complete-update profile before
-choosing the next kernel. Rank3 has1935 inputtokens on a4090 and6.629s attention-backward host time; peers show3.992–5.250s. Its NCCL union is0.073s while peers show9.42–10.06s, consistent with peer waits. Same-order GPU gradient accumulation now passes its4090 operation screen; prepare its5090 continuation and hardware-aware assignment preserving all global examples. Do not add costs from different ranks or overlapping
+choosing the next kernel. Rank3 has1935 inputtokens on a4090 and6.629s attention-backward host time; peers show3.992–5.250s. Its NCCL union is0.073s while peers show9.42–10.06s, consistent with peer waits. Same-order GPU accumulation passes both card operation screens; its complete-update binding and a hardware-aware assignment policy are preparing independently. Do not add costs from different ranks or overlapping
 intervals, infer PCIe wire bandwidth from NCCL residence, or call an
 unclassified GEMM adapter work.
 
@@ -44,6 +44,7 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-attention-reference-accuracy-resume-20261010-centered-row-closed-readout-v1.json`
 - `research/sft31-current-replica32-backward-profile-resume-20261010-trace-reader-guide-v1.md`
 - `research/sft31-current-attention-native-order-replicas-GPU-accum-resume-20261010-closed-readout-v1.json`
+- `research/sft31-current-attention-native-order-replicas-GPU-accum-sm120-resume-20261010-closed-readout-v1.json`
 
 ## Execution and resources
 
