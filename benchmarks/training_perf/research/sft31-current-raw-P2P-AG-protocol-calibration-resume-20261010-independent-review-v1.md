@@ -1,0 +1,11 @@
+# Raw packed-byte all-gather source review
+
+SOURCE PASS; actual root admission and device execution remain required. The frozen worker is 5,461 bytes / SHA256 `e26b8d71fe0f5d0ac403fbad1d4d471614fcd4bcd5648f6fe674607d07725eef`; its frozen provider is 6,355 bytes / `2e3869310c5127f7709109156e766a540b2759ba3467acc86ca08fe0b1fbdf7a`. Seven checked transforms reverse to the entire original provider exactly. Rendered source SHA256 is `84d3a3ef7525d237200d8479aac215bb2a43066b9839be86e568da36b8783ea9`.
+
+The two uint8 output sizes, 269,402,112 and 300,367,872 bytes, require six input shards of 44,900,352 and 50,061,312 bytes. Seven rank/repetition patterns cover distinct values 1–42. Each repetition checks every coordinate in all six output shards. Actual rendered provider control flow executed with scalar Torch/distributed stand-ins: six positive ranks, 84 all-gathers, 504 full-shard checks, two warmups plus five timed repetitions per size/rank. Stale repetition and corruption in the final output shard both reject and destroy the initialized process group. Only rank0 reports; an initial reviewer assertion expecting all ranks to print was corrected and retained in the JSON. No frozen source changed.
+
+Only all-gather is selected. Unused all-reduce/reduce-scatter arithmetic is unqualified. The real worker default-off path executed without loading preparation or importing a framework. CPU45 proof took 0.015993 seconds with one math thread and a 4 GiB address-space limit; no actual payload, trace, framework or GPU work occurred.
+
+Root must supply the exact protected PREP/AP/source map, six owned UUID leases, 12 CPUs and external 60-second / 3 GiB per-card / 12 GiB host bounds. Those limits are declared by the worker; internal allocator/deadline enforcement is absent. Initialization failure cleanup also depends on root's bounded process cleanup; the provider's `finally` handles failures after successful group initialization.
+
+Timing covers each rank's host collective dispatch through the following CUDA synchronization. Barrier/presynchronization and output checks are outside that interval. Aggregate actual repetitions by maximum rank completion before summarizing. This remains an operation diagnostic; physical wire bandwidth, training MFU, training speed, quality and a hardware ceiling stay unknown.
