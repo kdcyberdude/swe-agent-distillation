@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 11 October 2026, 00:03 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 00:23 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -45,6 +45,14 @@ A finite state or a similar loss alone does not establish correct gradients.
 | 3 | Backward direct-P2P prefetch, V7. | The separate original-six screen closes source/runtime/order/cleanup and one finite pass at18.412% MFU over34.930s. In the current diagnostic, GPU2 raw-P2P-alone is0.576s, about8.9% of its bracket. Communication alone cannot establish25%; preserve the two-slot lifetime and collective-order contract when combining changes. |
 | 4 | Combined-route attribution completed. | V6 C0, support5 actual source/runtime/count/cleanup closure and decoder3 raw SHA/calibration/correlation all pass. Source5 reuses verified source3 with zero archive reads. Six production traces are independently read once; actual counts close six Adam updates. Disjoint cells identify GPU2 as the largest bracket and preserve unknown work. Retained reader failures did not require another GPU run. Instrumented timing promotes no MFU, bandwidth, comparable gain or quality. |
 | 5 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. Require an owned fit screen; do not combine this budget or hypothetical gain with replay caching. |
+
+The [current placement packet](research/sft31-current-hardware-aware-placement-current-resume-20261011-guide-v1.md)
+has passed14 source gates and10 rejection controls. Independent packet and root
+helper review run alongside preparation of the exact-policy runtime reader.
+Actual admission, fit and numerical qualification remain held. The first screen
+uses six unprofiled genuine updates to establish runtime/fit; comparable timing
+requires a fresh matching original-assignment control, and the25% milestone
+still requires at least600 productive seconds.
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
 residence, while much of forward transfer already overlaps compute. Removing
