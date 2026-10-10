@@ -81,8 +81,9 @@ specifies one shared Ready factory, both compiler callbacks, exact remapped
 input witnesses and joint cache lifetimes. Its eight-file source packet now
 passes15 author gates with protected negative and42-row marker/accounting
 controls, and11 independent gates with71 rejection controls. Helper/readout
-preparation is frozen; independent helper review, root admission, an actual
-combined reader and measured fit remain held. Stage-local
+preparation is frozen; the helper independently passes12 gates/26 rejection
+controls. Root admission, an actual combined reader and measured fit remain
+held; reader implementation is the current CPU critical path. Stage-local
 [pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
 is a separate architectural study: resident layers can
 remove weight gathers, but six examples impose fill/drain bubbles and optimizer
