@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 06:58 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 07:05 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The original optimization goal remains active.
 
@@ -8,8 +8,8 @@ The original optimization goal remains active.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Remove dominant CPU staging and device synchronization. | Audit the exact current training tensor path, CUDA P2P/NCCL transport and VRAM budget. Prepare GPU-resident backward and gradient return; keep steady-state tensor exchange on GPUs unless a measured capacity or API restriction requires otherwise. CPU44 implements; CPU45 independently maps hardware and transport. No GPU job is ready for dispatch yet. |
-| 2 | Budget a substantial MFU increase. | CPU46 derives the complete-update time budget for 30%, 40% and 45% useful MFU with unchanged useful work. Prioritize dominant backward, work imbalance, memory movement and synchronization together. These are design targets, not verified performance or sustainable hardware limits. |
+| 1 | Remove dominant CPU staging and device synchronization. | Current NCCL already uses direct P2P/CUMEM; FSDP2 does not offload to CPU. CPU44 prepares direct-GPU gradient return and its retained operation screen. CPU45 builds a layer-sharded packed-weight owner and a scalar lifecycle inventory for checkpoint/recompute/VJP order. Keep steady-state tensors on GPUs; explicitly budget any unavoidable setup/export. No GPU job is admitted yet. |
+| 2 | Budget a substantial MFU increase. | With unchanged useful work, 30%/40%/45% MFU require six-update loops of21.438/16.079/14.292s versus62.976s observed. Transfer removal alone does not meet this budget under the predecessor compute coverage. Warmup covered matrix work is2.67× useful work; prioritize replay, frozen input-VJP/layouts and GPU-resident activations together. These are design targets, not measured gains or sustainable hardware limits. |
 | 3 | Qualify the new training route. | Original6 GPU accumulation completed C0: 62.976s loop, 935.432 input tokens/s, 10.2125% estimated useful MFU. All332 current/archive source joins, six-rank lifetime/cleanup and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. Terminal and all six state files exactly match prior replica32. Its earned saved-endpoint pilot applies through exact identity; numerical, controlled speed and broader quality remain held. |
 | 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. After qualifying a useful implementation, run at least two productive hours and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
 
@@ -68,6 +68,8 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-hardware-aware-placement-resume-20261010-training-route-v1.md`
 - `research/sft31-current-ordered-keysplit-design-resume-20261010-v1.md`
 - `research/sft31-current-AutoMegaKernel-paper-resume-20261010-v1.md`
+- `research/sft31-current-direct-P2P-hardware-resume-20261010-design-v1.md`
+- `research/sft31-current-major-MFU-budget-resume-20261010-v1.md`
 
 ## Execution and resources
 
