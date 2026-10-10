@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 11:38 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 11:58 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -27,8 +27,8 @@ a nominal peak, not proof of a sustainable hardware limit.
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
 | 2 | Accelerate the measured attention bottleneck. | LocalD256 BF16 completed two operations each onGPU0/GPU3 after the full-six leases released.1598 source/archive/runtime/strict/cleanup joins pass. Ypasses the declared precision screen; gradients remain held. Profiled backward19.710/17.539ms is an operation diagnostic, not a training gain. |
-| 3 | Resolve accuracy before training integration. | First-position exact-zero dQ fails31/32 rows onGPU0/3;3227/3230 nonzero row failures also remain. A query0-only repair is insufficient. CPU45 prepares consistentFP32P/dP/delta/dS and partial-gradient source with BF16 tensor-core products; CPU46 independently reviews math/conditioning/memory. No GPU admission until source proof/cost closure. |
-| 4 | Revise the next substantial-gain plan from evidence. | Stock key-splitS4 increases the32-CTA backward launch to128CTAs and reduces the profiled operation cost; S8 adds little. Reduction order changes, so qualification is held. Select attention parallelism/precision work before the decoded-weight cache: measured backward3.181s versus decode0.145s. |
+| 3 | Resolve accuracy before training integration. | First-position exact-zero dQ fails31/32 rows onGPU0/3;3227/3230 nonzero row failures also remain. A query0-only repair is insufficient. The centered BF16 source passes25 descriptor checks, but its480 matrix products and FP32 cancellation require an actual screen. CPU45 builds the manual operation runner; CPU46 reviews its flag/workspace/restoration contract. Source-only preparation does not authorize GPU dispatch. |
+| 4 | Revise the next substantial-gain plan from evidence. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Inspect outer-checkpoint replay and its activation-memory budget alongside attention work; the profile is one-rank instrumentation, not an all-rank bound. Stock key-splitS4 increases32CTAs to128; numerical qualification remains held. Keep the decoded-weight cache behind larger costs: measured decode0.145s. |
 
 The six-original-batch integration has closed source/archive, runtime,
 fit/count/cleanup and one351.104MB finite-state pass. All1320 Adam step scalars
@@ -99,7 +99,8 @@ or preserved training quality.
 ## Execution and evidence
 
 Root owns allocation/admission and global plan/status/catalog. CPU45 prepares
-local attention readout; CPU46 prepares sustained readout; root usesCPU47.
+the manual attention runner; CPU46 reviews it and the replay memory budget;
+root usesCPU47.
 GPU6 and unrelated services stay excluded. Low utilization does not make an
 owned or leased GPU available. Full-six measurements exclude other probes and
 substantial host/storage contention. Keep imported/pinned running files stable.
@@ -119,6 +120,9 @@ Current source/readout guides and receipts:
 - `research/sft31-current-ten-minute-sustained-resume-20261010-root-ten-minute-milestone-decision-v1.json`
 - `research/sft31-current-attention-BF16-local-resume-20261010-guide-v1.md`
 - `research/sft31-current-attention-BF16-local-resume-20261010-readout-decision-v1.md`
+- `research/sft31-current-attention-centered-BF16-resume-20261010-guide-v1.md`
+- `research/sft31-current-attention-centered-BF16-resume-20261010-dispatch-holds-v1.md`
+- `research/sft31-current-centered-BF16-independent-design-resume-20261010-v1.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-decision.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-tail-source-decision-v1.md`
 - `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-bottleneck-decision-v1.json`

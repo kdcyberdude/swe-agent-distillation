@@ -30,6 +30,10 @@ taskset -c 47 env CUDA_VISIBLE_DEVICES= OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPEN
 
 The measured current build takes about 0.6 seconds and peaks around 198 MB RSS. It atomically replaces the two output artifacts. Root coordinates the CPU allocation; do not use this command during an exclusive comparison without that allocation.
 
+Restart the owned quiet watcher after editing Python builder or overview code;
+its process imports that code once. Keep the watcher receipt's actual PID and
+source hashes current. Source-catalog changes are picked up without a restart.
+
 For quiet refresh, root can start the same command with `--watch --interval 60`, removing the one-shot outer timeout. The watcher checks metadata change signatures, stays silent when unchanged, defers builds while a retained full-six allocation is pending/running or the CPU budget is fully allocated, and checks pause/completion before any build. Its address-space limit remains 1 GiB; it needs a bounded CPU/RAM allocation when a rebuild is allowed. Root started the quiet watcher on CPU47; its [PID/resource receipt](../results/training_perf/improvement_timeline-watcher.json) and [latest data validation](../results/training_perf/improvement_timeline-latest-data-validation.json) are retained. No service or chat automation is installed. When served over HTTP, the browser checks the built JSON once a minute while visible and preserves selected views; the offline file remains a standalone snapshot.
 
 Queue/status and the dispatch record provide dated scheduling context. The two known job-boundary gaps have their own lane and explanation. Recipe captions distinguish dispatched work without a recorded verified gain from no dispatched work; CPU audits are counted separately. Plot whitespace does not prove availability or GPU idleness. The root owns optimization state, hardware-limit conclusions and admissions. The dashboard does not promote a best configuration or mark the four-recipe goal complete.
