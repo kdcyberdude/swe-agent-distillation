@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 21:15 IST. Large SFT only; the other three recipes remain parked.
+Updated: 10 October 2026, 21:30 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -40,8 +40,8 @@ A finite state or a similar loss alone does not establish correct gradients.
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
 | 1 | Backward direct-P2P prefetch, V7: short screen completed. | V6 pretraining guard-order failure retained; V7 physical entry, independent review,628-pin actual admission, six genuine Adam updates,827 raw/826 async/1 synchronous gathers,1661 protocol joins,414/413 terminal slot epochs, source/runtime and one finite-state pass close.18.412% useful MFU over34.930s remains provisional. CPU source-probe/output and relative-CLI preflight errors retained and corrected before any data-phase scan. No GPU rerun or finite rescan. Profile before attributing overlap or advancing another600s run. |
-| 2 | Exact-input frozen MLP replay cache. | Component V2, learner V2 independent review and617-pin actual admission passed. The CUDA bootstrap failed before training on the nested exact child-argument guard: its private namespace kept the Ready provider path. Zero productive updates; fit/performance unknown. V3 must bind its own worker identity and test the real nested lease/argv guard before independent review and fresh admission. Preserve native input VJP, exact BF16 equality, fresh contexts and grouped gate/up lifecycle. Retention costs11.333GB/rank; original-six fit/update checks precede sustained timing. |
-| 3 | Profile the current combined route. | A bounded source plan is frozen; explicit diagnostic admission/factory binding, export limits and runtime correlation calibration remain held. Prepare a source-correlated genuine-update profile; reuse older trace readouts without rereading their large raw traces. Use measured critical-path compute/transfer/idle unions to select the next contraction or retention change. Instrumented timing is separate from controlled performance. |
+| 2 | Exact-input frozen MLP replay cache. | V2 independent source review and617-pin admission passed; CUDA bootstrap failed before training on stale private worker identity. Zero updates; fit/performance unknown. V3 passes the real nested lease/argv proof but its registry omits imported predecessors; independent review holds it. V4 must retain every imported source under the unchanged exact-registry guard, then pass review/admission. Preserve native input VJP, exact BF16 equality, fresh contexts and grouped gate/up lifecycle. Retention costs11.333GB/rank; original-six fit/update checks precede sustained timing. |
+| 3 | Profile the sustained ReadyV4 combined route. | V2 source and physical-entry proofs pass with complete context/lease guards, bounded export/failure retention and only Adam1 profiled in the original-six workload. Independent review and root admission are pending. Tiny sparse CUDA correlation calibration is mandatory before full capture; CPU decoder preparation proceeds independently. This profiles forward-P2P/fused attention, distinct from backward-P2P V7. Use disjoint critical-path compute/transfer/idle unions; instrumented timing remains diagnostic. |
 | 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
@@ -93,6 +93,8 @@ Current [sustained observation](research/sft31-current-P2P-fused-pack-sustained-
 [interval variation](research/sft31-current-P2P-fused-pack-sustained-readout-resume-20261010-interval-variation-v1.json),
 [backward preparation](research/sft31-current-P2P-fused-pack-sustained-resume-20261010-integration-backward-prefetch-guide-v7.md),
 [retained cache launch failure](research/sft31-current-gate-up-base-cache-resume-20261010-actual-failure-observation-v2.json),
+[held source-registry review](research/sft31-current-gate-up-base-cache-resume-20261010-independent-learner-review-v3.json),
+[diagnostic profile design](research/sft31-current-combined-route-profile-resume-20261010-design-v2.md),
 [residency design](research/large-SFT-full-packed-weight-residency-design-20261010-v1.md).
 [Open progress](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
 
