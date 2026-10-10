@@ -1,0 +1,5 @@
+Reader V5 source PASS; actual V4 runtime binding remains held.
+
+Exactly three namespace seams invert to frozen reader V4. The retained 23-seam function, helper signatures and lifecycle/cleanup gates remain unchanged. Actual V4 proof `rendered_training_source_sha256` joins PREP `executed_training_source_sha256` at `7202210bceea98bd0ef3c137ce4f948e2dedb8e014f40ef06037f7048b056a7b`; the real effective scalar predicate passed. Default-off main executed without a close.
+
+Root must bind the completed actual job, source/archive closure, AP/MF and worker SOURCE PASS `be2c61c3...`. The immutable proposal still records its worker review as pending because it froze before that review. Earlier reader HOLD and actual failed V3 startup evidence remain retained. No actual reader, source-registry/archive hash pass, framework import, tensor read or GPU work occurred. Finite state validation is separate; no numerical, training-quality, performance,25%/ten-productive-minute or sustained qualification is granted.
