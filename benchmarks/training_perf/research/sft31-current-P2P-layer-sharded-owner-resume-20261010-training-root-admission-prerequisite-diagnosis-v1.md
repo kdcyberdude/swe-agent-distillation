@@ -1,0 +1,9 @@
+# Root admission diagnosis: new entry successor required
+
+The failure is reproduced in the actual imported module namespaces. [New entry](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-P2P-layer-sharded-owner-resume-20261010-training-entry-v1.py:60) replaces the earned F module's STRICT_HELPER with the bcd9 GPU-return installer and replaces its loader, then calls that same module's admission on the unchanged F AP. [F's real source-review guard](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-GPU-accum-full-update1-resume-20261010-entry-v1.py:142) resolves the new path and raises the reported KeyError. The retained F review correctly pins its e2e installer; it does not need a new historical prerequisite.
+
+A distinct pristine import of the exact retained F entry keeps e2e and passes the same real guard with the actual old review. This was a guard/namespace reproduction, not full admission or a source-registry hash pass. It used no frameworks, tensors, traces or GPUs.
+
+The minimum correct change is an immutable entry/controller/preparation successor which admits the earned F prerequisite through that untouched namespace, while retaining every new bcd9/binding/activation/source/resource guard. Preserve V1 failure and old AP/review bytes. Root must rerun the complete actual new admission and queue/source/expanded-command checks with their declared cost before dispatch; do not patch the historical evidence or ignore the missing key.
+
+[Exact pins and reproduction](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-P2P-layer-sharded-owner-resume-20261010-training-root-admission-prerequisite-diagnosis-v1.json). CPU46/thread1/512MiB AS/60s; actual namespace/guard replay0.012515s. No AP/MF/source edits.
