@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 11 October 2026, 01:26 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 01:39 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -27,6 +27,8 @@ no FSDP CPU offload or CPU staging is admitted in the productive learner.
 | Current combined sustained learner | **97 Adam updates /600.220s /17.318% useful MFU /1586.320 input tokens/s**. Same-interval six-board energy1,195,539.657J, mean1991.835W, complete sampled coverage. Seven-update windows17.077–17.591%. | Source/archive/runtime/count/order/cleanup and one saved-state finite pass verified. Duration/accounting verified; numerical/pilot/broader quality and comparable gain held. The25% target is unmet. |
 | Backward direct-P2P original-six screen | **6 Adam updates /34.930s /18.412% useful MFU /1686.500 input tokens/s**, same-interval1979.708W. Earlier forward-prefetch screen37.711s/17.055%. | Source/runtime/order/cleanup and one finite Adam6 pass verified; short provisional measurements, no qualified comparable gain or600s claim. |
 | Exact-input frozen gate/up replay cache, original-six screen | **6 Adam updates /34.717s /18.526% useful MFU /1696.884 input tokens/s**, same-interval1846.698W. | Source/runtime/equality/grouped-pair/retirement/cleanup and one finite Adam6 pass verified. Actual cache retention10.36–11.33GB/rank fits this screen. Short provisional result; numerical/pilot/broader quality, comparable gain and600s behavior held. |
+| Hardware-aware whole-example placement | **6 Adam updates /33.728s /19.068% useful MFU /1746.603 input tokens/s**, same-interval2023.402W. | Source/runtime/all42 witnesses and one finite Adam6 pass verified through CPU recovery. Original outer failure retained; whole-job enforcement peaks/coverage and fit unknown. Numerical/pilot/broader quality, comparable gain and600s behavior held. |
+| Fresh original-assignment control | **6 Adam updates /36.657s /17.545% useful MFU /1607.044 input tokens/s**, same-interval1909.019W. | Source/archive/runtime/cleanup and one finite Adam6 pass verified. Same fixed batches/checkpoint/objective/hardware as placement; short provisional control, no qualified gain or600s claim. |
 | Prior continuous observation |65 updates /607.346s /11.475% useful MFU, same-interval1612.340W. | Historical repeated-corpus stress observation; preserve its cohort and source evidence. |
 | Qualified cached6 baseline |5.3364% useful MFU /488.797 input tokens/s /120.520s; matching control126.108s. | Scoped pilot-qualified best in its own cohort. Its4.636% throughput gain must not be compounded with the continuous observations. |
 
@@ -40,7 +42,7 @@ A finite state or a similar loss alone does not establish correct gradients.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
-| 1 | Bind hardware-aware whole-example placement to the current route. | GPU2 has4.513s attributed compute in a6.473s diagnostic update; faster5090s have much longer FSDP-alone residence. This supports an imbalance hypothesis, not a proved collective-arrival cause. Preserve each global batch, supervised normalization and Adam order. Audit existing placement source, then prepare a bounded matched screen. The token-linear1.15× estimate is provisional. |
+| 1 | Combine verified placement with exact-input gate/up replay. | GPU2 has4.513s attributed compute in a6.473s diagnostic update; faster5090s have much longer FSDP-alone residence. Placement closes its short19.068% screen and the fresh original-assignment control closes17.545%. These support further work on imbalance; qualification remains held. Joint source passes author/independent review. Finish helper/readout/root admission, then run a bounded fit/performance screen preserving global batches, normalization and Adam order. |
 | 2 | Reduce repeated frozen replay work. | Exact-input gate/up cache V4 already closes its short18.526% screen with native VJP and fresh contexts. Keep it separate until a combined fit/lifetime argument and matched comparison. The new one-layer decoded-VJP-weight reuse design is secondary: preserve BF16 bytes/native matmul and consumer retirement; its largest-layer dense storage alone is1,067,974,656B. No implementation, fit or gain qualification yet. |
 | 3 | Backward direct-P2P prefetch, V7. | The separate original-six screen closes source/runtime/order/cleanup and one finite pass at18.412% MFU over34.930s. In the current diagnostic, GPU2 raw-P2P-alone is0.576s, about8.9% of its bracket. Communication alone cannot establish25%; preserve the two-slot lifetime and collective-order contract when combining changes. |
 | 4 | Combined-route attribution completed. | V6 C0, support5 actual source/runtime/count/cleanup closure and decoder3 raw SHA/calibration/correlation all pass. Source5 reuses verified source3 with zero archive reads. Six production traces are independently read once; actual counts close six Adam updates. Disjoint cells identify GPU2 as the largest bracket and preserve unknown work. Retained reader failures did not require another GPU run. Instrumented timing promotes no MFU, bandwidth, comparable gain or quality. |
@@ -78,7 +80,9 @@ The [placement plus replay design](research/sft31-current-placement-replay-combi
 specifies one shared Ready factory, both compiler callbacks, exact remapped
 input witnesses and joint cache lifetimes. Its eight-file source packet now
 passes15 author gates with protected negative and42-row marker/accounting
-controls; independent review, root admission and actual fit remain held. Stage-local
+controls, and11 independent gates with71 rejection controls. Helper/readout
+preparation is frozen; independent helper review, root admission, an actual
+combined reader and measured fit remain held. Stage-local
 [pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
 is a separate architectural study: resident layers can
 remove weight gathers, but six examples impose fill/drain bubbles and optimizer
@@ -130,6 +134,15 @@ Prioritize checkpoint replay and the distributed critical path. The
 [current application update](research/large-SFT-CMU-application-update-20261011-v5.md)
 joins the lecture mechanisms to the actual six-rank disjoint profile and retained
 continuous and short receipts.
+
+The quiet dashboard collector now accepts the actual retained placement metadata
+after independent source review and a root CPU check. Its01:36 IST refresh adds
+one provisional observation at its actual00:38:59 IST experiment completion,
+with separate MFU and power points. Focused HTTP verification preserves all236
+older metric points and every qualified step series, and verifies15 new exact
+evidence links. All four cards/16 graph slots remain; unchanged browser/layout
+evidence is reused. Temporary verification code and duplicated full point data
+were removed after PASS; compact point hashes and receipts remain.
 
 ## Resource and evidence discipline
 
