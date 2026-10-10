@@ -1,6 +1,6 @@
 # Active training and GRPO inference optimization plan
 
-Updated: 11 October 2026, 02:48 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
+Updated: 11 October 2026, 02:43 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
