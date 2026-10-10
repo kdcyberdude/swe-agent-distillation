@@ -133,6 +133,14 @@ forward program, so a passing retained-input screen does not establish learner
 quality. Hundreds of launches and additional dense arithmetic still cost time;
 only the original useful model FLOPs count toward MFU.
 
+Current operation profiles show hundreds of float fills. Installed Torch2.13
+has deterministic empty-buffer initialization enabled by default; the private
+manual scope sets deterministic algorithms true. A source audit proposes
+disabling only this initialization inside fully writing manual operations,
+preserving explicit gradient zeros, arithmetic and incoming flag restoration.
+The actual fill cause/removable fraction is unknown. Capture its unchanged
+setting in the current profile before an isolated, source-proven ablation.
+
 The replay feasibility audit uses the actual ten-minute token maxima and recorded
 allocator peaks. Nominal 4090 memory margins do not prove live allocation fit.
 Caching must keep fresh input-gradient contexts, private GPU copies, equivalent
