@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 14:57 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 15:23 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -105,9 +105,21 @@ operation accuracy, source/runtime, fit and restoration gates on both card types
 Their diagnostic timings remain separate from controlled gains. Neither packet binds
 directly into the variable-length learner: retainedT1924 interfaces differ
 from its actualT1225–1952 and private owner validation/window contracts.
-The next graph screen is being implemented from its frozen source contract,
-alongside an independent two-buffer P2P design. Graph setup, buffer copies,
-replay counters and graph-pool fit must be measured before learner integration.
+The first global CUDA-graph screen now passes onGPU0/GPU3: actual capture,
+copy-inclusive replay, all16 retained BF16 numerical screens,936 ordinary
+Python matrix calls, eight restored flag regions and cleanup close. Setup costs
+0.448/0.262s; peak allocated memory is2.322GB and peak reserved3.938GB.
+Eager/replay host costs are19.103/19.199ms and31.263/30.318ms respectively.
+These unequal profiler scopes give no controlled gain or large-jump evidence.
+A small two-replay/event-joined consumer design is prepared; implementation,
+repeatability and the variable/local/late-backward learner binder remain held.
+
+Prioritize the two-buffer direct-P2P ordering proof alongside selective attention
+fusion. Its extra packed buffer is300,367,872B/rank. The design preserves
+existing joins initially and explicitly holds on all-rank hook/collective order,
+readiness propagation to FSDP communication streams, consumer retirement and
+actual reserve fit. Neither the design nor available peer access proves those
+contracts. Current GPUs0–5 are lease-free; no new admitted GPU job is ready.
 The25% average over600s milestone remains unmet.
 
 Read-only CUDA driver queries report peer access on all30 directed training-GPU

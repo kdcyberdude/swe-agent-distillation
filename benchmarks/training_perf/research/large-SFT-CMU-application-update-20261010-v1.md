@@ -1,6 +1,6 @@
 # Applying the CMU megakernel lecture to large SFT
 
-Updated 10 October 2026, 14:57 IST. The [full lecture study](large-SFT-megakernel-CMU-lecture-20261010-v1.md) records the page-by-page reasoning and inspected diagrams. This update joins the subsequent experiments and profile. It does not revise the frozen study or its source pins.
+Updated 10 October 2026, 15:23 IST. The [full lecture study](large-SFT-megakernel-CMU-lecture-20261010-v1.md) records the page-by-page reasoning and inspected diagrams. This update joins the subsequent experiments and profile. It does not revise the frozen study or its source pins.
 
 ## The useful idea
 
@@ -28,9 +28,11 @@ These are **operation-level** results. Their timings are historical diagnostics,
 
 ## Next decisive experiments
 
-The next attention screen replays the existing arithmetic through CUDA graphs. It includes input recopy, owned output copies and graph setup; fewer host launches may be offset by these costs. Capture compatibility, graph-pool memory, consumer lifetimes and truthful replay counters need actual validation. The production learner uses different sequence lengths, so a fixed retained shape cannot be silently substituted.
+The first global attention replay screen now completes on both GPU types. All sixteen retained numerical checks, strict flags, source/runtime ledgers, fit and cleanup pass. Setup costs 0.448/0.262 seconds; peak allocated memory is 2.322 GB, with 3.938 GB reserved. It includes input recopy and owned output copies. Host eager/replay times are 19.103/19.199 ms on GPU0 and 31.263/30.318 ms on GPU3. Replay alone was profiled, so these are diagnostics with unequal observation scopes. The result does not establish a large or controlled gain. [Closed replay decision](sft31-current-attention-CUDA-graph-resume-20261010-decision-v1.md).
 
-In parallel, the communication design uses two bounded packed-weight buffers and explicit producer/completion/consumer events. All thirty directed training-GPU pairs advertise peer access, while none advertise native peer atomics. Direct data transfer is supported; a remote atomic work queue cannot assume unsupported capabilities. Buffer reuse must wait for every consumer, and all ranks must issue collectives in the same valid order. No tensor data needs CPU staging in this proposed path. [Capability evidence](sft31-current-CUDA-peer-capabilities-resume-20261010-v1.json).
+Repeated replay and an event-joined consumer remain a [prepared design](sft31-current-attention-CUDA-graph-resume-20261010-graph-next-screen-design-v1.md). Production also needs variable/local geometry and late backward capture: forward cannot require a backward gradient that does not exist yet. Source review caught a failed-join storage-release bug in the initial prototype; its immutable successor retains storage and passes focused failure checks. No production binder is claimed.
+
+In parallel, the [communication design](sft31-current-P2P-two-buffer-prefetch-resume-20261010-design-v1.md) uses two bounded packed-weight buffers and explicit producer/completion/consumer events. One extra buffer needs 300,367,872 bytes per GPU; total live fit remains unknown. All thirty directed training-GPU pairs advertise peer access, while none advertise native peer atomics. Direct data transfer is supported; a remote atomic work queue cannot assume unsupported capabilities. Buffer reuse must wait for every consumer, and all ranks must issue collectives in the same valid order. Readiness must reach FSDP communication streams before their pre-forward hooks issue other-group work; waiting only at the next layer body is too late. Those ordering and retirement contracts remain explicit implementation holds. No tensor data needs CPU staging in this proposed path. [Capability evidence](sft31-current-CUDA-peer-capabilities-resume-20261010-v1.json).
 
 The **25% average useful MFU over at least 600 productive seconds** target remains unmet. The existing sustained receipt is **11.4748% over 607.346 seconds**. The newer centered learner's **15.8039% over 40.695 seconds** is a provisional, shorter, different cohort; it has no qualified comparable gain. More GPU activity, a flat line or a passing operation screen cannot establish the sustained target or a hardware limit.
 
