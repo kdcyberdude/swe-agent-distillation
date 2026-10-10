@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 23:17 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 00:03 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -40,16 +40,31 @@ A finite state or a similar loss alone does not establish correct gradients.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
-| 1 | Backward direct-P2P prefetch, V7: short screen completed. | V6 pretraining guard-order failure retained; V7 physical entry, independent review,628-pin actual admission, six genuine Adam updates,827 raw/826 async/1 synchronous gathers,1661 protocol joins,414/413 terminal slot epochs, source/runtime and one finite-state pass close.18.412% useful MFU over34.930s remains provisional. CPU source-probe/output and relative-CLI preflight errors retained and corrected before any data-phase scan. No GPU rerun or finite rescan. Profile before attributing overlap or advancing another600s run. |
-| 2 | Exact-input frozen MLP replay cache, V4: short screen completed. | Earlier GPU identity, V3 registry and CPU review-map failures retained. Corrected full-provider review/helper passed;632-pin actual admission, independent reader and one actual source/runtime/finite closure passed. All ranks emit1680 hits/1680 misses/3360 equality checks and840 paired witnesses across warm+six updates. Native input VJP and fresh contexts preserved;18.526% over34.717s remains provisional. Profile before another600s run or a cache/backward-P2P combination. |
-| 3 | Attribute the sustained ReadyV4 combined route. | V3 calibration-parser, V4 64MiB trace-cap and V5 256MiB trace/1GiB whole-output failures remain retained. V6 passes independent review and661-pin CPU admission, then completes C0 exit0 in78.940s at23:11:59IST with original warm/reset plus six declared Adam updates. Six final traces total2.3483GB; neither raw identity nor actual counts are independently closed yet. Keep1GiB trace/1088MiB directory per rank, both8GiB whole-output guards, source128MiB/metadata32MiB and300s/180GiB run limits. V6-bound support3 and decoder3 are being source-reviewed. Close source/archive/runtime metadata before separately permitted one-read raw hashing and actual CUDA correlation. Use disjoint compute/transfer/idle unions and preserve unknown attribution. Instrumented timing cannot promote MFU or a comparable gain. Next GPU experiment depends on this bottleneck result; leases are released. |
-| 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |
+| 1 | Bind hardware-aware whole-example placement to the current route. | GPU2 has4.513s attributed compute in a6.473s diagnostic update; faster5090s have much longer FSDP-alone residence. This supports an imbalance hypothesis, not a proved collective-arrival cause. Preserve each global batch, supervised normalization and Adam order. Audit existing placement source, then prepare a bounded matched screen. The token-linear1.15× estimate is provisional. |
+| 2 | Reduce repeated frozen replay work. | Exact-input gate/up cache V4 already closes its short18.526% screen with native VJP and fresh contexts. Keep it separate until a combined fit/lifetime argument and matched comparison. The new one-layer decoded-VJP-weight reuse design is secondary: preserve BF16 bytes/native matmul and consumer retirement; its largest-layer dense storage alone is1,067,974,656B. No implementation, fit or gain qualification yet. |
+| 3 | Backward direct-P2P prefetch, V7. | The separate original-six screen closes source/runtime/order/cleanup and one finite pass at18.412% MFU over34.930s. In the current diagnostic, GPU2 raw-P2P-alone is0.576s, about8.9% of its bracket. Communication alone cannot establish25%; preserve the two-slot lifetime and collective-order contract when combining changes. |
+| 4 | Combined-route attribution completed. | V6 C0, support5 actual source/runtime/count/cleanup closure and decoder3 raw SHA/calibration/correlation all pass. Source5 reuses verified source3 with zero archive reads. Six production traces are independently read once; actual counts close six Adam updates. Disjoint cells identify GPU2 as the largest bracket and preserve unknown work. Retained reader failures did not require another GPU run. Instrumented timing promotes no MFU, bandwidth, comparable gain or quality. |
+| 5 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. Require an owned fit screen; do not combine this budget or hypothetical gain with replay caching. |
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
 residence, while much of forward transfer already overlaps compute. Removing
 that residence alone cannot supply the remaining25% gap. Its native forward
 and VJP scopes overlap other work and cannot be added as a predicted speedup.
-A fresh combined-route profile must resolve the remaining critical path.
+The current combined-route profile now supports prioritizing compute and work
+distribution. Collective-arrival causality and physical bandwidth remain unknown.
+
+Choose the next experiment from exposed time on the last-finishing rank:
+
+| Trace finding | Next bounded candidate |
+| --- | --- |
+| Repeated frozen gate/up products during replay | Reuse the separately verified exact-input output cache; retain native input VJP and fresh contexts. Check maximum-shape fit before combining caches. |
+| Backward raw-weight readiness stalls with independent VJP work available | Test the existing backward two-slot P2P route, preserving collective order, stream fences and failed-join buffer retention. |
+| Remaining attention mask/softmax/reduction traffic is exposed | Fuse only that region, with declared numerical tolerances and complete-row fan-in. Existing dS packing and reusable packs are already implemented. |
+| A rank arrives late because its represented work exceeds its card capacity | Test whole-example rank remapping with unchanged global batches, loss normalization and Adam order. A token-linear source model gives only a conditional1.15× opportunity; this is not a measured gain. |
+
+Distinguish late collective arrival from slow transfer after all arrivals. The
+vocabulary head already selects supervised positions before projecting logits.
+Do not count either implemented behavior as a new optimization opportunity.
 
 ## Apply the CMU lecture
 
@@ -74,8 +89,9 @@ At the same useful workload and denominator, moving17.318% to25% requires
 1.444 times the throughput, or removing30.727% of elapsed cost. This is a
 conditional target, not a measured speedup or a claim that all cost is removable.
 Prioritize checkpoint replay and the distributed critical path. The
-[current application update](research/large-SFT-CMU-application-update-20261010-v3.md)
-joins the lecture mechanisms to the closed sustained and short receipts.
+[current application update](research/large-SFT-CMU-application-update-20261011-v4.md)
+joins the lecture mechanisms to the actual six-rank disjoint profile and retained
+continuous and short receipts.
 
 ## Resource and evidence discipline
 
