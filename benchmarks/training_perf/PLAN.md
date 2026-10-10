@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 11:58 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 12:26 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -26,9 +26,9 @@ a nominal peak, not proof of a sustainable hardware limit.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
-| 2 | Accelerate the measured attention bottleneck. | LocalD256 BF16 completed two operations each onGPU0/GPU3 after the full-six leases released.1598 source/archive/runtime/strict/cleanup joins pass. Ypasses the declared precision screen; gradients remain held. Profiled backward19.710/17.539ms is an operation diagnostic, not a training gain. |
-| 3 | Resolve accuracy before training integration. | First-position exact-zero dQ fails31/32 rows onGPU0/3;3227/3230 nonzero row failures also remain. A query0-only repair is insufficient. The centered BF16 source passes25 descriptor checks, but its480 matrix products and FP32 cancellation require an actual screen. CPU45 builds the manual operation runner; CPU46 reviews its flag/workspace/restoration contract. Source-only preparation does not authorize GPU dispatch. |
-| 4 | Revise the next substantial-gain plan from evidence. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Inspect outer-checkpoint replay and its activation-memory budget alongside attention work; the profile is one-rank instrumentation, not an all-rank bound. Stock key-splitS4 increases32CTAs to128; numerical qualification remains held. Keep the decoded-weight cache behind larger costs: measured decode0.145s. |
+| 2 | Accelerate the measured attention bottleneck. | New centered localD256 BF16 completed two operations each onGPU0/GPU3. All declared Y/gQ/gK/gV precision screens pass, including every exact-zero row and the previously failing nonzero tails. Each card actually executed960 BF16 matrix products with FP32 outputs; strict flags/workspace and cleanup pass. This qualifies the retained local operation screen only. Historical stockBF16 failures remain recorded. |
+| 3 | Extend the accuracy screen before training integration. | The globalD512/groups8 candidate and manual runner are frozen, with59 actual compiled-controller source checks passing and624 matrix products for two operations per card. Root admission and fresh GPU0/GPU3 leases precede the bounded global screen. Global accuracy/fit/timing and full-model numerical/pilot qualification remain unknown. No training gain follows from source checks or operation timings. |
+| 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
 The six-original-batch integration has closed source/archive, runtime,
 fit/count/cleanup and one351.104MB finite-state pass. All1320 Adam step scalars
@@ -52,6 +52,10 @@ The completed65-update interval has59 overlapping seven-update windows lasting
 1.036s (0.171% of the interval); they exclude waits inside updates. All six
 board-power series cover the607.346s interval. Full child634.081s and outer
 queue640.194s are separate scopes. Missing bandwidth remains unknown.
+
+For this same represented workload,25% requires2.179 times the current useful
+throughput: about2290 input tokens/s or4.289s per average update. This is an
+accounting target derived from the65-update receipt, not a projected gain.
 
 ## Measured bottleneck and held candidates
 
@@ -81,6 +85,24 @@ Removing that outer checkpoint needs a new activation-memory and lifetime
 budget. The1.068GB current-layer decoded-weight cache remains prepared and
 CPU-verified, with GPU dispatch held behind the larger measured bottleneck.
 
+The centered local operation retains FP32 probabilities and cancellation,
+uses high/residual BF16 tensor-core products with FP32 outputs, and preserves
+analytic one-key zeros. Its ideal-attention VJP is approximate for the rounded
+forward program, so a passing retained-input screen does not establish learner
+quality. Hundreds of launches and additional dense arithmetic still cost time;
+only the original useful model FLOPs count toward MFU.
+
+The replay feasibility audit uses the actual ten-minute token maxima and recorded
+allocator peaks. Nominal 4090 memory margins do not prove live allocation fit.
+Caching must keep fresh input-gradient contexts, private GPU copies, equivalent
+replay inputs and successful final-layer joins. Each stored value and replay copy
+adds traffic. The source packet has no live installer or GPU worker yet.
+
+NCCL transport evidence supports direct device P2P/CUMEM. A kernel name ending
+in RING_LL does not establish the executed work protocol because device function
+dispatch can differ. Link byte rates require actual work/payload and transport
+evidence; NCCL residence time is not a wire-bandwidth measurement.
+
 ## Qualified and provisional evidence
 
 | Scope | Result | Qualification |
@@ -98,9 +120,9 @@ or preserved training quality.
 
 ## Execution and evidence
 
-Root owns allocation/admission and global plan/status/catalog. CPU45 prepares
-the manual attention runner; CPU46 reviews it and the replay memory budget;
-root usesCPU47.
+Root owns allocation/admission and global plan/status/catalog onCPU47. CPU45
+reviews the global attention packet and prepares replay-cache work; CPU46 closes
+the local operation evidence and prepares the global attention successor.
 GPU6 and unrelated services stay excluded. Low utilization does not make an
 owned or leased GPU available. Full-six measurements exclude other probes and
 substantial host/storage contention. Keep imported/pinned running files stable.
@@ -122,6 +144,11 @@ Current source/readout guides and receipts:
 - `research/sft31-current-attention-BF16-local-resume-20261010-readout-decision-v1.md`
 - `research/sft31-current-attention-centered-BF16-resume-20261010-guide-v1.md`
 - `research/sft31-current-attention-centered-BF16-resume-20261010-dispatch-holds-v1.md`
+- `research/sft31-current-attention-centered-BF16-resume-20261010-runtime-guide-v1.md`
+- `research/sft31-current-attention-centered-BF16-global-resume-20261010-runtime-guide-v1.md`
+- `research/sft31-current-outer-replay-memory-feasibility-resume-20261010-v1.md`
+- `research/sft31-current-MLP-base-output-cache-resume-20261010-guide-v1.md`
+- `research/sft31-current-NCCL-byte-accounting-resume-20261010-v1.md`
 - `research/sft31-current-centered-BF16-independent-design-resume-20261010-v1.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-decision.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-tail-source-decision-v1.md`
