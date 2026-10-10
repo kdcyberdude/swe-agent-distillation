@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 21:57 IST. Large SFT only; the other three recipes remain parked.
+Updated: 10 October 2026, 22:33 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -42,7 +42,7 @@ A finite state or a similar loss alone does not establish correct gradients.
 | --- | --- | --- |
 | 1 | Backward direct-P2P prefetch, V7: short screen completed. | V6 pretraining guard-order failure retained; V7 physical entry, independent review,628-pin actual admission, six genuine Adam updates,827 raw/826 async/1 synchronous gathers,1661 protocol joins,414/413 terminal slot epochs, source/runtime and one finite-state pass close.18.412% useful MFU over34.930s remains provisional. CPU source-probe/output and relative-CLI preflight errors retained and corrected before any data-phase scan. No GPU rerun or finite rescan. Profile before attributing overlap or advancing another600s run. |
 | 2 | Exact-input frozen MLP replay cache, V4: short screen completed. | Earlier GPU identity, V3 registry and CPU review-map failures retained. Corrected full-provider review/helper passed;632-pin actual admission, independent reader and one actual source/runtime/finite closure passed. All ranks emit1680 hits/1680 misses/3360 equality checks and840 paired witnesses across warm+six updates. Native input VJP and fresh contexts preserved;18.526% over34.717s remains provisional. Profile before another600s run or a cache/backward-P2P combination. |
-| 3 | Profile the sustained ReadyV4 combined route. | V3 explicitly repairs V2 imported-source omissions. Independent full-provider/helper review passes15 gates; actual root CPU admission passes624 source pins. Tiny sparse CUDA correlation calibration is mandatory before full capture. The bounded CPU decoder and diagnostic source/archive/runtime/descriptor gate are being prepared independently; attribution waits for their review and actual evidence. This profiles forward-P2P/fused attention, distinct from cache V4 and backward-P2P V7. Use disjoint critical-path compute/transfer/idle unions; instrumented timing remains diagnostic. |
+| 3 | Profile the sustained ReadyV4 combined route. | V3's19.310s calibration parser failure is retained. V4 passes native compatibility,15 independent source gates and640-pin actual CPU admission. Tiny calibration producer checks pass on all six GPUs; native first-update export then exceeds64MiB on all ranks in40.816s. Retain six incomplete temporary exports, including7–9KiB buffered overshoot. No complete original-six runtime/trace result or verified productive row remains. Read one bounded partial file on CPU to measure category/byte density before choosing tighter instrumentation or a justified larger cap. Unsupported standalone CUDA-event activity stays unknown. Decoder2 fixes three confirmed bounded-I/O defects; source/runtime support2 separates producer metadata from the independent raw hash that decoding must verify. Their actual readouts remain held. Use disjoint critical-path compute/transfer/idle unions; instrumented timing remains diagnostic. |
 | 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
@@ -67,7 +67,7 @@ At the same useful workload and denominator, moving17.318% to25% requires
 1.444 times the throughput, or removing30.727% of elapsed cost. This is a
 conditional target, not a measured speedup or a claim that all cost is removable.
 Prioritize checkpoint replay and the distributed critical path. The
-[current application update](research/large-SFT-CMU-application-update-20261010-v2.md)
+[current application update](research/large-SFT-CMU-application-update-20261010-v3.md)
 joins the lecture mechanisms to the closed sustained and short receipts.
 
 ## Resource and evidence discipline
@@ -97,6 +97,8 @@ Current [sustained observation](research/sft31-current-P2P-fused-pack-sustained-
 [closed cache observation](research/sft31-current-gate-up-base-cache-resume-20261010-closed-observation-v1.json),
 [held source-registry review](research/sft31-current-gate-up-base-cache-resume-20261010-independent-learner-review-v3.json),
 [diagnostic profile design](research/sft31-current-combined-route-profile-resume-20261010-design-v2.md),
+[retained calibration failure](research/sft31-current-combined-route-profile-resume-20261010-actual-failure-observation-v3.json),
+[retained native export failure](research/sft31-current-combined-route-profile-resume-20261010-actual-failure-observation-v4.json),
 [residency design](research/large-SFT-full-packed-weight-residency-design-20261010-v1.md).
 [Open progress](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
 
