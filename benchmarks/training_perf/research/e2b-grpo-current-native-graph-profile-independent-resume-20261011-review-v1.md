@@ -1,0 +1,3 @@
+SOURCE PASS10: physical main reaches the actual frozen factory once; exact native command and actual nested profile RPC bodies pass RAM controls. The installed native class has the declared delay8/max16 scope under kernel-free callbacks. The whole generated source restores to the original actor with only three profiler and two sampled artifact-stat seams. The original127 plan remains exact and separate from fresh profile authority. Full original actor gates are reused from the retained independent126-provider review.
+
+No generated actor run, framework, GPU, service, lock, lease, header, DSO or payload action occurred. Capture fit, native buffered export, raw hash/content/correlation, attribution, comparison, quality and whole GRPO cycle remain held.
