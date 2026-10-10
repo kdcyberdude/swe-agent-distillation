@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 17:40:55 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 19:02 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -26,9 +26,27 @@ a nominal peak, not proof of a sustainable hardware limit.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
-| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Combined Adam1 closes source/runtime and one finite-state scan; short all-rank UTC union 5.936112 s / 17.6134% MFU remains provisional. The six-original-batch integration stopped before model execution with a late source-wrapper recursion; no updates or MFU result. Preserve its sources and failure. Repair the wrapper namespaces, exercise actual main/outer rendering after factory mutation on CPU, then admit a new bounded Adam1–6 test before 600 seconds. |
+| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Combined Adam1 closes source/runtime and one finite-state scan; short all-rank UTC union 5.936112 s / 17.6134% MFU remains provisional. The renderer repair and current checkpoint identity pass source admission. Actual six-update startup then exposed a missing P2P scope initializer: the continuous context bypassed its helper-loader wrapper, leaving `storage_guard` absent. Preserve the failed run, restore that wrapper and verify the concrete nested initializer, phase and cleanup paths before another bounded Adam1–6 test. No updates or MFU resulted from this failure. |
 | 3 | Measure exposed communication before changing dependency edges. | The retained rank2 P2P profile now closes in one corrected 24.599 s CPU pass after the earlier parser timeout. Forward raw issue residence is 0.556412 s, with 0.518008 s overlapping current-layer compute; backward residence is 0.533187 s with no compute overlap. These are instrumented rank2 unions, not a distributed speedup. Exact-size packed-uint8 all-gather controls pass; auto versus forced Simple differs by only 0.044% / 0.017% in median completion time. Keep the protocol unchanged and investigate dependency scheduling. |
-| 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
+| 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Prepare exact-input gate/up base-output reuse: retain one represented BF16 input per layer/chunk, require equality before replay, preserve the native input VJP, and retire only after successful consumers/FSDP joins. Estimated retention11.333GB/rank includes the input witnesses; extra clone/equality/join cost, actual fit and removable MLP time remain unknown. No down-output cache is admitted because checkpoint early-stop can omit its replay. |
+
+The restart's only checkpoint-stat difference is device66308→66307. One
+declared-cost 23.265GB scan completed in15.171s and matches the retained
+full SHA256 and header exactly. Historical boot evidence stays historical;
+fresh launch and lease witnesses remain required. Independent CPU review
+caught the first mount preparation copying a ledger's different descriptive
+scope into the protected training identity. Preserve that failed source
+control; the corrected successor keeps each historical identity separate
+and changes only its device field. No GPU job was dispatched for this failure.
+
+Prepare backward raw P2P overlap while the corrected trajectory runs. Reuse
+the two buffers and reverse layer order, with proven collective order,
+current-layer VJP lifetime, future communication-stream fences and failure
+retention. The older instrumented0.533s exposed backward residence cannot
+alone explain the required gain. Source-joined native forward1.977s and
+input VJP1.006s identify larger compute questions; their overlapping scopes
+cannot be added or treated as removable time. Profile the fused composition
+before selecting a new contraction or replay-retention milestone.
 
 The earlier GPU-resident-return six-original-batch integration has closed source/archive, runtime,
 fit/count/cleanup and one351.104MB finite-state pass. All1320 Adam step scalars

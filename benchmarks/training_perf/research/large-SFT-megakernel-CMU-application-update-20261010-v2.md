@@ -1,6 +1,6 @@
 # CMU task/event design: current large-SFT application
 
-Updated 10 October 2026, 17:40:55 IST. The goal remains at least25% weighted
+Updated 10 October 2026, 19:02 IST. The goal remains at least25% weighted
 useful MFU over600 continuous productive seconds on GPUs0–5. The latest
 completed sustained observation remains11.4748% over607.346s; the following
 short candidates do not replace it or establish a comparable gain.
@@ -83,10 +83,31 @@ The combined learner's
 now closes. Its new multi-update owners pass CPU lifetime/count/cleanup
 checks, but the first six-original-batch integration failed before model
 execution: a late source wrapper dispatched back into itself. No optimizer
-updates completed, so no MFU result exists. Preserve that source snapshot
-and failure, repair the private namespaces, and exercise actual nested
-main/outer rendering after all factory mutations before a new GPU admission.
+updates completed, so no MFU result exists. The frozen V2 namespace repair
+now passes actual nested main/outer rendering after all factory mutations
+in both integration and sustained modes, with the training tensor source
+and fused core unchanged.
 An actual Adam6 source/runtime/finite closure remains required before 600 seconds.
+
+After restart, the checkpoint device field changed66308→66307. A fresh,
+bounded full23.265GB hash pass verifies exact retained payload and header
+identity. The new source successor retains strict controller/raw-owner
+equality checks. Independent review caught its first preparation confusing
+the ledger's descriptive scope with the distinct protected training scope;
+that failed source control is retained. The corrected preparation rebases
+only each identity's device field. This is source readiness work, with no
+new training result or rerun of old numerical references.
+
+The strict mount V2 source admission passed, but its actual original-six
+launch failed before model construction at18:55:43IST. The continuous
+context bypassed the inherited P2P helper-loader wrapper, so the original
+raw scope lacked `storage_guard`. All six ranks hit that local constructor
+contract; no optimizer updates or MFU result exist. The retained
+[failure receipt](sft31-current-P2P-fused-pack-sustained-resume-20261010-integration-mount-fix-storage-guard-failure-v1.json)
+keeps failed launch energy separate from productive training. Restore the
+wrapper and verify the concrete nested initializer and cleanup paths before
+dispatching its successor; do not run the optimizer-state reader for this
+failed launch.
 
 Both exact-current-size packed-uint8 all-gather controls pass on GPUs0–5.
 Auto and forced Simple median max-rank completion times are about 9.19 ms
