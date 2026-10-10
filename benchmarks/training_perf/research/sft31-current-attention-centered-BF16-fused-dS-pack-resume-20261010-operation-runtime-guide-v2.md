@@ -1,0 +1,11 @@
+# Fused dS operation V2 runtime correction
+
+V1 failed on all four cards/cases before the parity prelude or any full operation: the source preparation pinned anaconda Triton3.6.0, while the actual benchmarks/.venv interpreter uses Triton3.7.1. Original archives and the failed readout remain frozen. V2 corrects only the version/package-path/installed-source pins and protected admission, worker and job filenames.
+
+The entire kernel source, micro parity body, pointwise compiler options, manual flags/restoration, workspace :4096:8, local/global arithmetic, ordered reductions, query0 rule, references and numerical policy remain unchanged. The actual 3.7.1 source exposes inline assembly and BF16 RTNE casts, CUDAOptions fp-fusion/reflect-ftz/num-warps fields, compiled target/metadata/PTX, and preimport cache environment.
+
+Root launches the unchanged thin queue-controller-v1.py with a fresh V2 AP and output. It declares the output-owned TRITON_CACHE_DIR before importing either framework. The queue MF includes repository-local source paths only; the protected AP checks the actual installed .venv sources. No anaconda paths or TRITON_CACHE_DIR queue environment entry remain. The actual candidate rejects another Triton package path or version.
+
+Each retained case/card still admits one 182-element same-kernel parity prelude and two complete operations, second profiled; maximum3 JIT specializations. Exact eager high/low represented BF16 bits must pass before full operations. Actual PTX requires separate RN subtract/multiply, BF16 RTNE and no FMA. JIT/cache fit and compile duration count inside unchanged60s worker/75s queue, CPU1/math1/host4GiB/allocator3GiB/board4GiB/artifact64MiB/file16MiB limits. A budget or parity failure stops the arm.
+
+The targeted CPU proof exercises the corrected bind with fake modules/descriptors, actual compiled manual Scope and controller namespace, version/path and compiler-option guards and the thin controller cache binding. It reuses the frozen144 receipt and its parity/failure evidence without replay. No actual Triton/framework import, JIT, tensors, CUDA, reference or trace read occurs. Real compile/parity/stride/fit/numerical/timing remain unknown; no learner or sustained qualification follows.

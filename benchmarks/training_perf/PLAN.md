@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 14:02 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 14:47 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -27,10 +27,10 @@ a nominal peak, not proof of a sustainable hardware limit.
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
 | 2 | Accelerate the measured attention bottleneck. | New centered localD256 BF16 completed two operations each onGPU0/GPU3. All declared Y/gQ/gK/gV precision screens pass, including every exact-zero row and the previously failing nonzero tails. Each card actually executed960 BF16 matrix products with FP32 outputs; strict flags/workspace and cleanup pass. This qualifies the retained local operation screen only. Historical stockBF16 failures remain recorded. |
-| 3 | Profile the integrated attention path and reduce its surrounding work. | The centered learner completed original batches0–5 with genuine Adam1–6:40.695033s all-rank productive UTC union/15.80394% usefulMFU. Source/archive/runtime/count/fit/cleanup close; Adam6 state values and full-model numerical/pilot/controlled gain/600s qualification remain unknown. Reusable group packing passed all16 retained local/global component screens onGPU0/GPU3, exact repetition/counts/fit/cleanup. Prepare a complete update1 rank2 profile of the actual manual path and fused pointwise dS packing; retain native softmax/delta and tensor-core products. Global grouped-KV remains outside the learner after mixed timings. |
+| 3 | Profile the integrated attention path and reduce its surrounding work. | The centered learner completed original batches0–5 with genuine Adam1–6:40.695033s all-rank productive UTC union/15.80394% usefulMFU. Source/archive/runtime/count/fit/cleanup close; Adam6 state values and full-model numerical/pilot/controlled gain/600s qualification remain unknown. Reusable packing passed all16 retained local/global component screens onGPU0/GPU3. The complete update1 rank2 profile now closes source/runtime/observer checks, with900.836MB trace retained for one bounded analysis. Four fused pointwise probes stopped before full operations because the packet targeted Triton3.6.0 while training uses3.7.1; cleanup passes. Correct the actual environment binding before the next probes. Retain native softmax/delta and tensor-core products. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
-The six-original-batch integration has closed source/archive, runtime,
+The earlier GPU-resident-return six-original-batch integration has closed source/archive, runtime,
 fit/count/cleanup and one351.104MB finite-state pass. All1320 Adam step scalars
 are6, second moments are nonnegative, and the terminal matches the six ordered
 parameter shards. Its55.539s common interval measures11.57995% useful MFU,
@@ -63,10 +63,10 @@ The [29-page lecture study](research/large-SFT-megakernel-CMU-lecture-20261010-v
 maps visually inspected task/event diagrams to our actual training dependencies.
 The next cycle starts with the centered learner's retained result/profile:
 
-1. Profile the closed original-six centered learner's complete productive
-   update1 through its actual manual forward/VJP and native training scopes.
-   Verify profiler binding, original useful work/counts and complete Adam
-   boundary; instrumented time stays separate from performance comparisons.
+1. Analyze the retained centered learner's complete update1 profile once,
+   correlating actual manual forward/VJP and native training scopes. Source,
+   runtime,120FW/60VJP export guard and observer restoration now close.
+   Instrumented time stays separate from performance comparisons.
 2. Target attention memory traffic and task efficiency. Reuse group-level
    BF16 high/residual packing of dS between dQ and dK. This retained operation
    screen now passes on both GPU types. Next fuse only pointwise dS/packing,
@@ -88,6 +88,25 @@ their own execution design. The old profile's94.4% tracked busy time shows
 why launch-gap removal alone cannot supply the required improvement. Fewer
 kernel events also did not give a clear cross-card gain in the global batching
 screen. Keep arithmetic, communication and scheduling ablations distinct.
+
+The current centered profile now has a complete7.938797s rank2 update marker:
+5.031023s non-NCCL kernel union,1.292320s NCCL union and1.523038s with no tracked
+GPU work. Manual attention forward/backward have0.539810/0.556741s idle overlap
+and110,360/177,640 correlated GPU events. Raw layer entry has1.071092s NCCL
+residence; source-bound prefetch overlaps compute by only0.000534s. These are
+single-rank instrumented observations, with nested unions that cannot be added
+or converted into a predicted distributed gain.
+
+The next substantial scheduling screen is bounded replay of the existing
+attention arithmetic, with GPU-resident input/output buffers and a proven
+consumer lifetime. Prepare that contract alongside the two-buffer P2P design.
+Fused dS packing now completed on both card types after the Triton environment
+correction; qualification of its retained operation results is being closed.
+The scoped empty-fill ablation is dispatched. Neither operation packet binds
+directly into the variable-length learner: retainedT1924 interfaces differ
+from its actualT1225–1952 and private owner validation/window contracts.
+Finish these bounded screens, then choose the next learner change from their
+evidence. The25% average over600s milestone remains unmet.
 
 Read-only CUDA driver queries report peer access on all30 directed training-GPU
 pairs, but neither full nor partial native peer-atomic support on any pair.
