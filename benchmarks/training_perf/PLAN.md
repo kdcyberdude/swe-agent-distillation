@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 12:26 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 12:34 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -27,7 +27,7 @@ a nominal peak, not proof of a sustainable hardware limit.
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
 | 2 | Accelerate the measured attention bottleneck. | New centered localD256 BF16 completed two operations each onGPU0/GPU3. All declared Y/gQ/gK/gV precision screens pass, including every exact-zero row and the previously failing nonzero tails. Each card actually executed960 BF16 matrix products with FP32 outputs; strict flags/workspace and cleanup pass. This qualifies the retained local operation screen only. Historical stockBF16 failures remain recorded. |
-| 3 | Extend the accuracy screen before training integration. | The globalD512/groups8 candidate and manual runner are frozen, with59 actual compiled-controller source checks passing and624 matrix products for two operations per card. Root admission and fresh GPU0/GPU3 leases precede the bounded global screen. Global accuracy/fit/timing and full-model numerical/pilot qualification remain unknown. No training gain follows from source checks or operation timings. |
+| 3 | Integrate passing attention operations into genuine training. | GlobalD512/groups8 completed two operations each onGPU0/GPU3: all eight declared precision screens and repeat diagnostics pass,624 actual matrix products/card and2.022GB peak allocator within cap. Source/runtime/cleanup close. CPU46 prepares the private training wrapper for original variable token lengths and scoped workspace. CPU45 batches grouped KV products to reduce launches while preserving ordered sums. Full-model numerical/pilot/controlled performance and sustained MFU remain unknown. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
 The six-original-batch integration has closed source/archive, runtime,
@@ -146,6 +146,7 @@ Current source/readout guides and receipts:
 - `research/sft31-current-attention-centered-BF16-resume-20261010-dispatch-holds-v1.md`
 - `research/sft31-current-attention-centered-BF16-resume-20261010-runtime-guide-v1.md`
 - `research/sft31-current-attention-centered-BF16-global-resume-20261010-runtime-guide-v1.md`
+- `research/sft31-current-attention-centered-BF16-global-resume-20261010-readout-decision-v1.md`
 - `research/sft31-current-outer-replay-memory-feasibility-resume-20261010-v1.md`
 - `research/sft31-current-MLP-base-output-cache-resume-20261010-guide-v1.md`
 - `research/sft31-current-NCCL-byte-accounting-resume-20261010-v1.md`
