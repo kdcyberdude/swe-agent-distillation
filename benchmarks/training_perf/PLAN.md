@@ -1,6 +1,6 @@
 # Active training and GRPO inference optimization plan
 
-Updated: 11 October 2026, 01:50 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
+Updated: 11 October 2026, 02:20 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -24,6 +24,7 @@ no FSDP CPU offload or CPU staging is admitted in the productive learner.
 
 | Scope | Retained observation | Qualification |
 | --- | --- | --- |
+| Placement plus exact-input replay cache | **6 Adam updates /32.052s /20.066% useful MFU /1837.979 input tokens/s**. Same-interval six-board62,602.928J, mean1953.198W, complete sampled coverage. | Outer exit0, source/archive/runtime/lifetime/all42 row witnesses and one saved-state finite pass verified. Short candidate-only new reduction cohort; numerical/pilot/broader quality, comparable gain, fit and600s behavior held. |
 | Current combined sustained learner | **97 Adam updates /600.220s /17.318% useful MFU /1586.320 input tokens/s**. Same-interval six-board energy1,195,539.657J, mean1991.835W, complete sampled coverage. Seven-update windows17.077–17.591%. | Source/archive/runtime/count/order/cleanup and one saved-state finite pass verified. Duration/accounting verified; numerical/pilot/broader quality and comparable gain held. The25% target is unmet. |
 | Backward direct-P2P original-six screen | **6 Adam updates /34.930s /18.412% useful MFU /1686.500 input tokens/s**, same-interval1979.708W. Earlier forward-prefetch screen37.711s/17.055%. | Source/runtime/order/cleanup and one finite Adam6 pass verified; short provisional measurements, no qualified comparable gain or600s claim. |
 | Exact-input frozen gate/up replay cache, original-six screen | **6 Adam updates /34.717s /18.526% useful MFU /1696.884 input tokens/s**, same-interval1846.698W. | Source/runtime/equality/grouped-pair/retirement/cleanup and one finite Adam6 pass verified. Actual cache retention10.36–11.33GB/rank fits this screen. Short provisional result; numerical/pilot/broader quality, comparable gain and600s behavior held. |
@@ -42,52 +43,32 @@ A finite state or a similar loss alone does not establish correct gradients.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
-| 1 | Combine verified placement with exact-input gate/up replay. | GPU2 has4.513s attributed compute in a6.473s diagnostic update; faster5090s have much longer FSDP-alone residence. Placement closes its short19.068% screen and the fresh original-assignment control closes17.545%. These support further work on imbalance; qualification remains held. Joint source passes author/independent review. Finish helper/readout/root admission, then run a bounded fit/performance screen preserving global batches, normalization and Adam order. |
+| 1 | Assess combined placement and exact-input gate/up replay. | The original-six screen closes20.066% useful MFU over32.052s. Source/runtime/count/order/lifetime and finite state pass; no comparable qualified gain. Review repeated-corpus cache retirement and memory lifetime before admitting a separate bounded600s observation. Preserve numerical/pilot/broader quality holds. At the same rate,25% still needs about1.246× throughput; the short result does not prove that rate sustainable. |
 | 2 | Reduce repeated frozen replay work. | Exact-input gate/up cache V4 already closes its short18.526% screen with native VJP and fresh contexts. Keep it separate until a combined fit/lifetime argument and matched comparison. The new one-layer decoded-VJP-weight reuse design is secondary: preserve BF16 bytes/native matmul and consumer retirement; its largest-layer dense storage alone is1,067,974,656B. No implementation, fit or gain qualification yet. |
 | 3 | Backward direct-P2P prefetch, V7. | The separate original-six screen closes source/runtime/order/cleanup and one finite pass at18.412% MFU over34.930s. In the current diagnostic, GPU2 raw-P2P-alone is0.576s, about8.9% of its bracket. Communication alone cannot establish25%; preserve the two-slot lifetime and collective-order contract when combining changes. |
 | 4 | Combined-route attribution completed. | V6 C0, support5 actual source/runtime/count/cleanup closure and decoder3 raw SHA/calibration/correlation all pass. Source5 reuses verified source3 with zero archive reads. Six production traces are independently read once; actual counts close six Adam updates. Disjoint cells identify GPU2 as the largest bracket and preserve unknown work. Retained reader failures did not require another GPU run. Instrumented timing promotes no MFU, bandwidth, comparable gain or quality. |
 | 5 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. Require an owned fit screen; do not combine this budget or hypothetical gain with replay caching. |
 
-The [current placement packet](research/sft31-current-hardware-aware-placement-current-resume-20261011-guide-v1.md)
-passed14 source gates/10 rejection controls, independent packet review19/19,
-actual CPU source admission and independent reader review16/47. Its learner
-returned warm/reset plus six update outputs with child exit0. The outer
-controller then failed a packing-volume check using original rank lengths;
-the [failed attempt](research/sft31-current-hardware-aware-placement-current-resume-20261011-outer-postcheck-failure-observation-v1.json)
-is retained. The [CPU recovery](research/sft31-current-placement-postcheck-recovery-resume-20261011-design-v1.md)
-passes every original predicate after changing only the selected-length lookup;
-independent review passes12 gates/70 rejection controls. All42 row witnesses
-and restoration checks are preserved. The failed controller did not save its
-peak-memory summary: whole-job board/RSS peaks, sensor coverage and fit remain
-unknown. Full current/archive source, runtime accounting and exactly one
-351,104,240-byte finite pass now pass; all1320 Adam counters equal6 and the
-terminal weights match the six ordered local shards. The retained six-update
-measurement is19.0683% MFU over33.7283s,1746.60 input tokens/s and2023.40W
-across the six boards. This remains a short provisional placement cohort;
-numerical, training quality, comparable gain and sustained qualification are
-held. No GPU training rerun was needed to repair accounting. The
-[fresh matching control](research/sft31-current-placement-matching-control-resume-20261011-guide-v1.md)
-completed its unprofiled original-assignment run with outer exit0. Its CPU
-readout rejected a relative review path before source/archive/finite phases;
-that rejection is retained. The independently reviewed absolute-entry successor
-now closes current/archive source, runtime and exactly one351,104,240-byte finite
-pass, with all1320 Adam counters equal6 and six ordered terminal shards matched.
-The control measures17.5447% MFU over36.6574s,1607.04 input tokens/s and1909.02W
-across six boards. Comparable qualified gain still requires appropriate numerical
-and training-quality evidence. The25% milestone requires at least600 productive seconds.
+The separate [placement observation](research/sft31-current-placement-postcheck-recovery-resume-20261011-closed-observation-v2.json)
+and [matching control](research/sft31-current-placement-matching-control-resume-20261011-guide-v1.md)
+retain their original attempts and CPU readout recoveries. Source/runtime and
+finite-state checks pass; the failed placement outer receipt remains visible.
+No GPU training was rerun to repair either reader. These short observations
+retain separate cohorts and unqualified numerical/training-quality comparisons.
 
-The [placement plus replay design](research/sft31-current-placement-replay-combination-resume-20261011-design-v1.md)
-specifies one shared Ready factory, both compiler callbacks, exact remapped
-input witnesses and joint cache lifetimes. Its eight-file source packet now
-passes15 author gates with protected negative and42-row marker/accounting
-controls, and11 independent gates with71 rejection controls. Helper/readout
-preparation is frozen; the helper independently passes12 gates/26 rejection
-controls. Root admission, an actual combined reader and measured fit remain
-held; reader implementation is the current CPU critical path. Stage-local
-[pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
-is a separate architectural study: resident layers can
-remove weight gathers, but six examples impose fill/drain bubbles and optimizer
-barriers. Do not infer its performance from communication volume alone.
+The [combined result](research/sft31-current-placement-replay-combined-resume-20261011-closed-observation-v1.json)
+verifies one shared Ready factory, both compiler callbacks, exact remapped inputs,
+joint cache retirement and all42 row witnesses. The actual outer completed
+successfully. Root CPU readout closes source/archive/runtime and exactly one
+351,104,240-byte finite pass; all1320 Adam counters equal6. Productive32.052s,
+whole child63.455s and queue70.819s are separate scopes. Sampled board peaks and
+RSS are observations, not a universal fit guarantee. Numerical, quality,
+comparable performance and sustained qualification remain held.
+
+Stage-local [pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
+remains a separate architectural study: resident layers remove weight gathers,
+but six examples impose fill/drain bubbles and optimizer barriers. Do not infer
+its performance from communication volume alone.
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
 residence, while much of forward transfer already overlaps compute. Removing
@@ -136,14 +117,11 @@ Prioritize checkpoint replay and the distributed critical path. The
 joins the lecture mechanisms to the actual six-rank disjoint profile and retained
 continuous and short receipts.
 
-The quiet dashboard collector now accepts the actual retained placement metadata
-after independent source review and a root CPU check. Its01:36 IST refresh adds
-one provisional observation at its actual00:38:59 IST experiment completion,
-with separate MFU and power points. Focused HTTP verification preserves all236
-older metric points and every qualified step series, and verifies15 new exact
-evidence links. All four cards/16 graph slots remain; unchanged browser/layout
-evidence is reused. Temporary verification code and duplicated full point data
-were removed after PASS; compact point hashes and receipts remain.
+The quiet dashboard uses retained receipts and compact readouts. New short
+observations add provisional MFU/power points without changing qualified steps.
+All four cards and their actual IST time axes remain. Component improvements
+do not become whole-cycle GRPO utilization or speedup points. Verify evidence
+links and preserve existing points after publication. No training reruns for charts.
 
 ## Parallel GRPO inference work
 
@@ -156,9 +134,9 @@ complete-cycle result yet**; a fast inference component does not close that gap.
 
 | Track / owner | Current evidence and next decision |
 | --- | --- |
-| Small GRPO / CPU43 | One exploratory5090/B1 decode sample has108.651ms kernel union: native GEMV30.495ms, LoRA expand22.738ms, shrink7.830ms and head-shaped FP32 GEMV8.177ms. The original trace quota failed, so this is scoped diagnostic evidence. Graph replay and prefix caching already exist. Prepare installed-vLLM B1/rank32 launch specialization with the existing arithmetic, then a bounded native/candidate operation screen. Preserve actual sampler, rank, represented inputs and K6. |
-| Large GRPO / CPU45 | Current-v5 complete-cycle phase shares remain unknown. A historical warm/evicted Marlin component attributes almost all evicted latency to preparation; determine whether current full actor residency already removes it before treating it as an opportunity. Identify the present prefill/decode/LoRA/KV critical cost, or prepare bounded profiling of an original ACTING request. Preserve W4A16 provenance, rank32, K6 and32768 total context. |
-| Large SFT / CPU44 | Finish the combined placement/replay reader while the inference packets are prepared. Root validates its source/admission and measured fit before an exclusive all-six comparison. The25% sustained target remains unmet. |
+| Small GRPO / CPU43 | B1/rank32/SM120 LoRA expand BLOCK_M64→16 passes all six represented-input numerical cases. Under100 reset+expand operations per CUDA graph, packed12288+12288 is3.001× faster with current FP32 scratch; BF16 scratch is a separate conditional3.975× test. All12 pairs favor the candidate. Eager smaller shapes can regress. Prepare a default-off uniquely named private op at the actual Punica caller, with native fallback and installation before capture. Actual actor inputs/sampler/K6/quality and fullcycle gain remain unqualified. |
+| Large GRPO / CPU45 | Serving already retains prepared Marlin weights and merges gate/up. Historical evicted learner M1024 cache timing is not serving M1 evidence. Prepare a private original-actor startup witness of actual prepared weights/workspace/library/process, then one original ACTING M1 reference. Native resident small-M Marlin→activation→down and graph coverage are the targets. Original request profiling additionally needs its bounded aggregate quota. Preserve W4A16, rank32, K6 and32768 context. |
+| Large SFT / root; independent readout CPU44 | Combined placement/replay original-six source/runtime/finite closes20.066% MFU. Assess repeated-corpus lifetime before a sustained successor;25% over600s remains unmet. Independent CPU metadata review and dashboard publication reuse completed experiments. |
 
 For decode, compare useful bytes and actual latency against same-shape sustainable
 memory service as well as useful FLOPs. Batch-one decoding may be bandwidth-bound;
