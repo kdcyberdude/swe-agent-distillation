@@ -1,8 +1,10 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 09:09 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 09:30 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
-The original optimization goal remains active.
+The updated optimization goal remains active: profile and improve consistent
+FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
+assess MFU, bandwidth and power over ten continuous productive minutes.
 
 The first required milestone is **at least 25% average useful MFU over ten
 continuous productive minutes** of large SFT on GPUs 0–5. Include forward,
@@ -11,16 +13,17 @@ variation across shorter windows as well as the full-window average. Warmup,
 redundant replay and arithmetic replicas do not count as useful model FLOPs.
 The current 12.0937% provisional result covers only six updates and does not
 meet this milestone. Numerical and quality requirements remain in force.
-Two productive hours of stability remain part of the broader original goal.
+Use the same ten-minute interval for all three hardware measurements. Missing
+DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
 
 ## Current cycle
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Remove nested MLP checkpoint replay. | The sharded-weight/GPU-activation V4 route completed one genuine update and passed runtime, fit, cleanup and a single fresh saved-state scan. Reserved memory was 8.05–9.08 GB per card. Prepare an MLP-only checkpoint bypass while retaining outer layer checkpoints, native arithmetic and all required backward consumers; independently review its actual startup and admission namespace before the bounded screen. |
+| 1 | Profile the checkpoint-only candidate. | The sharded-weight/GPU-activation V4 route passed runtime, fit, cleanup and a single fresh saved-state scan, using 8.05–9.08 GB reserved per card. The MLP-only bypass then passed source, runtime and a fresh finite Adam1/state scan, restoring all 60 methods. Its one-update screen measured 8.934 s /11.7028% useful MFU; this does not satisfy the ten-minute target. Prepare a focused complete productive-update profile to distinguish attention, input VJP, decoding, launches and collective waits before choosing the next large change. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
-| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. After qualifying a useful implementation, run at least two productive hours and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
+| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Measure at least ten continuous productive minutes, including variation and stalls, and compare actual-shape compute, memory and communication against defensible sustainable bounds. |
 
 Backward accounts for83.334% and forward16.195% of the uninstrumented
 same-rank critical-step wall totals; optimizer work is0.041%. These include
@@ -68,8 +71,9 @@ remain untested; prepare it after the checkpoint-only screen.
 | Replica32 original6 |71.695s /821.671 input tokens/s /8.9705% useful MFU /100022.685J board energy. Whole child105.082s /124754.965J; queue109.643s. | Provisional speed; no fresh matched timing control. Six genuine updates, commoninitial220, original batches/reset, all-rank cleanup and terminal/Adam6 finite integrity pass. |
 | GPU accumulation original6 |62.976s /935.432 input tokens/s /10.2125% useful MFU /94591.906J loop board energy. Whole child93.995s /117924.081J; queue98.168s. | Source/runtime/finite closure passed. Existing endpoint pilot reused through byte-identical saved model and optimizer trajectory; no new pilot run. Historical timings do not establish a comparable speed gain. |
 | Direct GPU gradient return, both architectures | Eight completed operation calls per card; all16 outputs exact against staged-return control and repeat. Six fewer copy events per profiled call. | Source/archive/lease/cleanup and paired diagnostics pass. Ordered timing, changed CUDA casts and old absolute-reference failures do not establish numerical qualification or a training gain. |
-| Direct GPU gradient return, original6 |53.180s /1107.746 input tokens/s /12.0937% useful MFU /90661.831J loop board energy. Whole child81.945s /113644.681J; queue86.701s. | Independent source/runtime/finite closure passed. Earned endpoint pilot reused through exact saved-state and actual scorer-copy joins. No fresh matched speed control, numerical, broader quality or two-hour qualification. |
+| Direct GPU gradient return, original6 |53.180s /1107.746 input tokens/s /12.0937% useful MFU /90661.831J loop board energy. Whole child81.945s /113644.681J; queue86.701s. | Independent source/runtime/finite closure passed. Earned endpoint pilot reused through exact saved-state and actual scorer-copy joins. No fresh matched speed control, numerical, broader quality or sustained qualification. |
 | Sharded weights and GPU activations, original batch0 Adam1 | 9.633 s /994.566 input tokens/s /10.8535% useful MFU /15554.969 J loop board energy. Whole child 36.680 s; queue 41.152 s. | All six runtime, ownership, memory-cap and cleanup checks pass. One 351.104 MB state scan passes finite values, Adam1 and terminal-shard consistency. Short diagnostic in a separate cohort; no sustained result or comparable gain. |
+| Inner MLP checkpoint bypass, original batch0 Adam1 | 8.934 s /1072.393 input tokens/s /11.7028% useful MFU /14212.628 J loop board energy, averaging 1590.807 W across six boards. Whole child 36.044 s; queue 40.825 s. | Source, runtime, all60 restored methods and one351.104MB finite Adam1/state correspondence scan pass. Saved-state hashes equal V4 for this update; this alone does not qualify numerical accuracy or training quality. Short separate-cohort screen, no comparable speedup or600s result. |
 | Layer-sharded ownerV2 and actual lifecycle inventory | Source guards pass; inventory C0/all336 current and archived pins/all6 original warm-reset-Adam1, strict counts, caps and cleanup close. Admitted scalar records show fw0..59/bw59..0 without inter-layer overlap. A manifest path alias held the first reader; exact byte-identity and metadata-only follow-up resolve it without scalar or GPU reruns. | Supports next source binding for the observed update only. Instrumented timing is diagnostic. Prepared chronology, native internal streams, collective interaction, sharded fit and later batches remain unknown. |
 | Fresh saved-terminal pilot | Native controlNLL2.666686599; replicaNLL2.666830569. Delta+0.000143970; repository-bootstrap upper95+0.001957532, both≤0.01. | One fresh endpoint pilot supported; numerical, broader quality, controlled speed and sustained performance held. Zero learner updates in scoring. |
 | Centered FP32 selected-row probe | Two exact repeats onGPU1. Centered emittedBF16 relative errors0.167335% /0.173773%, both≤1%. Allocator44.24MB returned to0. | Selected-row accuracy diagnostic only; new manualFP32 logits/P cohort. Whole-coordinate RMS and all remaining gradients unknown. |
@@ -143,10 +147,11 @@ workload, precision and GPU hierarchy. The user's first required milestone is
 at least 25% average useful MFU over ten continuous productive minutes;
 reaching it does not establish a hardware limit.
 Identify every significant delay and its contribution, qualify complete-training
-gains, verify **at least two productive hours** without unexplained stalls or
-memory growth, and quantify remaining gaps against sustainable compute/memory/
-communication bounds. A two-hour six-GPU run costs12GPU-hours; record the
-workload, quality decision, horizon and setup/export allowance before admission.
+gains, verify **at least ten continuous productive minutes** with MFU,
+bandwidth and power over the same interval, and quantify remaining gaps against
+sustainable compute/memory/communication bounds. A ten-minute six-GPU interval
+costs one GPU-hour before setup/export; declare the workload, quality decision,
+window, measurement overhead and whole-job allowance before admission.
 DRAM/PCIe byte rates, root-cut contention, broad quality and hardware limits
 remain unresolved. Keep the goal active until its criteria are actually met.
 
