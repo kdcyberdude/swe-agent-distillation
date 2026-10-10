@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 10:29 IST. **Large SFT only.** Small SFT and both
+Updated: 10 October 2026, 11:00 IST. **Large SFT only.** Small SFT and both
 GRPO recipes are parked at the user's request. Retain their existing evidence.
 The updated optimization goal remains active: profile and improve consistent
 FLOP and bandwidth use on this hardware, use direct GPU peer transfers, and
@@ -15,7 +15,7 @@ The current 12.0937% provisional result covers only six updates and does not
 meet this milestone. Numerical and quality requirements remain in force.
 Use the same ten-minute interval for all three hardware measurements. Missing
 DRAM or PCIe measurements remain unknown; no hardware-limit claim follows.
-The fixed denominator is1124.1TFLOP/s for dense BF16 with FP32 accumulation,
+The fixed denominator is 1124.1 TFLOP/s for dense BF16 with FP32 accumulation,
 confirmed against NVIDIA's Ada and Blackwell specification tables. Use the
 dense entries; sparse throughput and FP16 accumulation are different references.
 
@@ -23,10 +23,10 @@ dense entries; sparse throughput and FP16 accumulation are different references.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Increase attention parallelism and use BF16 kernels. | Stock key-split screen completed eight operations on each of GPU3/4090 and GPU0/5090. S4 launches128CTAs versus32 for the strict S1 control. Profiled backward GPU union is49.408ms versus103.366ms on4090 and36.712ms versus93.908ms on5090. These are one profiled operation per arm with changing clocks, not a controlled training speedup. Independent source/archive/runtime closure passed on both cards; numerical qualification is held. Prepare a separate BF16 common-forward/VJP screen on the same represented inputs. |
+| 1 | Increase attention parallelism and use BF16 kernels. | Stock key-split screen completed eight operations on each of GPU3/4090 and GPU0/5090. S4 launches128CTAs versus32 for the strict S1 control. Profiled backward GPU union is49.408ms versus103.366ms on4090 and36.712ms versus93.908ms on5090. These are one profiled operation per arm with changing clocks, not a controlled training speedup. Independent source/archive/runtime closure passed on both cards; numerical qualification is held. BF16 V3 completed two operations per card on the same represented inputs. Its actual dtype/strict/cleanup ledgers pass; average relative errors are small but declared coordinate, row and exact-zero-tail gates fail. Keep it provisional and investigate those tails before promotion. |
 | 2 | Budget a substantial MFU increase. | For the fixed six-update work, 25% corresponds to 25.726 s versus the latest provisional 53.180 s. This is a planning budget, not the ten-minute milestone test. Transfer removal alone does not meet it under the predecessor compute coverage. Warmup covered matrix work is 2.67× useful work; prioritize checkpoint replay, frozen input VJP/layouts and GPU-resident activations together. Actual sustained gains and hardware bounds remain unverified. |
 | 3 | Qualify the new training route. | Direct-GPU-return original6 completed C0:53.180s loop,1107.746 input tokens/s,12.0937% estimated useful MFU. Independent current/archive/runtime closure and one351.104MB saved-state pass pass. All220 full parameters and6×880 local tensors finite;1320 Adam scalars6, nonnegative second moments, terminal equals ordered six shards. All36 reduced gradients/norms, terminal and six optimizer files exactly match retained GPU-accum and replica32. The earned saved-endpoint pilot is reused; numerical, controlled speed, broader quality and sustained qualification remain held. |
-| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Sustained corpus/epoch source preparation passes26checks; actual executable worker, energy-boundary coverage, int64 stop control and admission remain dependencies. Use600s minimum with all stalls and monotonically increasing Adam steps; report shorter-window variation. |
+| 4 | Resolve arithmetic and sustainable limits. | Native gQ floating repeat fails the unchanged V3 policy:3.006e-6 relative L2,21 coordinate/16 row failures; the other five components repeat exactly. Three centered full-tile coordinate failures and common-forward consistency remain held. Sustained corpus/epoch source preparation passes26checks; the executable all-batch6/600s worker passes75 bounded CPU checks, including actual shared int64 stop/accounting and bracketed board-energy integration. Root source admission and actual queue validation pass with410pins; exclusive all-six-original-batch GPU integration is running. Its source/runtime/fit/finite closure is required before600s dispatch. Use600s minimum with all stalls and monotonically increasing Adam steps; report shorter-window variation. |
 
 The current rank2 profile covers one original-batch0 update on a4090 with1847
 tokens. Its9.476s complete marker contains7.591s tracked non-NCCL compute,
@@ -47,12 +47,23 @@ is diagnostic for this arithmetic change; it cannot alone establish an error
 or numerical qualification. S8 provides little extra benefit over S4 in this
 screen. No ten-minute result or25% sustained MFU has been measured.
 
+The BF16 V1 and V2 setup failures are retained with cleanup receipts. V3
+corrects the strict wrapper namespace binding and executes both full operations
+on each architecture. Actual BF16 forward/nested backward/incoming-gradient
+counts are16/4/4; the original flags and allocator are restored. Profiled
+backward GPU union is30.402ms on4090 and37.062ms on5090. The changed forward
+and BF16 partial gradients need a new quality cohort. Average component
+relative errors are about0.17–0.38%, but localized and exact-zero-row failures
+keep the predeclared numerical screen held. No training gain or ten-minute
+MFU result follows from these operation timings.
+
 The sustained preparation cycles the six original batches in their original
 rank assignment, discards warmup/reset, retains only scalar update rows and one
 terminal state, and includes a coordinated stop broadcast in elapsed time.
-It defines a new repeated-corpus cohort. The preparation is not an admitted
-GPU worker; full runtime counts, all-batch fit and board-counter boundaries
-must still be verified. Do not infer a sustained result from a longer repeat count.
+It defines a new repeated-corpus cohort. The executable integration/sustained worker is frozen and the bounded
+six-batch integration has been admitted and dispatched on exclusive GPUs0–5.
+Full runtime counts, all-batch fit, finite terminal state and sampled
+board-power coverage must pass before the separately prepared600s job. Do not infer a sustained result from a longer repeat count.
 
 The current sharded route has passed the original batch0 Adam1 fit and
 ownership/cleanup screen on all six cards. It retains2.746GB packed weights
@@ -140,6 +151,8 @@ this plan tracks the current decisions. Key local evidence:
 - `research/sft31-current-attention-keysplit-resume-20261010-readout-decision-v2.md`
 - `research/sft31-current-ten-minute-sustained-resume-20261010-guide-v1.md`
 - `research/sft31-current-MFU-peak-reference-resume-20261010-v1.md`
+- `research/sft31-current-attention-BF16-resume-20261010-readout-v3-decision.md`
+- `research/sft31-current-ten-minute-sustained-resume-20261010-guide-integration-v2.md`
 
 ## Execution and resources
 
