@@ -1,0 +1,7 @@
+Profiler V4 independent source review passed. The exact supported native activity groups and synchronization-event configuration replace V3 instrumentation; three earned top-level fields remain unchanged. All other protected math, corpus, objective, optimizer, counts, calibration, limits and source guards stay exact. The prepared registry retains all622 V3 pins and contains638 sources.
+
+The exact physical main reaches full admission, actual nested queued leases and normal Ready under strict declared metadata collaborators. Original Runtime __class__ identity and the unchanged17 observer/restoration/quota controls are reused. Frozen CPU compatibility evidence includes its native CUDA-query caveat; this review imports no framework and makes no actual CUDA calibration/correlation claim. Separate CUDA_EVENT activity remains unknown.
+
+The final published full provider map was consumed unchanged by exact roothelper4 main in RAM. Its emitted root review/AP passed actual worker4 admission and the original queue manifest validator; all ten mandatory inherited provider omissions failed before MF creation. No external source admission, GPU job, current runtime, archive, trace or payload was read or written.
+
+Actual original-six C0, sparse calibration, reviewed support/decoder successors and actual source/runtime closure remain held. Instrumented metrics receive no performance, numerical, training-quality or sustained-MFU promotion.
