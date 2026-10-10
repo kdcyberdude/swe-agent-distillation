@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 03:30 IST. Large SFT and both GRPO inference
+Updated: 11 October 2026, 03:44 IST. Large SFT and both GRPO inference
 tracks are active. Small SFT remains parked. The original goal is incomplete.
 Keep this plan short; immutable receipts retain previous attempts and failures.
 
@@ -31,7 +31,7 @@ Component improvements do not establish whole-cycle gains.
 | Previous sustained large SFT | 97 updates / 600.220 s / 17.318% MFU / 1991.835 W. | Closed source/runtime/finite; separate reduction/workload cohort and quality holds. |
 | Qualified cached6 large SFT | 5.3364% MFU / 488.797 input tokens/s; 4.636% comparable throughput gain. | Scoped pilot-qualified best in its own cohort. Do not compound with sustained candidates. |
 | Small-GRPO registered graph operation | Packed LoRA expansion with current FP32 scratch: 26.0384 → 8.67392 µs, **3.002×**. Conditional BF16 scratch: 3.972×. | Six represented-input numerical cases pass; 12/12 timing pairs favor each case. Actual actor/full-cycle effect still unknown. |
-| Large-GRPO original startup | Fresh GPU 0 attempt stopped before model/framework load because the compiled worker lacked `__file__`. | Failure retained; owned terminal cleanup and lease reconciliation verified. No resident/M1/HTTP/fit or speedup claim. |
+| Large-GRPO original startup | First attempt stopped before model load at missing `__file__`; repaired worker passed its entry proof. Second attempt stopped before service launch because the strict launch guard still named the old worker. | Both failures retained. First owned cleanup and second no-launch/no-reservation closure verified. No resident/M1/HTTP/fit or speedup claim. |
 
 Physical DRAM, PCIe and P2P bandwidth in the sustained interval remain unknown.
 Board energy excludes CPU, RAM and PSU losses. Finite saved states do not prove
@@ -42,8 +42,8 @@ correct gradients; similar loss or differing hashes alone do not decide accuracy
 | Priority / owner | Next bounded decision | Verification |
 | --- | --- | --- |
 | Large SFT / root | Prepare common-checkpoint warm/reset/Adam1 numerical comparison with example-aligned, pre-reduction LoRA gradients. Prioritize last-rank compute, replay and work distribution for the remaining MFU gap. | Reuse exact represented-input attention references where valid. Retain unreduced gradients, current inputs/incoming gradients and dtype/divide/rank-order witnesses. Declare tolerances before evaluation. At 19.796%, 25% conditionally needs 1.263× throughput; this is not a predicted gain. |
-| Small GRPO / root; CPU 45 assembly, CPU 44 review | Admit original native/candidate actor pair on GPU 0: graph1, rank32, original nonzero adapter/request/sampler. Serial 240 s arms, 480 s pair, 500 s queue; child 2 CPUs/math threads and parent 1. | Current-boot checkpoint/adapter/interpreter identity, exact 127-source actor plan, owners/UUID/lease/port and bounded cleanup. Verify actual constructor/profile/capture/request before whole-actor timing. |
-| Large GRPO / CPU 43 successor; root allocation | Fix only the private worker entry identity, seal a fresh manifest and admit the original 300 s startup with 425 s parent. Then capture actual serving M1 operands and graph coverage. | Preserve original model/library/resource/owner predicates and source snapshots. Native serving already retains Marlin weights and merges gate/up. Target exposed resident Marlin → activation → down cost; historical learner M1024 is incompatible. |
+| Small GRPO / root; CPU 45 assembly, CPU 44 review | Original native/candidate actor pair running on GPU 0: graph1, rank32, original nonzero adapter/request/sampler. Serial 240 s arms, 480 s pair, 500 s queue; child 2 CPUs/math threads and parent 1. | Current-boot checkpoint/adapter/interpreter identity, exact 127-source actor plan, owners/UUID/lease/port and bounded cleanup. Verify actual constructor/profile/capture/request before whole-actor timing. |
+| Large GRPO / CPU 43 successor; root allocation | Fix the exact private launch-authority worker binding, test the real parent command path, seal a fresh manifest and admit the original 300 s startup with 425 s parent. Then capture actual serving M1 operands and graph coverage. | Preserve original model/library/resource/owner predicates and source snapshots. Native serving already retains Marlin weights and merges gate/up. Target exposed resident Marlin → activation → down cost; historical learner M1024 is incompatible. |
 
 The CMU megakernel lecture supplies dependency scheduling and fusion mechanisms,
 not measurements of our mixed SM89/SM120 PCIe system. Separate input-ready from
