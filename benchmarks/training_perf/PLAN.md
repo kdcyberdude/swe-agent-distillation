@@ -1,6 +1,6 @@
 # Active training and GRPO inference optimization plan
 
-Updated: 11 October 2026, 02:20 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
+Updated: 11 October 2026, 02:48 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -134,9 +134,9 @@ complete-cycle result yet**; a fast inference component does not close that gap.
 
 | Track / owner | Current evidence and next decision |
 | --- | --- |
-| Small GRPO / CPU43 | B1/rank32/SM120 LoRA expand BLOCK_M64→16 passes all six represented-input numerical cases. Under100 reset+expand operations per CUDA graph, packed12288+12288 is3.001× faster with current FP32 scratch; BF16 scratch is a separate conditional3.975× test. All12 pairs favor the candidate. Eager smaller shapes can regress. Prepare a default-off uniquely named private op at the actual Punica caller, with native fallback and installation before capture. Actual actor inputs/sampler/K6/quality and fullcycle gain remain unqualified. |
-| Large GRPO / CPU45 | Serving already retains prepared Marlin weights and merges gate/up. Historical evicted learner M1024 cache timing is not serving M1 evidence. Prepare a private original-actor startup witness of actual prepared weights/workspace/library/process, then one original ACTING M1 reference. Native resident small-M Marlin→activation→down and graph coverage are the targets. Original request profiling additionally needs its bounded aggregate quota. Preserve W4A16, rank32, K6 and32768 context. |
-| Large SFT / root; independent readout CPU44 | Combined placement/replay original-six source/runtime/finite closes20.066% MFU. Assess repeated-corpus lifetime before a sustained successor;25% over600s remains unmet. Independent CPU metadata review and dashboard publication reuse completed experiments. |
+| Small GRPO / root | The real registered vLLM op and installed Punica.add_expand body pass the CUDA-graph screen: packed12288+12288 is3.002× faster with current FP32 scratch; BF16 scratch is a separate conditional3.972× test. All six represented-input reference checks pass, all12 pairs favor each case,654 eligible eager/warm/capture calls and0 fallbacks. The full Punica constructor/compiler/profile/actor were not exercised. Next verify private pre-capture installation in the original bounded actor, actual inputs, adapter, sampler and request before whole-actor timing. Eager smaller shapes can regress; fullcycle gain remains unknown. |
+| Large GRPO / CPU45 | Serving already retains prepared Marlin weights and merges gate/up. Private original-actor startup assembly passes independent source review8 gates/17 negatives. Reuse the exact current-boot checkpoint fullhash after stat identity; root still admits native-library identity, original UUID/lease/port ownership and externally enforced300s startup. Then obtain actual serving M1 reference. Native resident small-M Marlin→activation→down and graph coverage are the targets. Historical learner M1024 timing is incompatible. Preserve W4A16, rank32, K6 and32768 context. |
+| Large SFT / root; source review CPU43, actual-N reader CPU44 | Combined placement/replay original-six source/runtime/finite closes20.066% MFU. The sustained successor is source-prepared with cyclic placement, per-pass cache retirement and first complete update after600s. Independent review and actual-N reader/root admission precede dispatch;25% over600s remains unmet. |
 
 For decode, compare useful bytes and actual latency against same-shape sustainable
 memory service as well as useful FLOPs. Batch-one decoding may be bandwidth-bound;
