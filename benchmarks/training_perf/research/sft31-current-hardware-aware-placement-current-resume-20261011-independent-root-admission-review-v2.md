@@ -1,0 +1,5 @@
+Placement helperV2 PASS.
+
+Source PASS; actual root filesystem source admission and all GPU/runtime/fit/finite/quality/comparability phases remain held.
+
+Exact helper main and current admission were exercised with RAM-only output/stat overlays, strict declared source/prerequisite collaborators and the original manifest validator. V1 rejects at the exact AP registry guard before MF; V2 admits the exact PREP+PREPpin+rootreviewpin registry. Ten emitted-union provider omissions and three placement/prerequisite/registry controls reject before MF. New reduction cohort, fresh matching control and all qualification remain held. No external source admission or actual runtime/finite/archive/trace/model/framework/GPU reads/runs were performed. Detailed fixture scope and resource limits: [sft31-current-hardware-aware-placement-current-resume-20261011-independent-root-admission-review-v2.json](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-hardware-aware-placement-current-resume-20261011-independent-root-admission-review-v2.json).
