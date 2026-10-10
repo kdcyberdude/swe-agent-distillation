@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 23:01 IST. Large SFT only; the other three recipes remain parked.
+Updated: 10 October 2026, 23:17 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -42,7 +42,7 @@ A finite state or a similar loss alone does not establish correct gradients.
 | --- | --- | --- |
 | 1 | Backward direct-P2P prefetch, V7: short screen completed. | V6 pretraining guard-order failure retained; V7 physical entry, independent review,628-pin actual admission, six genuine Adam updates,827 raw/826 async/1 synchronous gathers,1661 protocol joins,414/413 terminal slot epochs, source/runtime and one finite-state pass close.18.412% useful MFU over34.930s remains provisional. CPU source-probe/output and relative-CLI preflight errors retained and corrected before any data-phase scan. No GPU rerun or finite rescan. Profile before attributing overlap or advancing another600s run. |
 | 2 | Exact-input frozen MLP replay cache, V4: short screen completed. | Earlier GPU identity, V3 registry and CPU review-map failures retained. Corrected full-provider review/helper passed;632-pin actual admission, independent reader and one actual source/runtime/finite closure passed. All ranks emit1680 hits/1680 misses/3360 equality checks and840 paired witnesses across warm+six updates. Native input VJP and fresh contexts preserved;18.526% over34.717s remains provisional. Profile before another600s run or a cache/backward-P2P combination. |
-| 3 | Profile the sustained ReadyV4 combined route. | V3's19.310s calibration parser failure is retained. V4 passes native compatibility,15 independent source gates and640-pin actual CPU admission. Tiny calibration producer checks pass on all six GPUs; native first-update export then exceeds64MiB on all ranks in40.816s. Retain six incomplete temporary exports, including7–9KiB buffered overshoot. No complete original-six runtime/trace result or verified productive row remains. One retained67.12MB incomplete rank0 file was read/hashed once on CPU: kernel records61.45%, flow17.46%, runtime15.43%, annotations2.48%, overhead0.002% of complete-event bytes. Removing annotations cannot justify complete causal capture. V5 source review and652-pin actual CPU admission pass, but all six native exports still exceed256MiB. Only warmup rows remain; its inherited live/final1GiB total-output guards also conflict with expanded per-rank budgets and mask the primary export errors. Retain all six1.6106GB partial files, C0exit1/38.315s and final stat-only overshoots. Prepare one final otherwise identical V6 full capture with1GiB trace/1088MiB profiler directory per rank and both whole-output8GiB guards. Preserve source128MiB/metadata32MiB and original300s/180GiB limits. Required complete size remains unknown; if this fails, narrow the source-bound layer/phase scope instead of growing caps again. Independent source review and actual root admission precede dispatch. Unsupported standalone CUDA-event activity stays unknown. Decoder2 fixes three confirmed bounded-I/O defects; source/runtime support2 separates producer metadata from the independent raw hash that decoding must verify. Their actual readouts remain held. Use disjoint critical-path compute/transfer/idle unions; instrumented timing remains diagnostic. |
+| 3 | Attribute the sustained ReadyV4 combined route. | V3 calibration-parser, V4 64MiB trace-cap and V5 256MiB trace/1GiB whole-output failures remain retained. V6 passes independent review and661-pin CPU admission, then completes C0 exit0 in78.940s at23:11:59IST with original warm/reset plus six declared Adam updates. Six final traces total2.3483GB; neither raw identity nor actual counts are independently closed yet. Keep1GiB trace/1088MiB directory per rank, both8GiB whole-output guards, source128MiB/metadata32MiB and300s/180GiB run limits. V6-bound support3 and decoder3 are being source-reviewed. Close source/archive/runtime metadata before separately permitted one-read raw hashing and actual CUDA correlation. Use disjoint compute/transfer/idle unions and preserve unknown attribution. Instrumented timing cannot promote MFU or a comparable gain. Next GPU experiment depends on this bottleneck result; leases are released. |
 | 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
@@ -62,6 +62,13 @@ packing only with numerical evidence. A persistent scheduler needs a bounded
 queue and an occupancy/progress argument; spinning consumers can block producers.
 The lecture's serving/NVLink results are mechanisms, not measurements of our
 mixed SM89/SM120 PCIe training system. GPU busy time is not useful MFU.
+
+CUDA documents cross-device `cudaStreamWaitEvent` synchronization and peer copies
+that avoid host staging when peer access is enabled. This supports the existing
+stream/event pipeline: payload stays on GPUs, with distinct input-ready and
+consumer-retired dependencies. The retained capability inventory advertises no
+native peer atomics; a scheduler must not assume a shared remote atomic queue.
+[Primary CUDA multi-GPU semantics](https://docs.nvidia.com/cuda/cuda-programming-guide/03-advanced/multi-gpu-systems.html).
 
 At the same useful workload and denominator, moving17.318% to25% requires
 1.444 times the throughput, or removing30.727% of elapsed cost. This is a
