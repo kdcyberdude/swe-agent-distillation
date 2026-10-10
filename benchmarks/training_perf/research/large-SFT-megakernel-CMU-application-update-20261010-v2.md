@@ -1,6 +1,6 @@
 # CMU task/event design: current large-SFT application
 
-Updated 10 October 2026, 19:02 IST. The goal remains at least25% weighted
+Updated 10 October 2026, 19:40 IST. The goal remains at least25% weighted
 useful MFU over600 continuous productive seconds on GPUs0–5. The latest
 completed sustained observation remains11.4748% over607.346s; the following
 short candidates do not replace it or establish a comparable gain.
@@ -108,6 +108,24 @@ keeps failed launch energy separate from productive training. Restore the
 wrapper and verify the concrete nested initializer and cleanup paths before
 dispatching its successor; do not run the optimizer-state reader for this
 failed launch.
+
+The next scope V3 run reached model/NCCL setup, then failed at19:14:34IST
+before warmup or productive updates. It retained the P2P wrapper but
+bypassed the outer MLP replay wrapper, leaving its readiness context unset.
+The [readiness failure](sft31-current-P2P-fused-pack-sustained-resume-20261010-integration-scope-fix-readiness-failure-v1.json)
+has zero completed learner updates and no MFU. The minimum V4 preserves
+the entire original MLP→P2P→attention→Scope chain, with an integrated
+initializer/readiness regression. These are implementation failures; they
+provide no evidence of a hardware limit.
+
+The full-context V4 original-six run completes at19:36:58IST with exit0.
+Its current/archive source check passes for601 sources and all twelve
+executed-source witnesses. The subsequent CPU runtime reader stops before
+finite tensors because the root review omitted inherited lease/state
+validator providers. Preserve the successful source closure and failed
+readout separately; continue from the retained closure without another
+training run or archive scan. Runtime and finite Adam6 qualification remain
+held until the continuation validates them.
 
 Both exact-current-size packed-uint8 all-gather controls pass on GPUs0–5.
 Auto and forced Simple median max-rank completion times are about 9.19 ms

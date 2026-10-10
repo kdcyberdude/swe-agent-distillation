@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 19:02 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 19:40 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -26,7 +26,7 @@ a nominal peak, not proof of a sustainable hardware limit.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
-| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Combined Adam1 closes source/runtime and one finite-state scan; short all-rank UTC union 5.936112 s / 17.6134% MFU remains provisional. The renderer repair and current checkpoint identity pass source admission. Actual six-update startup then exposed a missing P2P scope initializer: the continuous context bypassed its helper-loader wrapper, leaving `storage_guard` absent. Preserve the failed run, restore that wrapper and verify the concrete nested initializer, phase and cleanup paths before another bounded Adam1–6 test. No updates or MFU resulted from this failure. |
+| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Combined Adam1 closes source/runtime and one finite-state scan; short all-rank UTC union 5.936112 s / 17.6134% MFU remains provisional. The repaired full MLP→P2P→attention→Scope chain now completes original Adam1–6 on GPUs0–5 with exit0. Current/archive source closure passes. Its CPU reader then stopped before finite tensors because the root review omitted inherited lease/state validator providers. Continue from that retained source closure; runtime and one finite terminal scan remain required before the ≥600s run. Earlier startup failures remain retained. |
 | 3 | Measure exposed communication before changing dependency edges. | The retained rank2 P2P profile now closes in one corrected 24.599 s CPU pass after the earlier parser timeout. Forward raw issue residence is 0.556412 s, with 0.518008 s overlapping current-layer compute; backward residence is 0.533187 s with no compute overlap. These are instrumented rank2 unions, not a distributed speedup. Exact-size packed-uint8 all-gather controls pass; auto versus forced Simple differs by only 0.044% / 0.017% in median completion time. Keep the protocol unchanged and investigate dependency scheduling. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Prepare exact-input gate/up base-output reuse: retain one represented BF16 input per layer/chunk, require equality before replay, preserve the native input VJP, and retire only after successful consumers/FSDP joins. Estimated retention11.333GB/rank includes the input witnesses; extra clone/equality/join cost, actual fit and removable MLP time remain unknown. No down-output cache is admitted because checkpoint early-stop can omit its replay. |
 
@@ -62,7 +62,7 @@ assignment, discards warmup/reset, retains scalar update rows and one terminal
 state, and includes coordinated stop controls in elapsed time. This is a new
 repeated-corpus stress cohort. It cannot establish broader production quality.
 The bounded600–900s learner uses at most512 genuine updates; rank/child/queue
-allowances are1140/1170/1200s. A600s six-GPU interval costs one GPU-hour before
+allowances are940/970/1000s, with a990s controller cap. A600s six-GPU interval costs one GPU-hour before
 setup/export. No new FP64 contractions or reference training are needed.
 
 The completed65-update interval has59 overlapping seven-update windows lasting
