@@ -85,13 +85,13 @@ def make_overview(meta,root,panels,jobs,now,instant):
             args=dict(pid=pid,at=event['at_utc'],label=event['label'],cohort=event.get('cohort_id'),scope=event.get('scope','')+' · six-GPU measured training loop. '+BF16_SCOPE,
                 evidence=event['evidence']+[hardware_link],qualification=event['qualification'],status=event['status'],gpus=gpus,time_kind=event['time_kind'],qualification_utc=event.get('qualification_utc'))
             p=add(key='mfu',value=m['useful_mfu_pct'],denominator=total_bf16,**args)
-            if p:p['performance_eligible']=event.get('performance_eligible',True);p['throughput_comparable']=event.get('throughput_comparable',True)
+            if p:p['performance_eligible']=event.get('performance_eligible',True);p['throughput_comparable']=event.get('throughput_comparable',True);p['note']=event.get('note','')
             # These three represented fields share the original measured-loop scope.
             tokens,rate,joules=event.get('input_tokens'),m.get('input_tokens_per_second'),m.get('gpu_joules')
             if all(number(x) and x>0 for x in (tokens,rate,joules)):
                 args['scope']=event.get('scope','')+' · six-board measured-loop average. '+POWER_SCOPE
                 p=add(key='power',value=joules/(tokens/rate),denominator=total_power,**args)
-                if p:p.update(derivation='measured-loop GPU joules / (measured-loop input tokens / input tokens per second)',covering_seconds=tokens/rate,board_joules=joules)
+                if p:p.update(derivation='measured-loop GPU joules / (measured-loop input tokens / input tokens per second)',covering_seconds=tokens/rate,board_joules=joules,note=event.get('note',''))
 
     def bound_counter(pid,path,data,label,rows):
         job=jobs.get(label,{})

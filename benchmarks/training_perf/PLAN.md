@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 11:25 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 11:38 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -25,9 +25,9 @@ a nominal peak, not proof of a sustainable hardware limit.
 
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
-| 1 | Measure the continuous current learner. | V3 full600 measurement is running on exclusively leased GPUs0–5, launched05:47:03UTC. It uses genuine Adam updates, the full common clock and timestamp-covered six-board power. After C0, close source/runtime/count/cleanup and stream the terminal/optimizer state once. No600s result yet. |
-| 2 | Accelerate the measured attention bottleneck. | Frozen localD256 BF16 packet is ready:102CPU checks,88source/metadata joins, two operations each onGPU0/GPU3, unchanged pre-output numerical policy and bounded row diagnostics. Protected admission and dispatch wait for the full-six measurement to finish. |
-| 3 | Resolve accuracy before training integration. | Global BF16 completed two operations/card with dtype/strict/cleanup closure, but coordinate, row and exact-zero-tail gates fail. Inspect local row positions/norms/residuals; keep common-forward consistency and old native/reference uncertainty explicit. No numerical or quality promotion. |
+| 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
+| 2 | Accelerate the measured attention bottleneck. | LocalD256 BF16 completed two operations each onGPU0/GPU3 after the full-six leases released.1598 source/archive/runtime/strict/cleanup joins pass. Ypasses the declared precision screen; gradients remain held. Profiled backward19.710/17.539ms is an operation diagnostic, not a training gain. |
+| 3 | Resolve accuracy before training integration. | First-position exact-zero dQ fails31/32 rows onGPU0/3;3227/3230 nonzero row failures also remain. A query0-only repair is insufficient. CPU45 prepares consistentFP32P/dP/delta/dS and partial-gradient source with BF16 tensor-core products; CPU46 independently reviews math/conditioning/memory. No GPU admission until source proof/cost closure. |
 | 4 | Revise the next substantial-gain plan from evidence. | Stock key-splitS4 increases the32-CTA backward launch to128CTAs and reduces the profiled operation cost; S8 adds little. Reduction order changes, so qualification is held. Select attention parallelism/precision work before the decoded-weight cache: measured backward3.181s versus decode0.145s. |
 
 The six-original-batch integration has closed source/archive, runtime,
@@ -46,6 +46,12 @@ repeated-corpus stress cohort. It cannot establish broader production quality.
 The bounded600–900s learner uses at most512 genuine updates; rank/child/queue
 allowances are1140/1170/1200s. A600s six-GPU interval costs one GPU-hour before
 setup/export. No new FP64 contractions or reference training are needed.
+
+The completed65-update interval has59 overlapping seven-update windows lasting
+64.002–67.153s with11.235–11.688%MFU. Recorded inter-update boundary gaps total
+1.036s (0.171% of the interval); they exclude waits inside updates. All six
+board-power series cover the607.346s interval. Full child634.081s and outer
+queue640.194s are separate scopes. Missing bandwidth remains unknown.
 
 ## Measured bottleneck and held candidates
 
@@ -83,7 +89,7 @@ CPU-verified, with GPU dispatch held behind the larger measured bottleneck.
 | Direct GPU gradient return, original6 |53.180s /1107.746tokens/s /12.0937% useful MFU /90,661.831J. | Source/runtime/finite closure and earned endpoint-pilot reuse pass. No fresh matched timing, numerical, broader or sustained qualification. |
 | Inner MLP checkpoint bypass, batch0 Adam1 |8.934s /1072.393tokens/s /11.7028% useful MFU /14,212.628J. | Runtime/finite/cleanup pass; all60methods restored. Short separate cohort, no comparable gain or600s result. |
 | V3 all-original-batch integration |55.539s /1060.691tokens/s /11.5800% useful MFU /86,376.392J; full child81.080s /queue86.059s separate. | Source/runtime/finite/cleanup pass. New common-clock cohort; numerical/pilot/controlled speed/broader/sustained qualification held. |
-| V3 continuous600 learner | Running. | No actual completed result yet. |
+| V3 continuous600 learner |607.346s /1051.053input tokens/s /11.4748% useful MFU /979248.807J,1612.340W;65 genuine updates. | Duration/accounting/source/runtime/finite/cleanup verified;25% target missed. Numerical/pilot/controlled-speed/broader qualification held; repeated-corpus stress cohort. |
 
 Do not compound percentages or promote historical timings across incompatible
 cohorts. The earlier raw-owner pilot rejection remains intact. A finite state,
@@ -109,7 +115,10 @@ Current source/readout guides and receipts:
 - `research/sft31-current-ten-minute-sustained-resume-20261010-guide-integration-v3.md`
 - `research/sft31-current-ten-minute-sustained-resume-20261010-closed-observation-decision-v3.md`
 - `research/sft31-current-ten-minute-sustained-resume-20261010-readout-guide-v3.md`
+- `research/sft31-current-ten-minute-sustained-resume-20261010-closed-observation-sustained-v1.md`
+- `research/sft31-current-ten-minute-sustained-resume-20261010-root-ten-minute-milestone-decision-v1.json`
 - `research/sft31-current-attention-BF16-local-resume-20261010-guide-v1.md`
+- `research/sft31-current-attention-BF16-local-resume-20261010-readout-decision-v1.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-decision.md`
 - `research/sft31-current-attention-BF16-resume-20261010-readout-v3-tail-source-decision-v1.md`
 - `research/sft31-current-sharded-MLP-replay-resume-20261010-profile-bottleneck-decision-v1.json`

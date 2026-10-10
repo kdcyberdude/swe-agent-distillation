@@ -6,6 +6,12 @@ Root's read-only local server provides [the progress dashboard](http://127.0.0.1
 
 The displayed best is specific to the selected cohort, metric and qualification tier. Its step changes at recorded qualification events and remains held until the next improvement. An earned qualification without a retained clock can appear in the summary, but cannot create a dated step or an hours-since-gain claim. Preparation timestamps and filesystem modification times never date experiments.
 
+Large SFT's first active milestone is at least25% weighted average useful MFU
+over at least600 continuous productive seconds, including complete updates and
+stalls. Short runs remain provisional. A verified ten-minute measurement may
+still miss that target or lack training-quality qualification. Point tooltips
+retain duration, workload and qualification notes from their source catalog.
+
 Small SFT's AV48 pair has limited single-seed pilot NLL support reused after identical full final state. Its original strict compact numerical failure and original44 quality uncertainty remain visible. Large SFT's hot7 six-update pilot is separate from the historical selected6 cohort that it fails; its strict CPU qualification clock is unrecorded. The selected6 versus mapped8 quality endpoints use different schedules. Their complete queue wall is measured, but their loop-throughput difference is not a matched-update speedup or an observed first crossing of the quality target. GPU board energy excludes CPU, RAM and PSU losses. MFU divides estimated useful model FLOPs by nominal dense BF16 peak; it is not measured instruction utilization.
 
 Both GRPO panels explicitly retain the absence of a qualified complete-cycle result. Fixed ACTING HTTP and learner-only measurements are components. Genuine zero-variance K6 groups preserve the original skip and do not count as optimizer updates. TRAIN20's plotted suffix job retains the earlier earned 0/1; it does not claim a complete K6 wall time.
