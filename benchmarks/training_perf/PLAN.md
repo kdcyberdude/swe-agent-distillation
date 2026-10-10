@@ -1,6 +1,6 @@
-# Active large-SFT optimization plan
+# Active training and GRPO inference optimization plan
 
-Updated: 11 October 2026, 01:39 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 01:50 IST. Large SFT and both GRPO inference tracks are active; small SFT remains parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -144,6 +144,34 @@ older metric points and every qualified step series, and verifies15 new exact
 evidence links. All four cards/16 graph slots remain; unchanged browser/layout
 evidence is reused. Temporary verification code and duplicated full point data
 were removed after PASS; compact point hashes and receipts remain.
+
+## Parallel GRPO inference work
+
+The latest user request resumes **small and large GRPO inference** alongside
+large SFT. Retained current evidence does not yet establish the estimated70%
+inference share for either complete cycle. Measure prefill, decode, sampling,
+communication, task/reward work and genuine learner updates separately. Keep
+historical cohorts separate. Both current recipes still have **no qualified
+complete-cycle result yet**; a fast inference component does not close that gap.
+
+| Track / owner | Current evidence and next decision |
+| --- | --- |
+| Small GRPO / CPU43 | One exploratory5090/B1 decode sample has108.651ms kernel union: native GEMV30.495ms, LoRA expand22.738ms, shrink7.830ms and head-shaped FP32 GEMV8.177ms. The original trace quota failed, so this is scoped diagnostic evidence. Graph replay and prefix caching already exist. Prepare installed-vLLM B1/rank32 launch specialization with the existing arithmetic, then a bounded native/candidate operation screen. Preserve actual sampler, rank, represented inputs and K6. |
+| Large GRPO / CPU45 | Current-v5 complete-cycle phase shares remain unknown. A historical warm/evicted Marlin component attributes almost all evicted latency to preparation; determine whether current full actor residency already removes it before treating it as an opportunity. Identify the present prefill/decode/LoRA/KV critical cost, or prepare bounded profiling of an original ACTING request. Preserve W4A16 provenance, rank32, K6 and32768 total context. |
+| Large SFT / CPU44 | Finish the combined placement/replay reader while the inference packets are prepared. Root validates its source/admission and measured fit before an exclusive all-six comparison. The25% sustained target remains unmet. |
+
+For decode, compare useful bytes and actual latency against same-shape sustainable
+memory service as well as useful FLOPs. Batch-one decoding may be bandwidth-bound;
+GPU busy time is not MFU. A larger megakernel must retain efficient tiles, complete
+reduction fan-in and progress, with distinct input-ready and storage-retired events.
+Reuse graphs and GPU-resident weights/KV where already implemented. New fusion
+must demonstrate an exposed cost reduction before whole-actor integration.
+
+Use cheap semantic/finite screens first, then paired warm timing on a leased card.
+Arithmetic changes require declared numerical tolerances and represented-input
+references. Source-only work has no measured gain. Small TRAIN29 zero-variance
+skips remain intact; do not manufacture learner updates by changing rewards.
+Longer complete-cycle and quality checks follow promising qualified components.
 
 ## Resource and evidence discipline
 
