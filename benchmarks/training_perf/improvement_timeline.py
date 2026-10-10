@@ -106,6 +106,8 @@ def known_result_paths():
         ('startup',QUEUE,'sft31_row_only_full_init_*/worker/result.json'))
     for kind,base,pattern in groups:
         for path in sorted(base.glob(pattern))[:128]:yield kind,path
+    placement=RESEARCH/'sft31-current-hardware-aware-placement-current-resume-20261011-closed-observation-v1.json'
+    if placement.exists():yield 'placement',placement
 
 
 def layout_pair_binding(data,meta,job,qualification_time):
@@ -467,6 +469,63 @@ def fp8_operation_pair(data,meta,jobs):
         meta.warnings.append(str(error)+': FP8 operation screen');return None
 
 
+def placement_observation(data,meta,jobs):
+    """A closed original-six placement observation earns no comparison or quality."""
+    try:
+        cohort='large_SFT_fixed_hardware_aware_rank_placement_v1'
+        if data.get('schema')!='sft31_current_placement_original6_closed_observation_v1' or data.get('status')!='ACTUAL_PLACEMENT_ORIGINAL6_CLOSED_PROVISIONAL' or data.get('cohort')!=cohort:
+            raise ValueError('Unrecognized closed placement observation')
+        directory=Path(data['arms']['candidate']['job']);job=jobs.get(directory.name,{})
+        if directory.parent!=QUEUE or job.get('status')!='completed' or job.get('exit_code')!=0 or job.get('gpus')!=list(range(6)):
+            raise ValueError('Placement successful original-six C0 required; failed jobs remain activities')
+        at=instant(data['measurement_closed_utc']);created=instant(data['created_utc'])
+        if not at or at!=job.get('finish_utc') or not created or created<at:
+            raise ValueError('Placement actual completed UTC missing or stale')
+        verification=data['placement_verification'];closed=data['closure_verified']
+        if verification.get('numerical_cohort')!=cohort or verification.get('genuine_updates')!=6 or verification.get('verified_rank_rows')!=42 or any(verification.get(k) is not True for k in ('all42_rank_rows_verified','global_batch_normalization_preserved','global_batch_SHA_order_preserved','initializer_checkpoint_Adam_preserved')):
+            raise ValueError('Placement original global workload and all42 witnesses required')
+        if any(closed.get(k) is not True for k in ('source_archive','runtime','finite','leases_released')) or closed.get('finite_payload_passes')!=1 or closed.get('finite_payload_bytes')!=351104240 or closed.get('finite_tensor_count')!=1320 or closed.get('all_Adam_steps')!=6:
+            raise ValueError('Placement source/runtime/released-lease/one-pass Adam6 closure required')
+        if any(data.get(k) is not False for k in ('training_quality_qualified','performance_qualified','throughput_comparable','hardware_limit_reached','sustained_target_reached')) or not data['qualification'] or any(v is not False for v in data['qualification'].values()):
+            raise ValueError('Placement qualification and matching-control comparison remain held')
+        if any(data.get(k) is not None for k in ('DRAM_bandwidth','PCIe_bandwidth','P2P_bandwidth')):
+            raise ValueError('Placement bandwidth is unmeasured, not inferred')
+        links=[]
+        for name in ('runtime_closure','fresh_tensor_integrity','finite_gate','source_archive_closure','root_actual_admission','root_runtime_review','queue_receipt','released_lease_receipt','placement_policy'):
+            reference=data[name];path=Path(reference['path']);link=meta.evidence(path)
+            if path.suffix!='.json' or not link or link['sha256']!=reference['sha256'] or link['bytes']!=reference['bytes']:
+                raise ValueError('Placement exact closed metadata identity missing: '+name)
+            links.append(link)
+        if data['queue_receipt']['path']!=str(directory/'receipt.json'):
+            raise ValueError('Placement queue receipt path mismatch')
+        receipt=meta.load(directory/'receipt.json');launch=meta.load(directory/'launch.json')
+        uuids=verification['policy_UUIDs']
+        if len(uuids)!=6 or len(set(uuids))!=6 or launch.get('uuids')!=uuids or receipt.get('exit_code')!=0 or receipt.get('timed_out') is not False or receipt.get('resource_violation') or instant(receipt.get('finished_utc'))!=at:
+            raise ValueError('Placement exact six UUID policy/C0 receipt join missing')
+        loop=data['performance']['candidate'];seconds=loop['seconds'];board=loop['board_energy']
+        fixed=dict(updates=6,input_tokens=58910,target_tokens=2365,useful_model_training_flops_estimate_total=7229557560377344)
+        if any(loop.get(k)!=v for k,v in fixed.items()) or not finite(seconds) or seconds<=0:
+            raise ValueError('Placement fixed original-six useful work required')
+        rates=dict(input_tokens_per_second=58910/seconds,target_tokens_per_second=2365/seconds,mean_update_seconds=seconds/6,estimated_mfu_pct_of_nominal_dense_bf16=100*fixed['useful_model_training_flops_estimate_total']/(seconds*1124.1e12))
+        if data.get('nominal_dense_BF16_TFLOPs')!=1124.1 or any(not finite(loop.get(k)) or not math.isclose(loop[k],v,rel_tol=1e-10) for k,v in rates.items()):
+            raise ValueError('Placement productive throughput and fixed1124.1 useful-MFU denominator mismatch')
+        start,end=loop['start_monotonic_ns'],loop['end_monotonic_ns'];joules=loop['joules']
+        if not all(isinstance(v,int) and not isinstance(v,bool) for v in (start,end)) or end<=start or not math.isclose(seconds,(end-start)/1e9,rel_tol=1e-10) or board.get('start_monotonic_ns')!=start or board.get('end_monotonic_ns')!=end or board.get('errors')!=[] or not finite(joules) or joules<=0:
+            raise ValueError('Placement productive and six-board energy timestamps must match')
+        if any(not finite(board.get(k)) or not math.isclose(board[k],v,rel_tol=1e-10) for k,v in dict(seconds=seconds,joules=joules,mean_gpu_board_watts=joules/seconds).items()) or set(board['per_gpu'])!=set(uuids):
+            raise ValueError('Placement complete six-board common energy interval required')
+        for row in board['per_gpu'].values():
+            if row.get('coverage_fraction')!=1 or not finite(row.get('covered_seconds')) or not math.isclose(row['covered_seconds'],seconds,rel_tol=1e-9) or not finite(row.get('covered_joules')) or row['covered_joules']<0:
+                raise ValueError('Placement all-six sampled energy coverage missing')
+        if not math.isclose(sum(r['covered_joules'] for r in board['per_gpu'].values()),joules,rel_tol=1e-9):
+            raise ValueError('Placement six-board energy total mismatch')
+        metrics={k:loop[k] for k in ('input_tokens_per_second','target_tokens_per_second','mean_update_seconds')}
+        metrics.update(useful_mfu_pct=loop['estimated_mfu_pct_of_nominal_dense_bf16'],gpu_joules=joules,input_tokens_per_joule=58910/joules)
+        return dict(at=at,cohort=cohort,label=directory.name,metrics=metrics,evidence=links,scope=loop['scope'])
+    except (KeyError,TypeError,ValueError) as error:
+        meta.warnings.append(str(error)+': placement observation');return None
+
+
 def collect():
     meta=Metadata();now=datetime.now(timezone.utc).isoformat();state=meta.load(STATE) or {};catalog=meta.load(CATALOG) or {};events=[];activities=[];jobs={};output_times={}
     queue_status=meta.load(QUEUE_STATUS) or {};dispatch=meta.load(DISPATCH) or {}
@@ -519,6 +578,12 @@ def collect():
         d=meta.load(path)
         if isinstance(d,dict):known.setdefault(kind,[]).append((path,d))
         elif d is not None:meta.warnings.append('Unrecognized non-object decision: '+str(path))
+    for path,d in known.get('placement',[]):
+        observation=placement_observation(d,meta,jobs)
+        if observation:
+            row=point('large_sft',observation['label'],observation['cohort'],observation['at'],observation['metrics'],[meta.evidence(path),*observation['evidence']],
+                note='Fixed rank placement changes the reduction cohort. Short original-six screen only; matching-control gain, numerical and training quality remain held. DRAM/PCIe/P2P bandwidth and time to equivalent quality are unknown.',scope=observation['scope'],run_labels=[observation['label']])
+            row.update(time_kind='Actual completed measurement UTC',source_readout=str(path.relative_to(ROOT)),updates=6,input_tokens=58910,target_tokens=2365,performance_eligible=False,throughput_comparable=False,board_energy_common_interval=True)
     # Future decisions from the same declared full-VJP writers are joined by
     # operation path and exact metadata SHA. Unknown statuses remain unassessed.
     for path,d in known.get('VJP',[]):
@@ -530,6 +595,7 @@ def collect():
                 cfg=dict(cfg,independent_readout=str(audit_path.relative_to(ROOT)),independent_job=audit_path.parents[1].name);readouts[key]=cfg
     for key,cfg in readouts.items():
         path=ROOT/key
+        if path==RESEARCH/'sft31-current-hardware-aware-placement-current-resume-20261011-closed-observation-v1.json':continue
         if not path.exists():continue
         d=meta.load(path,large=key in {x['path'] for x in catalog.get('readouts',[])});panel=cfg.get('recipe')
         if not d or not panel:continue
