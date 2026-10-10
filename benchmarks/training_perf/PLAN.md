@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 11 October 2026, 00:23 IST. Large SFT only; the other three recipes remain parked.
+Updated: 11 October 2026, 01:00 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -47,12 +47,31 @@ A finite state or a similar loss alone does not establish correct gradients.
 | 5 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. Require an owned fit screen; do not combine this budget or hypothetical gain with replay caching. |
 
 The [current placement packet](research/sft31-current-hardware-aware-placement-current-resume-20261011-guide-v1.md)
-has passed14 source gates and10 rejection controls. Independent packet and root
-helper review run alongside preparation of the exact-policy runtime reader.
-Actual admission, fit and numerical qualification remain held. The first screen
-uses six unprofiled genuine updates to establish runtime/fit; comparable timing
-requires a fresh matching original-assignment control, and the25% milestone
-still requires at least600 productive seconds.
+passed14 source gates/10 rejection controls, independent packet review19/19,
+actual CPU source admission and independent reader review16/47. Its learner
+returned warm/reset plus six update outputs with child exit0. The outer
+controller then failed a packing-volume check using original rank lengths;
+the [failed attempt](research/sft31-current-hardware-aware-placement-current-resume-20261011-outer-postcheck-failure-observation-v1.json)
+is retained. The [CPU recovery](research/sft31-current-placement-postcheck-recovery-resume-20261011-design-v1.md)
+passes every original predicate after changing only the selected-length lookup;
+independent review passes12 gates/70 rejection controls. All42 row witnesses
+and restoration checks are preserved. The failed controller did not save its
+peak-memory summary: those measurements and fit remain unknown. Full source,
+runtime and finite closure remain held. No training rerun is needed merely to
+repair accounting. The
+[fresh matching control](research/sft31-current-placement-matching-control-resume-20261011-guide-v1.md)
+has passed independent source/helper review and actual CPU source admission;
+its next bounded run preserves original assignment and every workload flag.
+Comparable timing still needs closed runtime evidence and appropriate numerical
+qualification. The25% milestone requires at least600 productive seconds.
+
+The [placement plus replay design](research/sft31-current-placement-replay-combination-resume-20261011-design-v1.md)
+specifies one shared Ready factory, both compiler callbacks, exact remapped
+input witnesses and joint cache lifetimes. Fit remains unknown. Stage-local
+[pipeline parallelism](research/large-SFT-stage-local-pipeline-feasibility-20261011-v1.md)
+is a separate architectural study: resident layers can
+remove weight gathers, but six examples impose fill/drain bubbles and optimizer
+barriers. Do not infer its performance from communication volume alone.
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
 residence, while much of forward transfer already overlaps compute. Removing
