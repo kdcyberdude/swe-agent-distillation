@@ -1,0 +1,3 @@
+PASS for refresh 2026-10-10T11:03:54.518119+00:00 / 2026-10-10T16:33:54.518119+05:30. Four recipe panels and hardwarecards feed16plots: MFU, memory, combined PCIeread/write, and boardpower. Twenty data series are expected.
+
+Exact current P2P/GF observation and receipt HTTPdigest checks are reused from retained V3. Both candidate events are provisional, numerical/pilot/broader flagsfalse, throughputcomparisonfalse. V3 verifier schema mistakes remain frozen. Byte-identical renderer6ec503... and retained browserQA support structural rendering only; fresh_browser=false. No additional timeline/HTML/HTTP/trace/tensor reads or dashboard mutations.

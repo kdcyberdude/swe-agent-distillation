@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 10 October 2026, 15:23 IST. **Large SFT only.** Small SFT and
+Updated: 10 October 2026, 16:33 IST. **Large SFT only.** Small SFT and
 both GRPO recipes remain parked, with their evidence retained. The goal stays
 active while profiling and improving useful compute, GPU memory bandwidth,
 direct peer communication and power on the actual hardware.
@@ -26,8 +26,8 @@ a nominal peak, not proof of a sustainable hardware limit.
 | Priority | Work | Decision / verification |
 | --- | --- | --- |
 | 1 | Close the continuous current learner. | V3 completed65 genuine Adam updates over607.346s:11.4748% weighted usefulMFU,979248.807J/1612.340W across six boards. Source/archive/runtime/count/fit/clock/cleanup and one351.104MB Adam65/finite-state pass close. The25% target is unmet. Keep this new repeated-corpus stress cohort separate from comparable gains and training quality. |
-| 2 | Accelerate the measured attention bottleneck. | New centered localD256 BF16 completed two operations each onGPU0/GPU3. All declared Y/gQ/gK/gV precision screens pass, including every exact-zero row and the previously failing nonzero tails. Each card actually executed960 BF16 matrix products with FP32 outputs; strict flags/workspace and cleanup pass. This qualifies the retained local operation screen only. Historical stockBF16 failures remain recorded. |
-| 3 | Profile the integrated attention path and reduce its surrounding work. | The centered learner completed original batches0–5 with genuine Adam1–6:40.695033s all-rank productive UTC union/15.80394% usefulMFU. Source/archive/runtime/count/fit/cleanup close; Adam6 state values and full-model numerical/pilot/controlled gain/600s qualification remain unknown. The complete update1 rank2 profile and one successful900.836MB trace analysis close. Reusable packing, fused dS packing and scoped empty-fill suppression each pass all16 retained local/global component screens onGPU0/GPU3. Fused packing also passes exact high/residual-bit checks; strict flags and cleanup pass. Preserve the earlier four Triton-version failures. No operation timing establishes a matched learner gain. Retain native softmax/delta and tensor-core products. |
+| 2 | Integrate attention traffic reductions with direct P2P prefetch. | Variable-length generic fused packing passes16 retained numerical component screens on both GPU types and a genuine six-GPU Adam1 integration with finite optimizer/model closure. Short all-rank UTC union6.109885s/17.1125%MFU remains provisional. Prepare the combined prefetch/packing source packet while preserving both sets of storage, fill and optimizer contracts; verify combined integration before any600s run. |
+| 3 | Measure exposed communication before changing dependency edges. | Forward two-buffer P2P Adam1 source/runtime/order pass; short all-rank UTC union6.608025s/15.8225%MFU remains provisional. New passive rank2 complete-update profile exits0. Close source/archive/observer evidence, then parse that trace once to measure next-layer NCCL versus current compute, promotion waits, consumer retirement and inherited FSDP joins. Existing centered profile remains reusable; no trace timing establishes a matched gain. |
 | 4 | Reduce checkpoint replay while preserving input VJP and layer lifetime. | Removing all3.181s of profiled attention backward would still leave6.295s of the9.476s update. Selective frozen MLP base-output cache source passes31 checks, but replay input equivalence and final-layer expiry remain unbound. Full retention costs11.333GB/rank plus copy transients; down-only retention1.259GB is a smaller candidate. Actual fit and removable MLP time remain unknown. Outer checkpoint removal directly violates the existing layer-entry protocol. |
 
 The earlier GPU-resident-return six-original-batch integration has closed source/archive, runtime,
@@ -97,14 +97,15 @@ residence; source-bound prefetch overlaps compute by only0.000534s. These are
 single-rank instrumented observations, with nested unions that cannot be added
 or converted into a predicted distributed gain.
 
-The next substantial scheduling screen is bounded replay of the existing
-attention arithmetic, with GPU-resident input/output buffers and a proven
-consumer lifetime. Prepare that contract alongside the two-buffer P2P design.
+The current scheduling priority is the measured two-buffer P2P pipeline
+combined with earned attention packing. Keep the CUDA-graph contract held
+unless the source-correlated profile shows a larger removable launch cost.
 Fused dS packing and scoped empty-fill suppression now close their retained
 operation accuracy, source/runtime, fit and restoration gates on both card types.
-Their diagnostic timings remain separate from controlled gains. Neither packet binds
-directly into the variable-length learner: retainedT1924 interfaces differ
-from its actualT1225–1952 and private owner validation/window contracts.
+Their diagnostic timings remain separate from controlled gains. The standalone
+retainedT1924 packets needed a new variable-length binding for actualT1225–1952
+and private owner validation/window contracts; the generic fused learner now
+closes that integration with its own source/runtime and finite-state evidence.
 The first global CUDA-graph screen now passes onGPU0/GPU3: actual capture,
 copy-inclusive replay, all16 retained BF16 numerical screens,936 ordinary
 Python matrix calls, eight restored flag regions and cleanup close. Setup costs
@@ -114,13 +115,44 @@ These unequal profiler scopes give no controlled gain or large-jump evidence.
 A small two-replay/event-joined consumer design is prepared; implementation,
 repeatability and the variable/local/late-backward learner binder remain held.
 
-Prioritize the two-buffer direct-P2P ordering proof alongside selective attention
-fusion. Its extra packed buffer is300,367,872B/rank. The design preserves
-existing joins initially and explicitly holds on all-rank hook/collective order,
-readiness propagation to FSDP communication streams, consumer retirement and
-actual reserve fit. Neither the design nor available peer access proves those
-contracts. Current GPUs0–5 are lease-free; no new admitted GPU job is ready.
-The25% average over600s milestone remains unmet.
+The forward two-buffer P2P implementation now passes its12-gate CPU proof and
+independent exact-source review. Its exclusive six-GPU warm/reset/Adam1 job
+completed with exit0 at16:00:53IST. The extra packed buffer is300,367,872B/rank;
+existing joins remain intact and backward stays synchronous. Independent actual
+source/runtime/order closure passes:237 byte checks,118 async gathers and safe
+buffer release. The one retained Adam1 finite scanner returned after all checks,
+but its2MiB report cap rejected pretty serialization. Keep the execution-return
+evidence and failed export; detailed tensor hashes/statistics remain unknown,
+without a payload rerun. Async dispatch does not by itself prove physical peer
+routing or compute/communication overlap. Ten actual P2P/CUMEM directed channel
+edges are observed; the other twenty remain unobserved.
+
+In parallel, the variable-length fused attention implementation passes48 core
+and95 binding source checks. Four retained local/global operation jobs onGPU0
+andGPU3 completed with exit0; all16 declared precision screens and actual
+source/archive/compiler/count/fill cleanup closure pass. The separately prepared
+original warm/reset/Adam1 learner passes22 focused source/binding checks and
+completed six-GPU exit0 at16:12:50IST. Its producer observer reports17.1158%MFU
+over6.108685s; all-rank productive UTC union is6.109885s/17.1125%. Independent
+learner source/archive/runtime and one351.104MB finite-state pass now close.
+All1320 Adam step scalars are1, moments are nonnegative and the terminal
+matches the six ordered parameter shards. This first attention test keeps
+synchronous raw P2P so its effect remains identifiable. Both new candidates'
+six-rank gradient hashes/norms match the earlier centered Adam1, a metadata
+preservation diagnostic with no absolute-gradient or quality promotion.
+
+The source-proven rank2/update1 profile of actual two-buffer issue,
+ready, promotion, byte checks and retirement completed with exit0 at
+16:29:50IST without added synchronization. Its first CPU admission caught an absent metadata key;
+the failure is retained and the corrected actual runtime gates pass before
+any queue launch. All six training leases are released; actual profile
+source/runtime closure and one-pass trace attribution are pending. Prepare
+the combined prefetch/packing learner on CPU with imported sources stable.
+Use it to locate exposed waits and choose narrower dependency edges safely.
+See the [current CMU application](research/large-SFT-megakernel-CMU-application-update-20261010-v2.md).
+Longer matched and600s measurements follow a meaningful implementation gain.
+The25% average over600s milestone remains unmet; active work has no new
+verified comparable gain yet.
 
 Read-only CUDA driver queries report peer access on all30 directed training-GPU
 pairs, but neither full nor partial native peer-atomic support on any pair.
