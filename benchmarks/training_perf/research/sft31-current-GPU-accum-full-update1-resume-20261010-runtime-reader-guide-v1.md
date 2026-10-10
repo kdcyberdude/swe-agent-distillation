@@ -1,0 +1,17 @@
+Metadata-only closed GPU-accum update1 reader
+
+`runtime-reader-v1.py` is default off. Root admits it after the GPU job closes, on CPU45 with one thread, `CUDA_VISIBLE_DEVICES=''`, AS512MiB, wall90s, logical JSON/source reads128MiB and report1MiB. It never opens or hashes safetensors, checkpoints, references, archives or traces. Tensor-file presence/size is stat-only. It imports no framework and runs no GPU/queue action.
+
+The root reader-review JSON must contain `source_review_passed:true`, `reader:{path,sha256}`, `cost` exactly matching `reader.COST`, pinned `GPU_AP`, `GPU_MF`, `GPU_source_admission`, `GPU_source_hashes_passed:true`, `source_hash_scope:"reused_root_actual_pre_dispatch_source_hash_evidence"`, and the exact `lease_provider` path/SHA. The provider is the unchanged `sft31-current-raw-resident-original6-training-readout-resume-20261009-reader-v1.py`, SHA `3abb16c149a6959de6c1d02ffb2cc0bbbb4442a527798b4a6ed0a07756cba181`; only its retained `validate_witness` function is compiled into the private reader scope. Root must bind actual admission source evidence rather than a Boolean declaration without a pinned record. The reader matches its recorded AP/MF and expanded command to the closed immutable queue manifest/launch. It reuses that source-hash evidence instead of rehashing320 training sources or archives.
+
+```text
+taskset -c 45 env OMP_NUM_THREADS=1 MKL_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 CUDA_VISIBLE_DEVICES='' /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python /home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-GPU-accum-full-update1-resume-20261010-runtime-reader-v1.py --run --root-review ROOT_READER_REVIEW_JSON --output NEW_CLOSED_READOUT_JSON
+```
+
+It joins actual outer/child/rank C0 receipts and argv, seven inherited lease descriptors/ancestry, UUIDs and resources, executed source digest, original warmup/reset/batch0/417targets/Adam1, commoninitial220,120 warmup+120 productive regions,120 complete False5 returns,240 restored accumulation regions, registry/native/flag restoration and raw410/grouped/cache cleanup. The fixed update1 useful-work numerator is1,175,305,444,556,800 FLOPs; the six-update numerator is not reused. CPU12/math2 timing is diagnostic and separate from the earned CPU24/math4 cohort.
+
+Per-rank reduced-gradient digests and global norms compare directly to the pinned earned R32 update1 metadata. State metadata verifies220 parameter descriptors plus660 Adam tensor descriptors,880 exported tensors total per rank, including220 F32 scalar-step descriptors. Actual Adam1 is established by source and trajectory, while those scalar values remain unread. State names/shard shapes match the old metadata; this does not establish equal values, independent finite checks or terminal byte equality. The report explicitly leaves those fields unknown.
+
+No automatic qualification follows. Missing metadata, source/lease mismatch and runtime failure remain distinct from a numerical or quality rejection. The first unreduced local gradient is unknown. Both real architecture operation closures, current qualified line and historical absolute-attention holds remain unchanged.
+
+Preparation checks compiled the reader, exercised the public default-off route, rejected a mismatched Adam moment shape and rejected a tensor-file read before opening it. The allowed closed scalar preview found all six reduced-gradient digests and norms exactly equal to the earned R32 update1 reference; it did not execute the full closure reader or read tensor values.
