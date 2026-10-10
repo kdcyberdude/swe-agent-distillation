@@ -1,6 +1,6 @@
 # Active large-SFT optimization plan
 
-Updated: 10 October 2026, 20:31 IST. Large SFT only; the other three recipes remain parked.
+Updated: 10 October 2026, 21:15 IST. Large SFT only; the other three recipes remain parked.
 The goal is active. This file lists the current decisions; immutable experiment
 receipts and the dashboard retain earlier attempts, controls and failures.
 
@@ -25,7 +25,7 @@ no FSDP CPU offload or CPU staging is admitted in the productive learner.
 | Scope | Retained observation | Qualification |
 | --- | --- | --- |
 | Current combined sustained learner | **97 Adam updates /600.220s /17.318% useful MFU /1586.320 input tokens/s**. Same-interval six-board energy1,195,539.657J, mean1991.835W, complete sampled coverage. Seven-update windows17.077–17.591%. | Source/archive/runtime/count/order/cleanup and one saved-state finite pass verified. Duration/accounting verified; numerical/pilot/broader quality and comparable gain held. The25% target is unmet. |
-| Current combined original-six screen |6 Adam updates /37.711s /17.055% useful MFU, same-interval1907.459W. | Short verified observation, separate from the continuous result and quality qualification. |
+| Backward direct-P2P original-six screen | **6 Adam updates /34.930s /18.412% useful MFU /1686.500 input tokens/s**, same-interval1979.708W. Earlier forward-prefetch screen37.711s/17.055%. | Source/runtime/order/cleanup and one finite Adam6 pass verified; short provisional measurements, no qualified comparable gain or600s claim. |
 | Prior continuous observation |65 updates /607.346s /11.475% useful MFU, same-interval1612.340W. | Historical repeated-corpus stress observation; preserve its cohort and source evidence. |
 | Qualified cached6 baseline |5.3364% useful MFU /488.797 input tokens/s /120.520s; matching control126.108s. | Scoped pilot-qualified best in its own cohort. Its4.636% throughput gain must not be compounded with the continuous observations. |
 
@@ -39,9 +39,9 @@ A finite state or a similar loss alone does not establish correct gradients.
 
 | Priority | Prepared work | Decision / verification |
 | --- | --- | --- |
-| 1 | Backward direct-P2P prefetch, V6. | Independent source review and actual CPU admission pass. The original-six V6 job stopped before training: its rank-script run called the guard before its definition executed. Retain failure; prepare a V7 actual __main__ regression and independent review before retry. No performance/finite result exists for V6. Verify reverse collective order,826 async/1 synchronous raw gathers,1661 broad protocol joins, terminal slot epochs414/413, storage retirement, cleanup, common interval and one finite terminal pass. Advance to600s only for a material supported milestone. |
-| 2 | Exact-input frozen MLP replay cache. | Component V2 review passes; learner integration is being prepared. Preserve native input VJP and fresh autograd contexts, require exact BF16 input equality before each hit, and prove the grouped gate/up sibling lifecycle. Retained inputs/outputs cost11.333GB/rank; actual fit and clone/equality overhead remain unknown. Original-six CUDA fit and semantic/update checks precede sustained timing. |
-| 3 | Profile the current combined route. | Prepare a bounded source-correlated genuine-update profile; reuse older trace readouts without rereading their large raw traces. Use measured critical-path compute/transfer/idle unions to select the next contraction or retention change. Instrumented timing is separate from controlled performance. |
+| 1 | Backward direct-P2P prefetch, V7: short screen completed. | V6 pretraining guard-order failure retained; V7 physical entry, independent review,628-pin actual admission, six genuine Adam updates,827 raw/826 async/1 synchronous gathers,1661 protocol joins,414/413 terminal slot epochs, source/runtime and one finite-state pass close.18.412% useful MFU over34.930s remains provisional. CPU source-probe/output and relative-CLI preflight errors retained and corrected before any data-phase scan. No GPU rerun or finite rescan. Profile before attributing overlap or advancing another600s run. |
+| 2 | Exact-input frozen MLP replay cache. | Component V2, learner V2 independent review and617-pin actual admission passed. The CUDA bootstrap failed before training on the nested exact child-argument guard: its private namespace kept the Ready provider path. Zero productive updates; fit/performance unknown. V3 must bind its own worker identity and test the real nested lease/argv guard before independent review and fresh admission. Preserve native input VJP, exact BF16 equality, fresh contexts and grouped gate/up lifecycle. Retention costs11.333GB/rank; original-six fit/update checks precede sustained timing. |
+| 3 | Profile the current combined route. | A bounded source plan is frozen; explicit diagnostic admission/factory binding, export limits and runtime correlation calibration remain held. Prepare a source-correlated genuine-update profile; reuse older trace readouts without rereading their large raw traces. Use measured critical-path compute/transfer/idle unions to select the next contraction or retention change. Instrumented timing is separate from controlled performance. |
 | 4 | Full packed-weight residency alternative. | One final buffer per layer could remove productive raw-weight gathers while preserving adapter FSDP reductions. The tightest conditional reserve is only0.266GiB after removing the two slots. Prepared codec storage, BF16 VJP weights, allocator fragmentation and setup lifetime prevent a fit claim. An owned max-shape or original-six fit screen is required before any600s run. Do not combine this memory budget or hypothetical gain with replay caching. |
 
 The older P2P-only profile reports roughly0.533s exposed backward gather
@@ -61,6 +61,13 @@ packing only with numerical evidence. A persistent scheduler needs a bounded
 queue and an occupancy/progress argument; spinning consumers can block producers.
 The lecture's serving/NVLink results are mechanisms, not measurements of our
 mixed SM89/SM120 PCIe training system. GPU busy time is not useful MFU.
+
+At the same useful workload and denominator, moving17.318% to25% requires
+1.444 times the throughput, or removing30.727% of elapsed cost. This is a
+conditional target, not a measured speedup or a claim that all cost is removable.
+Prioritize checkpoint replay and the distributed critical path. The
+[current application update](research/large-SFT-CMU-application-update-20261010-v2.md)
+joins the lecture mechanisms to the closed sustained and short receipts.
 
 ## Resource and evidence discipline
 
@@ -84,8 +91,8 @@ snapshots, failures and receipts for reproducibility and reversions.
 
 Current [sustained observation](research/sft31-current-P2P-fused-pack-sustained-readout-resume-20261010-closed-observation-v3.json),
 [interval variation](research/sft31-current-P2P-fused-pack-sustained-readout-resume-20261010-interval-variation-v1.json),
-[backward preparation](research/sft31-current-P2P-fused-pack-sustained-resume-20261010-integration-backward-prefetch-guide-v6.md),
-[cache preparation](research/sft31-current-gate-up-base-cache-resume-20261010-guide-v2.md),
+[backward preparation](research/sft31-current-P2P-fused-pack-sustained-resume-20261010-integration-backward-prefetch-guide-v7.md),
+[retained cache launch failure](research/sft31-current-gate-up-base-cache-resume-20261010-actual-failure-observation-v2.json),
 [residency design](research/large-SFT-full-packed-weight-residency-design-20261010-v1.md).
 [Open progress](http://127.0.0.1:8878/benchmarks/results/training_perf/improvement_timeline.html).
 

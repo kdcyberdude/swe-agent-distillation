@@ -1,0 +1,7 @@
+The frozen cache original-six reader V1 passes 12 focused independent source gates and six new retention/qualification negatives. Current AP/MF, source admission, learner review, helper and provider pins are exact. Forward counts remain raw827/async413/sync414, joins1661 and terminal epochs617/210; the canonical TPv5 rank map and original one-pass Adam6 finite source/cost are reused unchanged.
+
+The composed reader selects the exact cache controller and the new MLP forward body be6c489c… through two chunk-lifetime seams; the original candidate module/native input VJP math remains exact. Its new close tail checks all six ranks and rejects invalid input/output retention or promoted qualification.
+
+Physical CLI and export-tail controls use declared temporary outputs. All 18 reserved open and five rename attempts reject; an actual deliberately unisolated private failure wrapper is blocked before its canonical write. Reserved source/runtime/finite/failure outputs remained absent before and after the probe. Tiny finite validation failure creates no gate; a later bulky export failure retains the tiny gate and failure receipt.
+
+CPU45 source/metadata20,035,087B,2.398s,RSS82,444KiB. Scalar metadata/affinity/clock and inherited-close collaborators are explicit. No actual runtime/archive/finite/model payload or GPU phase ran. Root still requires successful C0, released leases and its first actual readout before qualification.
