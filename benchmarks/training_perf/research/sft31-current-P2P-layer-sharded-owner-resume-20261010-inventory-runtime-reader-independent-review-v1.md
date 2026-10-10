@@ -1,0 +1,5 @@
+Frozen chronology reader source review passes; actual root-bound CPU45 execution remains held. Exact reader/proposal/guide pins, the existing83482fde runtime closure, intended lease validator signature/globals and actual earned update1 objective/initial220 metadata join correctly. Four tiny synthetic chronology cases pass without rereading scalar files.
+
+The reader bounds per-rank parsing, checks ordered phase/stem/layer/nesting intervals, retains failures as held/unknown and reports only CPU frontier compatibility. Prepared callback coverage remains unknown. Root must pin a normalized envelope backed by the actual independent closure, exact source admission and other proposed refs. No CUDA completion, collective safety, residency fit, quality, speed or fresh state-value qualification is implied.
+
+A preliminary source-field blocker was retracted: the actual aggregate result source_sha256 is a64-character string matching the selected-worker SHA; the per-rank source map is a separate correctly joined field. Reader sources remain unchanged.

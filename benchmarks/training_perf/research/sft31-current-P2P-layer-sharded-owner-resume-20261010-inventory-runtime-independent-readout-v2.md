@@ -1,0 +1,7 @@
+Actual inventory V2 runtime closure passes. Outer and candidate child completed C0; all336 current source files and immutable queue copies match, with exact V2 AP/MF/argv, six UUIDs and seven inherited FD lease locks joined.
+
+All ranks performed original warmup/reset and one productive batch0 Adam1. Initial220 adapters and first productive post-FSDP gradient digests/global norm exactly match current G. Strict120 warmup/120 productive regions,240 restorations,120 complete returns, raw410 ownership, grouped reuse and observer/native/class/flag cleanup receipts pass. Every scalar file is2,755,440bytes/16,885events under8MiB/50,000 caps. Basic begin/end totals balance; detailed chronology belongs to CPU45.
+
+Prepared observer coverage remains unknown because the native bound-method alias bypasses the wrapper. Actual MF declares an instrumented diagnostic despite inherited unprofiled producer fields. Fresh state values, Adam scalar values and tensor-file SHA checks were not performed; producer finite-gradient/trajectory/export contracts and metadata suffice only for this unchanged-arithmetic layer-order purpose. All qualification stays false.
+
+The source hash pass completed before an independent verifier argv expectation typo. Metadata verification corrected that expectation to shebang Python plus torchrun and checked all six witnesses. Successful source hashes were reused without a second scan; the GPU job and its receipts were unchanged.

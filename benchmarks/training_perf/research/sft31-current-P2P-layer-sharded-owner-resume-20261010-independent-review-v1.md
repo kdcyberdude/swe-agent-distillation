@@ -1,0 +1,5 @@
+The source review is held on a concrete producer-readiness gap. The real candidate accepted a new consumer stream using record_stream, which manages allocation lifetime and does not order that consumer after the gather producer. Eviction synchronization protects previous users. No actual training failure is claimed because the protocol has not been bound.
+
+The retained 496-check proof was replayed on CPU46 with one exact in-memory affinity seam and its final write captured. It covers the actual410/60 ledger, exact uint8 layout, rank intersections, installed collective signature, native-owner inheritance and cleanup spies. Many checks repeat rank/layer or visit coverage. The first toy traversal has119 gathers,118 eviction synchronizations and one close synchronization; these are not measured CUDA counts.
+
+A successor can enforce a single gather/consumer stream for the synchronous baseline; multiple streams require explicit producer-ready joins. Actual nonreentrant recomputation and VJP layer order, CUDA lifetime, total VRAM fit, quality and speed remain unqualified.
