@@ -176,6 +176,18 @@ def build():
                         note='Six readings in the same UTC second · host timestamps · sampled power, not exact minute energy', href=link(latest_telemetry)))
         if card['current_experiment'] == 'baseline32k-large-SFT-fusedKV-pilot-v1':
             card['dependency'] = 'One real 32K update is testing the fused attention-gradient kernel against retained native state. Full-update speed and state diagnostics are pending; no sustained gain is qualified.'
+        pilot = RESEARCH/'baseline32k-large-SFT-fusedKV-pilot-actual-readout-v1.json'
+        if size == 'large' and read(pilot):
+            card['evidence'].append(link(pilot))
+            moments = RESEARCH/'baseline32k-large-SFT-fusedKV-pilot-firstmoment-diagnostic-v1.json'
+            if moments.exists():
+                card['evidence'].append(link(moments))
+            card['dependency'] = 'The fused kernel completed a real update. First-step state checks remain held; nearly all changed update signs involve moments close to zero. Sustained MFU and training quality are still unverified.'
+        local = JOBS/'baseline32k-small-SFT-native-window8166-AD102-v1/worker/local8166.result.json'
+        local_result = read(local)
+        if size == 'small' and local_result:
+            card['evidence'].append(link(local))
+            card['dependency'] = 'The local-window operation closely matches the original outputs and gradients. Both exceed the same absolute accuracy bounds; a separate short speed diagnostic is next. This historical 8K operation supplies no 32K MFU gain.'
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
@@ -239,6 +251,17 @@ def build():
     if norm.exists():
         cards[3]['evidence'].append(link(norm))
         cards[3]['dependency'] = 'A retained-row check found different BF16 rounding between normalization implementations. The full score mismatch remains unresolved; no qualified complete-cycle training MFU yet.'
+    native_seam = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-native-readout-v2.json'
+    if read(native_seam):
+        cards[3]['evidence'].append(link(native_seam))
+        cards[3]['dependency'] = 'The passive inference capture reproduced the original rollout. The paired learner capture and retained-input accuracy analysis are next; no qualified complete-cycle result yet.'
+    paired = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-paired-readout-v3.json'
+    if paired.exists():
+        cards[3]['evidence'].append(link(paired))
+        cards[3]['dependency'] = 'Both captures reproduce their original controls. Layer0 output drift is comparable to small input differences; the full score mismatch remains unresolved. No qualified complete-cycle result yet.'
+    admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
+    if admission_failure.exists():
+        cards[3]['evidence'].append(link(admission_failure))
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
@@ -333,6 +356,9 @@ def build():
         activities.append(dict(label=directory.name,at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
             status=('completed' if receipt['exit_code']==0 else 'failed') if receipt else ('running' if launch else 'prepared'),
             href=link(directory/('receipt.json' if receipt else 'job.json'))))
+    if admission_failure.exists():
+        activities.append(dict(label='Large GRPO learner admission failed before GPU dispatch; exact failure time unknown',
+            at=None,status='failed',href=link(admission_failure)))
     return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
         context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
         local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),

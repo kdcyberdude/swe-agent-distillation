@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 04:38 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 05:01 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -28,7 +28,7 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 
 | Recipe | Sustained32K-cap baseline | Next dependency |
 | --- | --- | --- |
-| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. Each minute stays below25%; numerical and pilot/broader quality remain held. Prepare explicit native window metadata for both forward and backward, preserving the512-token local mask and shared-KV gradients. |
+| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. Each minute stays below25%; numerical and pilot/broader quality remain held. The historical8166 local-window operation completed: direct original/candidate outputs and VJPs closely agree, but both fail the same FP32 coordinate bounds. Prepare separate provisional timing while resolving shared accuracy outliers; do not promote a32K gain. |
 | Large SFT | Original **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. The new original-loop run gives **12.131–12.249% useful MFU bounds over an actual shared600s**, all-six counter/ten-window coverage passed. | No comparable gain claimed: different window endpoints. Per-minute MFU varies substantially; some minute upper bounds are below10%. Numerical, pilot/broader quality and all-six observer overhead remain held. Exact power for the same minutes is unknown. Backward≈181s/update, forward≈44s; gradient sync≈15ms. |
 | Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
 | Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
@@ -68,9 +68,14 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    contraction rounding contribute. The candidate-only VJP then passed direct
    gradient-difference diagnostic bounds against earned native: K/V relativeL2
    4.10e−6/4.53e−6, zero significant outliers, eight sampled Q rows exact.
-   The real32K warm-up/reset/one-Adam fusion pilot is running, reusing original
-   native state/moment references and declared floating tolerances. No native/oracle
-   rerun or full-attention/training-quality promotion from the small fixture.
+   The real32K warm-up/reset/one-Adam fusion pilot completed on all six ranks.
+   Rank0 measured226.149→215.563s/update (1.0491× provisional throughput);
+   declared state/moment checks failed. Retained first-moment analysis found
+   79,519 changed signs,99.9937% involving native moments≤1% of tensor peak.
+   This diagnoses first-step sensitivity, not absolute gradient or training
+   quality. Preserve the failed gates; no sustained MFU promotion or native
+   rerun. Six exactly identical closed candidate state replicas now share one
+   inode, with hashes and all original paths retained; native control untouched.
 2. **Ten-minute measurement.** The actual one-update observer capacity run
    completed native work but cannot prove minute-by-minute useful FLOPs. All
    six strict CUPTI timestamp checks failed. The short loaded event-query
@@ -90,7 +95,11 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    kernel union. Native CUTLASS supports local-window tile pruning, but HF SDPA
    does not pass its window hint. The prepared operation explicitly supplies512
    to both native FW/VJP; generated low-level autograd omits the backward hint.
-   Screen the retained8166-token fixture before a current32K capture/pilot.
+   The retained8166 screen completed in5.118s. Native/window relativeL2
+   errors against FP32 are alike; direct Y/dQ/dK/dV deltas pass with no
+   coordinate outliers. Original timing was correctly held. Prepare a separate
+   three-pair provisional timing diagnostic, without recomputing the oracle
+   or altering absolute accuracy gates, before a current32K capture/pilot.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -104,9 +113,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    The retained-row norm check found current C equals stock HF exactly and native
    IR differs only by one BF16 step. All421-norm ablation was already paid and
    still leaves the full score gap, so do not repeat that q-only experiment.
-   A bounded90s passive native/learner Q, attended K/V and attention-output seam
-   packet is prepared and independently reviewed. Native calibration must close
-   before preparing/admitting its learner arm; then analyze identical operands.
+   The passive native attention seam completed and exactly reproduced original
+   q/sampler/hidden/cache controls. Learner1 admission failed before GPU dispatch
+   because a review writer returned None. Append-only learner2 completed
+   in32.776s; all six learner q/hidden controls reproduce and the original q
+   guard still rejects. Paired layer0 relativeL2 drift is0.411% Q,0.285% KV,
+   0.350% output. Analyze own-input FP32 references and Q/KV substitutions
+   on CPU; this small drift does not explain the full score gap by itself.
    No shortened row, manufactured reward/update,
    or inference-component substitution for a complete GRPO cycle.
 4. **Small GRPO continuation.** Task46 completed all six original attempts with
@@ -116,16 +129,20 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    exact carried-state and bounded worker/source admission remain prerequisites.
    Its clean snapshot/published-tree check passed, but original reference pytest
    exceeded the wrapper45s cap. No reference grade/reward or empty arm was earned;
-   assess the command lifetime before a bounded append-only retry.
+   the bounded append-only retry is running on CPU44 with native pytest
+   cap120s, original total230/240s limits and reused earned reset. No actor
+   or learner was dispatched, and no reward or grade is invented.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official
    large31B GRPO notebook was found; any adaptation must be labeled. The isolated
    package lock is prepared. A removed tiny CPU container proved a private tmpfs
    kernel quota through actual ENOSPC; no packages or models were installed.
-   A12GiB shared named-tmpfs/16GiB CPU keeper proposal is prepared; first prove
-   shared lifetime and ENOSPC with a tiny source-ready CPU probe between controlled
-   comparisons. No package installation or persistent runtime is earned yet.
+   A tiny shared named-tmpfs probe passed: actual ENOSPC at1MiB, two CPU-only
+   containers saw identical marker bytes/inode, and the keeper retained them
+   after the consumer exited. All probe resources were removed. The12GiB
+   shared quota/16GiB CPU keeper proposal remains prepared; no package
+   installation or persistent runtime is earned yet.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 
