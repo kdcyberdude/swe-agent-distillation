@@ -65,7 +65,7 @@ def prepare(mode, output):
     task = runner.load_task('rich_3468')
     with (ROOT/'data/tasks.jsonl').open('rb') as stream:
         line = next(value for index, value in enumerate(stream, 1)
-                    if index == selection['dataset_row']['line_number']).rstrip(b'\r\n')
+                    if index == selection['dataset_row']['line_number'])
     require(hashlib.sha256(line).hexdigest() == selection['dataset_row']['raw_line_sha256']
             and json.loads(line) == task, 'Exact selected original dataset row required')
     require(task['repo'] == 'Textualize/rich'
