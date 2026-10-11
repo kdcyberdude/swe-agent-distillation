@@ -117,26 +117,30 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
-        measured_path = RESEARCH/'baseline32k-large-SFT600-observer-query600-actual-readout-v1.json'
-        measured = read(measured_path) if size == 'large' else None
+        measured_path = RESEARCH/f'baseline32k-{size}-SFT600-observer-query600-actual-readout-v{2 if size == "small" else 1}.json'
+        measured = read(measured_path)
         if measured and measured.get('native_runtime_complete') and measured.get('observer_capture_complete'):
             latest_job = JOBS/measured['label']
             latest_summary = read(latest_job/'worker/summary.json')
             start = datetime.fromisoformat(latest_summary['observer']['t0_UTC'])
             bounds = measured['useful_FLOPs']['whole']
+            latest_native = read(latest_job/'worker/result.json')
+            energy = measured.get('original_native_loop_energy') or latest_native['measured_loop']
             card.update(average_mfu_pct=bounds['MFU_pct'],
                 average_mfu_range=[bounds['MFU_lower_pct'], bounds['MFU_upper_pct']],
-                productive_seconds=600, updates=measured['original_native_loop_energy']['updates'],
+                productive_seconds=600, updates=energy['updates'],
                 minute_measurement=measured['useful_FLOPs'],
                 counter_600_measurement=measured['counters'],
                 common600_energy_joules=measured['common600_energy_joules'],
                 common600_power_watts=measured['minutely_average_board_watts'],
-                dependency='Ten-minute MFU is bounded at12.13–12.25%; individual minutes vary. The 25% target and training-quality checks remain unmet. Exact power for those same minutes is unknown.',
+                dependency=f'Ten-minute MFU is bounded at{bounds["MFU_lower_pct"]:.2f}–{bounds["MFU_upper_pct"]:.2f}%; individual minutes vary. The 25% target and training-quality checks remain unmet. Exact power for those same minutes is unknown.',
                 board_energy_scope=measured['energy_scope'])
             card['evidence'].append(link(measured_path))
-            energy = measured['original_native_loop_energy']
             card['average_power_watts'] = energy['joules']/energy['seconds']
             card['average_power_scope_seconds'] = energy['seconds']
+            card['input_tokens_per_second'] = energy.get('input_tokens_per_second')
+            if size == 'large':
+                card['input_tokens_per_second'] = sum(row['actual_input_tokens'] for row in latest_native['per_rank'])*energy['updates']/energy['seconds']
             complete_windows = all(row['full_window_counter_coverage']
                 for device in measured['counters'] for row in device['windows']) and len(measured['counters']) == 6
             if complete_windows:
@@ -157,7 +161,7 @@ def build():
                         card['charts']['bandwidth'].append(dict(at=at, value=None, lower=lo, upper=hi,
                             series=series+' · 60-second bounds', note='All-six device counters · straddling samples bounded, no interpolation · PCIe endpoint reference', href=link(measured_path)))
             delta = RESEARCH/'baseline32k-large-attention-fused-direct-delta-readout-v1.json'
-            if delta.exists():
+            if size == 'large' and delta.exists():
                 card['evidence'].append(link(delta))
             latest_telemetry = latest_job/'worker/telemetry.csv'
             sampled = {}
@@ -170,6 +174,8 @@ def build():
                     card['charts']['power'].append(dict(at=max(row['utc'] for row in rows.values()),
                         value=sum(float(row['board_power_watts']) for row in rows.values()), series='Six boards · latest samples',
                         note='Six readings in the same UTC second · host timestamps · sampled power, not exact minute energy', href=link(latest_telemetry)))
+        if card['current_experiment'] == 'baseline32k-large-SFT-fusedKV-pilot-v1':
+            card['dependency'] = 'One real 32K update is testing the fused attention-gradient kernel against retained native state. Full-update speed and state diagnostics are pending; no sustained gain is qualified.'
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
