@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 03:19 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 04:20 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -28,8 +28,8 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 
 | Recipe | Sustained32K-cap baseline | Next dependency |
 | --- | --- | --- |
-| Small SFT | **17 genuine updates /607.237s /6.451% useful MFU /5398.4 input tokens/s /2372.55W six boards**. DRAM≥2381.39GB/s,≥28.350% nominal; minimum counter coverage99.9981%. | Numerical and pilot/broader quality held. Native attention dominates the short4090 trace; the exact600-second/per-minute milestone remains unverified. |
-| Large SFT | **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. DRAM≥3519.37GB/s,≥41.897% nominal; minimum counter coverage99.9964%. | Numerical and pilot/broader quality held. Backward≈181s/update, forward≈44s; GPU gradient sync≈15ms. Raw gathers and FP32 attention/replays remain hypotheses, not proved removable time. |
+| Small SFT | **17 genuine updates /607.237s /6.451% useful MFU /5398.4 input tokens/s /2372.55W six boards**. DRAM≥2381.39GB/s,≥28.350% nominal; minimum counter coverage99.9981%. | Numerical and pilot/broader quality held. The new minute observer stopped before training because root omitted the original allocator environment. The corrected append-only retry is running with unchanged training math. |
+| Large SFT | Original **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. The new original-loop run gives **12.131–12.249% useful MFU bounds over an actual shared600s**, all-six counter/ten-window coverage passed. | No comparable gain claimed: different window endpoints. Per-minute MFU varies substantially; some minute upper bounds are below10%. Numerical, pilot/broader quality and all-six observer overhead remain held. Exact power for the same minutes is unknown. Backward≈181s/update, forward≈44s; gradient sync≈15ms. |
 | Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
 | Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
 | Small GRPO | **No qualified complete-cycle result yet.** Actual32140-token selected-score/unit VJP fits GPU2:100 finite gradients; allocator18.45GiB live/19.73GiB reserved. No reward or Adam was fabricated. | Connect resident FP32 tiled learner to original K6/task order and actor reload. Synthetic operation references pass; retained1530-token full-policy comparison fails declared gates. Ablation isolates MLP score drift; attention-only scores are exact but gradients differ≤3.203%. Absolute accuracy remains unknown. |
@@ -62,33 +62,62 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    fused Y/gQ coordinate limits (15/88 outliers); all exact-zero rows pass.
    Steady whole-VJP timing was stopped. Check the shared outliers with sparse
    CPU higher-precision diagnostics on identical retained inputs before changing
-   arithmetic. No new full-attention,32K training or quality qualification.
+   arithmetic. The sparse CPU audit confirms real native errors and saved
+   FP32 reference drift at a few coordinates. The native intermediate capture
+   then reproduced the outliers: logit accumulation, BF16 residual packing and
+   contraction rounding contribute. The candidate-only VJP then passed direct
+   gradient-difference diagnostic bounds against earned native: K/V relativeL2
+   4.10e−6/4.53e−6, zero significant outliers, eight sampled Q rows exact.
+   Prepare a real32K warm-up/reset/one-Adam fusion pilot, reusing original native
+   state/moment references and declared floating tolerances. No native/oracle
+   rerun or full-attention/training-quality promotion from the small fixture.
 2. **Ten-minute measurement.** The actual one-update observer capacity run
    completed native work but cannot prove minute-by-minute useful FLOPs. All
-   six strict CUPTI timestamp checks failed. Prepare a short loaded event-query
-   overhead screen: actual NOT_READY-before / firstSUCCESS-after host bounds,
+   six strict CUPTI timestamp checks failed. The short loaded event-query
+   overhead screen passed onGPU2:24 distinct markers, maximum width1.189ms,
+   median overhead<1%. Use actual NOT_READY-before / firstSUCCESS-after bounds,
    with missing/error/straddling work unknown. No tolerance relaxation or
-   interpolated completion times. Full600 verification stays held until this
-   observer is checked under load and bound to the unchanged training streams.
+   interpolated completion times. The original full600 loop completed in921.065s,
+   with three actual Adam updates and complete bounded capture on all six cards.
+   All-six PM integrity and ten-minute window coverage passed. Minute MFU bounds
+   show high forward-work periods and much lower backward periods; no25% sustained
+   target or hardware limit is established. Original676.318s board-energy scope
+   remains separate from common600/minute energy, which lacks query brackets.
+   The small observer's corrected launch is now running the unchanged native600
+   loop; setup failure and source versions remain retained.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
    finalhidden/cache reproduction, actual1216 computed+394 scheduled tokens,
    one16KiB layer0 K/V row at actualslot3161. Next: compare post-normalization/
-   RoPE K/V with the original full1646-token learner row, preserving the original
-   score rejection and objective. No shortened row, manufactured reward/update,
+   RoPE K/V with the original full1646-token learner row. Its first observer
+   attempt stopped in22.387s at a hardcoded older backend-name guard, before any
+   q/KV forward. The repaired resident binding then reproduced all six original
+   q vectors and final-hidden hashes exactly; the original q gate still rejects.
+   One captured learner K/V row differs before attention, mostly1–3 BF16 steps.
+   The retained-row norm check found current C equals stock HF exactly and native
+   IR differs only by one BF16 step. All421-norm ablation was already paid and
+   still leaves the full score gap, so do not repeat that q-only experiment.
+   Prepare one calibrated passive native/learner Q, attended K/V and attention-output
+   seam capture, then analyze identical operands on CPU/operation references.
+   No shortened row, manufactured reward/update,
    or inference-component substitution for a complete GRPO cycle.
 4. **Small GRPO continuation.** Task46 completed all six original attempts with
    zero rewards, so Adam was correctly skipped. Its current job249.115s excludes
    the earlier failure/regrade/scheduling gap; whole logical-cycle time/MFU is
    unknown. The next canonical TRAIN task is#47 requests_7328. Snapshot/grader,
    exact carried-state and bounded worker/source admission remain prerequisites.
+   Its clean snapshot/published-tree check passed, but original reference pytest
+   exceeded the wrapper45s cap. No reference grade/reward or empty arm was earned;
+   assess the command lifetime before a bounded append-only retry.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official
    large31B GRPO notebook was found; any adaptation must be labeled. The isolated
-   package lock is prepared; installation needs an enforceable aggregate disk
-   bound. Do not change the native vLLM environment or download the19GB model
+   package lock is prepared. A removed tiny CPU container proved a private tmpfs
+   kernel quota through actual ENOSPC; no packages or models were installed.
+   A persistent isolated runtime, RAM budget and model storage still need a
+   concrete plan. Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 
 ## Evidence and next verification

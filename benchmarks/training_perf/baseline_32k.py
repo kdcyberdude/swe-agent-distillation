@@ -1,6 +1,6 @@
 """Quiet local four-recipe 32K baseline graphs from retained evidence only."""
 import csv
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 from pathlib import Path
 from urllib.parse import quote
@@ -77,6 +77,16 @@ def build():
                     card['evidence'].append(link(RESEARCH/name))
             if (RESEARCH/'baseline32k-large-attention-fused-op-integration-readout-v1.json').exists():
                 card['dependency'] = 'The 4× operation candidate remains provisional. Full attention failed shared forward and query-gradient accuracy checks; the smaller launch tiles were slower. Sustained MFU still needs verification.'
+            clock = RESEARCH/'baseline32k-event-completion-probe-actual-readout-v1.json'
+            if clock.exists():
+                card['evidence'].append(link(clock))
+            stages = RESEARCH/'baseline32k-large-attention-sparse-stage-analysis-v1.json'
+            if stages.exists():
+                card['evidence'].append(link(stages))
+            if card['current_experiment'] == 'baseline32k-large-SFT600-original-query600-v1':
+                card['dependency'] = 'Measuring the unchanged training loop for at least ten minutes after warm-up. Actual minute-by-minute useful work and bandwidth coverage are pending; the fused kernel remains provisional.'
+        if card['current_experiment'] in ('baseline32k-small-SFT600-original-query600-v1', 'baseline32k-small-SFT600-original-query600-v2'):
+            card['dependency'] = 'Measuring the original small training loop after warm-up. Ten-minute and per-minute bounds are pending; numerical and training quality remain held.'
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
@@ -107,6 +117,59 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
+        measured_path = RESEARCH/'baseline32k-large-SFT600-observer-query600-actual-readout-v1.json'
+        measured = read(measured_path) if size == 'large' else None
+        if measured and measured.get('native_runtime_complete') and measured.get('observer_capture_complete'):
+            latest_job = JOBS/measured['label']
+            latest_summary = read(latest_job/'worker/summary.json')
+            start = datetime.fromisoformat(latest_summary['observer']['t0_UTC'])
+            bounds = measured['useful_FLOPs']['whole']
+            card.update(average_mfu_pct=bounds['MFU_pct'],
+                average_mfu_range=[bounds['MFU_lower_pct'], bounds['MFU_upper_pct']],
+                productive_seconds=600, updates=measured['original_native_loop_energy']['updates'],
+                minute_measurement=measured['useful_FLOPs'],
+                counter_600_measurement=measured['counters'],
+                common600_energy_joules=measured['common600_energy_joules'],
+                common600_power_watts=measured['minutely_average_board_watts'],
+                dependency='Ten-minute MFU is bounded at12.13–12.25%; individual minutes vary. The 25% target and training-quality checks remain unmet. Exact power for those same minutes is unknown.',
+                board_energy_scope=measured['energy_scope'])
+            card['evidence'].append(link(measured_path))
+            energy = measured['original_native_loop_energy']
+            card['average_power_watts'] = energy['joules']/energy['seconds']
+            card['average_power_scope_seconds'] = energy['seconds']
+            complete_windows = all(row['full_window_counter_coverage']
+                for device in measured['counters'] for row in device['windows']) and len(measured['counters']) == 6
+            if complete_windows:
+                card['average_memory_pct'] = 100*sum(row['DRAM_PCIe_read_write_GB_s_lower'][0]
+                    for device in measured['counters'] for row in device['windows'])/10/8400
+                card['memory_average_kind'] = 'common600 lower bound; straddling counter bytes bounded'
+            for window in measured['useful_FLOPs']['windows']:
+                b = window['full_six']
+                at = (start+timedelta(seconds=60*(window['index']+1))).isoformat()
+                card['charts']['mfu'].append(dict(at=at, value=b['MFU_pct'],
+                    lower=b['MFU_lower_pct'], upper=b['MFU_upper_pct'], series='60-second MFU bounds',
+                    note='Original common ten-minute interval · uncertain boundary work stays a range · quality pending', href=link(measured_path)))
+                devices = [device['windows'][window['index']] for device in measured['counters']]
+                if len(devices) == 6 and all(row['full_window_counter_coverage'] for row in devices):
+                    for column, series, reference in [(0, 'Memory', 8400), (1, 'PCIe read', 6*31.5076923077), (2, 'PCIe write', 6*31.5076923077)]:
+                        lo = 100*sum(row['DRAM_PCIe_read_write_GB_s_lower'][column] for row in devices)/reference
+                        hi = 100*sum(row['DRAM_PCIe_read_write_GB_s_upper'][column] for row in devices)/reference
+                        card['charts']['bandwidth'].append(dict(at=at, value=None, lower=lo, upper=hi,
+                            series=series+' · 60-second bounds', note='All-six device counters · straddling samples bounded, no interpolation · PCIe endpoint reference', href=link(measured_path)))
+            delta = RESEARCH/'baseline32k-large-attention-fused-direct-delta-readout-v1.json'
+            if delta.exists():
+                card['evidence'].append(link(delta))
+            latest_telemetry = latest_job/'worker/telemetry.csv'
+            sampled = {}
+            with latest_telemetry.open() as file:
+                for row in csv.DictReader(file):
+                    if row['board_power_watts'] and 0 <= datetime.fromisoformat(row['utc']).timestamp()-start.timestamp() <= 600:
+                        sampled.setdefault(row['utc'][:19], {})[row['uuid']] = row
+            for rows in sampled.values():
+                if len(rows) == 6:
+                    card['charts']['power'].append(dict(at=max(row['utc'] for row in rows.values()),
+                        value=sum(float(row['board_power_watts']) for row in rows.values()), series='Six boards · latest samples',
+                        note='Six readings in the same UTC second · host timestamps · sampled power, not exact minute energy', href=link(latest_telemetry)))
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
@@ -156,6 +219,20 @@ def build():
     if cache_result and cache_result.get('layer_attribution_admitted'):
         cards[3]['evidence'].append(link(cache))
         cards[3]['dependency'] = 'Reading the existing GPU cache preserved the original rollout result. Comparing its values with the full learner input is next; no qualified complete-cycle training MFU yet.'
+    learner = JOBS/'baseline32k-large-grpo-original-first-wave-passive-learner-KV-q-diagnostic-v12/receipt.json'
+    learner_result = read(learner)
+    if learner_result and learner_result['exit_code'] != 0:
+        cards[3]['evidence'].append(link(learner))
+        cards[3]['dependency'] = 'The learner comparison stopped at an attention-backend setup guard before producing values. Its binding is being corrected against the actual loader; complete-cycle training MFU remains unknown.'
+    learner = RESEARCH/'baseline32k-large-grpo-cycle-cost-screen-readout-v13.json'
+    learner_result = read(learner)
+    if learner_result and learner_result.get('native_vs_learner_KV_comparison_admitted'):
+        cards[3]['evidence'].append(link(learner))
+        cards[3]['dependency'] = 'The learner reproduced the earlier score and revealed differences before attention. The original score check still fails; no learner update or qualified complete-cycle training MFU yet.'
+    norm = RESEARCH/'baseline32k-large-grpo-layer0-norm-endpoint-readout-v1.json'
+    if norm.exists():
+        cards[3]['evidence'].append(link(norm))
+        cards[3]['dependency'] = 'A retained-row check found different BF16 rounding between normalization implementations. The full score mismatch remains unresolved; no qualified complete-cycle training MFU yet.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
@@ -267,6 +344,7 @@ const D=__DATA__, ns='http://www.w3.org/2000/svg';
 const all=D.panels.flatMap(p=>Object.values(p.charts).flat()),ts=all.map(p=>Date.parse(p.at)),lo=ts.length?Math.min(...ts):Date.now()-600000,hi=ts.length?Math.max(...ts):Date.now();
 const fmt=t=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(t));
 const val=(x,s='%')=>x==null?'Unknown':x.toFixed(2)+s;
+const mfuVal=p=>p.average_mfu_range?p.average_mfu_range.map(x=>x.toFixed(2)).join('–')+'%':val(p.average_mfu_pct);
 document.querySelector('#refresh').textContent='Refreshed '+new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'}).format(new Date(D.refreshed_utc))+' IST';
 function element(tag,attrs={},parent){let e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(parent)parent.append(e);return e}
 function chart(box,points,kind,powerReference=3150){
@@ -276,14 +354,15 @@ for(let v of [0,top/2,top]){element('line',{x1:42,x2:480,y1:y(v),y2:y(v),stroke:
 for(let[t,anchor]of [[lo,'start'],[(lo+hi)/2,'middle'],[hi,'end']]){let text=element('text',{x:42+438*(t-lo)/Math.max(1,hi-lo),y:139,'text-anchor':anchor,fill:'#888','font-size':10},svg);text.textContent=fmt(t)}
 if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fill:'#999','font-size':12},svg);text.textContent='No measured '+(kind==='mfu'?'training MFU':kind==='bandwidth'?'byte bandwidth':'board power')+' yet';return}
 if(kind==='mfu'){element('line',{x1:42,x2:480,y1:y(25),y2:y(25),stroke:'#bbb','stroke-dasharray':'4 4'},svg);let text=element('text',{x:475,y:y(25)-4,'text-anchor':'end',fill:'#999','font-size':9},svg);text.textContent='25% target'}
+for(const p of points){if(p.value!=null||p.lower==null||p.upper==null)continue;let color=kind==='mfu'?'#3775ca':p.series.startsWith('Memory')?'#329b75':p.series.startsWith('PCIe read')?'#9b65ba':'#c27099';let a=element('a',{href:p.href,target:'_blank'},svg),l=element('line',{x1:x(p.at),x2:x(p.at),y1:y(p.lower),y2:y(p.upper),stroke:color,'stroke-width':5,'data-measurement':'range'},a),title=element('title',{},l);title.textContent=p.series+' · '+val(p.lower)+' to '+val(p.upper)+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;}
 let series={};for(const p of points)(series[p.series]??=[]).push(p);
 for(const[name,ps]of Object.entries(series)){let color=kind==='mfu'?'#3775ca':kind==='power'?'#db9843':name.startsWith('Memory')?'#329b75':name.startsWith('PCIe read')?'#9b65ba':'#c27099';
 let segment=[];function draw(){if(segment.length)element('polyline',{points:segment.map(p=>x(p.at)+','+y(p.value)).join(' '),fill:'none',stroke:color,'stroke-width':1.4,opacity:kind==='bandwidth'?.5:1},svg);segment=[]}for(const p of ps){if(p.value==null){draw();continue}segment.push(p)}draw();
 for(const p of ps){if(p.value==null)continue;let a=element('a',{href:p.href,target:'_blank'},svg),c=element('circle',{cx:x(p.at),cy:y(p.value),r:kind==='power'?1.5:3,fill:color},a);c.addEventListener('pointerenter',event=>{let t=document.querySelector('#tip');t.textContent=name+' · '+val(p.value,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;t.style.display='block';t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=event.clientY+12+'px'});c.addEventListener('pointerleave',()=>document.querySelector('#tip').style.display='none')}}}
-for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+val(p.average_mfu_pct)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
+for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+mfuVal(p)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
 for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · '+(p.power_scope||'all allocated GPU boards')]]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key,p.power_reference_watts);article.append(box)}
 let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence';detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?' · '+Math.round(p.input_tokens_per_second)+' input tokens/s · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
-document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th></tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+val(p.average_mfu_pct)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td></tr>').join('');
+document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th></tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+mfuVal(p)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td></tr>').join('');
 document.querySelector('#scope').textContent=D.reference_scope;for(const e of D.activity){let li=document.createElement('li'),a=document.createElement('a');a.href=e.href;a.textContent=(e.at?fmt(Date.parse(e.at))+' IST · ':'')+e.status+' · '+e.label;li.append(a);document.querySelector('#activity').append(li)}
 </script></html>'''
 
