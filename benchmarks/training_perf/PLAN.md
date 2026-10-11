@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 09:25 IST. All four training recipes are active:
+Updated: 11 October 2026, 16:35 IST. All four training recipes are active:
 small SFT, large SFT, small GRPO and large GRPO. The original goal is incomplete.
 Keep this plan short; immutable receipts retain previous attempts and failures.
 
@@ -46,6 +46,31 @@ whole-cycle gains. Do not enlarge the numerator with surrogate or frozen-base
 backward work that was not executed, or silently change the reference/allocation.
 
 ## Current evidence
+
+The full GRPO work now has three committed packets: native IR QKV/RoPE
+operation fusion (`5679b3ef1d5`), actual direct peer/IPC adapter transfer plus
+safe reload preparation (`8e87fc0577c`), and retained32K BF16 precision repair
+with independent scalar references (`e99011b6f2f`). These are component results,
+not a qualified training gain.
+
+New native large-model evidence: all six ranks completed actual32K layers56–59
+forward/input-VJP/all14 LoRA gradients, with eight resident raw gathers,
+17.26GiB allocated /19.61GiB maximum reserved per rank. The initial all60 run
+failed in final-layer59 attention backward: full FP32 gQ needed2GiB while14
+additional saved boundaries were resident. A separate exact full32K local/global
+comparison now passes all1,207,959,552 gQ/gK/gV elements after storing the
+single-writer gQ tiles directly in BF16, saving1GiB global /0.5GiB local.
+FP32 K/V fan-in and every matrix/reduction operation remain unchanged.
+The full60 retry `grpo31-native-full60-decoder-32k-query-storage-v3` is prepared
+and queued with650s rank /680s controller /700s queue bounds,22GiB allocator
+and23GiB board-added cap per rank. Full-model fit, head/loss/Adam, numerical,
+training-quality and whole-cycle MFU remain unqualified. GPU6 is excluded.
+
+The local three-plane arithmetic repair passes the two originally certified
+cancellation coordinates. Of its two remaining gK outliers, an exact scalar
+oracle attributes one to the old FP32 reference; the other is a real small
+candidate error. Preserve all unchanged thresholds and failures. Global
+numerical and actual full-policy quality checks remain dependencies.
 
 | Scope | Measurement | Qualification |
 | --- | --- | --- |
@@ -93,13 +118,23 @@ copies from the eventual performance path. Compare matching observer scopes.
 
 ## Execute, assess, revise
 
+Current priority is the user's full GRPO request, while preserving the unfinished
+large SFT utilization goal. The previous goal turn produced actual kernel and
+transfer evidence. The current boot and queue owners were rechecked; historical
+closures remain attached to their original boot, not relabeled as current runs.
+
 | Priority / owner | Next bounded decision | Verification |
 | --- | --- | --- |
-| Small SFT / default agent CPU43; root allocation | Prepare32K admitted inputs and streaming local/global attention with GPU-resident checkpointing; bounded operation and fit checks before genuine sustained training. | Existing8K guards and dense global attention do not qualify32K. At32K one8-head BF16 dense score is16GiB and FP32 probability32GiB. Packing must preserve document masks, positions and original loss weights; packed short spans remain a separate cohort. |
-| Large SFT / default agent CPU44; root | Replace the short-context checkpoint/cache memory plan with GPU-resident grouped recomputation; prepare32K local/global attention operation before distributed fit. | Sixty saved BF16 decoder inputs atT32768/H5376 consume19.6875GiB/rank before weights and active layers. Current gate/up retention and graph shape guards need a measured32K plan; widening limits alone cannot fit22GiB cards. Short-context graphN1 remains held. |
-| Small GRPO / default agent CPU45; root | Audit exact prompt/output budgeting and learner32K attention/activation fit, then prepare original K6 complete cycle on the32K-capable route. | Corrected current task#5 reference passes, baseline fails its expected pytest target, exact owned containers cleaned up. Preserve objective/seeds/tools/grading/reload and zero-variance no-update semantics. Actual balanced32K boundary and current fast learner qualification remain pending. |
-| Large GRPO inference / default agents CPUs43/45; root allocation | Profile original native M2 model-call intervals; prepare mixed256/512-head Q/K/V normalization and RoPE fusion while preserving native W4 Marlin and sampling. | Norm-chain operation is closed on both GPU architectures. Current native actor coverage and inference share remain unknown. Profile reserves all0–5 for inherited global lease isolation, loads onlyGPU0, bounds240s/50GiB host and preserves original requests/cleanup. No inference speedup is promoted. |
-| Large GRPO learner / root | Reuse original-weight projection proof; integrate genuine native full-policy VJP into a32K-capable GPU-resident learner and original TRAIN#6 rich_3882 cycle. | Original checkpoint operation passes. Current32K native serving/KV capacity, full-policy gradients, Adam/export/reload and whole cycle still require evidence. M6 decode partial-ledger intensity19.10FLOP/B would need2.742TB/s for25% of one5090; learner and cycle MFU stay separate. |
+| Root / CPU43 then GPU5 | Resolve the one certified residual local precision error, then test global repair on the retained fixture. | Three-plane same-fixture result is retained. Two old certified errors repaired; one remaining candidate error is real and one old FP32 outlier is reference error. Keep original budgets; no full numerical promotion. |
+| Default Sol agent / CPU45; root allocation | Measure the full60 decoder32K VJP after byte-exact query-storage repair; all sources pinned. | Four-layer operation passes all6 ranks. Full60 backward hit the2GiB global gQ buffer. Direct BF16 final stores are byte-exact at32K; full retry bounds650/680/700s with22GiB allocator. New controller parent-death cleanup passed an actual CPU kill test. Fit and quality remain separate. |
+| Root / next native-policy decision | Complete native actor/learner norm, attention, RoPE, head and LoRA gradient alignment; then genuine original K6 update. | No actor-valued surrogate gradients. Preserve original objective, action masks, rewards, Adam, RNG and consumed-group history. Full60-layer fit and balanced16K+16K serving remain dependencies. |
+| Root / reload integration | Bind direct P2P staging and actor-local CUDA IPC into complete adapter reload. | Actual four-tensor changing-payload transfer passedGPU2→GPU0→separate actor process. Full100/220 tensors, actual vLLM slot, exact actor environment, request/graph quiescence and TP2 remain unqualified. Single-slot failure is fail-closed; preserve donor storage until retirement ACK. |
+| Root / sustained measurements | After genuine updates and full-cycle prerequisites, measure the original whole cycle and learner separately for600 productive seconds. | Include tools/grading/reload/stalls and all allocated GPUs. Throughput, measured board energy, DRAM and PCIe bandwidth have explicit scopes.25% useful MFU is still unearned; component timing and extra arithmetic never enlarge useful work. |
+
+Large and small SFT reuse the32K attention and grouped resident-lifetime work
+where their contracts match. No short-context repetition or training for charts
+is queued. The original nativeM2 profile failed before an original request,
+with a readiness deadline; retain that failure. Its process is terminal.
 
 Historical compiler/readiness/parent/request failures remain immutable. The initial first-local observer failed before training due to a missing outer plan. Its source-only recovery also fixes the candidate corpus/witness identity join; both corrected control and candidate completed genuine original Adam1 captures; the one-pass localized array diagnosis is closed and same-input FP32 operation references are next. Keep that failure unchanged. Metadata recovery uses retained results; no training runs exist solely
 to populate the dashboard. Prepare native M2 before M6 or multi-GPU inference.
