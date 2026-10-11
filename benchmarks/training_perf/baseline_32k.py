@@ -80,16 +80,16 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
-    for card,size,dependency in [(cards[2],'small','Task31 closed with six zero rewards, an audit and a verified reload; the original rule skipped Adam. The resumed job lasted721 seconds, but retained earlier attempts and scheduling gaps prevent a continuous full-cycle baseline. Task40 is being prepared in the original order. Genuine updates and numerical qualification are still required.'),
+    for card,size,dependency in [(cards[2],'small','Task40 completed six fresh original attempts over875.55 seconds. All rewards were zero, so the original rule skipped Adam; the score correspondence check remains outside tolerance. A genuine learner update and numerical qualification are still required.'),
                                   (cards[3],'large','Task8 collection closed with three original episodes; the service lifetime budget held attempts3–5. Complete the remaining original attempts and a genuine learner update before reporting full-cycle MFU.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
-    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN31-fullcycle-v4/worker/full-cycle-parent.json'),
-        link(JOBS/'baseline32k-small-grpo-TRAIN31-fullcycle-v4/receipt.json')]
+    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN40-fullcycle-v5/worker/full-cycle-parent.json'),
+        link(JOBS/'baseline32k-small-grpo-TRAIN40-fullcycle-v5/receipt.json')]
     cards[3]['evidence'] = [link(JOBS/'baseline32k-large-grpo-counter-only-preflight-v1/worker/result.json'),
         link(JOBS/'baseline32k-large-grpo-TRAIN8-collection-v5/job.json')]
-    measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json')
+    measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
         card.update(status='No qualified complete-cycle result yet · GPUs0+2 only',
@@ -98,13 +98,13 @@ def build():
             average_power_watts=measured['board_energy']['mean_gpu_board_watts'],
             board_energy_joules=measured['board_energy']['joules'],
             board_energy_scope=measured['board_energy_scope'],
-            power_scope='GPUs0+2 · current resumed job only',power_reference_watts=1025,
+            power_scope='GPUs0+2 · fresh task40 cycle',power_reference_watts=1025,
             memory_average_kind='current-job lower bound; unsampled intervals unknown',
             average_memory_pct=100*sum(row['current_job_mean_gb_s_lower_bound'][2]
                 for row in measured['per_board_averages'].values())/2800,
             bandwidth_coverage=measured['per_board_averages'],
             unsampled_reserved_GPUs=measured['unsampled_GPU_indices'])
-        card['evidence'].append(link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json'))
+        card['evidence'].append(link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json'))
         power = {}
         for gpu,points in measured['board_power_points'].items():
             for point in points:
@@ -113,7 +113,7 @@ def build():
             if len(rows)==2:
                 card['charts']['power'].append(dict(at=max(p['at_utc'] for p in rows.values()),
                     value=sum(p['board_watts'] for p in rows.values()),series='GPUs0+2',
-                    note='Resumed job only · includes waits/audit/zero-variance skip · other four reserved boards unknown',
+                    note='Fresh task40 cycle · includes waits/audit/zero-variance skip · other four reserved boards unknown',
                     href=link(JOBS/measured['job']/'worker/telemetry.csv')))
         for gpu,points in measured['bandwidth_points'].items():
             buckets = {}
@@ -125,12 +125,13 @@ def build():
                 for field,series in [('DRAM_reference_pct','Memory'),
                         ('PCIe_read_reference_pct','PCIe read'),('PCIe_write_reference_pct','PCIe write')]:
                     duration = sum(p.get('seconds',0) for p in rows)
-                    value = sum(p[field]*p['seconds'] for p in rows)/duration if duration else None
+                    value = (sum(p[field]*p['seconds'] for p in rows)/duration
+                        if duration and all(p.get(field) is not None for p in rows) else None)
                     card['charts']['bandwidth'].append(dict(at=last['at_utc'],value=value,
                         series=series+' GPU'+gpu,
-                        note='Sampled intervals only · '+last.get('phase','unknown gap')+' · gaps unknown · current resumed job',
+                        note='Sampled intervals only · '+last.get('phase','unknown gap')+' · gaps unknown · fresh task40 cycle',
                         href=link(Path(last['evidence'])) if 'evidence' in last
-                            else link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json')))
+                            else link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')))
         card['charts']['bandwidth'].sort(key=lambda point:point['at'])
     measured_path = RESEARCH/'baseline32k-large-grpo-cycle-graph-data-v5.json'
     measured = read(measured_path)

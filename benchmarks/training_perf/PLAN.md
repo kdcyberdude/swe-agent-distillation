@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 21:55 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 22:14 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -74,8 +74,16 @@ rewards are zero; the original rule skipped backward/Adam, then completed the
 audit, adapter reload and fresh optimizer/RNG restore. The audit has a0.975
 maximum action-logprob discrepancy versus the declared0.1 correspondence
 limit; numerical/pilot/broader qualification remain held. No genuine learner
-update or continuous full-cycle baseline is claimed. Prepare the next canonical
-TRAIN task#40 rich_3468, with original seeds/objective and a fresh complete group.
+update or continuous full-cycle baseline is claimed. The fresh canonical
+TRAIN task#40 rich_3468 closed at22:04:50 IST:878.950s job/875.550s parent,
+all six new original attempts and48 acting calls/15,317 action tokens.
+All rewards were zero, so original backward/Adam remained skipped. Prior
+zero-step optimizer/RNG/consumed state carried exactly once; no old group retrained.
+Actual correspondence mean0.01605 passes0.02, maximum0.67674 exceeds0.1.
+Keep numerical/pilot/broader qualification held. Current-job DRAM≥94.819GB/s
+(≥3.386% of actual two-card2800GB/s reference), board energy182,937.219J/
+mean209.756W; counter coverageGPU0 91.57%,GPU2 5.02%, missing bytes unknown.
+Prepare the next canonical TRAIN task without reading outcomes.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -105,9 +113,15 @@ whole-parent DRAM≥463.315GB/s (≥5.52% of8400GB/s), six-board mean442.91W,
 measured energy756,913.914J. Collection has0 Adam and0 complete cycles.
 The actual CPU observer audit passed in1.145s with all original owner/episode
 and numeric-epoch gates. The first CURRENT chunk reader retained a missing
-nested-receipt route failure before output; fix that source route to the actual
-six-card receipt, never manufacture a four-card queue receipt. Continue only
-original pending seeds3–5 after exact native CURRENT/prefix closure.
+nested-receipt route failure before output. The append-only route correction
+passed all six actual chunk exports and three native joins; original stable-epoch
+assembly and independent source review preserve the paid0–2 prefix exactly.
+Epoch1 continuation v6 was dispatched with fresh leases and484-source review,
+but its wrapper rejected the original --capacity child argument during startup;
+no seed3–5 was consumed. Retain that closed failure. Prepare an append-only
+argument-routing repair and a fresh exclusive admission; never reroll paid0–2
+or manufacture a four-card queue receipt. Actual-job-bound reader PREPs remain
+held until a successful closed epoch exists.
 
 ## Execution order and resource discipline
 
@@ -118,10 +132,10 @@ original pending seeds3–5 after exact native CURRENT/prefix closure.
 3. Dispatch bounded genuine small-GRPO and large-GRPO cycles with explicit original
    tasks/seeds, phase accounting and counters; move past real zero-variance groups
    in canonical TRAIN order. No invented rewards, repeated consumed groups or fakeq.
-   Fresh small task40 now runs under the exclusive six-card lease, actual actors/learner
+   Fresh small task40 closed under the exclusive six-card lease, actual actors/learner
    on0+2: independent328-source review passed, original task reset/grader passed,
-   and the exact prior zero-step optimizer/RNG/consumed-group state carries once.
-   Collect all six fresh original seeds; task31 actor rows are never reused.
+   and the exact prior zero-step optimizer/RNG/consumed-group state carried once.
+   All six fresh original seeds earned zero; task31 actor rows were never reused.
 4. Close>=600s trajectories and update the same four graphs. Keep missing evidence
    unknown; then revise the optimization plan from measured bottlenecks.
 
@@ -156,13 +170,29 @@ evidence links were verified in a GPU-disabled browser.
 Research is parallel with the baseline critical path. Unsloth notebook source is
 pinned to8daba2b3ee978ac22c3573f1ff1728683a1a6e3e; default dataset/model/loss
 comparability and actual convergence evidence are checked before a reference run.
-The user is choosing whether Unsloth is a separate cohort or the main baseline.
-Default: retain original SWE/QAT cohorts and use separate Unsloth references.
+The user confirmed separate Unsloth baselines. Retain original SWE/QAT cohorts
+and prepare separate32768-cap references using the pinned default datasets.
+The existing environment lacks the required training libraries and has notebook
+version conflicts; resolve a separate environment without changing pinned runners.
+Local E2B payload matches the pinned repository but loader metadata differs.
+31B four-bit loader equivalence and the absence of an official31B GRPO script
+remain preparation dependencies. A second full31B BF16 copy exceeds free disk.
+No Unsloth run or convergence result is claimed.
 The Stanford H100/NVLink interpreter-megakernel and AMD MI350 Fleet scheduling
 ideas need hardware/workload adaptation; published gains do not apply directly
 to our mixed4090/5090 PCIe hardware. Harness evolution/context management and
 Korean vocabulary pruning are different interventions; they cannot count as
 unchanged-objective hardware utilization improvements.
+
+The original large acting-only and one-real-segment learner phases each use one
+compute rank:209.5/1124.1=18.637% of the six-card nominal denseBF16 reference
+before overhead. This is a conditional schedule ceiling, not a hardware limit;
+other concurrent useful work changes it. After unchanged baseline closure, the
+first structural hypothesis is multiple genuine learner segments per collective
+round with the same all-action objective. Measure memory/cost and qualify reduction
+and gradients; faster dummy work or inference-only kernels cannot meet the target.
+See [primary-paper hypotheses](research/baseline32k-paper-hypotheses-20261011.md)
+and [separate Unsloth readiness](research/baseline32k-unsloth-reference-readiness-v1.json).
 
 Historical source snapshots, failures and numerical controls remain immutable.
 Commit owned changes only; preserve foreign edits and retained payloads.
