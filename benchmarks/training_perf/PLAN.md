@@ -309,9 +309,43 @@ The two default agents now own these independent startup repairs; root owns
 fresh admission and controlled GPU dispatch. Inference600 observer preparation
 resumes after the small admission route is ready. Existing inference30s/64-row
 profiling excludes prefill and cannot be stretched into a600-second baseline.
-Cost6 is frozen with actual CPU guard/context restoration checks and independent
-review. It permits the original eval/no-grad audit while rejecting eval with
-gradients; training, non-shared KV, ownership, math and q gates are preserved.
-It is prepared and held for small10's exclusive lease release and fresh root
-admission. Prepare the original longest-context nativewave21 as a conditional
-next cost screen; dispatch only if cost6's parity evidence warrants it.
+Cost6 reached the real score comparison and failed the unchanged mean0.02/max0.10
+limits on all six ranks; it ran no backward or optimizer step. The longest-context
+wave21 remains held. The actor's native-IR standalone RMS path differs from the
+learner's native CUDA norm; test this specific arithmetic seam before interpreting
+the correspondence failure as a derivative error.
+Norm8 stopped after21.871s at an input-requires-grad guard during the original
+no-grad audit. Actual CPU Torch proves a flagged input/view can exist without
+constructing a backward graph. Prepare append-only9 that preserves the no-grad
+requirement and zero backward/AVG/Adam, changing only that incorrect flag guard.
+No numerical improvement or full-body equivalence is inferred from norm8.
+
+Small10 retained five paid Task46 attempts before its collector rejected the
+fifth candidate's indentation error. An unchanged native grader on that exact
+patch/image/tests now returns exit4, resolvedFalse and failed-candidate reward0.
+The first grader invocation failed before grading because its512MiB address-space
+limit blocked Docker's Go runtime; the32GiB virtual-address retry retained the
+same4GiB Docker RAM bound and finished in4.059s. Validate the original trajectory,
+density, actor identity and source joins before promoting prefix0–4; collect only
+undispatched attempt5. Preserve unknown whole-cycle time across the scheduling gap.
+
+The two SFT timing adapters now have exact native source inverses and independent
+CPU reviews. Observation overflow preserves native work and marks capture unknown.
+They still need common post-warmup clock ingress, runtime capacity/overhead checks
+and actual counters/quality joins. Broad host bounds can produce zero minute lower
+bounds; that means insufficient timing evidence, not a hardware limit.
+
+Norm9 reached the actual six-call comparison in30.036s and still failed all six
+max-error gates. Outliers above0.1 fell from45 to34, but some ranks worsened and
+the dominant rank1 first action remained1.7426 apart. This is no qualified gain.
+The actual sampled token100, position1610 and independent CURRENT raw-head score
+agree within6e-7; captured actor hidden values were not saved. Test M<=128 versus
+M1 and a bounded FP32 reference on identical actual learner hidden states before
+attributing the mismatch to the body/cache. No norm variants or relaxed gates.
+
+The actual small prefix producer validated40 earned density calls in0.925s,
+preserving all five old actor identities/rows and native failed rewards. Prefix
+reuse is qualified; the six-attempt group, learner and whole-cycle measurements
+are not. Prepare the exact only-index5 continuation with original carry-once
+guards and an explicit unknown joined whole-cycle time. Keep Unsloth references
+separate as confirmed by the user; no installation or training result is claimed.

@@ -80,19 +80,23 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
-    for card,size,dependency in [(cards[2],'small','Task43 completed with the original zero-variance optimizer skip. Task46 is running with fresh admission and the original seeds. Numerical correspondence and genuine learner updates remain required; no training MFU is inferred from collection.'),
-                                  (cards[3],'large','All six original Task8 attempts and score-data joins passed, with rewards 1/0/0/0/0/1. GPU2 final-collection bandwidth remains unknown. The repaired first parallel-wave diagnostic is prepared, waiting for small GRPO\'s exclusive reservation to end and fresh admission. A genuine learner update remains required for full-cycle MFU.')]:
+    for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
+                                  (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
-    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN43-fullcycle-v8/worker/full-cycle-parent.json'),
-        link(JOBS/'baseline32k-small-grpo-TRAIN43-fullcycle-v8/receipt.json')]
+    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN46-fullcycle-v10/worker/full-cycle-parent.json'),
+        link(JOBS/'baseline32k-small-grpo-TRAIN46-fullcycle-v10/receipt.json'),
+        link(RESEARCH/'baseline32k-small-grpo-cycle-failure-readout-v10.json'),
+        link(RESEARCH/'baseline32k-small-grpo-task46-native-attempt4-readout-v1.json'),
+        link(RESULTS/'baseline32k-small-grpo-task46-prefix-v1/result.json')]
     cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v2/handoff_result.json'),
-        link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v5/receipt.json')]
-    cards[2]['evidence'].append(link(JOBS/'baseline32k-small-grpo-TRAIN46-fullcycle-v9/receipt.json'))
-    prepared = RESEARCH/'baseline32k-large-grpo-cycle-cost-screen-PREP-v6.json'
-    if prepared.exists() and not (JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6').exists():
-        cards[3]['next_prepared_experiment'] = 'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6'
+        link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6/receipt.json'),
+        link(RESEARCH/'baseline32k-large-grpo-cycle-cost6-parity-readout-v1.json'),
+        link(RESEARCH/'baseline32k-large-grpo-norm9-q-readout-v1.json')]
+    prepared = RESEARCH/'baseline32k-large-grpo-cycle-cost-screen-PREP-v10.json'
+    if prepared.exists() and not (JOBS/'baseline32k-large-grpo-original-first-wave-common-hidden-head-q-diagnostic-v10').exists():
+        cards[3]['next_prepared_experiment'] = 'baseline32k-large-grpo-original-first-wave-common-hidden-head-q-diagnostic-v10'
         cards[3]['evidence'].append(link(prepared))
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
