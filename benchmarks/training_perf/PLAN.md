@@ -1,18 +1,38 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 06:56 IST. Large SFT and both GRPO inference
-tracks are active. Small SFT remains parked. The original goal is incomplete.
+Updated: 11 October 2026, 09:25 IST. All four training recipes are active:
+small SFT, large SFT, small GRPO and large GRPO. The original goal is incomplete.
 Keep this plan short; immutable receipts retain previous attempts and failures.
 
 ## Required outcome
 
-Large SFT must sustain **at least 25% useful MFU for 600 productive seconds**
-on exclusive GPUs 0–5, with genuine Adam updates and preserved training quality.
+Each recipe must sustain **at least 25% useful MFU for 600 productive seconds**,
+with genuine learner updates and preserved training quality. Large SFT comparisons
+reserve exclusive GPUs 0–5; other recipes retain their explicitly measured allocation.
 Include backward, communication, optimizer, checks and ordinary stalls. Continue
 toward hours of consistent training after this milestone. Frozen weights and
 productive transfers stay on GPUs through direct P2P; GPU 6 remains excluded.
 
-Useful MFU uses original useful model FLOPs divided by elapsed time and the fixed
+**All four recipes now target a 32,768-token context window.** This is the
+combined prompt, reasoning and generation ceiling, including chat templates,
+tool schemas and special tokens, as specified in `data/HARNESS_README.md` and
+the existing GRPO evaluation contract v2. Reserve output room from the actual
+rendered prompt; compact explicitly before it leaves no generation room.
+SFT and GRPO learner segments use the same ceiling. Qualify actual 32K
+forward/backward and the 16K-prompt/16K-output serving boundary, then sustained
+training and genuine complete cycles. Natural episodes need not generate 32K
+tokens. Padding and concatenated independent short documents do not establish
+32K attention-span qualification or enlarge useful work. Preserve document
+boundaries, positions, loss weights and the original GRPO objective.
+
+The earlier 8K small-SFT and short-context large-SFT measurements remain separate
+cohorts. None establishes sustained 25% MFU at 32K. Old full-32K capacity evidence
+may be reused only for the implementation and contract it actually represents.
+Pending shorter-context training trials are held; sources and receipts stay
+unchanged. See `context_contract.json` for the machine-readable target.
+
+Useful MFU uses original useful model FLOPs divided by elapsed time and each
+recipe's declared hardware allocation. Large SFT uses the fixed
 **1124.1 TFLOP/s dense BF16, FP32-accumulation reference**: three 5090s at 209.5
 and three 4090s at 165.2. Replay, packing and communication do not enlarge the
 numerator. GPU busy time is not MFU; this reference is not an attainable ceiling.
@@ -20,12 +40,21 @@ numerator. GPU busy time is not MFU; this reference is not an attainable ceiling
 GRPO needs faster original inference and genuine learner updates, with matched
 objectives, requests, samplers and quality. The asserted 70% inference share is
 currently unknown. Both recipes have **no qualified complete-cycle result yet**.
-Component improvements do not establish whole-cycle gains.
+Measure learner MFU and whole-cycle MFU separately, including inference, tools,
+grading and reloads in the latter. Component improvements do not establish
+whole-cycle gains. Do not enlarge the numerator with surrogate or frozen-base
+backward work that was not executed, or silently change the reference/allocation.
 
 ## Current evidence
 
 | Scope | Measurement | Qualification |
 | --- | --- | --- |
+| Small / large SFT actual 32K attention | Full **32,768-token local and global forward/backward** operations pass finite, geometry, launch-count, source and cleanup checks on the native head layouts. | Synthetic represented BF16 inputs; operation capacity only. Numerical accuracy, native full-model binding, training quality and sustained MFU remain unqualified. Six natural long examples contain32,078–32,212 tokens each; independent short-document packing is not32K attention evidence. |
+| 32K global attention allocator | Same live peaks **2.664 GiB small /6.227 GiB large**; expandable segments reduce reserved memory **7.973→2.742 GiB /11.994→6.297 GiB**. | Same source, geometry, board and allocator cap; diagnostic times may overlap disjoint probes. Distributed CUDA VMM peer visibility, NCCL and full-model lifetime are not qualified. |
+| Large-vLLM native norm/residual/norm fusion | Single CUDA operation passes all six BF16 represented-input cases on each architecture, byte-exact against native in these cases. Captured operation **1.939–1.954× on5090 /1.734–1.740× on4090**; eager Python prototype is slower. | Separate graph pools/static-output/lifetime/source/binary/cleanup checks pass. Three explicit native-call comparator; actual actor may already fuse part of the chain. No actor, training, quality or complete-cycle gain. |
+| Small SFT retained 48-update best | **25.1314% estimated useful MFU / 48 updates / 71.6467 s / 30,643.69 input tokens/s**; whole worker 87.1588 s. | Scoped historical endpoint qualification and strict attention-gradient holds remain separate. Not a600s result. The432-update successor below has separate duration/endpoint evidence; it does not inherit48-update quality. |
+| Small SFT sustained original six-batch AV route, 8K cohort | **432 Adam updates /651.177 s /24.8861% useful MFU /30,344.574 input tokens/s**; same-loop six-board **1,682,365.13 J**; queue668.735s. Ten complete60s windows decline25.2695→24.6979%. | Duration/count/cache/source-archive/cleanup and all seven endpoint payload scans pass;25% narrowly unmet. All600 Adam step scalars are432, all400 tensors/rank finite, allrank/full adapter hashes agree. Absolute gradients and fresh432-endpoint quality remain held; this is not32K qualification. |
+| Small SFT exact gradient transfer batching, 8K screen | **48 updates /71.4945 s /25.1849% useful MFU**; comparable throughput gain **0.213%**. | All294 gradient hashes, losses and norms exactly match the retained48-update control. No sustained32K claim; the gain alone projects only24.939% for the old432-update cohort. Do not rerun that cohort without a sufficient new hypothesis. |
 | Placement + exact-input replay, sustained large SFT | **111 Adam updates / 600.537 s / 19.796% MFU / 1813.302 input tokens/s**; same-interval six-board **2023.680 W / 1,215,293.854 J**. 100 update-aligned windows of at least 60 s span 19.512–20.055%. Whole child 635.489 s; queue 641.946 s. | Source/archive/runtime/672 placement rows and exactly one 351,104,240 B finite-state pass verified. Duration/accounting verified; numerical, pilot, broader quality and comparable gain held. 25% unmet. |
 | Placement + replay, short large SFT | 6 updates / 32.052 s / 20.066% MFU / 1953.198 W. | Closed source/runtime/finite; short provisional result in its own cohort. |
 | Previous sustained large SFT | 97 updates / 600.220 s / 17.318% MFU / 1991.835 W. | Closed source/runtime/finite; separate reduction/workload cohort and quality holds. |
@@ -37,6 +66,16 @@ Component improvements do not establish whole-cycle gains.
 | Small-GRPO fused actor without operand observers | Native **340 tokens / 5.480 s / 62.048 output tokens/s**, candidate **337 / 5.586 s / 60.329 output tokens/s**. | Original request/head/q/RNG/commit/graph and cleanup checks pass; earlier numerical prerequisite reused. Candidate throughput is lower in this pair; different completions, single request and remaining observers prevent a qualified performance comparison. Do not promote or repeat merely to seek a favorable result. |
 | Large-GRPO original M1 snapshot | Actual first ACTING request exported four selected-layer BF16 operands: **150,528 represented bytes / 161,662 B file**. | Parent export-reference check failed; original failure and cleanup retained. Offline exact metadata recovery and one independent payload read/hash pass; all operands finite. HTTP response content was not retained. No GEMM numerical, actor or cycle gain. |
 | Small-GRPO matched passive eager pair | Serial **810 tokens / 37.122 s**, concurrent **834 / 21.156 s**, with **392** simultaneous committed decode calls. | Both exact original request/source/head/nonzero adapter/native commit/prerequisite/interval/cleanup closures pass. Descriptive actor API interval ratio **1.755×**; completion lengths differ. Whole cycle, equivalent quality, energy, bandwidth and MFU remain unknown. |
+| Small-GRPO passive graph2 serial | **810 tokens / 10.293 s**; **808** actual cached one-row graph replays and two eager prefills. | Independent source/request/head/replay/prerequisite/interval/cleanup closure passes. Concurrent attempt failed its CPU-affinity guard and was cleaned up; no comparable concurrent timing. Component timing only; no quality or cycle promotion. |
+| Large-GRPO native TP2 communication | Both 5090 ranks pass **16 cases**, each with four changing eager and four graph epochs. Native small reductions use CUSTOM; large reductions use PYNCCL. | Direct GPU readiness/visibility and joined storage retirement verified in the diagnostic. NCCL logs show P2P/CUMEM. Access=1/native atomics=0. No model fit, latency, throughput or quality result. |
+| Large-GRPO native TP2 latency | Completed **18.427 s** job: native small graph reductions **12.720–14.416 µs**; 1024×5376 BF16 graph reduction **506.528 µs**. | Independent closure reconstructs all thirty corresponding local GPU-event samples per rank/case after ten warmups, input-ready before timing. Component durations include the measured invocation scope; physical PCIe bandwidth, actor speed and quality remain unknown. |
+| Large-GRPO shared-KV native M2 | Original requests completed once: **281 / 230 tokens**, host pair **15.291 s**; whole queued job **135.541 s**. | Independent closure verifies 511 unique committed tokens, 230 two-row steps, native density/finish joins and owned cleanup. One shared native backing is **4,831,313,920 B** under the unchanged **4,831,838,208 B** cap. Diagnostic timing includes observers; no actor or cycle gain. |
+| Large-SFT current same-forward attention capture | Child completed native warmup/reset/Adam1 on all six ranks and exported **16 BF16 components / 319,881,216 represented bytes** for original example4/layers0–1. | Parent failure retained; offline metadata recovery passes. GPU5 reproduces all8 captured Y/gQ/gK/gV components exactly; GPU4 shows small cross-architecture differences. Current and native FP32-reference relative L2 errors are about0.15–0.17%, with sparse coordinate outliers and zero row failures. FP32 oracle itself shifts across architectures; numerical/pilot/broader qualification remains held. |
+| Large-SFT reverse raw-weight prefetch | Actual queued warm/reset/Adam1 succeeds on all six ranks; raw237 / async236 / synchronous1 gathers, with finite220-parameter Adam state per rank. | Exact route/ordering closure passes. One-update diagnostic only, no comparable speedup or sustained/quality promotion. Current-route profile V4 child completed; stale parent verifier recovered offline. V2/V3 and parent failures remain retained and are not performance points. |
+| Large-SFT current complete profile | Rank5 trace **393,144,952 B / 191,003 kernels**. Attention120forward+60VJP has0.654s linked GPU union versus2.487s CPU scope duration; backward raw gathers0.551s. | Child completes original Adam1; parent rejects its stale256MiB verifier. Offline native/actual-observer metadata closure and one streaming trace read pass. Profile overhead included; gaps are observed opportunities, not proven removable time. Exact-arithmetic attention graph operation now passes on both SM120 and SM89; distributed integration is being prepared. |
+| Large-SFT exact-core graph operation | **GPU5 forward2.158× /VJP2.429×**, GPU4 forward1.607× /VJP1.921×; original represented BF16 inputs, copy/replay/owned clones included. GPU5 preparation0.699s. | Both architectures graph/native full outputs exact and finite; two keys, ledger/output lifetime and allocator caps pass. Operation gains do not establish full-training MFU or quality. Coordinated all-rank capture and actual multishape fit remain pending. |
+| Large-GRPO native resident input VJP | Synthetic native W4/BF16 operation passesM1/2/6/64: forward/dX relative L2≤0.1691%; reference spread≤1.612e-7, zero outliers, FP64calls0. Whole queue13.160s, extra GPU226,394,624B. | Actual controller/permit/source/library/UUID/cgroup/cleanup closure passes. Original checkpoint inverse, full-policy gradients, genuine optimizer updates and complete cycle remain pending. |
+| Large-GRPO original checkpoint resident input VJP | Actual layer0 Q packed-W4/scales inverse is exact; original8192×5376 projection passesM1/2/6/64 forward/dX numerical gates, zero outliers and FP64 calls. Selected original payload49,545,232B; extra GPU574,391,296B; queue16.083s. | Original-weight operation only. Full32K policy gradients, genuine optimizer updates, quality and complete cycle remain unqualified. |
 | Large-SFT first-local capture readout | One independent **466,570,448 B** pass; all **40** components finite. First shared-X/A LoRA Z differs at one coordinate by **7.63e-6**; layer0 base-output relative L2 differs by **7.68e-5**. Incoming layer1 q gradient differs by **1.642 relative L2**. | Diagnostics only. Small forward differences do not prove the cause of large downstream gradient changes; prepare same-input FP32 references before promotion. |
 | Large-SFT numerical capture pair | Both original reset/Adam1 arms succeeded: **220 gradients × 6 ranks per arm**. | Metadata and one independent **1,052,179,200 B** payload pass verify headers/SHA/finite gradients. The two examples staying on the same GPU architecture are exact; examples moving across architectures have substantial B-gradient differences (component relative L2 up to 1.622). This comparison lacks an absolute reference; numerical and quality promotion remain held pending localization. |
 
@@ -56,10 +95,11 @@ copies from the eventual performance path. Compare matching observer scopes.
 
 | Priority / owner | Next bounded decision | Verification |
 | --- | --- | --- |
-| Large SFT / CPU 44 observer; root CPU 46 arrays/allocation | Capture the first local forward/VJP divergence for original example 4, layers 0/1 q/v, using native hooks. Build same-input operation references before numerical promotion. | Existing one-pass gradient diagnosis retained. Bound capture to X, base output, LoRA Z and immediate incoming B gradient, after quiescent export. A final BF16 rounding lemma cannot bound changed upstream contractions. At 19.796%, 25% conditionally needs 1.263× throughput; no predicted gain. |
-| Small GRPO / CPU 45 native M2; root allocation | Carry verified passive concurrency into original complete-cycle and graph paths. The matching passive pair is closed; native concurrency yielded392 simultaneous decode calls. Prepare current-boot original K6 tools/grading/learner/reload admission and a production graph concurrency successor. | Original diagnostic source/q/RNG/terminal/cleanup independently pass. Require explicit host pair timing, actual passive two-row committed decoding and fresh source/owner/lease admission. Original max-sequences six remains unchanged. The eager API pair is1.755× by observed duration, with different completion lengths; component timing does not establish a cycle gain. |
-| Large GRPO / CPU 43 native M2; root allocation | Repair the first bootstrap import-order failure before executing the native Marlin M2 lifecycle for the two original first ACTING requests. Source startup minimum passed, but the first4.833s attempt stopped at the preimport guard. Its corrected102.456s successor loaded/compiled but stopped at the single-request internal warmup guard; both failures and exact cleanup/lease releases are retained. A strict two-request warmup successor is being source-proved. Private request-indexed resident hook preserves simultaneous request ownership. | Change original active-sequence limit from one to two only. Original 4.5 GiB KV pool cannot hold two full 32k contexts; the actual first requests have conditional source-level capacity margin, with fresh rendered lengths and allocated cache fit still unknown. Screen unchanged requests at runtime, with bounded failure/cleanup; no reduced output caps or invented seeds. Preserve native tensor cores and per-request density/RNG. |
-| Large GRPO / CPU 43 TP2 collective; root allocation | Verify the installed collective on an isolated 5090 pair before admitting two-GPU native inference. Static model partitions divide by two; text storage is approximately9.01GiB per rank before KV and runtime workspaces. | A45s bounded native backend/IPC visibility probe must identify the actual selected backend and validate both ranks, graph and eager paths. Peer-access permission alone does not establish backend compatibility. Actual model fit, latency, numerical accuracy and full-cycle quality remain held. |
+| Small SFT / Astra CPU43; root allocation | Prepare32K admitted inputs and streaming local/global attention with GPU-resident checkpointing; bounded operation and fit checks before genuine sustained training. | Existing8K guards and dense global attention do not qualify32K. At32K one8-head BF16 dense score is16GiB and FP32 probability32GiB. Packing must preserve document masks, positions and original loss weights; packed short spans remain a separate cohort. |
+| Large SFT / Astra CPU44; root | Replace the short-context checkpoint/cache memory plan with GPU-resident grouped recomputation; prepare32K local/global attention operation before distributed fit. | Sixty saved BF16 decoder inputs atT32768/H5376 consume19.6875GiB/rank before weights and active layers. Current gate/up retention and graph shape guards need a measured32K plan; widening limits alone cannot fit22GiB cards. Short-context graphN1 remains held. |
+| Small GRPO / Astra CPU45; root | Audit exact prompt/output budgeting and learner32K attention/activation fit, then prepare original K6 complete cycle on the32K-capable route. | Corrected current task#5 reference passes, baseline fails its expected pytest target, exact owned containers cleaned up. Preserve objective/seeds/tools/grading/reload and zero-variance no-update semantics. Actual balanced32K boundary and current fast learner qualification remain pending. |
+| Large GRPO inference / Astra CPUs43/45; root allocation | Profile original native M2 model-call intervals; prepare mixed256/512-head Q/K/V normalization and RoPE fusion while preserving native W4 Marlin and sampling. | Norm-chain operation is closed on both GPU architectures. Current native actor coverage and inference share remain unknown. Profile reserves all0–5 for inherited global lease isolation, loads onlyGPU0, bounds240s/50GiB host and preserves original requests/cleanup. No inference speedup is promoted. |
+| Large GRPO learner / root | Reuse original-weight projection proof; integrate genuine native full-policy VJP into a32K-capable GPU-resident learner and original TRAIN#6 rich_3882 cycle. | Original checkpoint operation passes. Current32K native serving/KV capacity, full-policy gradients, Adam/export/reload and whole cycle still require evidence. M6 decode partial-ledger intensity19.10FLOP/B would need2.742TB/s for25% of one5090; learner and cycle MFU stay separate. |
 
 Historical compiler/readiness/parent/request failures remain immutable. The initial first-local observer failed before training due to a missing outer plan. Its source-only recovery also fixes the candidate corpus/witness identity join; both corrected control and candidate completed genuine original Adam1 captures; the one-pass localized array diagnosis is closed and same-input FP32 operation references are next. Keep that failure unchanged. Metadata recovery uses retained results; no training runs exist solely
 to populate the dashboard. Prepare native M2 before M6 or multi-GPU inference.
@@ -88,6 +128,19 @@ at 0% utilization. Reserve GPUs 0–5 for controlled training comparisons; infer
 probes are isolated and serialize GPU 0. CPU agents 43–45, root readout 46 and
 coordination 47. Keep running sources pinned; prepare the next useful bounded job
 before the current one ends, and release allocations after terminal verification.
+
+Project `.codex/config.toml` permits20 spawned agents and defaults to Astra. The
+current session advertises four total live slots, including root; do not claim
+twenty active agents or restart live workers to apply settings. Use the available
+slots for independent critical-path work and keep GPU comparisons isolated.
+
+The current single-GPU large actor holds lab EX throughout its job, blocking
+otherwise disjoint cards. A source-only phase proposal retains EX through sealed
+launch, SH plus GPU0 EX during work, then exact stop/terminal before bounded EX
+reconciliation. Its scheduling and failure proof remain required before adoption.
+
+Dashboard engineering is parked. The existing quiet local receipt refresh stays
+enabled; no model runs or dashboard redesign consume this optimization cycle.
 
 The startup disk guard was met by archiving 24 inactive historical trace tensors
 to `/alex`, verifying source and destination hashes before replacing payload
