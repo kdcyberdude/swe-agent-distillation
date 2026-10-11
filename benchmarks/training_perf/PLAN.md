@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 05:01 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 05:24 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -28,7 +28,7 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 
 | Recipe | Sustained32K-cap baseline | Next dependency |
 | --- | --- | --- |
-| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. Each minute stays below25%; numerical and pilot/broader quality remain held. The historical8166 local-window operation completed: direct original/candidate outputs and VJPs closely agree, but both fail the same FP32 coordinate bounds. Prepare separate provisional timing while resolving shared accuracy outliers; do not promote a32K gain. |
+| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. Each minute stays below25%; numerical and pilot/broader quality remain held. The historical8166 local-window operation completed: direct original/candidate outputs and VJPs closely agree, but both fail the same FP32 coordinate bounds. Three paired timings measured247.198→19.729ms (12.529× provisional operation gain); absolute accuracy held. Prepare actual32K training pilot; no sustained MFU promotion. |
 | Large SFT | Original **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. The new original-loop run gives **12.131–12.249% useful MFU bounds over an actual shared600s**, all-six counter/ten-window coverage passed. | No comparable gain claimed: different window endpoints. Per-minute MFU varies substantially; some minute upper bounds are below10%. Numerical, pilot/broader quality and all-six observer overhead remain held. Exact power for the same minutes is unknown. Backward≈181s/update, forward≈44s; gradient sync≈15ms. |
 | Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
 | Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
@@ -97,9 +97,16 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    to both native FW/VJP; generated low-level autograd omits the backward hint.
    The retained8166 screen completed in5.118s. Native/window relativeL2
    errors against FP32 are alike; direct Y/dQ/dK/dV deltas pass with no
-   coordinate outliers. Original timing was correctly held. Prepare a separate
-   three-pair provisional timing diagnostic, without recomputing the oracle
-   or altering absolute accuracy gates, before a current32K capture/pilot.
+   coordinate outliers. Original timing was correctly held. A separate three-pair timing
+   diagnostic then measured247.198→19.729ms (12.529×) without recomputing the
+   oracle or changing absolute accuracy gates. Retained profile joins locate
+   21.670s local attention and6.748s global attention in35.381s device union.
+   Prioritize a32K local-window pilot plus global-backward staging/reduction
+   tuning. The current native global operation already uses25 key splits and
+   200 CTAs; fewer splits trade staging traffic against parallelism. The
+   historical8K gain does not qualify32K MFU. Retained large32K four-layer
+   event bounds also distinguish slower groups containing global attention,
+   but do not isolate attention time or establish a removable-time floor.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -118,8 +125,12 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    because a review writer returned None. Append-only learner2 completed
    in32.776s; all six learner q/hidden controls reproduce and the original q
    guard still rejects. Paired layer0 relativeL2 drift is0.411% Q,0.285% KV,
-   0.350% output. Analyze own-input FP32 references and Q/KV substitutions
-   on CPU; this small drift does not explain the full score gap by itself.
+   0.350% output. Retained own-input CPU references give0.141%/0.138% output
+   relativeL2 error for native/learner. Q/KV substitutions support input drift
+   at this layer but do not explain the full score gap. One retained action's
+   1.745 log-probability gap changes its importance ratio to0.175, materially
+   changing its training weight. Prepare a passive60-layer depth sweep while
+   preserving the original q/sampler/hidden controls and quality guards.
    No shortened row, manufactured reward/update,
    or inference-component substitution for a complete GRPO cycle.
 4. **Small GRPO continuation.** Task46 completed all six original attempts with
@@ -129,9 +140,10 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    exact carried-state and bounded worker/source admission remain prerequisites.
    Its clean snapshot/published-tree check passed, but original reference pytest
    exceeded the wrapper45s cap. No reference grade/reward or empty arm was earned;
-   the bounded append-only retry is running on CPU44 with native pytest
-   cap120s, original total230/240s limits and reused earned reset. No actor
-   or learner was dispatched, and no reward or grade is invented.
+   the bounded append-only retry passed in85.786s: reference pytest0,
+   empty pytest1, original tests/no exclusions, earned reset reused.
+   CPU44 and owned Docker resources are released. Prepare fresh47 binder/carry
+   against these earned controls; no actor, learner or reward was fabricated.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official

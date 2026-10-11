@@ -188,6 +188,18 @@ def build():
         if size == 'small' and local_result:
             card['evidence'].append(link(local))
             card['dependency'] = 'The local-window operation closely matches the original outputs and gradients. Both exceed the same absolute accuracy bounds; a separate short speed diagnostic is next. This historical 8K operation supplies no 32K MFU gain.'
+            timing_job = JOBS/'baseline32k-small-SFT-native-window8166-timing-AD102-v1'
+            timing_result = read(timing_job/'worker/local8166.result.json')
+            timing_receipt = read(timing_job/'receipt.json')
+            if timing_receipt and timing_receipt['exit_code'] == 0 and timing_result and timing_result.get('timing'):
+                timing = timing_result['timing']
+                card['provisional_operation'] = dict(at_utc=timing_receipt['finished_utc'],
+                    speedup=timing['speedup_provisional'],milliseconds=timing['median_total_ms'],
+                    cohort='Historical8166 local attention FW+input VJP only; GPU2; no32K MFU or training gain',
+                    numerical_qualified=False,pilot_quality_qualified=False,
+                    href=link(timing_job/'worker/local8166.result.json'))
+                card['evidence'].append(card['provisional_operation']['href'])
+                card['dependency'] = f'Local attention measured{timing["speedup_provisional"]:.1f}× faster on the retained 8K operation. Its absolute accuracy checks remain held. An actual 32K training pilot is next; no sustained MFU gain is qualified.'
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
