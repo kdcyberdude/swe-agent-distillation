@@ -89,6 +89,49 @@ def build():
         link(JOBS/'baseline32k-small-grpo-TRAIN31-fullcycle-v4/receipt.json')]
     cards[3]['evidence'] = [link(JOBS/'baseline32k-large-grpo-counter-only-preflight-v1/worker/result.json'),
         link(JOBS/'baseline32k-large-grpo-TRAIN8-collection-v5/job.json')]
+    measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json')
+    if measured:
+        card = cards[2]
+        card.update(status='No qualified complete-cycle result yet · GPUs0+2 only',
+            measurement_scope=measured['measurement_scope'],
+            measured_job_seconds=measured['current_job_parent_seconds'],
+            average_power_watts=measured['board_energy']['mean_gpu_board_watts'],
+            board_energy_joules=measured['board_energy']['joules'],
+            board_energy_scope=measured['board_energy_scope'],
+            power_scope='GPUs0+2 · current resumed job only',power_reference_watts=1025,
+            memory_average_kind='current-job lower bound; unsampled intervals unknown',
+            average_memory_pct=100*sum(row['current_job_mean_gb_s_lower_bound'][2]
+                for row in measured['per_board_averages'].values())/2800,
+            bandwidth_coverage=measured['per_board_averages'],
+            unsampled_reserved_GPUs=measured['unsampled_GPU_indices'])
+        card['evidence'].append(link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json'))
+        power = {}
+        for gpu,points in measured['board_power_points'].items():
+            for point in points:
+                power.setdefault(point['at_utc'][:19],{})[gpu] = point
+        for rows in power.values():
+            if len(rows)==2:
+                card['charts']['power'].append(dict(at=max(p['at_utc'] for p in rows.values()),
+                    value=sum(p['board_watts'] for p in rows.values()),series='GPUs0+2',
+                    note='Resumed job only · includes waits/audit/zero-variance skip · other four reserved boards unknown',
+                    href=link(JOBS/measured['job']/'worker/telemetry.csv')))
+        for gpu,points in measured['bandwidth_points'].items():
+            buckets = {}
+            for point in points:
+                key = (point.get('phase','gap'),point['at_utc'][:19])
+                buckets.setdefault(key,[]).append(point)
+            for rows in buckets.values():
+                last = rows[-1]
+                for field,series in [('DRAM_reference_pct','Memory'),
+                        ('PCIe_read_reference_pct','PCIe read'),('PCIe_write_reference_pct','PCIe write')]:
+                    duration = sum(p.get('seconds',0) for p in rows)
+                    value = sum(p[field]*p['seconds'] for p in rows)/duration if duration else None
+                    card['charts']['bandwidth'].append(dict(at=last['at_utc'],value=value,
+                        series=series+' GPU'+gpu,
+                        note='Sampled intervals only · '+last.get('phase','unknown gap')+' · gaps unknown · current resumed job',
+                        href=link(Path(last['evidence'])) if 'evidence' in last
+                            else link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json')))
+        card['charts']['bandwidth'].sort(key=lambda point:point['at'])
     activities = []
     for directory in sorted(JOBS.glob('baseline32k-*')):
         spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]
@@ -108,7 +151,7 @@ def build():
 
 HTML = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>32K training baselines</title>
 <style>body{font:15px system-ui;margin:32px auto;max-width:1180px;padding:0 20px;color:#222;background:#fafafa}h1{font-size:25px;margin-bottom:8px}p{color:#666;line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}article{background:white;border:1px solid #ddd;border-radius:10px;padding:20px}h2{font-size:20px;margin:0 0 8px}.status{color:#777;font-size:13px}.metrics{display:flex;justify-content:space-between;margin:20px 0;font-size:13px}.metrics b{display:block;font-size:23px;color:#222}svg{width:100%;height:150px}.plot{margin:16px 0}.label{font-size:13px;color:#555}.unknown{color:#999;padding:34px 0;text-align:center;border-bottom:1px solid #eee}a{color:#3565b6}details{font-size:13px;color:#666;margin-top:18px}li{margin:6px 0}footer{font-size:12px;color:#777;margin:20px 0}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:24px}td,th{text-align:left;padding:12px;border-bottom:1px solid #ddd}#tip{position:fixed;background:#222;color:white;border-radius:6px;padding:10px;font-size:12px;pointer-events:none;display:none;max-width:330px;z-index:5}@media(max-width:750px){.grid{grid-template-columns:1fr}}</style>
-<h1>32K training baselines</h1><p>Ten minutes of real training. Each recipe stays separate. Hover over a point for detail; click for evidence.</p><div id="refresh"></div><div class="grid" id="panels"></div><table id="summary"></table><details><summary>Experiments and measurement scope</summary><p id="scope"></p><ul id="activity"></ul></details><footer>Measured results can still have quality checks pending. Empty graphs mean missing evidence, not zero utilization or a hardware limit. <a href="baseline_32k.json">Machine-readable data</a></footer><div id="tip"></div>
+<h1>32K training baselines</h1><p>Ten-minute training measurements. Each recipe stays separate. Hover over a point for detail; click for evidence.</p><div id="refresh"></div><div class="grid" id="panels"></div><table id="summary"></table><details><summary>Experiments and measurement scope</summary><p id="scope"></p><ul id="activity"></ul></details><footer>Measured results can still have quality checks pending. Empty graphs mean missing evidence, not zero utilization or a hardware limit. <a href="baseline_32k.json">Machine-readable data</a></footer><div id="tip"></div>
 <script>
 const D=__DATA__, ns='http://www.w3.org/2000/svg';
 const all=D.panels.flatMap(p=>Object.values(p.charts).flat()),ts=all.map(p=>Date.parse(p.at)),lo=ts.length?Math.min(...ts):Date.now()-600000,hi=ts.length?Math.max(...ts):Date.now();
@@ -116,8 +159,8 @@ const fmt=t=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-dig
 const val=(x,s='%')=>x==null?'Unknown':x.toFixed(2)+s;
 document.querySelector('#refresh').textContent='Refreshed '+new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'}).format(new Date(D.refreshed_utc))+' IST';
 function element(tag,attrs={},parent){let e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(parent)parent.append(e);return e}
-function chart(box,points,kind){
-let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over actual IST time'});box.append(svg);let top=kind==='power'?Math.max(3150,...points.map(p=>p.value)):100;
+function chart(box,points,kind,powerReference=3150){
+let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over actual IST time'});box.append(svg);let top=kind==='power'?Math.max(powerReference,...points.map(p=>p.value)):100;
 let x=t=>42+438*(Date.parse(t)-lo)/Math.max(1,hi-lo),y=v=>115-100*v/top;
 for(let v of [0,top/2,top]){element('line',{x1:42,x2:480,y1:y(v),y2:y(v),stroke:'#eee'},svg);let text=element('text',{x:35,y:y(v)+4,'text-anchor':'end',fill:'#888','font-size':10},svg);text.textContent=Math.round(v)+(kind==='power'?'W':'%')}
 for(let[t,anchor]of [[lo,'start'],[(lo+hi)/2,'middle'],[hi,'end']]){let text=element('text',{x:42+438*(t-lo)/Math.max(1,hi-lo),y:139,'text-anchor':anchor,fill:'#888','font-size':10},svg);text.textContent=fmt(t)}
@@ -125,10 +168,10 @@ if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fi
 if(kind==='mfu'){element('line',{x1:42,x2:480,y1:y(25),y2:y(25),stroke:'#bbb','stroke-dasharray':'4 4'},svg);let text=element('text',{x:475,y:y(25)-4,'text-anchor':'end',fill:'#999','font-size':9},svg);text.textContent='25% target'}
 let series={};for(const p of points)(series[p.series]??=[]).push(p);
 for(const[name,ps]of Object.entries(series)){let color=kind==='mfu'?'#3775ca':kind==='power'?'#db9843':name.startsWith('Memory')?'#329b75':name.startsWith('PCIe read')?'#9b65ba':'#c27099';
-element('polyline',{points:ps.map(p=>x(p.at)+','+y(p.value)).join(' '),fill:'none',stroke:color,'stroke-width':1.4,opacity:kind==='bandwidth'?.5:1},svg);
-for(const p of ps){let a=element('a',{href:p.href,target:'_blank'},svg),c=element('circle',{cx:x(p.at),cy:y(p.value),r:kind==='power'?1.5:3,fill:color},a);c.addEventListener('pointerenter',event=>{let t=document.querySelector('#tip');t.textContent=name+' · '+val(p.value,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;t.style.display='block';t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=event.clientY+12+'px'});c.addEventListener('pointerleave',()=>document.querySelector('#tip').style.display='none')}}}
+let segment=[];function draw(){if(segment.length)element('polyline',{points:segment.map(p=>x(p.at)+','+y(p.value)).join(' '),fill:'none',stroke:color,'stroke-width':1.4,opacity:kind==='bandwidth'?.5:1},svg);segment=[]}for(const p of ps){if(p.value==null){draw();continue}segment.push(p)}draw();
+for(const p of ps){if(p.value==null)continue;let a=element('a',{href:p.href,target:'_blank'},svg),c=element('circle',{cx:x(p.at),cy:y(p.value),r:kind==='power'?1.5:3,fill:color},a);c.addEventListener('pointerenter',event=>{let t=document.querySelector('#tip');t.textContent=name+' · '+val(p.value,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;t.style.display='block';t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=event.clientY+12+'px'});c.addEventListener('pointerleave',()=>document.querySelector('#tip').style.display='none')}}}
 for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+val(p.average_mfu_pct)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
-for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · all allocated GPU boards']]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key);article.append(box)}
+for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · '+(p.power_scope||'all allocated GPU boards')]]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key,p.power_reference_watts);article.append(box)}
 let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence';detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?' · '+Math.round(p.input_tokens_per_second)+' input tokens/s · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
 document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th></tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+val(p.average_mfu_pct)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td></tr>').join('');
 document.querySelector('#scope').textContent=D.reference_scope;for(const e of D.activity){let li=document.createElement('li'),a=document.createElement('a');a.href=e.href;a.textContent=(e.at?fmt(Date.parse(e.at))+' IST · ':'')+e.status+' · '+e.label;li.append(a);document.querySelector('#activity').append(li)}
