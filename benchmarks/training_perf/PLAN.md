@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 06:08 IST. Large SFT and both GRPO inference
+Updated: 11 October 2026, 06:27 IST. Large SFT and both GRPO inference
 tracks are active. Small SFT remains parked. The original goal is incomplete.
 Keep this plan short; immutable receipts retain previous attempts and failures.
 
@@ -45,7 +45,7 @@ correct gradients; similar loss or differing hashes alone do not decide accuracy
 The current small actor checks clone and hash full FP32 vocabulary rows on the
 CPU several times per token, recompute selected log-probabilities and synchronize
 scalars. These are diagnostic costs. Their contribution to the measured gaps is
-unknown. After native concurrency is validated, retain compact GPU-side checks
+unknown. Native original concurrency now passes:393/441 committed tokens and392 actual two-row decode calls. Retain compact GPU-side checks
 until a quiescent export, or measure a source-verified passive observer arm.
 Keep required selected-token probabilities for GRPO; remove full-vocabulary host
 copies from the eventual performance path. Compare matching observer scopes.
@@ -55,12 +55,10 @@ copies from the eventual performance path. Compare matching observer scopes.
 | Priority / owner | Next bounded decision | Verification |
 | --- | --- | --- |
 | Large SFT / CPU 44 observer; root CPU 46 arrays/allocation | Capture the first local forward/VJP divergence for original example 4, layers 0/1 q/v, using native hooks. Build same-input operation references before numerical promotion. | Existing one-pass gradient diagnosis retained. Bound capture to X, base output, LoRA Z and immediate incoming B gradient, after quiescent export. A final BF16 rounding lemma cannot bound changed upstream contractions. At 19.796%, 25% conditionally needs 1.263× throughput; no predicted gain. |
-| Small GRPO / CPU 45 native M2; root allocation | Execute two original K6 requests concurrently in a separate native eager cohort, with request-indexed sampler observation and unchanged original bodies/seeds. | Full actor lifecycle and fresh source/owner/lease admission must precede dispatch. Require actual two-row committed decoding, row movement, q/RNG/terminal joins and cleanup. Original max-sequences six remains unchanged. Then compare matching serial execution; component timing does not establish a cycle gain. |
-| Large GRPO / CPU 43 native M2; root allocation | Build and execute a native Marlin M2 lifecycle for the two original first ACTING requests. Private request-indexed resident hook preserves simultaneous request ownership. | Change original active-sequence limit from one to two only. Original 4.5 GiB KV pool cannot hold two full 32k contexts; the actual first requests have conditional source-level capacity margin, with fresh rendered lengths and allocated cache fit still unknown. Screen unchanged requests at runtime, with bounded failure/cleanup; no reduced output caps or invented seeds. Preserve native tensor cores and per-request density/RNG. |
+| Small GRPO / CPU 45 native M2; root allocation | Compare matching passive serial and concurrent timings for the two original requests. The original indexed diagnostic completed with392 simultaneous committed decode calls; expensive vocabulary observers are removed by source construction in the new passive cohort. | Original diagnostic source/q/RNG/terminal/cleanup independently pass. Require explicit host pair timing, actual passive two-row committed decoding and fresh source/owner/lease admission. Original max-sequences six remains unchanged. Then compare matching serial execution; component timing does not establish a cycle gain. |
+| Large GRPO / CPU 43 native M2; root allocation | Repair the first bootstrap import-order failure before executing the native Marlin M2 lifecycle for the two original first ACTING requests. Source startup minimum passed, but the actual4.833s attempt stopped at the preimport guard; owned cleanup/lease release verified. Private request-indexed resident hook preserves simultaneous request ownership. | Change original active-sequence limit from one to two only. Original 4.5 GiB KV pool cannot hold two full 32k contexts; the actual first requests have conditional source-level capacity margin, with fresh rendered lengths and allocated cache fit still unknown. Screen unchanged requests at runtime, with bounded failure/cleanup; no reduced output caps or invented seeds. Preserve native tensor cores and per-request density/RNG. |
 
-Historical compiler/readiness/parent/request failures remain immutable. The SFT
-queue workspace and copied warmup endpoint corrections now allow both captures
-to finish. Metadata recovery uses retained results; no training runs exist solely
+Historical compiler/readiness/parent/request failures remain immutable. The initial first-local observer failed before training due to a missing outer plan. Its source-only recovery also fixes the candidate corpus/witness identity join; both corrected control and candidate completed genuine original Adam1 captures; the one-pass localized array diagnosis is next. Keep that failure unchanged. Metadata recovery uses retained results; no training runs exist solely
 to populate the dashboard. Prepare native M2 before M6 or multi-GPU inference.
 
 The CMU megakernel lecture supplies dependency scheduling and fusion mechanisms,
