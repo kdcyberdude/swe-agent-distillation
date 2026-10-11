@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 00:02 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 00:18 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -107,7 +107,12 @@ against the unchanged0.02/0.1 limits: numerical and quality qualification remain
 held. Next canonical TRAIN#46 requests_7309 passed the original reset and
 reference/empty-control grader;#44 validation and#45 test were skipped without
 reading outcomes. The next binder and exact31+40+43 zero-step state carry are
-being prepared on CPU before any new actor dispatch.
+frozen and reviewed across379 source pins. Task46 v9 stopped during startup
+after2.041s: root issued its authority about635 seconds before dispatch, exceeding
+the unchanged60-second initial freshness limit despite an open3660-second total
+validity. No episode was reached. Retain this failure; prepare append-only
+metadata10 and mint fresh authority immediately before an available dispatch.
+Never pre-admit a queued job that will wait beyond its initial freshness limit.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -285,3 +290,17 @@ and [separate Unsloth readiness](research/baseline32k-unsloth-reference-readines
 
 Historical source snapshots, failures and numerical controls remain immutable.
 Commit owned changes only; preserve foreign edits and retained payloads.
+
+The actual first-native-parallel-wave cost5 diagnostic stopped after21.926s
+before its first policy forward. All six failure ledgers identify the original
+no-grad parity audit entering eval mode inside a storage binding that accepts
+only training mode. This is a setup failure, not a measured compute bottleneck
+or a numerical rejection. Prepare a narrow append-only binding for that original
+eval audit, execute its actual context manager on CPU, and preserve all native
+training/math/q gates. Completed original Task8 episodes remain immutable.
+Both failures are retained in
+[setup failure readout](research/baseline32k-grpo-setup-failure-readout-20261012-v1.json).
+The two default agents now own these independent startup repairs; root owns
+fresh admission and controlled GPU dispatch. Inference600 observer preparation
+resumes after the small admission route is ready. Existing inference30s/64-row
+profiling excludes prefill and cannot be stretched into a600-second baseline.
