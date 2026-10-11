@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 00:18 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 00:28 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -113,6 +113,11 @@ the unchanged60-second initial freshness limit despite an open3660-second total
 validity. No episode was reached. Retain this failure; prepare append-only
 metadata10 and mint fresh authority immediately before an available dispatch.
 Never pre-admit a queued job that will wait beyond its initial freshness limit.
+Metadata10 reuses the exact frozen9 actor/learner/launcher. Root independently
+hashed all390 published pins, issued authority immediately before enqueue, and
+observed live startup about22 seconds later. The actual parent passed initial
+admission and entered the original episodes under an exclusive all-six lease.
+No task46 result or genuine optimizer update is claimed before closure.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -304,3 +309,9 @@ The two default agents now own these independent startup repairs; root owns
 fresh admission and controlled GPU dispatch. Inference600 observer preparation
 resumes after the small admission route is ready. Existing inference30s/64-row
 profiling excludes prefill and cannot be stretched into a600-second baseline.
+Cost6 is frozen with actual CPU guard/context restoration checks and independent
+review. It permits the original eval/no-grad audit while rejecting eval with
+gradients; training, non-shared KV, ownership, math and q gates are preserved.
+It is prepared and held for small10's exclusive lease release and fresh root
+admission. Prepare the original longest-context nativewave21 as a conditional
+next cost screen; dispatch only if cost6's parity evidence warrants it.
