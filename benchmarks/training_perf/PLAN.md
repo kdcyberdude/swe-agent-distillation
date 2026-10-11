@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 02:45 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 02:55 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -448,3 +448,18 @@ qualification: normalized timestamp uncertainty needs primary-source review.
 Next dispatch is the attention numerical screen; prepare first-layer native
 correspondence and learner hooks on disjoint CPU cores while it runs. Freshly
 admit each bounded GPU job only when its inputs, sources and decision are ready.
+
+The retained attention numerical retry completed in8.115s. On the genuine
+supervised tail, the original global dK/dV contraction took20.649ms versus
+5.189ms fused:3.9794× provisional operation gain over three paired repeats.
+Both native and candidate meet the declared finite/FP32 diagnostic limits,
+with no coordinate or row outliers. The full tile is an exact masked-zero
+regression, not a general-gradient qualification. Actual cubins have255
+registers and160/264B stack; measured spill traffic/occupancy remain unknown.
+Next: reuse the real historical1924-token complete Q/K/V/incoming fixture for
+whole-attention FW/VJP accuracy, separately from the32K performance cohort;
+prepare two small launch-only alternatives against the same earned32K planes.
+Native first-layer correspondence is running with early auxiliary outputs
+and a fresh bounded cache. Require original q/full sampler/finalhidden/cache
+calibration before layer attribution; passive learner hooks retain the full
+original1646-token row. No new training MFU/quality milestone is claimed.

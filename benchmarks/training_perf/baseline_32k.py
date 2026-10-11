@@ -66,6 +66,11 @@ def build():
             if captured.exists():
                 card['evidence'].append(link(captured))
                 card['dependency'] = 'Real attention inputs were retained. The bandwidth recorder failed at finalization; kernel numerical checks are separate and no new qualified training MFU is available.'
+            numerical = RESEARCH/'baseline32k-large-attention-fused-op-numerical-readout-v2.json'
+            screen = read(numerical)
+            if screen and screen.get('nonzero_general_gradient_diagnostic_pass'):
+                card['evidence'].append(link(numerical))
+                card['dependency'] = 'The fused attention operation passed the real-gradient screen and ran about 4× faster. Full attention, training speed and sustained MFU still need validation.'
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
