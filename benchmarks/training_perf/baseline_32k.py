@@ -81,7 +81,7 @@ def build():
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
     for card,size,dependency in [(cards[2],'small','Task31 closed with six zero rewards, an audit and a verified reload; the original rule skipped Adam. The resumed job lasted721 seconds, but retained earlier attempts and scheduling gaps prevent a continuous full-cycle baseline. Task40 is being prepared in the original order. Genuine updates and numerical qualification are still required.'),
-                                  (cards[3],'large','All six bandwidth recorders passed the isolated startup check. Original Task8 actor/summary collection is dispatched under an exclusive six-GPU lease. A complete group and genuine learner update are still required for cycle MFU; recorder startup is not a training result.')]:
+                                  (cards[3],'large','Task8 collection closed with three original episodes; the service lifetime budget held attempts3–5. Complete the remaining original attempts and a genuine learner update before reporting full-cycle MFU.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
@@ -132,6 +132,47 @@ def build():
                         href=link(Path(last['evidence'])) if 'evidence' in last
                             else link(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v4.json')))
         card['charts']['bandwidth'].sort(key=lambda point:point['at'])
+    measured_path = RESEARCH/'baseline32k-large-grpo-cycle-graph-data-v5.json'
+    measured = read(measured_path)
+    if measured:
+        card = cards[3]
+        card.update(status='No qualified complete-cycle result yet · collection measured',
+            measurement_scope=measured['bandwidth_scope'],
+            measured_job_seconds=measured['parent_process_seconds'],
+            average_power_watts=sum(row['mean_board_watts']
+                for row in measured['board_energy_per_gpu'].values()),
+            board_energy_joules=measured['six_board_energy_joules'],
+            board_energy_scope=measured['board_energy_scope'],
+            power_scope='GPUs0–5 · collection only',
+            memory_average_kind='collection lower bound; unsampled intervals unknown',
+            average_memory_pct=100*sum(row['whole_parent_mean_gb_s_lower_bound']['DRAM_gb_s']
+                for row in measured['per_board_averages'].values())/8400,
+            bandwidth_coverage=measured['per_board_averages'])
+        card['evidence'] += [link(measured_path),
+            link(JOBS/measured['job']/'receipt.json')]
+        power, bandwidth = {}, {}
+        for gpu,trace in measured['board_power_points'].items():
+            for point in trace['points']:
+                power.setdefault(point['at_utc'],{})[gpu] = point
+        for at,rows in sorted(power.items()):
+            if len(rows)==6:
+                card['charts']['power'].append(dict(at=at,
+                    value=sum(p['board_watts'] for p in rows.values()),series='Six boards',
+                    note='Collection only · sampled board power includes startup, waits and cleanup',
+                    href=link(JOBS/measured['job']/'worker/telemetry.csv')))
+        for gpu,trace in measured['bandwidth_points'].items():
+            for epoch in trace['epochs']:
+                for point in epoch['points']:
+                    bandwidth.setdefault(point['at_utc'],{})[gpu] = point
+        for at,rows in sorted(bandwidth.items()):
+            for field,series,reference in [('DRAM_gb_s','Memory',8400),
+                    ('PCIe_read_gb_s','PCIe read',6*31.5076923077),
+                    ('PCIe_write_gb_s','PCIe write',6*31.5076923077)]:
+                complete = len(rows)==6 and all(row.get(field) is not None for row in rows.values())
+                value = 100*sum(row[field] for row in rows.values())/reference if complete else None
+                card['charts']['bandwidth'].append(dict(at=at,value=value,series=series,
+                    note='Collection only · sum of six duration-weighted sampled bins · missing intervals unknown',
+                    href=link(measured_path)))
     activities = []
     for directory in sorted(JOBS.glob('baseline32k-*')):
         spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]

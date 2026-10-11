@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 21:13 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 21:55 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -97,8 +97,17 @@ perform an isolated causal comparison or any training. v5 is now dispatched
 with an outer recorder supervisor and the original4GiB collector child,
 keeping actual leases/ownership and measurement gaps explicit. Collection
 has0 Adam/0 full cycles; actual K6/CURRENT closure and genuine resident learner
-update remain required. The address-space explanation is supported by successful
-outer-parent startup; original full-service integration remains unverified.
+update remain required. The original full-service collection closed cleanly at21:38:58 IST in1712.872s.
+Actual seeds0–2 earned rewards1/0/0,42 acting calls and37,939 actions; no
+compactions. The original service lifetime margin stopped before seed3 without
+creating an outcome. All six passive counters finalized; coverage92.11–92.23%,
+whole-parent DRAM≥463.315GB/s (≥5.52% of8400GB/s), six-board mean442.91W,
+measured energy756,913.914J. Collection has0 Adam and0 complete cycles.
+The actual CPU observer audit passed in1.145s with all original owner/episode
+and numeric-epoch gates. The first CURRENT chunk reader retained a missing
+nested-receipt route failure before output; fix that source route to the actual
+six-card receipt, never manufacture a four-card queue receipt. Continue only
+original pending seeds3–5 after exact native CURRENT/prefix closure.
 
 ## Execution order and resource discipline
 
@@ -109,6 +118,10 @@ outer-parent startup; original full-service integration remains unverified.
 3. Dispatch bounded genuine small-GRPO and large-GRPO cycles with explicit original
    tasks/seeds, phase accounting and counters; move past real zero-variance groups
    in canonical TRAIN order. No invented rewards, repeated consumed groups or fakeq.
+   Fresh small task40 now runs under the exclusive six-card lease, actual actors/learner
+   on0+2: independent328-source review passed, original task reset/grader passed,
+   and the exact prior zero-step optimizer/RNG/consumed-group state carries once.
+   Collect all six fresh original seeds; task31 actor rows are never reused.
 4. Close>=600s trajectories and update the same four graphs. Keep missing evidence
    unknown; then revise the optimization plan from measured bottlenecks.
 
@@ -121,7 +134,7 @@ CPU metadata/readout46, browser/server47, task preparation45, bounded grader43�
 No uncontrolled performance overlap; temporary idle cards currently wait for
 original GRPO cycle integration and qualification, not an availability inference.
 
-Use default sub-agent settings. Two default sub-agents now independently prepare the large cycle and review the small cycle/FLOP ledger. A third spawn reached the host thread limit; do not resume Astra agents or change configuration. Root coordinates dispatch and source integration.
+Use default sub-agent settings. Two default sub-agents independently prepare the large continuation and review the small cycle/FLOP ledger. The small reviewer also checks the six new primary papers and pinned Unsloth default notebooks on CPU44. A third spawn reached the host thread limit; do not resume Astra agents or change configuration. Root coordinates dispatch and source integration.
 
 ## Local graphs and receipts
 
@@ -136,5 +149,20 @@ only. No training reruns for charts or chat GPU telemetry/notifications.
 [small endpoint scan](research/baseline32k-small-sft-endpoint-readout-v3.json),
 [large endpoint scan](research/baseline32k-large-sft-endpoint-readout-v1.json),
 [all experiment receipts](../results/training_perf/gpu_queue/jobs/).
+Closed GRPO collection/skip bandwidth and power graphs now render separately
+from still-unknown training MFU. All four panels/12 plots and14 distinct point
+evidence links were verified in a GPU-disabled browser.
+
+Research is parallel with the baseline critical path. Unsloth notebook source is
+pinned to8daba2b3ee978ac22c3573f1ff1728683a1a6e3e; default dataset/model/loss
+comparability and actual convergence evidence are checked before a reference run.
+The user is choosing whether Unsloth is a separate cohort or the main baseline.
+Default: retain original SWE/QAT cohorts and use separate Unsloth references.
+The Stanford H100/NVLink interpreter-megakernel and AMD MI350 Fleet scheduling
+ideas need hardware/workload adaptation; published gains do not apply directly
+to our mixed4090/5090 PCIe hardware. Harness evolution/context management and
+Korean vocabulary pruning are different interventions; they cannot count as
+unchanged-objective hardware utilization improvements.
+
 Historical source snapshots, failures and numerical controls remain immutable.
 Commit owned changes only; preserve foreign edits and retained payloads.
