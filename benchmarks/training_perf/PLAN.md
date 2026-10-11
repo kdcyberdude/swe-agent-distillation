@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 00:28 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 02:20 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -394,13 +394,32 @@ relaxed gates. See [HEAD10 evidence](research/baseline32k-large-grpo-common-hidd
 
 The detached body diagnostic's first two attempts failed during setup, before
 any token score/hidden witness:16.318s for an overlong Unix socket path and
-103.077s for native callback serialization. The third attempt has actual CPU
-socket and native MessagePack roundtrip evidence and reuses the completed
-second attempt's cache through native loaders. It is dispatched on original
-actorGPU5 with all0–5 reserved,300s; this is no rollout or learner result.
-Next eligible jobs are the bounded all-six CUPTI event timestamp probe and
-the unchanged native SFT warmup/one-update capture of two actual global
-attention dK/dV contraction fixtures. The new fused kernel remains default off
-until matched represented-BF16 inputs/gradients, an FP32 reference and operation
-timings earn promotion. It replaces32 serial dK/dV matrix calls per global
-query/KV group, with no gradient atomics; whole-training gain is unknown.
+103.077s for native callback serialization. The third attempt closed successfully
+at02:12:29 IST in97.617s. Its cold-cache native score is−0.228931 versus the paid
+behavior score−0.205571:0.023361 apart, exceeding the declared0.0001 historical
+reproduction limit. Native versus learner final-hidden relativeL2 is0.491831;
+historical actor hidden is unknown. It has zero backward/Adam/full cycles and
+earns no training qualification. The prepared v4 changes only warm-prefix/cache
+correspondence: reset, exact paid1240-token prefix with one discarded unforced
+token, then the same1610-token target. Actual computed/scheduled tokens are
+required; historical cache hits are not inferred. See
+[root readout](research/baseline32k-large-grpo-native-body-replay-independent-readout-v3.json).
+
+The first45-second event timestamp probe stopped after3.638s because actual
+CUDA context startup added391MiB on4090/504MiB on5090, above its256MiB allowance.
+No clock qualification was earned. A bounded append-only1024MiB context allowance
+and cleanup repair are being prepared with identical event-only C arithmetic.
+The native SFT fixture capture is now running on all0–5, with its original
+warmup/reset/one real update and600-second ceiling. It captures two real global
+dK/dV contraction fixtures outside performance qualification. The fused kernel
+remains default off until matched represented-BF16 operands, an FP32 reference
+and operation timings earn promotion. It replaces32 serial dK/dV matrix calls
+per global query/KV group without gradient atomics; whole-training gain is unknown.
+Next dispatch: short event-clock retry, then the ready native-body counterfactual
+or attention numerical screen as earned fixtures and source reviews permit.
+Keep useful independent CPU preparation running; do not pre-admit waiting jobs.
+
+The user confirmed the official Unsloth defaults as a separate reference cohort.
+Retain the existing32K SWE/QAT cohorts and their quality holds. Isolated package
+installation remains held on enforceable disk bounds; the native environment
+and ongoing pinned jobs are unchanged.

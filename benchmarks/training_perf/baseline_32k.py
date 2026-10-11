@@ -54,6 +54,14 @@ def build():
         if size == 'large' and capacity.exists():
             card['evidence'].append(link(capacity))
             card['dependency'] = 'The capture completed one real update on all six GPUs. Tighter timestamps are needed to verify each minute of the ten-minute run; no new qualified MFU result yet.'
+        if size == 'large':
+            capture_label = 'baseline32k-large-attention-fused-op-capture-v1'
+            if capture_label in queue.get('running', []):
+                card['current_experiment'] = capture_label
+                card['dependency'] = 'Capturing real 32K attention inputs for the fused backward kernel. This diagnostic cannot qualify a speedup.'
+            capture_prep = RESEARCH/'baseline32k-large-attention-fused-op-capture-PREP-v1.json'
+            if capture_prep.exists():
+                card['evidence'].append(link(capture_prep))
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
@@ -120,6 +128,8 @@ def build():
         cards[3]['evidence'].append(link(path))
         if body.get('native_q') is None:
             cards[3]['dependency'] = 'The retained-input diagnostic stopped during setup and produced no score or hidden-state measurement. A setup repair is prepared; complete-cycle training MFU remains unknown.'
+        elif body.get('historical_q_reproduced') is False:
+            cards[3]['dependency'] = 'The cold-cache replay produced a score and hidden-state measurement, but did not reproduce the original rollout score. Cache and chunk correspondence is the next check; complete-cycle training MFU remains unknown.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
