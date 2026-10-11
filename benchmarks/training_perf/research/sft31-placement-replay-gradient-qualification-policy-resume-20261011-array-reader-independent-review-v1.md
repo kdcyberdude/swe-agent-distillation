@@ -1,0 +1,9 @@
+The exact root draft f13b21f70e7a72bd95a29466e8170b36165654d99abdd54a333ad32c7ceed7d5 passes the focused source review. No retained payload was read or hashed.
+
+Tiny synthetic fixtures check little-endian BF16 signs, signed zero, normal/subnormal values, NaN and both infinities; exact names/shapes/dtypes/extents; duplicate JSON keys, Boolean dimensions, overlaps, holes, trailing bytes and size/SHA/symlink rejection. Finite extreme values, an isolated tiny BF16 change beside an unchanged extreme, minimum subnormal differences and zero rows produce bounded diagnostic statistics. Half-difference/scaled FP32 statistics are not a higher-precision model reference or a numerical agreement gate.
+
+The real main body runs in a RAM file overlay with CPU/resource collaborators explicitly labeled synthetic. It checks the issued root permit and review, twelve unique physical payload identities, the full metadata budget before capture reads, then joins twelve metadata records once before stopping at the first payload callback. Five invalid permit/review/alias/cap cases stop before capture metadata or payload callbacks. The actual default-off entry uses sanitized argv. The proof includes 21 negative controls and reads zero actual tensor bytes.
+
+The review is source admission only. Actual execution remains root-authorized separately: CPU46/math1/empty CUDA, 1 GiB RAM, 300 seconds, exactly twelve producer-pinned payloads totaling 1,052,179,200 bytes, metadata 8 MiB and report 4 MiB. Finiteness is reported independently; local/reduction agreement gates remain null and numerical/pilot/training/performance qualification stays false.
+
+The initial reviewer harness expected an exact scalar from a provisional rescaled statistic and stopped before payload access. Its small harness receipt is retained. The final reviewed source and fixtures pass; the root draft was unchanged during that successful check.

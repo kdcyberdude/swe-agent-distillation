@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 05:08 IST. Large SFT and both GRPO inference
+Updated: 11 October 2026, 05:45 IST. Large SFT and both GRPO inference
 tracks are active. Small SFT remains parked. The original goal is incomplete.
 Keep this plan short; immutable receipts retain previous attempts and failures.
 
@@ -32,8 +32,10 @@ Component improvements do not establish whole-cycle gains.
 | Qualified cached6 large SFT | 5.3364% MFU / 488.797 input tokens/s; 4.636% comparable throughput gain. | Scoped pilot-qualified best in its own cohort. Do not compound with sustained candidates. |
 | Small-GRPO registered graph operation | Packed LoRA expansion with current FP32 scratch: 26.0384 → 8.67392 µs, **3.002×**. Conditional BF16 scratch: 3.972×. | Six represented-input numerical cases pass; 12/12 timing pairs favor each case. Actual actor/request/graph/cleanup pass: native 408 tokens / 6.208 s, candidate 340 / 5.424 s; different completions, no verified gain. Complete-cycle remains unknown. |
 | Small-GRPO native decode profile | 16 recorded model calls; **109.717 ms device union** in a **192.423 ms captured envelope**. LoRA expansion is 20.485% of GPU duration sum; GEMV families 45.131%. | One trace read/hash and original request/sampler/graph/cleanup closure verified. Captured gaps are 82.706 ms; cause unknown. Host durations are separate. Profiled throughput, whole-request shares, MFU, bandwidth and cycle gains remain unqualified. |
-| Small-GRPO fused B1 GEMV/LoRA operation | Six native-shaped cases × two fixtures: **1.147–3.298× hot**, **1.046–2.021× flush-stress** median operation ratios. | All 12 represented-input numerical cases pass predeclared bounds. These exclude shrink/packing and use synthetic operands. Individual timing pairs vary. Actual actor, physical bandwidth, MFU, energy and complete-cycle gains remain unknown. |
-| Large-GRPO original startup | Third attempt loaded the model and exported selected-layer native Marlin weight metadata. The parent reader then failed on access-time comparison; its Python build lacked the PIDFD cleanup API. | All three failures retained. Actual startup witness recovered with original binding/owner gates; original owned cleanup verified under system Python and lease released. No M1/HTTP/fit or speedup claim. Fourth attempt failed on early HTTP request and diagnostic compiler globals; exact-owner PIDFD escalation and original lease cleanup verified. |
+| Small-GRPO fused B1 GEMV/LoRA operation | Six native-shaped cases × two fixtures: **1.147–3.298× hot**, **1.046–2.021× flush-stress** median operation ratios. | All 12 synthetic numerical cases pass; shrink/packing excluded. Actual graph replay checks now pass **75 projections**, zero bound outliers, maximum bound ratio **0.6221**. Original native shrink/current-B GPU packing and routing are preserved. |
+| Small-GRPO fused actor diagnostic | Native **408 tokens / 6.422 s**, candidate **337 / 5.670 s**; both arms cleanly terminated. | Observer copies/ordinals are included; different completions. No comparable actor gain, quality or cycle promotion. A fresh pair with operand observers disabled is next. |
+| Large-GRPO original M1 snapshot | Actual first ACTING request exported four selected-layer BF16 operands: **150,528 represented bytes / 161,662 B file**. | Parent export-reference check failed; original failure and cleanup retained. Offline exact metadata recovery and one independent payload read/hash pass; all operands finite. HTTP response content was not retained. No GEMM numerical, actor or cycle gain. |
+| Large-SFT numerical capture pair | Both original reset/Adam1 arms succeeded: **220 gradients × 6 ranks per arm**. | Metadata and one independent **1,052,179,200 B** payload pass verify headers/SHA/finite gradients. The two examples staying on the same GPU architecture are exact; examples moving across architectures have substantial B-gradient differences (component relative L2 up to 1.622). This comparison lacks an absolute reference; numerical and quality promotion remain held pending localization. |
 
 Physical DRAM, PCIe and P2P bandwidth in the sustained interval remain unknown.
 Board energy excludes CPU, RAM and PSU losses. Finite saved states do not prove
@@ -43,16 +45,14 @@ correct gradients; similar loss or differing hashes alone do not decide accuracy
 
 | Priority / owner | Next bounded decision | Verification |
 | --- | --- | --- |
-| Large SFT / CPU 44 capture; root allocation | Prepare common-checkpoint warm/reset/Adam1 numerical comparison with example-aligned, pre-reduction LoRA gradients. Prioritize last-rank compute, replay and work distribution for the remaining MFU gap. | Same six examples have different rank permutations; align by example identity. Capture before gradient copy/cast and retain actual dtype/divide/rank-order descriptors. Declare tolerances before numerical evaluation. At 19.796%, 25% conditionally needs 1.263× throughput; this is not a predicted gain. |
-| Small GRPO / CPU 44 actor binding; root allocation | Integrate the screened B1 BF16 GEMV/LoRA kernel into eligible native graph paths. Include native shrink, active-slot selection and current-policy packing; preserve M>1 fallback and rounding boundaries. | Preserve original 127-source actor plan. Retain actual operands for numerical checks and use matched unprofiled actor timings before promotion; captured gaps still need causal profiling. |
-| Large GRPO / CPU 43 M1 capture; root allocation | Add diagnostic graph copies of actual selected-layer M1 input/output without changing native arithmetic. Correct compiler-visible capture module binding and wait for owned HTTP readiness before the single original request; run a cheap CPU Dynamo regression first. | Reuse earned checkpoint/native-library identities and actual resident metadata. Preserve original model/resource/owner predicates. Native serving already retains Marlin weights and merges gate/up. Target exposed Marlin → activation → down cost; historical learner M1024 is incompatible. |
+| Large SFT / CPU 44 policy; root CPU 46 arrays/allocation | Diagnose the retained incoming-gradient pair; select same-input operation references for significant differences before numerical promotion. Prioritize last-rank compute/replay distribution for the remaining MFU gap. | Exactly one independent read of the 12 files, finite counts/error distributions and example joins. A final BF16 rounding lemma cannot bound changed upstream contractions. At 19.796%, 25% conditionally needs 1.263× throughput; no predicted gain. |
+| Small GRPO / CPU 45 assembly; root allocation | Run the original native/fused B1 pair with operand copies and ordinals disabled, after fresh owner/lease/source admission. Prepare original-K6 concurrency separately. | Reuse the verified 155-source actor plan and scoped actual-operand prerequisite. Retain shrink/packing/routing, original prompt/seed/head/q/RNG/commit and cleanup. Different completions and component timings remain provisional. |
+| Large GRPO / CPU 43 native M2; root allocation | Prepare two original first ACTING requests concurrently on native Marlin, preserving original K6 indices, seeds and rendered bodies. Use the M1 snapshot for selected-operation calibration rather than reloading for missing metadata. | Native actor currently limits active sequences to one. Original 4.5 GiB KV pool cannot hold two full 32k contexts: full-attention KV alone is 2.5 GiB/request. Admit only a source/runtime-bounded screen of the unchanged actual first requests; no reduced output caps or invented seeds. Preserve native tensor cores and per-request density/RNG. |
 
-The compiler fix passed a real CPU outer-module regression and native serving
-startup. The fifth large capture attempt failed on a readiness owner-field join;
-root recovery also failed before any POST, and exact-owned cleanup released the
-lease. The SFT numerical control stopped before CUDA because its queue omitted
-the original cuBLAS workspace environment. Both corrections use fresh dispatch
-identities; no failed diagnostic is promoted as a speedup.
+Historical compiler/readiness/parent/request failures remain immutable. The SFT
+queue workspace and copied warmup endpoint corrections now allow both captures
+to finish. Metadata recovery uses retained results; no training runs exist solely
+to populate the dashboard. Prepare native M2 before M6 or multi-GPU inference.
 
 The CMU megakernel lecture supplies dependency scheduling and fusion mechanisms,
 not measurements of our mixed SM89/SM120 PCIe system. Separate input-ready from
