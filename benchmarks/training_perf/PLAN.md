@@ -42,6 +42,14 @@ Physical DRAM, PCIe and P2P bandwidth in the sustained interval remain unknown.
 Board energy excludes CPU, RAM and PSU losses. Finite saved states do not prove
 correct gradients; similar loss or differing hashes alone do not decide accuracy.
 
+The current small actor checks clone and hash full FP32 vocabulary rows on the
+CPU several times per token, recompute selected log-probabilities and synchronize
+scalars. These are diagnostic costs. Their contribution to the measured gaps is
+unknown. After native concurrency is validated, retain compact GPU-side checks
+until a quiescent export, or measure a source-verified passive observer arm.
+Keep required selected-token probabilities for GRPO; remove full-vocabulary host
+copies from the eventual performance path. Compare matching observer scopes.
+
 ## Execute, assess, revise
 
 | Priority / owner | Next bounded decision | Verification |
