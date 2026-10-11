@@ -81,7 +81,7 @@ def build():
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
     for card,size,dependency in [(cards[2],'small','Task31 completed one episode and then stopped at a grading guard. The original grader confirms the next candidate caused a source SyntaxError. Both completed attempts are retained; only the remaining seeds need collection. No learner update or complete-cycle baseline yet.'),
-                                  (cards[3],'large','Original task8 rollout collection is dispatched with six-card isolation, power and physical bandwidth counters. A complete group and genuine learner update are still required; collection alone cannot supply cycle MFU.')]:
+                                  (cards[3],'large','Task8 stopped at CUDA initialization in its bandwidth recorder. The recorder inherited the controller address-space cap; a separate supervisor is being prepared. A complete group and genuine learner update are still required for cycle MFU.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))

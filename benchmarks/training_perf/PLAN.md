@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 20:35 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 20:56 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -66,7 +66,10 @@ A narrow CPU classifier confirms an agent-introduced source syntax failure
 against the passing reference/image control; genuine infrastructure failures
 remain unknown. Resume must preserve each row's actual actor epoch/PID and
 reuse completed work. An assembled group with scheduling gaps cannot qualify
-a continuous ten-minute cycle trajectory. No actual learner update exists yet.
+a continuous ten-minute cycle trajectory. The independently reviewed307-source
+continuation v4 is dispatched: it keeps the original logical cycle and actual
+old actor identities, collects only seeds2–5 and installs actual epoch validation
+in both parent and learner phases. No actual learner update exists yet.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -77,9 +80,16 @@ six-card reservation: original21 CPU roles plus shared passive observers,
 total26 CPU/152GiB/3600s. The first parent stopped before any service because
 the benchmark virtualenv interpreter lacks required pidfd functions. Preserve
 that failure and use the original system interpreter with the pinned pure
-Python NVML binding. Source-review rejected an in-place v2 edit before dispatch;
-prepare fresh versioned admission. Collection has0 Adam/0 full cycles; actual
-K6/CURRENT closure and the genuine resident learner remain required.
+Python NVML binding. Source-review rejected an in-place v2 edit before dispatch.
+v3 started original services but its recorder exceeded the compiled3300s limit.
+v4 corrected the duration/single-UUID environment, then counter0 failed at
+cuInit with131MB RSS under the original controller's inherited hard4GiB
+address-space limit. Services drained cleanly; no episode/seed/reward was consumed.
+Prepare v5 with an outer recorder supervisor and the original4GiB collector
+child, keeping actual leases/ownership and measurement gaps explicit. Collection
+has0 Adam/0 full cycles; actual K6/CURRENT closure and genuine resident learner
+update remain required. The address-space explanation remains a source-based
+inference until the isolated recorder succeeds.
 
 ## Execution order and resource discipline
 
