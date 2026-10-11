@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 23:51 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 00:02 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -179,14 +179,21 @@ admission. Exact earned rollouts are retained and reused; no episode is rerun.
 This diagnostic measures selected-call cost/parity only, with no Adam or complete
 cycle qualification. Failures and preparation receipts remain retained.
 
-The next structural candidate concurrently schedules unchanged real learner
-segments instead of keeping five ranks on native zero-loss padding. Its source
-and CPU scheduling proof pass, preserving full-K6 normalization and one GPU AVG;
-actual matched GPU gradients, memory and speed still require the cost screen.
-GPUs0–5 are currently free by leases/owners; dispatch is held on that concrete
-preparation repair. GPU6 remains excluded. No milestone or physics limit is
-claimed. The independent six-recipe receipt audit records the exact600-second,
-ten-window and inference/learner evidence gaps without inventing interpolation.
+The corrected contract-v2 handoff passes the complete original preparation and
+rollout checks on all128 calls/93,395 actions, reusing the exact retained bytes.
+Cost4 then reached model construction but stopped in22.355s on the diagnostic's
+serial-schedule assertion. Source inspection establishes that the actual inherited
+v25 learner already aliases v11.parallel_segment_schedule:128 calls run in22
+waves, with up to six real calls and only final nativeT2 padding. The prior
+serial-fixture parallel candidate is inapplicable and must not be deployed.
+Its CPU proof does not prove an optimization of this active binding. Correct
+the observer's per-wave metadata and test the actual first parallel wave, with
+the same full-K6 normalization and one GPU AVG, before extrapolating cycle cost.
+GPUs0–5 are currently free by leases/owners; dispatch waits for that corrected
+bounded diagnostic. Small task46's complete held controller and379 source pins
+are ready for independent root admission as the next useful cycle. GPU6 remains
+excluded. No milestone or physics limit is claimed. The independent six-recipe
+receipt audit records exact600-second, ten-window and inference/learner gaps.
 
 ## Execution order and resource discipline
 
@@ -258,18 +265,17 @@ to our mixed4090/5090 PCIe hardware. Harness evolution/context management and
 Korean vocabulary pruning are different interventions; they cannot count as
 unchanged-objective hardware utilization improvements.
 
-The original large acting-only and one-real-segment learner phases each use one
-compute rank:209.5/1124.1=18.637% of the six-card nominal denseBF16 reference
-before overhead. This is a conditional schedule ceiling, not a hardware limit;
-other concurrent useful work changes it. After unchanged baseline closure, the
-first structural hypothesis is multiple genuine learner segments per collective
-round with the same all-action objective. Measure memory/cost and qualify reduction
-and gradients; faster dummy work or inference-only kernels cannot meet the target.
-The CPU schedule proof packs unchanged real segment objects into concurrent
-waves, with the same original K6/all-action scalar weights; actual GPU gradients,
-memory and throughput remain unknown. The unchanged learner4 now records actual
-whole-update/pass timing without new synchronization or arithmetic changes.
-Its first genuine K6 update remains held for full-group cost/density admission.
+The large acting-only phase and deliberately one-real-call diagnostic have a
+conditional209.5/1124.1=18.637% compute ceiling on the six-card reference before
+overhead; this does not apply to the active parallel learner or prove a hardware
+limit. Its actual inherited schedule already processes up to six genuine calls
+per wave. Measure full wave costs, length imbalance, forward/backward and native
+selected-head density before choosing load balancing, attention/kernel fusion or
+transport changes. The prior serial-fixture candidate is retained as rejected for
+this binding; no purported6x schedule gain is earned. The learner4 timing observer
+keeps actual host brackets without extra synchronization, but its flat-index
+descriptions need an append-only correction for the actual parallel wave indices.
+The first genuine K6 update remains held for full-group cost/density admission.
 The header-derived decode roofline separates actor-only from whole-cycle MFU:
 single-row weight streaming has low arithmetic intensity, so kernel fusion alone
 cannot promise25%. Cache/KV reuse and traffic uncertainty prevent a global
