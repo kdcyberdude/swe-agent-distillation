@@ -1,0 +1,103 @@
+"""Bounded actual GPU numerical screen; synthetic operation, no GRPO update."""
+import argparse
+import importlib.util
+import json
+import os
+from pathlib import Path
+import signal
+from types import SimpleNamespace
+
+HERE = Path(__file__).resolve().parent
+
+
+def run(plan, output):
+    import hashlib
+    assert plan['dispatch_allowed'] and plan['gpus']==[0]
+    assert os.environ['CUDA_VISIBLE_DEVICES']==plan['uuid']
+    for name,digest in plan['source_sha256'].items():
+        assert hashlib.sha256(Path(name).read_bytes()).hexdigest()==digest
+    from pm_sft_pcie_controller_v1 import inherited_leases,LAB,sample,owner_gate
+    inherited_leases(LAB,[plan['uuid']])
+    snapshot = sample(LAB)
+    graphics = {o['pid'] for o in snapshot['gpus'][0]['owners'] if o['type']=='G'}
+    owner_gate(snapshot,0,graphics,set())
+    signal.signal(signal.SIGALRM,lambda *_:(_ for _ in ()).throw(TimeoutError('Numerical screen80s')))
+    signal.alarm(80)
+    import torch
+    import e2b_attention_candidate_v2_integration as native
+    torch.set_num_threads(1)
+    torch.set_num_interop_threads(1)
+    torch.cuda.set_per_process_memory_fraction(2*2**30/torch.cuda.get_device_properties(0).total_memory)
+    torch.backends.cuda.matmul.allow_tf32 = False
+    torch.backends.cuda.matmul.allow_bf16_reduced_precision_reduction = False
+    module_path = HERE/'baseline32k-small-grpo-attention-v1.py'
+    spec = importlib.util.spec_from_file_location('compact_grpo_attention',module_path)
+    candidate = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(candidate)
+    output.mkdir(exist_ok=False)
+    thresholds = dict(relative_L2=0.01,coordinate_abs_reference=0.03,coordinate_global_RMS=0.003,outliers=0)
+    (output/'declared-thresholds.json').write_text(json.dumps(thresholds,indent=2)+'\n')
+    records = []
+    for dim in (256,512):
+        for window in (512,None):
+            length = 1537
+            generator = torch.Generator(device='cuda').manual_seed(1537+dim)
+            inputs = [torch.randn((1,heads,length,dim),generator=generator,device='cuda',dtype=torch.bfloat16).mul_(.03125) for heads in (8,1,1)]
+            incoming = torch.randn((1,length,8,dim),generator=generator,device='cuda',dtype=torch.bfloat16).mul_(.03125)
+            qpos = torch.arange(length,device='cuda')[:,None]
+            kpos = torch.arange(length,device='cuda')[None,:]
+            allowed = kpos<=qpos
+            if window is not None:
+                allowed &= kpos>qpos-window
+            mask = torch.where(allowed,0.0,torch.finfo(torch.bfloat16).min)[None,None]
+            represented = [value.float().requires_grad_() for value in inputs]
+            q,k,v = represented
+            keys,values = k.repeat_interleave(8,dim=1),v.repeat_interleave(8,dim=1)
+            scores = torch.matmul(q,keys.transpose(2,3))+mask
+            reference = torch.matmul(torch.softmax(scores,dim=-1),values).transpose(1,2).contiguous()
+            gradients = torch.autograd.grad(reference,represented,incoming.float())
+            references = [reference.detach(),*gradients]
+            del reference,gradients,scores,keys,values,represented,q,k,v
+            arm_records = {}
+            attention_module = SimpleNamespace(layer_idx=7,num_key_value_groups=8,sliding_window=window)
+            original = native.attention_forward
+            for arm in ('native','candidate'):
+                operands = [value.detach().clone().requires_grad_() for value in inputs]
+                policy = SimpleNamespace(config=SimpleNamespace(num_hidden_layers=35,sliding_window=512),forward=lambda ids:None)
+                if arm=='native':
+                    result,_ = original(attention_module,*operands,mask,dropout=0.,scaling=1.)
+                    derivatives = torch.autograd.grad(result,operands,incoming)
+                else:
+                    with candidate.binding(policy,torch,native,enabled=True):
+                        result,_ = native.attention_forward(attention_module,*operands,SimpleNamespace(length=length,window=window),dropout=0.,scaling=1.)
+                        derivatives = torch.autograd.grad(result,operands,incoming)
+                errors = []
+                for name,actual,reference in zip(('Y','dQ','dK','dV'),[result,*derivatives],references):
+                    actual = actual.detach().float()
+                    error = actual-reference
+                    rms = reference.square().mean().sqrt()
+                    bound = thresholds['coordinate_abs_reference']*reference.abs()+thresholds['coordinate_global_RMS']*rms
+                    relative = float(error.square().sum().sqrt()/reference.square().sum().sqrt().clamp_min(1e-30))
+                    outliers = int((error.abs()>bound).sum())
+                    errors.append(dict(component=name,relative_L2=relative,outliers=outliers,finite=bool(torch.isfinite(actual).all())))
+                arm_records[arm] = errors
+                del operands,result,derivatives,actual,error,bound
+            records.append(dict(dim=dim,window=window,tokens=length,arms=arm_records))
+            del inputs,incoming,references,mask
+    passed = all(row['finite'] and row['relative_L2']<=thresholds['relative_L2'] and row['outliers']==0 for case in records for arm in case['arms'].values() for row in arm)
+    report = dict(passed=passed,thresholds=thresholds,cases=records,FP64_calls=0,
+        scope='Both native FP32 and compact tiled operation versus independent represented-input FP32 full-matrix autograd. Four1537-token geometries cover multiple complete tiles and a one-token tail. No full32K numerical, learner fit, quality, Adam or complete-cycle claim.')
+    (output/'result.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
+    assert passed, 'Retain numerical failures without threshold relaxation'
+
+
+if __name__ == '__main__':
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--run',action='store_true')
+    parser.add_argument('--plan',type=Path)
+    parser.add_argument('--output',type=Path)
+    args = parser.parse_args()
+    if args.run:
+        run(json.loads(args.plan.read_text()),args.output)
+    else:
+        print('{"default_off":true,"GPU_calls":0}')

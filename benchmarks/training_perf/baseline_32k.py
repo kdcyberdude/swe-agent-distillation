@@ -1,0 +1,142 @@
+"""Quiet local four-recipe 32K baseline graphs from retained evidence only."""
+import csv
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+from urllib.parse import quote
+
+ROOT = Path(__file__).resolve().parents[2]
+RESULTS = ROOT / 'benchmarks/results/training_perf'
+JOBS = RESULTS / 'gpu_queue/jobs'
+RESEARCH = ROOT / 'benchmarks/training_perf/research'
+
+
+def read(path):
+    try:
+        return json.loads(path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        return None
+
+
+def link(path):
+    return '/' + quote(str(path.relative_to(ROOT)))
+
+
+def build():
+    cards = [dict(id=key, name=name, status='Awaiting a genuine 32K baseline',
+                  average_mfu_pct=None, average_memory_pct=None, average_power_watts=None,
+                  productive_seconds=None, numerical=False, pilot=False, broader=False,
+                  charts=dict(mfu=[], bandwidth=[], power=[]), evidence=[])
+             for key,name in [('small_sft','Small SFT'),('large_sft','Large SFT'),
+                              ('small_grpo','Small GRPO'),('large_grpo','Large GRPO')]]
+    queue = read(RESULTS/'gpu_queue/status.json') or {}
+    for card, size, cohort in [(cards[0],'small','Native SDPA; frozen MLP chunk checkpoints'),
+                                (cards[1],'large','Native W4/BF16 body; FP32 tiled attention; GPU raw-weight shards')]:
+        readouts = [(path,read(path)) for path in RESEARCH.glob(f'baseline32k-{size}-sft-readout-v*.json')]
+        readouts = [(path,result) for path,result in readouts if result and result.get('operational_training_complete')]
+        evidence_path,result = max(readouts,key=lambda pair:pair[1]['points'][-1]['at_utc']) if readouts else (None,None)
+        card['cohort'] = f'32K cap; six natural documents of32,078–32,212 tokens; {cohort}; GPUs0–5'
+        card['current_experiment'] = next((label for label in queue.get('running',[]) if f'{size}-sft' in label),None)
+        card['next_prepared_experiment'] = next((label for label in queue.get('pending',[]) if f'{size}-sft' in label),None)
+        if not result:
+            card['dependency'] = '600 productive seconds with real loss, backward and Adam; capacity checks alone cannot supply training MFU.'
+            continue
+        job = JOBS/result['label']
+        card.update(status='Measured · numerical and training quality pending',
+            average_mfu_pct=result['average_useful_mfu_pct'],productive_seconds=result['productive_seconds'],
+            updates=result['updates'],average_power_watts=result['mean_board_watts'],
+            input_tokens_per_second=result['input_tokens_per_second'],scope=result['timing_scope'],
+            board_energy_scope=result['board_energy_scope'],
+            average_PCIe_read_pct=result.get('whole_loop_PCIe_read_lower_bound_reference_pct'),
+            average_PCIe_write_pct=result.get('whole_loop_PCIe_write_lower_bound_reference_pct'))
+        card['evidence'] = [link(job/'job.json'),link(evidence_path),link(job/'receipt.json')]
+        for point in result['points']:
+            card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
+                note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
+        if result.get('whole_loop_DRAM_lower_bound_reference_pct') is not None:
+            card['average_memory_pct'] = result['whole_loop_DRAM_lower_bound_reference_pct']
+            card['memory_average_kind'] = 'lower bound; uncovered edge bytes unknown'
+        if result['counter_allocation_complete']:
+            for index,point in enumerate(result['points'],1):
+                observations = [device['observations'][index] for device in result['counters']]
+                duration = observations[0]['scope_seconds']
+                for column,series,reference in [(2,'Memory',8400),(3,'PCIe read',6*31.5076923077),(4,'PCIe write',6*31.5076923077)]:
+                    rate = sum(observation['actual_counter_bytes'][column] for observation in observations)/duration/1e9
+                    card['charts']['bandwidth'].append(dict(at=point['at_utc'],value=100*rate/reference,
+                        series=series,kind=series,note=f"At least {rate:.2f} GB/s of retained counters · minimum device coverage {min(o['coverage_pct'] for o in observations):.3f}% · missing edge bytes unknown",href=link(evidence_path)))
+        card['bandwidth_unknown'] = result['counter_errors']
+        telemetry = job/'worker/telemetry.csv'
+        grouped = {}
+        with telemetry.open() as file:
+            for row in csv.DictReader(file):
+                if row['board_power_watts']:
+                    key = int(float(row['monotonic_seconds']))
+                    grouped.setdefault(key,{})[row['uuid']] = row
+        for rows in grouped.values():
+            if len(rows)!=6:
+                continue
+            at = max(row['utc'] for row in rows.values())
+            if not (result['points'][0]['started_utc']<=at<=result['points'][-1]['at_utc']):
+                continue
+            card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
+                series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
+    for card,size,dependency in [(cards[2],'small','Long-context learner fits. Task31 collection stopped at the inherited 120-second external deadline before grading or an update. The partial is retained; a bounded collection-deadline repair is being prepared.'),
+                                  (cards[3],'large','Original selected head and full60 learner fit. Real task8 rollouts, original learner updates and complete-cycle counters are being prepared; capacity and inference results cannot supply cycle MFU.')]:
+        card.update(status='No qualified complete-cycle result yet',dependency=dependency,
+            current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
+            next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
+    cards[2]['evidence'] = [link(RESEARCH/'baseline32k-small-grpo-cycle-preparation-v1.json'),
+        link(RESEARCH/'baseline32k-small-grpo-cycle-review-v1.json')]
+    cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-capacity-closed-v2.json')]
+    activities = []
+    for directory in sorted(JOBS.glob('baseline32k-*')):
+        spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]
+        if not spec:
+            continue
+        activities.append(dict(label=directory.name,at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
+            status=('completed' if receipt['exit_code']==0 else 'failed') if receipt else ('running' if launch else 'prepared'),
+            href=link(directory/('receipt.json' if receipt else 'job.json'))))
+    return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
+        context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
+        local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),
+        reference_scope='Useful FLOPs / elapsed time / nominal dense BF16 peak of allocated cards. GPU busy is separate. DRAM uses per-card nominal memory bandwidth; PCIe uses Gen4 x16 endpoint encoding capacity, not a proven cable ceiling.',
+        limits=['Baseline measurement is separate from numerical, pilot and broader-quality qualification.',
+                'Averages from incompatible workloads/allocations are not combined.',
+                'No speedup or time-to-equivalent-quality claim; flat or missing data does not prove a hardware limit.'])
+
+
+HTML = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>32K training baselines</title>
+<style>body{font:15px system-ui;margin:32px auto;max-width:1180px;padding:0 20px;color:#222;background:#fafafa}h1{font-size:25px;margin-bottom:8px}p{color:#666;line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}article{background:white;border:1px solid #ddd;border-radius:10px;padding:20px}h2{font-size:20px;margin:0 0 8px}.status{color:#777;font-size:13px}.metrics{display:flex;justify-content:space-between;margin:20px 0;font-size:13px}.metrics b{display:block;font-size:23px;color:#222}svg{width:100%;height:150px}.plot{margin:16px 0}.label{font-size:13px;color:#555}.unknown{color:#999;padding:34px 0;text-align:center;border-bottom:1px solid #eee}a{color:#3565b6}details{font-size:13px;color:#666;margin-top:18px}li{margin:6px 0}footer{font-size:12px;color:#777;margin:20px 0}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:24px}td,th{text-align:left;padding:12px;border-bottom:1px solid #ddd}#tip{position:fixed;background:#222;color:white;border-radius:6px;padding:10px;font-size:12px;pointer-events:none;display:none;max-width:330px;z-index:5}@media(max-width:750px){.grid{grid-template-columns:1fr}}</style>
+<h1>32K training baselines</h1><p>Ten minutes of real training. Each recipe stays separate. Hover over a point for detail; click for evidence.</p><div id="refresh"></div><div class="grid" id="panels"></div><table id="summary"></table><details><summary>Experiments and measurement scope</summary><p id="scope"></p><ul id="activity"></ul></details><footer>Measured results can still have quality checks pending. Empty graphs mean missing evidence, not zero utilization or a hardware limit. <a href="baseline_32k.json">Machine-readable data</a></footer><div id="tip"></div>
+<script>
+const D=__DATA__, ns='http://www.w3.org/2000/svg';
+const all=D.panels.flatMap(p=>Object.values(p.charts).flat()),ts=all.map(p=>Date.parse(p.at)),lo=ts.length?Math.min(...ts):Date.now()-600000,hi=ts.length?Math.max(...ts):Date.now();
+const fmt=t=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(t));
+const val=(x,s='%')=>x==null?'Unknown':x.toFixed(2)+s;
+document.querySelector('#refresh').textContent='Refreshed '+new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'}).format(new Date(D.refreshed_utc))+' IST';
+function element(tag,attrs={},parent){let e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(parent)parent.append(e);return e}
+function chart(box,points,kind){
+let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over actual IST time'});box.append(svg);let top=kind==='power'?Math.max(3150,...points.map(p=>p.value)):100;
+let x=t=>42+438*(Date.parse(t)-lo)/Math.max(1,hi-lo),y=v=>115-100*v/top;
+for(let v of [0,top/2,top]){element('line',{x1:42,x2:480,y1:y(v),y2:y(v),stroke:'#eee'},svg);let text=element('text',{x:35,y:y(v)+4,'text-anchor':'end',fill:'#888','font-size':10},svg);text.textContent=Math.round(v)+(kind==='power'?'W':'%')}
+for(let[t,anchor]of [[lo,'start'],[(lo+hi)/2,'middle'],[hi,'end']]){let text=element('text',{x:42+438*(t-lo)/Math.max(1,hi-lo),y:139,'text-anchor':anchor,fill:'#888','font-size':10},svg);text.textContent=fmt(t)}
+if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fill:'#999','font-size':12},svg);text.textContent='No measured '+(kind==='mfu'?'training MFU':kind==='bandwidth'?'byte bandwidth':'board power')+' yet';return}
+if(kind==='mfu'){element('line',{x1:42,x2:480,y1:y(25),y2:y(25),stroke:'#bbb','stroke-dasharray':'4 4'},svg);let text=element('text',{x:475,y:y(25)-4,'text-anchor':'end',fill:'#999','font-size':9},svg);text.textContent='25% target'}
+let series={};for(const p of points)(series[p.series]??=[]).push(p);
+for(const[name,ps]of Object.entries(series)){let color=kind==='mfu'?'#3775ca':kind==='power'?'#db9843':name.startsWith('Memory')?'#329b75':name.startsWith('PCIe read')?'#9b65ba':'#c27099';
+element('polyline',{points:ps.map(p=>x(p.at)+','+y(p.value)).join(' '),fill:'none',stroke:color,'stroke-width':1.4,opacity:kind==='bandwidth'?.5:1},svg);
+for(const p of ps){let a=element('a',{href:p.href,target:'_blank'},svg),c=element('circle',{cx:x(p.at),cy:y(p.value),r:kind==='power'?1.5:3,fill:color},a);c.addEventListener('pointerenter',event=>{let t=document.querySelector('#tip');t.textContent=name+' · '+val(p.value,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;t.style.display='block';t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=event.clientY+12+'px'});c.addEventListener('pointerleave',()=>document.querySelector('#tip').style.display='none')}}}
+for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+val(p.average_mfu_pct)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
+for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · all allocated GPU boards']]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key);article.append(box)}
+let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence';detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?' · '+Math.round(p.input_tokens_per_second)+' input tokens/s · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
+document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th></tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+val(p.average_mfu_pct)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td></tr>').join('');
+document.querySelector('#scope').textContent=D.reference_scope;for(const e of D.activity){let li=document.createElement('li'),a=document.createElement('a');a.href=e.href;a.textContent=(e.at?fmt(Date.parse(e.at))+' IST · ':'')+e.status+' · '+e.label;li.append(a);document.querySelector('#activity').append(li)}
+</script></html>'''
+
+
+if __name__ == '__main__':
+    data = build()
+    RESULTS.mkdir(exist_ok=True)
+    (RESULTS/'baseline_32k.json').write_text(json.dumps(data,indent=2,allow_nan=False)+'\n')
+    (RESULTS/'baseline_32k.html').write_text(HTML.replace('__DATA__',json.dumps(data,allow_nan=False).replace('</',r'<\/')))
+    print(json.dumps(dict(url='http://127.0.0.1:8878/benchmarks/results/training_perf/baseline_32k.html',panels=4,refreshed_utc=data['refreshed_utc'])))
