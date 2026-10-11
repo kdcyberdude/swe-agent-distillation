@@ -1,22 +1,26 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 22:51 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 23:33 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
-Establish all four original training recipes under the **32,768 combined-token
-cap** before further speed tuning. Each baseline needs at least600 continuous
-measurement seconds, including waits, useful MFU, actual DRAM/PCIe counters,
-board energy and time graphs.
+The updated goal covers six recipes: small/large SFT, small/large vLLM inference,
+and small/large GRPO, under the **32,768 combined-token cap**. Establish a
+reproducible baseline, profile the dominant bottleneck, rank concrete changes,
+implement and qualify them, then repeat. Sustained validation needs a continuous
+600-second interval after warm-up, including communication and waits, useful MFU,
+actual DRAM/PCIe counters, board energy, per-GPU and aggregate time graphs.
 Natural documents/episodes need not pad to32K; padding and independent short
 segments do not enlarge useful work. Preserve masks, original rewards, actual
 behavior q, clipped GRPO objective, zero-variance skips and genuine Adam updates.
 GRPO measurements include complete actor–learner cycles, with phase times separate.
 
-Then target at least25% useful MFU over600 continuous measurement seconds,
-including waits, on each recipe,
-with appropriate numerical and training-quality evidence, before extending to
-hours. Optimize measured bottlenecks; a flat graph does not prove a hardware limit.
+Progress through10%,15%,20%,25% useful MFU. A milestone requires every recipe to
+meet the target over the full600 seconds **and each of ten one-minute windows**,
+with appropriate numerical and behavior/quality evidence. Existing SFT averages
+alone do not prove the new per-minute requirement. Inference includes prefill
+and decode; GRPO includes rollout generation, rewards and learner updates.
+Extend validated gains to hours. A flat graph does not prove a hardware limit.
 Earlier8K small-SFT and<=2K large-SFT cohorts remain separate retained evidence.
 Do not compound their gains or substitute inference operation timings for GRPO.
 
@@ -26,6 +30,8 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 | --- | --- | --- |
 | Small SFT | **17 genuine updates /607.237s /6.451% useful MFU /5398.4 input tokens/s /2372.55W six boards**. DRAM≥2381.39GB/s,≥28.350% nominal; minimum counter coverage99.9981%. | Numerical and pilot/broader quality held. Native attention dominates the short4090 trace; do not tune until all four baselines are established. |
 | Large SFT | **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. DRAM≥3519.37GB/s,≥41.897% nominal; minimum counter coverage99.9964%. | Numerical and pilot/broader quality held. Backward≈181s/update, forward≈44s; GPU gradient sync≈15ms. Raw gathers and FP32 attention/replays remain hypotheses, not proved removable time. |
+| Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
+| Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
 | Small GRPO | **No qualified complete-cycle result yet.** Actual32140-token selected-score/unit VJP fits GPU2:100 finite gradients; allocator18.45GiB live/19.73GiB reserved. No reward or Adam was fabricated. | Connect resident FP32 tiled learner to original K6/task order and actor reload. Synthetic operation references pass; retained1530-token full-policy comparison fails declared gates. Ablation isolates MLP score drift; attention-only scores are exact but gradients differ≤3.203%. Absolute accuracy remains unknown. |
 | Large GRPO | **No qualified complete-cycle result yet.** Original BF16-softcap selected-head unit VJP fits all six cards with220 finite gradients and unchanged agreeing adapters;0 Adam/0 cycles. | Complete original task/cycle integration, actual rewards/update/reload and counters; inference component results remain separate. |
 
@@ -90,7 +96,12 @@ and exact prior zero-step state carry passed. Actual v6 startup failed after
 43.878s before its first original episode: the task wrapper omitted the native
 snapshot UPSTREAM field and exposed the wrong SOURCE. Retain the failure and
 repair the wrapper append-only; execute the actual collector metadata path on
-CPU before fresh admission. No task43 outcome or seed was consumed.
+CPU before fresh admission. No task43 outcome or seed was consumed by v6.
+The repaired binder v2 passes the actual original collector callback path.
+Independent review caught and then verified a restored transitive binder-v1
+source pin before dispatch. Metadata8 retains implementation7 unchanged;
+fresh root admission and all-six leases passed. Task43 v8 closed with exit0 at
+23:31:18 IST after884.287s; original outcome/update/qualification readout pending.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -135,8 +146,26 @@ chunks and two native joins passed. Original stable-epoch assembly retains
 five attempts across two real service epochs:68 calls/65,186 actions,
 rewards1/0/0/0/0, only seed5 pending. v8 is now dispatched for seed5 only, with
 fresh all-six leases and the exact imported controller/parent source closure.
-Actual-job-bound CPU reader PREPs are held until its successful closure.
-Collection still has0 Adam/0 complete cycles and no training-quality promotion.
+It closed at23:13:06 IST after1358.867s. The actual original seed5 completed
+with reward1,60 calls/28,209 actions and no compactions. All six earned rewards
+are now1/0/0/0/0/1; no completed attempt will be rerun. Queue exit1 records only
+GPU2 counter-finalization failure. Original rollout provenance/closure review
+must preserve the failed measurement as unknown, without inventing outer success.
+The specific failed-observer-only reader8 passed actual CPU audit, eight
+original CURRENT chunks and native join; no missing counter closure was fabricated.
+Original complete-K6 assembly and handoff passed in2.087s/200.5MB RSS:
+128 calls/93,395 actions, all six original rewards and three actual service epochs.
+Scheduling gaps prevent a continuous whole-cycle qualification from this assembly.
+The first-segment cost PREP was materialized, but fresh admission rejected one
+obsolete unused ancestor worker-v1 source pin. No GPU job was dispatched.
+The unused worker-v1 source matches its original committed bytes; the inherited
+hash had no supporting source lineage. Append-only worker/controller/root2 paths
+correct that one pin without changing executable arithmetic. Independent CPU
+review and334-source admission passed. The900-second, all-six first-segment
+diagnostic v2 is dispatched; it measures cost and selected-call parity, with no
+Adam or complete-cycle qualification. Failed PREP1/admission and all earned
+inputs remain retained. Collection still has0 Adam/0 complete cycles and no
+training-quality promotion.
 
 ## Execution order and resource discipline
 
@@ -197,6 +226,11 @@ the isolated dependency lock and adapted31B GRPO script remain dependencies.
 Pinned notebook Transformers5.5 conflicts with inherited vLLM0.30; default
 fast_inference=False references must use a separate environment.
 No Unsloth run or convergence result is claimed.
+The isolated metadata-only lock now resolves101 exact hashed packages, excluding
+vLLM. Header-only selection proves2.974GB of wheels; installation and ABI remain
+unqualified. Enforce a separate12GiB install budget and preserve existing pinned
+environments. The compatibility PREP's rounded nanosecond stats are unusable for
+identity; exact native-Python stat joins in the lock manifest match retained proofs.
 The Stanford H100/NVLink interpreter-megakernel and AMD MI350 Fleet scheduling
 ideas need hardware/workload adaptation; published gains do not apply directly
 to our mixed4090/5090 PCIe hardware. Harness evolution/context management and

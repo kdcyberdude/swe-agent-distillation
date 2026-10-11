@@ -80,8 +80,8 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
-    for card,size,dependency in [(cards[2],'small','Task40 completed six fresh original attempts with zero rewards and the original Adam skip. Task43 stopped before its first episode because the task wrapper omitted snapshot metadata; the CPU repair is pending. Numerical correspondence and genuine learner updates remain required.'),
-                                  (cards[3],'large','Task8 retained five original attempts across two completed collection phases. The final original seed5 is dispatched separately; no completed attempt is repeated. A genuine learner update and qualification remain required for full-cycle MFU.')]:
+    for card,size,dependency in [(cards[2],'small','The repaired task43 cycle completed in 884.29 seconds with the original zero-variance optimizer skip. Numerical correspondence and genuine learner updates remain required; no training MFU is inferred from collection.'),
+                                  (cards[3],'large','All six original Task8 attempts and score-data joins passed, with rewards 1/0/0/0/0/1. The final collection job failed during GPU2 bandwidth-recorder shutdown; missing measurements remain unknown. A bounded first-segment cost check is running; a genuine learner update remains required for full-cycle MFU.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
