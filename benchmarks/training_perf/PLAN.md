@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 22:14 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 22:51 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -13,7 +13,8 @@ segments do not enlarge useful work. Preserve masks, original rewards, actual
 behavior q, clipped GRPO objective, zero-variance skips and genuine Adam updates.
 GRPO measurements include complete actor–learner cycles, with phase times separate.
 
-Then target at least25% useful MFU over600 productive seconds on each recipe,
+Then target at least25% useful MFU over600 continuous measurement seconds,
+including waits, on each recipe,
 with appropriate numerical and training-quality evidence, before extending to
 hours. Optimize measured bottlenecks; a flat graph does not prove a hardware limit.
 Earlier8K small-SFT and<=2K large-SFT cohorts remain separate retained evidence.
@@ -83,7 +84,13 @@ Actual correspondence mean0.01605 passes0.02, maximum0.67674 exceeds0.1.
 Keep numerical/pilot/broader qualification held. Current-job DRAM≥94.819GB/s
 (≥3.386% of actual two-card2800GB/s reference), board energy182,937.219J/
 mean209.756W; counter coverageGPU0 91.57%,GPU2 5.02%, missing bytes unknown.
-Prepare the next canonical TRAIN task without reading outcomes.
+The next canonical TRAIN task#43 rich_3675 passed original snapshot, upstream
+tree and reference/empty-patch grader controls. Independent348-source review
+and exact prior zero-step state carry passed. Actual v6 startup failed after
+43.878s before its first original episode: the task wrapper omitted the native
+snapshot UPSTREAM field and exposed the wrong SOURCE. Retain the failure and
+repair the wrapper append-only; execute the actual collector metadata path on
+CPU before fresh admission. No task43 outcome or seed was consumed.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -120,8 +127,16 @@ Epoch1 continuation v6 was dispatched with fresh leases and484-source review,
 but its wrapper rejected the original --capacity child argument during startup;
 no seed3–5 was consumed. Retain that closed failure. Prepare an append-only
 argument-routing repair and a fresh exclusive admission; never reroll paid0–2
-or manufacture a four-card queue receipt. Actual-job-bound reader PREPs remain
-held until a successful closed epoch exists.
+or manufacture a four-card queue receipt. The original CLI repair passed CPU
+checks and v7 closed cleanly at22:38:45 IST in1203.734s. Original seeds3+4 earned
+rewards0/0,26 calls/27,247 actions; the unchanged service lifetime margin held
+seed5 without an outcome. Actual observer audit passed in1.123s; all four CURRENT
+chunks and two native joins passed. Original stable-epoch assembly retains
+five attempts across two real service epochs:68 calls/65,186 actions,
+rewards1/0/0/0/0, only seed5 pending. v8 is now dispatched for seed5 only, with
+fresh all-six leases and the exact imported controller/parent source closure.
+Actual-job-bound CPU reader PREPs are held until its successful closure.
+Collection still has0 Adam/0 complete cycles and no training-quality promotion.
 
 ## Execution order and resource discipline
 
@@ -175,8 +190,12 @@ and prepare separate32768-cap references using the pinned default datasets.
 The existing environment lacks the required training libraries and has notebook
 version conflicts; resolve a separate environment without changing pinned runners.
 Local E2B payload matches the pinned repository but loader metadata differs.
-31B four-bit loader equivalence and the absence of an official31B GRPO script
-remain preparation dependencies. A second full31B BF16 copy exceeds free disk.
+Published Unsloth/Zoo2026.10.3 and FineTome dataset revision/schema are pinned.
+The official31B four-bit mapper points to a19.082GB prequantized repository,
+so a second62.55GB BF16 copy is unnecessary. Loader/kernel ABI qualification,
+the isolated dependency lock and adapted31B GRPO script remain dependencies.
+Pinned notebook Transformers5.5 conflicts with inherited vLLM0.30; default
+fast_inference=False references must use a separate environment.
 No Unsloth run or convergence result is claimed.
 The Stanford H100/NVLink interpreter-megakernel and AMD MI350 Fleet scheduling
 ideas need hardware/workload adaptation; published gains do not apply directly
@@ -191,6 +210,15 @@ other concurrent useful work changes it. After unchanged baseline closure, the
 first structural hypothesis is multiple genuine learner segments per collective
 round with the same all-action objective. Measure memory/cost and qualify reduction
 and gradients; faster dummy work or inference-only kernels cannot meet the target.
+The CPU schedule proof packs unchanged real segment objects into concurrent
+waves, with the same original K6/all-action scalar weights; actual GPU gradients,
+memory and throughput remain unknown. The unchanged learner4 now records actual
+whole-update/pass timing without new synchronization or arithmetic changes.
+Its first genuine K6 update remains held for full-group cost/density admission.
+The header-derived decode roofline separates actor-only from whole-cycle MFU:
+single-row weight streaming has low arithmetic intensity, so kernel fusion alone
+cannot promise25%. Cache/KV reuse and traffic uncertainty prevent a global
+hardware-limit claim. Keep the learner and inference hypotheses separate.
 See [primary-paper hypotheses](research/baseline32k-paper-hypotheses-20261011.md)
 and [separate Unsloth readiness](research/baseline32k-unsloth-reference-readiness-v1.json).
 
