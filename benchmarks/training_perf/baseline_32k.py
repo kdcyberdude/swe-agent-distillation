@@ -81,14 +81,14 @@ def build():
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
     for card,size,dependency in [(cards[2],'small','The repaired task43 cycle completed in 884.29 seconds with the original zero-variance optimizer skip. Numerical correspondence and genuine learner updates remain required; no training MFU is inferred from collection.'),
-                                  (cards[3],'large','All six original Task8 attempts and score-data joins passed, with rewards 1/0/0/0/0/1. The final collection job failed during GPU2 bandwidth-recorder shutdown; missing measurements remain unknown. A bounded first-segment cost check is running; a genuine learner update remains required for full-cycle MFU.')]:
+                                  (cards[3],'large','All six original Task8 attempts and score-data joins passed, with rewards 1/0/0/0/0/1. GPU2 final-collection bandwidth remains unknown. The bounded learner cost check stopped before model construction on an evaluation-contract reference; its preparation is being corrected. A genuine learner update remains required for full-cycle MFU.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
-    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN40-fullcycle-v5/worker/full-cycle-parent.json'),
-        link(JOBS/'baseline32k-small-grpo-TRAIN40-fullcycle-v5/receipt.json')]
-    cards[3]['evidence'] = [link(JOBS/'baseline32k-large-grpo-counter-only-preflight-v1/worker/result.json'),
-        link(JOBS/'baseline32k-large-grpo-TRAIN8-collection-v5/job.json')]
+    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN43-fullcycle-v8/worker/full-cycle-parent.json'),
+        link(JOBS/'baseline32k-small-grpo-TRAIN43-fullcycle-v8/receipt.json')]
+    cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v1/handoff_result.json'),
+        link(JOBS/'baseline32k-large-grpo-original-first-segment-cost-screen-v3/receipt.json')]
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]

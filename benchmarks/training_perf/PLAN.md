@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 23:33 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 23:51 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -28,7 +28,7 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 
 | Recipe | Sustained32K-cap baseline | Next dependency |
 | --- | --- | --- |
-| Small SFT | **17 genuine updates /607.237s /6.451% useful MFU /5398.4 input tokens/s /2372.55W six boards**. DRAM≥2381.39GB/s,≥28.350% nominal; minimum counter coverage99.9981%. | Numerical and pilot/broader quality held. Native attention dominates the short4090 trace; do not tune until all four baselines are established. |
+| Small SFT | **17 genuine updates /607.237s /6.451% useful MFU /5398.4 input tokens/s /2372.55W six boards**. DRAM≥2381.39GB/s,≥28.350% nominal; minimum counter coverage99.9981%. | Numerical and pilot/broader quality held. Native attention dominates the short4090 trace; the exact600-second/per-minute milestone remains unverified. |
 | Large SFT | **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. DRAM≥3519.37GB/s,≥41.897% nominal; minimum counter coverage99.9964%. | Numerical and pilot/broader quality held. Backward≈181s/update, forward≈44s; GPU gradient sync≈15ms. Raw gathers and FP32 attention/replays remain hypotheses, not proved removable time. |
 | Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
 | Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
@@ -101,7 +101,13 @@ The repaired binder v2 passes the actual original collector callback path.
 Independent review caught and then verified a restored transitive binder-v1
 source pin before dispatch. Metadata8 retains implementation7 unchanged;
 fresh root admission and all-six leases passed. Task43 v8 closed with exit0 at
-23:31:18 IST after884.287s; original outcome/update/qualification readout pending.
+23:31:18 IST after884.287s; the original zero-variance rule skipped Adam.
+Actual48 calls/14,634 actions have mean score error0.01642, maximum0.61221
+against the unchanged0.02/0.1 limits: numerical and quality qualification remain
+held. Next canonical TRAIN#46 requests_7309 passed the original reset and
+reference/empty-control grader;#44 validation and#45 test were skipped without
+reading outcomes. The next binder and exact31+40+43 zero-step state carry are
+being prepared on CPU before any new actor dispatch.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -161,11 +167,26 @@ obsolete unused ancestor worker-v1 source pin. No GPU job was dispatched.
 The unused worker-v1 source matches its original committed bytes; the inherited
 hash had no supporting source lineage. Append-only worker/controller/root2 paths
 correct that one pin without changing executable arithmetic. Independent CPU
-review and334-source admission passed. The900-second, all-six first-segment
-diagnostic v2 is dispatched; it measures cost and selected-call parity, with no
-Adam or complete-cycle qualification. Failed PREP1/admission and all earned
-inputs remain retained. Collection still has0 Adam/0 complete cycles and no
-training-quality promotion.
+review and334-source admission passed. Diagnostic v2 failed at startup in2.041s:
+its wrapper omitted the controller's public require helper; no GPU work ran.
+Append-only worker/controller/root3 restores the complete enumerated interface.
+Its CPU proof exercises the actual original controller to the lease boundary;
+fresh admission passed. The all-six v3 diagnostic closed in14.082s before model
+construction when the actual learner rejected the handoff's older evaluation
+contract reference. The producer must bind evaluation_contract_v2.json, then
+execute the complete original verify_preparation path on CPU before fresh cost4
+admission. Exact earned rollouts are retained and reused; no episode is rerun.
+This diagnostic measures selected-call cost/parity only, with no Adam or complete
+cycle qualification. Failures and preparation receipts remain retained.
+
+The next structural candidate concurrently schedules unchanged real learner
+segments instead of keeping five ranks on native zero-loss padding. Its source
+and CPU scheduling proof pass, preserving full-K6 normalization and one GPU AVG;
+actual matched GPU gradients, memory and speed still require the cost screen.
+GPUs0–5 are currently free by leases/owners; dispatch is held on that concrete
+preparation repair. GPU6 remains excluded. No milestone or physics limit is
+claimed. The independent six-recipe receipt audit records the exact600-second,
+ten-window and inference/learner evidence gaps without inventing interpolation.
 
 ## Execution order and resource discipline
 
