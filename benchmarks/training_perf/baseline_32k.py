@@ -71,6 +71,12 @@ def build():
             if screen and screen.get('nonzero_general_gradient_diagnostic_pass'):
                 card['evidence'].append(link(numerical))
                 card['dependency'] = 'The fused attention operation passed the real-gradient screen and ran about 4× faster. Full attention, training speed and sustained MFU still need validation.'
+            for name in ('baseline32k-large-attention-fused-tuning-actual-readout-v1.json',
+                         'baseline32k-large-attention-fused-op-integration-readout-v1.json'):
+                if (RESEARCH/name).exists():
+                    card['evidence'].append(link(RESEARCH/name))
+            if (RESEARCH/'baseline32k-large-attention-fused-op-integration-readout-v1.json').exists():
+                card['dependency'] = 'The 4× operation candidate remains provisional. Full attention failed shared forward and query-gradient accuracy checks; the smaller launch tiles were slower. Sustained MFU still needs verification.'
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
@@ -141,6 +147,15 @@ def build():
             cards[3]['dependency'] = 'The cold-cache replay produced a score and hidden-state measurement, but did not reproduce the original rollout score. Cache and chunk correspondence is the next check; complete-cycle training MFU remains unknown.'
         elif body.get('historical_q_reproduced') is True:
             cards[3]['dependency'] = 'Matching prefix-cache reuse reproduced the original rollout score and full output-logit row. The learner hidden state still differs; the first layer divergence is the next check. No qualified complete-cycle training MFU yet.'
+    auxiliary = RESEARCH/'baseline32k-large-grpo-native-first-layer-readout-v4.json'
+    if auxiliary.exists():
+        cards[3]['evidence'].append(link(auxiliary))
+        cards[3]['dependency'] = 'The extra-output diagnostic changed the rollout result, so its layer comparison was rejected. A check of the existing GPU cache is next; complete-cycle training MFU remains unknown.'
+    cache = RESEARCH/'baseline32k-large-grpo-native-KV-readout-v1.json'
+    cache_result = read(cache)
+    if cache_result and cache_result.get('layer_attribution_admitted'):
+        cards[3]['evidence'].append(link(cache))
+        cards[3]['dependency'] = 'Reading the existing GPU cache preserved the original rollout result. Comparing its values with the full learner input is next; no qualified complete-cycle training MFU yet.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
