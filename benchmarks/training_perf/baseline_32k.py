@@ -36,8 +36,8 @@ def build():
         readouts = [(path,result) for path,result in readouts if result and result.get('operational_training_complete')]
         evidence_path,result = max(readouts,key=lambda pair:pair[1]['points'][-1]['at_utc']) if readouts else (None,None)
         card['cohort'] = f'32K cap; six natural documents of32,078–32,212 tokens; {cohort}; GPUs0–5'
-        card['current_experiment'] = next((label for label in queue.get('running',[]) if f'{size}-sft' in label),None)
-        card['next_prepared_experiment'] = next((label for label in queue.get('pending',[]) if f'{size}-sft' in label),None)
+        card['current_experiment'] = next((label for label in queue.get('running',[]) if f'{size}-sft' in label.lower()),None)
+        card['next_prepared_experiment'] = next((label for label in queue.get('pending',[]) if f'{size}-sft' in label.lower()),None)
         if not result:
             card['dependency'] = '600 productive seconds with real loss, backward and Adam; capacity checks alone cannot supply training MFU.'
             continue
@@ -90,6 +90,13 @@ def build():
         link(RESEARCH/'baseline32k-small-grpo-cycle-failure-readout-v10.json'),
         link(RESEARCH/'baseline32k-small-grpo-task46-native-attempt4-readout-v1.json'),
         link(RESULTS/'baseline32k-small-grpo-task46-prefix-v1/result.json')]
+    if cards[2]['current_experiment'] == 'baseline32k-small-grpo-TRAIN46-fullcycle-v11':
+        cards[2]['dependency'] = 'The original sixth attempt is running; five paid attempts retain their original rewards and identities. No learner update or complete-cycle MFU is available yet.'
+        cards[2]['evidence'].append(link(RESEARCH/'baseline32k-small-grpo-cycle-review-v11.json'))
+    completed = RESEARCH/'baseline32k-small-grpo-task46-cycle11-readout-v1.json'
+    if completed.exists():
+        cards[2]['dependency'] = 'Task46 completed all six attempts with zero rewards. GRPO correctly skipped the update; no qualified complete-cycle training MFU is available. Whole-cycle time across the earlier interruption is unknown.'
+        cards[2]['evidence'].append(link(completed))
     cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v2/handoff_result.json'),
         link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6/receipt.json'),
         link(RESEARCH/'baseline32k-large-grpo-cycle-cost6-parity-readout-v1.json'),
@@ -98,6 +105,10 @@ def build():
     if prepared.exists() and not (JOBS/'baseline32k-large-grpo-original-first-wave-common-hidden-head-q-diagnostic-v10').exists():
         cards[3]['next_prepared_experiment'] = 'baseline32k-large-grpo-original-first-wave-common-hidden-head-q-diagnostic-v10'
         cards[3]['evidence'].append(link(prepared))
+    completed = RESEARCH/'baseline32k-large-grpo-common-hidden-head-readout-v1.json'
+    if completed.exists():
+        cards[3]['dependency'] = 'The head batch-size and FP32 reference check could not explain the learner/rollout score mismatch. A retained-input model-body check is being prepared. No learner update or qualified complete-cycle MFU is available.'
+        cards[3]['evidence'].append(link(completed))
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]

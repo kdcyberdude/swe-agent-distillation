@@ -349,3 +349,39 @@ reuse is qualified; the six-attempt group, learner and whole-cycle measurements
 are not. Prepare the exact only-index5 continuation with original carry-once
 guards and an explicit unknown joined whole-cycle time. Keep Unsloth references
 separate as confirmed by the user; no installation or training result is claimed.
+
+The retained natural32K large SFT run's rank0 measured-update means are44.288s
+forward,181.051s backward,0.01429s gradient AVG and225.447s per update. Perfect
+gradient AVG saves only0.00634% of that observed update; prioritize backward
+attention fusion and redundant replay. Current useful MFU11.704% implies about
+105.55s/update for25% average at the same useful work/1124.1TF/s reference, a
+2.136x throughput requirement. These are bounds derived from the measured,
+still-unqualified baseline, not a promised gain or consistent-minute result.
+Removing one inner replay also needs genuine reversed-layer completion witnesses:
+the original raw-owner cursor rejects retirement with four VJPs but no recorded
+layer completion. Preserve all120 gathers, VJPs and drains; no fabricated visits.
+
+Current dispatch plan (2026-10-12 01:34 IST): the large SFT observer capacity
+screen now owns GPUs0–5 exclusively, with native reset warmup plus one real
+measured update inside600s. Verify the actual common clock, all15 forward/VJP
+groups, head chunks,220 gradients,240 gathers and cleanup before admitting
+the full600 stage. Source/CPU guards passed; runtime and overhead remain unknown.
+Prepare the full600 source package and the fixed-input GRPO body diagnostic on
+separate CPU cores while this job runs; mint fresh authority only at dispatch.
+
+Small11 completed the original Task46 six-attempt group with47 calls/17,070
+actions and six zero rewards. The original zero-variance skip restored/exported
+state with zero optimizer updates. Old0–4 identities were reused unchanged;
+only5 was newly collected. Current-job249.115s excludes the earlier failed
+parent/regrade/scheduling gap, so whole-cycle time/MFU remain unknown. Canonical
+next TRAIN task is#47 requests_7328; prepare only after joining actual46 state.
+See [Task46 result](research/baseline32k-small-grpo-task46-cycle11-readout-v1.json).
+
+Large HEAD10 repeated control6 M128 scores exactly on all1,658 retained actions.
+M1 changed scores by at most0.0000803; the six prescribed worst-action M1 raw
+logits equal the FP32-dot reference rounded to BF16. This cannot explain the
+rank1 first-action1.7453 mismatch, and all six original q gates remain failed.
+Next: reproduce the retained native actor scalar on the fixed1610-token prefix,
+then compare its actual pre-head BF16 hidden state. This is a separately labeled
+diagnostic, not an earned rollout or learner update. No head/norm variants or
+relaxed gates. See [HEAD10 evidence](research/baseline32k-large-grpo-common-hidden-head-readout-v1.json).
