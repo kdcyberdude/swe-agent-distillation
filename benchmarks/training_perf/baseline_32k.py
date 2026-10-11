@@ -217,6 +217,11 @@ def build():
     if completed.exists():
         cards[2]['dependency'] = 'Task46 completed all six attempts with zero rewards. GRPO correctly skipped the update; no qualified complete-cycle training MFU is available. Whole-cycle time across the earlier interruption is unknown.'
         cards[2]['evidence'].append(link(completed))
+    task47 = RESULTS/'baseline32k-small-grpo-task47-controls-v2/result.json'
+    task47_result = read(task47)
+    if task47_result and task47_result.get('passed'):
+        cards[2]['dependency'] = 'Task46 had zero rewards and correctly skipped its update. Task47 reference and empty-patch controls now pass; the fresh actor/learner continuation is being prepared. No qualified complete-cycle training MFU yet.'
+        cards[2]['evidence'].append(link(task47))
     cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v2/handoff_result.json'),
         link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6/receipt.json'),
         link(RESEARCH/'baseline32k-large-grpo-cycle-cost6-parity-readout-v1.json'),
@@ -271,6 +276,10 @@ def build():
     if paired.exists():
         cards[3]['evidence'].append(link(paired))
         cards[3]['dependency'] = 'Both captures reproduce their original controls. Layer0 output drift is comparable to small input differences; the full score mismatch remains unresolved. No qualified complete-cycle result yet.'
+    reference = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-CPU-reference-readout-v1.json'
+    if reference.exists():
+        cards[3]['evidence'].append(link(reference))
+        cards[3]['dependency'] = 'The retained layer0 accuracy check supports input drift, but the score mismatch still changes the training objective. A passive comparison through all layers is being prepared. No qualified complete-cycle result yet.'
     admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
     if admission_failure.exists():
         cards[3]['evidence'].append(link(admission_failure))

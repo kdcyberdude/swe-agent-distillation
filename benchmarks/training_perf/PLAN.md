@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 05:24 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 05:28 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -153,8 +153,11 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    A tiny shared named-tmpfs probe passed: actual ENOSPC at1MiB, two CPU-only
    containers saw identical marker bytes/inode, and the keeper retained them
    after the consumer exited. All probe resources were removed. The12GiB
-   shared quota/16GiB CPU keeper proposal remains prepared; no package
-   installation or persistent runtime is earned yet.
+   shared quota/16GiB CPU keeper and empty isolated venv now passed actual
+   runtime checks in0.914s:12GiB filesystem,16GiB cgroup,no extra swap,
+   no GPU devices,readonly source mounts and zero installed distributions.
+   Package installation remains deferred during controlled performance tests;
+   no ABI, model readiness or baseline result is earned.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 
@@ -182,7 +185,10 @@ next bounded job ready before analysing a closure when independent work permits.
 CPU preparation is disjoint: root46, large-GRPO45, SFT integration/reference44,
 independent observer review43; dashboard47. Do not edit a running worker's imports,
 mutate paid compile caches, or compare competing GPU jobs. Retain8GiB disk
-headroom. Proposed reserves are not enforceable aggregate disk quotas.
+headroom. Exact deduplication of closed SFT state replicas reclaimed1.637GB;
+all payload hashes/paths and original rank2 canonical inodes remain intact.
+Raw gradients were untouched. Proposed reserves are not enforceable aggregate
+disk quotas.
 
 Qualification progresses through operation semantics/finite checks, numerical
 accuracy and targeted training screens, then matched pilot/broader quality and
