@@ -1,12 +1,13 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 20:03 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 20:35 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
 Establish all four original training recipes under the **32,768 combined-token
-cap** before further speed tuning. Each baseline needs at least600 productive
-seconds, useful MFU, actual DRAM/PCIe counters, board energy and time graphs.
+cap** before further speed tuning. Each baseline needs at least600 continuous
+measurement seconds, including waits, useful MFU, actual DRAM/PCIe counters,
+board energy and time graphs.
 Natural documents/episodes need not pad to32K; padding and independent short
 segments do not enlarge useful work. Preserve masks, original rewards, actual
 behavior q, clipped GRPO objective, zero-variance skips and genuine Adam updates.
@@ -52,7 +53,33 @@ attention operands/incoming also pass independent FP32 references with zero outl
 and maximum relative L2≈0.171%; this does not qualify all35 layers or whole-model quality.
 Large GRPO original selected-head/unit VJP capacity v2 passed all six cards in239.17s, with no q/rewards/Adam fabricated. v1 retained a copied queue-identity rejection. The next fresh canonical task is#8 requests_7505 after retaining task7 incomplete capture; no missing reward is invented. Private integration corrects replicated-gradient clip norm and keeps export/reload forwards inside resident storage scopes.
 
-Small GRPO task31 originalK6 integration has independent source review, current full-content hashes and passive100ms counter checks. Actual actor/learner allocation is GPUs0+2 (374.7TF/s), under exclusive reservation of GPUs0–5; report its allocation separately from six-card SFT. Its first cycle stopped at the inherited120-second collector deadline: six acting calls completed and a seventh was in flight; no closed episode, grader reward or Adam update exists. This failure is retained. Prepare a separately labelled360-second external collection deadline with the same8 requests,512 generation tokens,30-second tools and seeds; do not fabricate a reward from the partial. Counter setup pauses learner before framework work and finalizes before ownership cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh reload remains a measured cycle dependency; no directP2P reload qualification is asserted.
+Small GRPO task31 originalK6 integration has independent source review, current
+full-content hashes and passive100ms counter checks. Actual actor/learner
+allocation is GPUs0+2 (374.7TF/s), under exclusive reservation of GPUs0–5;
+report its allocation separately from six-card SFT. The first run stopped at
+the inherited120-second collector deadline. The360-second retry preserved the
+same8 requests,512 generation tokens,30-second tools and seeds: attempt0
+closed naturally with reward0 in131.168s. Attempt1 stopped at an extra guard
+after its actual patch caused a Python SyntaxError. The unchanged original
+grader rechecked that exact retained patch in6.299s: resolvedFalse, pytest exit2.
+A narrow CPU classifier confirms an agent-introduced source syntax failure
+against the passing reference/image control; genuine infrastructure failures
+remain unknown. Resume must preserve each row's actual actor epoch/PID and
+reuse completed work. An assembled group with scheduling gaps cannot qualify
+a continuous ten-minute cycle trajectory. No actual learner update exists yet.
+Counter setup pauses learner before framework work and finalizes before ownership
+cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
+reload remains a measured cycle dependency; no directP2P reload qualification
+is asserted.
+
+Large task8 original actor/summary collection is prepared under an exclusive
+six-card reservation: original21 CPU roles plus shared passive observers,
+total26 CPU/152GiB/3600s. The first parent stopped before any service because
+the benchmark virtualenv interpreter lacks required pidfd functions. Preserve
+that failure and use the original system interpreter with the pinned pure
+Python NVML binding. Source-review rejected an in-place v2 edit before dispatch;
+prepare fresh versioned admission. Collection has0 Adam/0 full cycles; actual
+K6/CURRENT closure and the genuine resident learner remain required.
 
 ## Execution order and resource discipline
 
