@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 11 October 2026, 20:56 IST. The goal is active and incomplete.
+Updated: 11 October 2026, 21:13 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -67,9 +67,15 @@ against the passing reference/image control; genuine infrastructure failures
 remain unknown. Resume must preserve each row's actual actor epoch/PID and
 reuse completed work. An assembled group with scheduling gaps cannot qualify
 a continuous ten-minute cycle trajectory. The independently reviewed307-source
-continuation v4 is dispatched: it keeps the original logical cycle and actual
-old actor identities, collects only seeds2–5 and installs actual epoch validation
-in both parent and learner phases. No actual learner update exists yet.
+continuation v4 closed in720.808s at21:07:28 IST: it kept the original logical
+cycle and actual old actor identities, collected only seeds2–5 and installed
+actual epoch validation in both parent and learner phases. All six actual
+rewards are zero; the original rule skipped backward/Adam, then completed the
+audit, adapter reload and fresh optimizer/RNG restore. The audit has a0.975
+maximum action-logprob discrepancy versus the declared0.1 correspondence
+limit; numerical/pilot/broader qualification remain held. No genuine learner
+update or continuous full-cycle baseline is claimed. Prepare the next canonical
+TRAIN task#40 rich_3468, with original seeds/objective and a fresh complete group.
 Counter setup pauses learner before framework work and finalizes before ownership
 cleanup. Whole-policy arithmetic remains provisional. Original file export/fresh
 reload remains a measured cycle dependency; no directP2P reload qualification
@@ -85,11 +91,14 @@ v3 started original services but its recorder exceeded the compiled3300s limit.
 v4 corrected the duration/single-UUID environment, then counter0 failed at
 cuInit with131MB RSS under the original controller's inherited hard4GiB
 address-space limit. Services drained cleanly; no episode/seed/reward was consumed.
-Prepare v5 with an outer recorder supervisor and the original4GiB collector
-child, keeping actual leases/ownership and measurement gaps explicit. Collection
+The isolated six-recorder preflight passed in16.377s body/18.970s job with
+unlimited outer address space and all six actual leases/closures. It did not
+perform an isolated causal comparison or any training. v5 is now dispatched
+with an outer recorder supervisor and the original4GiB collector child,
+keeping actual leases/ownership and measurement gaps explicit. Collection
 has0 Adam/0 full cycles; actual K6/CURRENT closure and genuine resident learner
-update remain required. The address-space explanation remains a source-based
-inference until the isolated recorder succeeds.
+update remain required. The address-space explanation is supported by successful
+outer-parent startup; original full-service integration remains unverified.
 
 ## Execution order and resource discipline
 

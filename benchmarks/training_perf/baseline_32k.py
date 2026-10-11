@@ -80,14 +80,15 @@ def build():
                 continue
             card['charts']['power'].append(dict(at=at,value=sum(float(row['board_power_watts']) for row in rows.values()),
                 series='Six boards',note='Sampled board power · productive loop · excludes CPU/RAM/PSU',href=link(telemetry)))
-    for card,size,dependency in [(cards[2],'small','Task31 completed one episode and then stopped at a grading guard. The original grader confirms the next candidate caused a source SyntaxError. Both completed attempts are retained; only the remaining seeds need collection. No learner update or complete-cycle baseline yet.'),
-                                  (cards[3],'large','Task8 stopped at CUDA initialization in its bandwidth recorder. The recorder inherited the controller address-space cap; a separate supervisor is being prepared. A complete group and genuine learner update are still required for cycle MFU.')]:
+    for card,size,dependency in [(cards[2],'small','Task31 closed with six zero rewards, an audit and a verified reload; the original rule skipped Adam. The resumed job lasted721 seconds, but retained earlier attempts and scheduling gaps prevent a continuous full-cycle baseline. Task40 is being prepared in the original order. Genuine updates and numerical qualification are still required.'),
+                                  (cards[3],'large','All six bandwidth recorders passed the isolated startup check. Original Task8 actor/summary collection is dispatched under an exclusive six-GPU lease. A complete group and genuine learner update are still required for cycle MFU; recorder startup is not a training result.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
             current_experiment=next((label for label in queue.get('running',[]) if f'{size}-grpo' in label),None),
             next_prepared_experiment=next((label for label in queue.get('pending',[]) if f'{size}-grpo' in label),None))
-    cards[2]['evidence'] = [link(RESEARCH/'baseline32k-small-grpo-cycle-preparation-v1.json'),
-        link(RESEARCH/'baseline32k-small-grpo-cycle-review-v1.json')]
-    cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-capacity-closed-v2.json')]
+    cards[2]['evidence'] = [link(JOBS/'baseline32k-small-grpo-TRAIN31-fullcycle-v4/worker/full-cycle-parent.json'),
+        link(JOBS/'baseline32k-small-grpo-TRAIN31-fullcycle-v4/receipt.json')]
+    cards[3]['evidence'] = [link(JOBS/'baseline32k-large-grpo-counter-only-preflight-v1/worker/result.json'),
+        link(JOBS/'baseline32k-large-grpo-TRAIN8-collection-v5/job.json')]
     activities = []
     for directory in sorted(JOBS.glob('baseline32k-*')):
         spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]
