@@ -24,7 +24,15 @@ def admit():
     worker.validate_plan(plan, dict(plan, default_off=False, dispatch_allowed=True,
         root_admission=dict(review={}, attempt_id='0'*32, admitted=True)))
     receipt = read(CAPTURE/'receipt.json')
-    require(receipt['exit_code'] == 0 and receipt['finished_utc'], 'Actual closed successful capture queue receipt')
+    capture_readout_path = HERE/'baseline32k-large-attention-fused-op-capture-readout-v1.json'
+    capture_readout = read(capture_readout_path)
+    require(receipt['exit_code'] == capture_readout['actual_outer_exit_code'] == 1 and receipt['finished_utc']
+            and capture_readout['passed'] is True and capture_readout['failed_observer'] == 0
+            and capture_readout['native_all6_cleanup_complete'] is True
+            and capture_readout['fixture_provenance_qualified'] is True
+            and plan['source_sha256'][str(capture_readout_path)] == sha(capture_readout_path)
+            and capture_readout['actual_fixture_manifest'] == plan['fixture_manifest'],
+            'Closed failed PM0 observer; independently earned all6 native cleanup and fixture provenance')
     require(Path(plan['fixture_manifest']['path']) == CAPTURE/'worker/rank2.attention-fixtures/manifest.json',
             'Exact earned capture fixture path')
     for path, digest in plan['source_proof'].items():
@@ -76,6 +84,7 @@ def admit():
             checked_at_UTC=datetime.now(timezone.utc).isoformat(), additional_source_sha256=additional,
             reviewed_source_sha256={**plan['source_sha256'], **additional}, current_owner_snapshot=owners,
             current_queue_snapshot=queue, capture_queue_receipt=original.link(CAPTURE/'receipt.json'),
+            capture_failed_observer_readout=original.link(capture_readout_path),
             fixture_payloads_independently_streamed=True, fixture_payload_bytes=plan['payload_bytes'],
             actual_model_content=original.link(original.FULL_PROOF), disk_free_bytes=free,
             qualification_scope='Actual full/tail changed contraction only; no whole-model, training-quality or600 qualification.'))

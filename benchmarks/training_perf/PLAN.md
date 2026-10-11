@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 02:20 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 02:45 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -423,3 +423,28 @@ The user confirmed the official Unsloth defaults as a separate reference cohort.
 Retain the existing32K SWE/QAT cohorts and their quality holds. Isolated package
 installation remains held on enforceable disk bounds; the native environment
 and ongoing pinned jobs are unchanged.
+
+Latest closed decisions: BODY5 reproduced the original CURRENT score exactly
+and the entire BF16 sampler row hash, with actual0 warm/1216 target cached tokens
+and final computed1216/scheduled394. Behavior differs only5.96e-7. This explains
+the0.02336 cold-native delta, not the1.7453 learner mismatch. Native/learner
+final-hidden relativeL2 remains0.495544; prepare first-layer correspondence on
+the original full1646 learner row and the matching native1610 prefix.
+The attention capture closed after484.011s with a PM0 finalization timestamp
+failure. All six native reset/warmup/Adam/raw drains and240 gathers completed,
+and the changed adapter agrees. A narrow failed-observer readout qualifies
+only provenance of969,008,128B real BF16 operands; failed outer/PM/parent
+teardown/timing remain visible. Root independently streamed all12 operands.
+The first numerical screen stopped in5.008s before JIT because the first tile
+failed its nonzero-gradient requirement. Actual bit statistics show the full
+tile is outside the supervised mask and has exactly zero incoming/dS; the tail
+contains all47 supervised rows and nonzero gradients. Reuse the same12 operands:
+full as an explicit zero-gradient regression, tail as the required meaningful
+VJP case, with unchanged candidate and declared FP32 comparison tolerances.
+The event-clock retry closed after8.154s. All192 events joined the actual
+devices, sources and inherited leases; all six strict timestamp checks failed.
+Cleanup completed. Do not widen tolerances retrospectively or claim a clock
+qualification: normalized timestamp uncertainty needs primary-source review.
+Next dispatch is the attention numerical screen; prepare first-layer native
+correspondence and learner hooks on disjoint CPU cores while it runs. Freshly
+admit each bounded GPU job only when its inputs, sources and decision are ready.

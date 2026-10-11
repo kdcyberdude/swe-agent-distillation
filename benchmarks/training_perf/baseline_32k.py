@@ -62,6 +62,10 @@ def build():
             capture_prep = RESEARCH/'baseline32k-large-attention-fused-op-capture-PREP-v1.json'
             if capture_prep.exists():
                 card['evidence'].append(link(capture_prep))
+            captured = RESEARCH/'baseline32k-large-attention-fused-op-capture-readout-v1.json'
+            if captured.exists():
+                card['evidence'].append(link(captured))
+                card['dependency'] = 'Real attention inputs were retained. The bandwidth recorder failed at finalization; kernel numerical checks are separate and no new qualified training MFU is available.'
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
@@ -130,6 +134,8 @@ def build():
             cards[3]['dependency'] = 'The retained-input diagnostic stopped during setup and produced no score or hidden-state measurement. A setup repair is prepared; complete-cycle training MFU remains unknown.'
         elif body.get('historical_q_reproduced') is False:
             cards[3]['dependency'] = 'The cold-cache replay produced a score and hidden-state measurement, but did not reproduce the original rollout score. Cache and chunk correspondence is the next check; complete-cycle training MFU remains unknown.'
+        elif body.get('historical_q_reproduced') is True:
+            cards[3]['dependency'] = 'Matching prefix-cache reuse reproduced the original rollout score and full output-logit row. The learner hidden state still differs; the first layer divergence is the next check. No qualified complete-cycle training MFU yet.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
