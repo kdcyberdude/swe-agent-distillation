@@ -50,6 +50,10 @@ def build():
             average_PCIe_read_pct=result.get('whole_loop_PCIe_read_lower_bound_reference_pct'),
             average_PCIe_write_pct=result.get('whole_loop_PCIe_write_lower_bound_reference_pct'))
         card['evidence'] = [link(job/'job.json'),link(evidence_path),link(job/'receipt.json')]
+        capacity = RESEARCH/'baseline32k-large-SFT600-observer-capacity-readout-v1.json'
+        if size == 'large' and capacity.exists():
+            card['evidence'].append(link(capacity))
+            card['dependency'] = 'The capture completed one real update on all six GPUs. Tighter timestamps are needed to verify each minute of the ten-minute run; no new qualified MFU result yet.'
         for point in result['points']:
             card['charts']['mfu'].append(dict(at=point['at_utc'],value=point['mfu_pct'],series='Useful MFU',
                 note=f"Update {point['update']} · {point['seconds']:.2f}s · {point['input_tokens_per_second']:.0f} input tokens/s",href=link(job/'worker/rank0.json')))
@@ -109,6 +113,13 @@ def build():
     if completed.exists():
         cards[3]['dependency'] = 'The head batch-size and FP32 reference check could not explain the learner/rollout score mismatch. A retained-input model-body check is being prepared. No learner update or qualified complete-cycle MFU is available.'
         cards[3]['evidence'].append(link(completed))
+    body_readouts = [(p, read(p)) for p in RESEARCH.glob('baseline32k-large-grpo-native-body-replay-readout-v*.json')]
+    body_readouts = [(p, r) for p, r in body_readouts if r and r.get('actual_finished_UTC')]
+    if body_readouts:
+        path, body = max(body_readouts, key=lambda pair: pair[1]['actual_finished_UTC'])
+        cards[3]['evidence'].append(link(path))
+        if body.get('native_q') is None:
+            cards[3]['dependency'] = 'The retained-input diagnostic stopped during setup and produced no score or hidden-state measurement. A setup repair is prepared; complete-cycle training MFU remains unknown.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]

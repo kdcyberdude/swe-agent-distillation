@@ -361,13 +361,19 @@ Removing one inner replay also needs genuine reversed-layer completion witnesses
 the original raw-owner cursor rejects retirement with four VJPs but no recorded
 layer completion. Preserve all120 gathers, VJPs and drains; no fabricated visits.
 
-Current dispatch plan (2026-10-12 01:34 IST): the large SFT observer capacity
-screen now owns GPUs0–5 exclusively, with native reset warmup plus one real
-measured update inside600s. Verify the actual common clock, all15 forward/VJP
-groups, head chunks,220 gradients,240 gathers and cleanup before admitting
-the full600 stage. Source/CPU guards passed; runtime and overhead remain unknown.
-Prepare the full600 source package and the fixed-input GRPO body diagnostic on
-separate CPU cores while this job runs; mint fresh authority only at dispatch.
+Current dispatch plan (2026-10-12 01:50 IST): the large SFT capture capacity
+screen passed with native reset warmup and one real measured update on all six
+GPUs. Actual all-rank common-clock coverage is226.147s; all15 forward/VJP/replay
+groups, selected-head chunks,220 gradients,240 gathers and cleanup passed.
+However, completion envelopes span entire44s forward/181s backward phases;
+they cannot prove each minute's useful MFU. Hold full600 dispatch until tighter
+device timestamps are qualified. Prepare a minimal event timestamp observer,
+a fused global-attention dK/dV operation screen and the retained-prefix GRPO
+body diagnostic on separate CPU cores. Root coordinates fresh admission and
+exclusive allocation follows prepared work and live lease evidence; GPU6
+remains excluded. No new
+MFU, overhead or quality promotion is earned by the capacity result. See
+[capacity evidence](research/baseline32k-large-SFT600-observer-capacity-readout-v1.json).
 
 Small11 completed the original Task46 six-attempt group with47 calls/17,070
 actions and six zero rewards. The original zero-variance skip restored/exported
@@ -385,3 +391,16 @@ Next: reproduce the retained native actor scalar on the fixed1610-token prefix,
 then compare its actual pre-head BF16 hidden state. This is a separately labeled
 diagnostic, not an earned rollout or learner update. No head/norm variants or
 relaxed gates. See [HEAD10 evidence](research/baseline32k-large-grpo-common-hidden-head-readout-v1.json).
+
+The detached body diagnostic's first two attempts failed during setup, before
+any token score/hidden witness:16.318s for an overlong Unix socket path and
+103.077s for native callback serialization. The third attempt has actual CPU
+socket and native MessagePack roundtrip evidence and reuses the completed
+second attempt's cache through native loaders. It is dispatched on original
+actorGPU5 with all0–5 reserved,300s; this is no rollout or learner result.
+Next eligible jobs are the bounded all-six CUPTI event timestamp probe and
+the unchanged native SFT warmup/one-update capture of two actual global
+attention dK/dV contraction fixtures. The new fused kernel remains default off
+until matched represented-BF16 inputs/gradients, an FP32 reference and operation
+timings earn promotion. It replaces32 serial dK/dV matrix calls per global
+query/KV group, with no gradient atomics; whole-training gain is unknown.
