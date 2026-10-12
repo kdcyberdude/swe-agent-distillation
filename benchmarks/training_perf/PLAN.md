@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 06:49 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 07:18 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -52,6 +52,13 @@ reference8400GB/s. PCIeGen4x16 encoding capacity31.507692GB/s/card/direction is 
 endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate.
 
 ## Current decisions and critical path
+
+The user's latest priority is **functional Unsloth GRPO first**, then compare
+its generation, rewards and real learner update with our implementation. Keep
+the official notebook and dataset in the separate reference cohort. Native SWE
+TRAIN task#49 is prepared but held for this dependency; the goal stays active.
+Prepare the small-SFT checkpoint diagnosis and applicable FlashAttention paths
+independently on CPU. Root alone dispatches after checking owners and leases.
 
 1. **Large SFT arithmetic and performance.** The fused global dK/dV contraction
    passes the retained nonzero32K operation screen and takes5.189ms versus
@@ -186,9 +193,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    The paired learner completed with the original q rejection unchanged. At
    position1431, local layer20 output drift jumps to19.7% while current Q/KV drift
    is≈1.4/1.6%; it grows further upstream of layer25. The layer20 full attended
-   window408..1431 is missing. Prepare only that additional window and own-input
-   reference/substitution, preserving original controls; this is not proof of
-   an attention-kernel error or a speed gain.
+   window408..1431 has now been captured. Native controls reproduce exactly;
+   the paired learner closed naturally in30.064s with the original q rejection.
+   Own-input FP32 references pass the declared conditional envelope: native and
+   learner output relativeL2≈0.145%, zero outliers. KV-only substitution changes
+   output19.18%, versus1.00% Q-only. Represented past-KV drift dominates this
+   amplification; locate offending keys on CPU before another model run. This
+   does not prove an attention-kernel error or qualify GRPO/speed/quality.
    The original q gate remains rejected, with0 backward/Adam. Diagnostic PM files
    add≈822MB per closed learner;128MiB was a payload reserve, not an aggregate cap.
    No shortened row, manufactured reward/update,
@@ -218,6 +229,8 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    its preparation stopped before controls/actor/selection artifacts. Select the
    next unchanged eligible TRAIN task, carrying31/40/43/46/47 exactly once and
    preserving original rewards, fresh seeds and genuine-update requirements.
+   That task is#49 fastapi_11355. Its bounded controls/carry packet is ready,
+   but runtime dispatch is held for the official Unsloth comparison.
    The six serial collector phases consumed963.132s (≈89% of whole-job time),
    including generation, tools and grading. The actor already permits six
    concurrent sequences. Prepare a concurrency2 scheduling plan with independent
@@ -250,6 +263,30 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    verifies both identities and exact101 inventory.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
+   The official GRPO notebook uses FastVisionModel, load_in_4bit=False and
+   fast_inference=False. TRL uses ordinary model.generate when use_vllm=False;
+   absent vLLM alone is not a blocker for this reference. The leased import,
+   CUDA/BF16 and AdamW8bit ABI screen closed in14.665s before CUDA math/model/data:
+   the GPU container started correctly, but trainer import failed on missing weave.
+   Installed-source review found the cause: Transformers5.5 availability returns
+   a tuple even for return_version=False; TRL0.28 treats the nonempty false tuple
+   as true and imports absent optional packages. Prepare an isolated compatibility
+   adapter restoring TRL's expected boolean/tuple contract, with retained original
+   file/hash and fixture checks; no fake module or native-environment change.
+   Then load a labeled read-only local-weight view with exact official sidecars
+   and run actual generation/rewards plus a finite, nonzero learner update.
+   A tiny optimizer ABI test, global_step alone or zero advantages cannot qualify
+   functional GRPO. This short default reference cannot qualify sustained32K MFU.
+6. **FlashAttention applicability.** The requested FlashAttention4 paper
+   (arXiv2603.05451) reports B200 results, not our RTX5090 measurements. Pinned
+   upstream94e22c906678e5483fa0e9e24d8e787bc2c0ed4c has an SM120 path;
+   check head dimensions, local-window masks, scale, GQA and backward support.
+   FlashAttention2 supports Ada BF16 up to256-wide heads and is relevant to4090
+   local attention;512-wide heads need another path. FlashAttention3 targets
+   Hopper, absent here. Current FA4 backward excludes SM89 and SM120
+   deterministic/custom-score/block-mask modes. Preserve semantics and retained
+   FW/VJP inputs, then measure applicable candidates. Source review establishes
+   neither a speedup nor numerical/training qualification.
 
 ## Evidence and next verification
 

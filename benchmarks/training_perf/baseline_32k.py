@@ -317,6 +317,14 @@ def build():
     if window_pair.exists() and window_reference.exists():
         cards[3]['evidence'] += [link(window_pair),link(window_reference)]
         cards[3]['dependency'] = 'The attention calculation closely matches its own input reference. Differences in earlier cached keys and values explain most of the observed drift; their origin is the next check. The original score gate still fails; no qualified complete-cycle result yet.'
+    completed = RESEARCH/'baseline32k-large-grpo-past-row-stage-localization-readout-v1.json'
+    if completed.exists():
+        cards[3]['dependency'] = 'The mismatch grows sharply at layer20 on an earlier token. Its full attended inputs are the next check. Original score comparisons still fail; no qualified complete-cycle result yet.'
+    local20 = RESEARCH/'baseline32k-large-grpo-past-row-window20-CPU-reference-readout-v1.json'
+    if local20.exists():
+        cards[3]['evidence'].append(link(local20))
+        cards[3]['dependency'] = 'Layer20 attention agrees with its own input reference. Earlier key/value differences dominate the score mismatch. Test and compare the Unsloth learner path next. Original score checks still fail; no qualified complete-cycle result yet.'
+        cards[3]['evidence'].append(link(completed))
     admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
     if admission_failure.exists():
         cards[3]['evidence'].append(link(admission_failure))
