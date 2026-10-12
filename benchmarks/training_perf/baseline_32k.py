@@ -639,6 +639,7 @@ def build():
         for card in cards[2:4]:
             card['evidence'].append(link(kernel_failure))
     for name, label in [('baseline32k-D512-GQA-decode-closed-readout-v2.json', 'Grouped decode primitive'),
+                        ('baseline32k-D512-GQA-decode-BF16P-closed-readout-v3.json', 'BF16 grouped decode and cache-layout primitive'),
                         ('baseline32k-D512-prealigned-bool-bias-closed-readout-v1.json', 'Prealigned mask primitive')]:
         evidence = RESEARCH/name
         if result := read(evidence):
@@ -647,6 +648,54 @@ def build():
                     at=job['queue']['finished_utc'], status='validated' if job['qualified_operation'] else 'failed', href=link(evidence)))
             for card in cards[2:4]:
                 card['evidence'].append(link(evidence))
+    prefill_path = RESEARCH/'baseline32k-large-first-prefill-v2-closed-readout-v1.json'
+    if prefill := read(prefill_path):
+        activities.append(dict(label='Large native B2 31K prefill: local attention allocator OOM, then GPU memory guard; no completed generation or learner update',
+            at=prefill['queue']['finished_utc'], status='failed', href=link(prefill_path)))
+        cards[3]['evidence'].append(link(prefill_path))
+        cards[3]['dependency'] = ('The native B2 31K probe recorded allocator OOM before global attention, '
+            'then exceeded its memory guard. Block-local temporary allocations need qualification; '
+            'a complete-cycle baseline and sustained useful MFU remain unknown.')
+    for name, label in [('baseline32k-TP4-packed-LoRA-operation-closed-readout-v1.json', 'Packed-weight shard forward/gradient checks passed; distributed execution and optimizer remain unqualified'),
+                        ('baseline32k-large-banded-prefill-operation-closed-readout-v2.json', 'Block-local attention forward/gradient checks passed; full 31K fit remains unqualified'),
+                        ('baseline32k-TP4-current-fabric-closed-readout-v5.json', 'Collective values passed, but observed NCCL connections used host shared memory; direct GPU transport remains unqualified')]:
+        evidence = RESEARCH/name
+        if result := read(evidence):
+            activities.append(dict(label=label, at=result['queue']['finished_utc'], status='validated', href=link(evidence)))
+            cards[3]['evidence'].append(link(evidence))
+    learner_path = RESEARCH/'baseline32k-foreign-group8-cost-v6-closed-audit-v3.json'
+    if read(learner_path):
+        cards[3]['evidence'].append(link(learner_path))
+        cards[3]['dependency'] = ('The separate G8 pilot returned eight rollouts, then its first learner hit a native global-attention OOM. '
+            'No learner update completed. Local attention numerics passed; full 31K fit and direct collective routing are the next gates.')
+    direct_path = RESEARCH/'baseline32k-TP4-current-fabric-closed-readout-v7.json'
+    if direct := read(direct_path):
+        activities.append(dict(label='Four-GPU BF16/FP32 collectives passed with finalized direct P2P/CUMEM ring transport; full-model speed and MFU remain unqualified',
+            at=direct['queue_receipt']['finished_utc'], status='validated', href=link(direct_path)))
+        cards[3]['evidence'].append(link(direct_path))
+    long_path = RESEARCH/'baseline32k-large-banded-prefill-long-shape-closed-readout-v2.json'
+    if long_result := read(long_path):
+        activities.append(dict(label='B2 31K local attention matched native output and saved 10.99 GiB of temporary allocation; whole-model and sustained MFU remain unqualified',
+            at=long_result['queue']['finished_utc'], status='validated', href=link(long_path)))
+        cards[3]['evidence'].append(link(long_path))
+        cards[3]['dependency'] = ('Full 31K local attention now passes forward agreement on SM89 and the four-GPU ring uses direct P2P. '
+            'Next: SM120 long-shape fit, distributed shard gradients and bounded model integration. '
+            'No qualified complete-cycle result yet.')
+    sm120_path = RESEARCH/'baseline32k-large-banded-prefill-long-shape-GPU1-closed-readout-v1.json'
+    if sm120 := read(sm120_path):
+        activities.append(dict(label='B2 31K local attention also matched native forward on SM120 with 10.99 GiB less temporary allocation; backward and model quality remain unqualified',
+            at=sm120['queue']['finished_utc'], status='validated', href=link(sm120_path)))
+        cards[3]['evidence'].append(link(sm120_path))
+        cards[3]['dependency'] = ('Full 31K local-attention forward agreement and memory relief now passed on SM89 and SM120; the four-GPU ring uses direct P2P. '
+            'Distributed gradients and whole-model first-prefill capacity are queued. No qualified complete-cycle result yet.')
+    shard_failure_path = RESEARCH/'baseline32k-TP4-packed-LoRA-distributed-operation-closed-readout-v2.json'
+    if shard_failure := read(shard_failure_path):
+        activities.append(dict(label='Four-rank shard screen exceeded its 8 GiB host RAM limit before rank results; unchanged arithmetic is queued with 16 GiB',
+            at=shard_failure['queue']['finished_utc'], status='failed', href=link(shard_failure_path)))
+        cards[3]['evidence'].append(link(shard_failure_path))
+    guard_audit_path = RESEARCH/'baseline32k-large-native-calibration-first-learner-guard-audit-v3.json'
+    if read(guard_audit_path):
+        cards[3]['evidence'].append(link(guard_audit_path))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
