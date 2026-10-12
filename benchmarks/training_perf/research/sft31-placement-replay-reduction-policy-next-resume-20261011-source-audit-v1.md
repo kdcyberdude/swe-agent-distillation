@@ -1,0 +1,7 @@
+Installed FSDP2 reduces copied gradients in the effective reduction dtype, then casts the result back to the original parameter dtype. The source sequence is chunk/cast copy, optional predivide, reduce-scatter, optional all-reduce/hook, postdivide, and original-dtype cast/accumulation. The communication context retains the input and event buffers until their dependency is complete.
+
+For BF16/FP32 with no divide override and more than one rank, `_get_gradient_divide_factors` selects collective AVG with no explicit pre/post division. FP16 or forced SUM takes a different scaling path. `reduce_dtype=None` means the incoming gradient dtype; the parameter group passes its actual dtype and divide settings into this function.
+
+A useful pre-reduction capture belongs immediately before `foreach_reduce_scatter_copy_in` (collectives line603), retaining the represented local inputs plus dtype, group membership, divide settings, backend version, parameter identity and update epoch. The cast/copy output before line617 is a separate precision boundary. This does not change the reduction or its lifetime.
+
+Current effective dtype, divide overrides and NCCL reduction tree remain unknown. An exact-real averaged-sum reference is appropriate once the six inputs and path are bound. Cancellation rules out a blanket relative tolerance; componentwise error and absolute sum-of-magnitudes bounds depend on the captured path. This audit adds no tolerance, runtime or quality qualification.

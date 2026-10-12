@@ -1,0 +1,21 @@
+# Next bounded numerical decision
+
+The completed global-head0/T7437/D512 FP32 diagnostic has four gQ and four per-head gK coordinate failures, with zero row failures. gQ errors are1.09e-10–3.56e-10 at reference magnitudes3.72e-9–2.36e-8; existing budgets are9.83e-11–2.51e-10. Neither small whole-array L2 nor these near-zero values establish FP64 oracle uncertainty. Existing scalar records have no absolute summand sums or certified oracle bounds. The original strict failures remain.
+
+This packet checks **all four retained gQ outliers**, using the original BF16 query/sharedK/sharedV/incomingAV, existing QK64 row slices and retained FP32/native-BF16 outputs. It never repeats the completed15-GEMM precision localization or creates a full attention reference. Exact integer dyadic dot products feed an80-digit directed-rounding softmax/Jacobian/selected-coordinate contraction. A second oracle rounds the existing QK64 scores to binary32 first, isolating score32 representation from downstream FP32 error. This is a controlled reference comparison, not a new production attention implementation.
+
+Bounds are fixed before seeing new represented data: retain1.5 BF16 ULP plus1e-6 reference RMS, each-row relative RMSE0.0045 and exact-zero-row budget0. Require the new interval width to be at most0.001 of the original coordinate budget; this is an oracle-resolution prerequisite, not extra numerical tolerance. A failure is robust only if the minimum distance between the retained diagnostic and the truth interval exceeds the unchanged budget. Report the original FP64 value's maximum distance from the interval separately. No result from these coordinates promotes a candidate or loosens a gate.
+
+The interval construction uses correctly rounded Decimal exp, enclosed by its adjacent representable values; every subsequent primitive uses directed rounding. [Python's Decimal documentation](https://docs.python.org/3/library/decimal.html#decimal.Decimal.exp) specifies exp rounding. Exact BF16 dot products avoid relying on a guessed cancellation bound derived from output RMS.
+
+Source proof passes six synthetic checks, including an independent160-digit closed form and physical default-off rejection:531,272 bytes of source/compact metadata,24.4MB peak RSS,0.016s CPU43. No actual tensor payload, framework, model, GPU or queue access occurred. New real oracle results do not exist yet.
+
+Root admission after the controlled training interval:
+
+1. Review/pin oracle source and source proof. Copy PREP-v1.json to admitted-v1.json; change only default_off=false,dispatch_allowed=true,closed_file_identities and root_source_review. The latter is a path/SHA link to a root review with closed_same_represented_input_provenance_verified=true.
+2. Bind every input role to its closed dev/inode/size/mtime_ns. Retained whole-file SHA values are inherited provenance; this worker reads only required BF16 matrices/rows and output scalars, and does not recompute those whole-file hashes. Root must establish unchanged closed input provenance before allowing those reads. No fresh capture or retraining.
+3. Admit the CPU manifest after appending PREP/AP/review/proof pins. Its output directory must exist. Runtime is one CPU,512MiB,120s worker/150s queue,32MiB represented-slice reads,1MiB retained metadata. No GPU UUID or lease is needed. If any bound fails, retain the failure without automatic repetition.
+
+If the four failures are robust against oracle error, the next precision change should target a controlled selected-row FP32 softmax-Jacobian/final-dot reduction, using these scalar intervals as independent references. Do not repeat a full-array reference solely because the current diagnostic fails. If oracle uncertainty is material, retain the old label and repair the reference contract prospectively before a new all-domain assessment.
+
+This global SM120 head0 diagnostic **does not close the separate inherited SM89 compact-local dQ hold**, per-head gK/shared-KV reduction, all-head numerics, a native/candidate full forward/backward contract, training quality or MFU. The gK four-coordinate check requires additional row-wide normalization/VJP evidence and is deliberately not disguised as a cheap equivalent task.

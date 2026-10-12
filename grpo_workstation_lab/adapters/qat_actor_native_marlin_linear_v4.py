@@ -18,9 +18,16 @@ CPU_LIMIT_BYTES = 306561024
 GPU_LAYER_LIMIT_BYTES = 306561024
 _CPU_CACHE = {}
 _GPU_CACHE = {}
+_CPU_PREPARED_MIRROR_ENABLED = True
+_NO_CPU_MIRROR_DEVICE = None
+_CPU_INPUT_LAYOUT_CACHE_ENABLED = False
+_CPU_INPUT_LAYOUT_CACHE = {}
+_CPU_INPUT_LAYOUT_LAYER = None
 _METRICS = {'CPU_prepared_bytes': 0, 'CPU_peak_prepared_bytes': 0,
     'GPU_current_layer_bytes': 0, 'GPU_peak_layer_bytes': 0,
-    'GPU_layer_transitions': 0, 'CPU_layer_evictions': 0, 'native_forward_calls': 0, 'native_repack_calls': 0}
+    'GPU_layer_transitions': 0, 'CPU_layer_evictions': 0, 'native_forward_calls': 0, 'native_repack_calls': 0,
+    'CPU_input_layout_bytes': 0, 'CPU_input_peak_layout_bytes': 0,
+    'CPU_input_layout_hits': 0, 'CPU_input_layout_misses': 0, 'CPU_input_layer_evictions': 0}
 
 
 def require(ok, message):
@@ -39,12 +46,36 @@ def checkpoint_header(path):
         return json.loads(stream.read(size))
 
 
+def disable_native_marlin_cpu_mirror():
+    """Opt in before native preparation; original mirror remains the default."""
+    global _CPU_PREPARED_MIRROR_ENABLED
+    require(not _CPU_CACHE and not _GPU_CACHE and _NO_CPU_MIRROR_DEVICE is None
+        and _METRICS['native_forward_calls'] == 0, 'CPU mirror mode must be selected before native use')
+    _CPU_PREPARED_MIRROR_ENABLED = False
+
+
+def enable_native_marlin_cpu_input_layout_cache():
+    """Opt in before native use; retain original host inputs only in gpu_only mode."""
+    global _CPU_INPUT_LAYOUT_CACHE_ENABLED
+    require(not _CPU_PREPARED_MIRROR_ENABLED and not _CPU_CACHE and not _GPU_CACHE
+        and not _CPU_INPUT_LAYOUT_CACHE and _CPU_INPUT_LAYOUT_LAYER is None
+        and _NO_CPU_MIRROR_DEVICE is None and _METRICS['native_forward_calls'] == 0,
+        'CPU input layout cache requires gpu_only mode selected before native use')
+    _CPU_INPUT_LAYOUT_CACHE_ENABLED = True
+
+
 def cache_readout():
     return {**_METRICS, 'CPU_projection_entries': len(_CPU_CACHE),
         'GPU_active_layers': {str(device): cache['layer'] for device, cache in _GPU_CACHE.items()},
         'GPU_projection_entries': sum(len(cache['items']) for cache in _GPU_CACHE.values()),
         'CPU_limit_bytes': CPU_LIMIT_BYTES, 'GPU_layer_limit_bytes': GPU_LAYER_LIMIT_BYTES,
-        'CPU_cache_scope': 'one_current_layer'}
+        'CPU_cache_scope': 'one_current_layer',
+        'CPU_prepared_mirror_enabled': _CPU_PREPARED_MIRROR_ENABLED,
+        'no_CPU_mirror_device_index': _NO_CPU_MIRROR_DEVICE,
+        'CPU_input_layout_cache_enabled': _CPU_INPUT_LAYOUT_CACHE_ENABLED,
+        'CPU_input_layout_scope': 'one_current_layer',
+        'CPU_input_layout_layer': _CPU_INPUT_LAYOUT_LAYER,
+        'CPU_input_layout_entries': len(_CPU_INPUT_LAYOUT_CACHE)}
 
 
 def clear_native_marlin_gpu_cache():
@@ -53,8 +84,11 @@ def clear_native_marlin_gpu_cache():
 
 
 def clear_native_marlin_caches():
+    global _CPU_INPUT_LAYOUT_LAYER
     clear_native_marlin_gpu_cache()
     _CPU_CACHE.clear()
+    _CPU_INPUT_LAYOUT_CACHE.clear()
+    _CPU_INPUT_LAYOUT_LAYER = None
     _METRICS.update({key: 0 for key in _METRICS})
 
 
@@ -95,7 +129,55 @@ def make_native_marlin_spec(base, stem, shape):
         'layer': int(stem.split('.')[3]), 'checkpoint_stat': checkpoint_stat(BASE / 'model.safetensors')}
 
 
+def _cpu_input_layout(spec):
+    """Exact checkpoint input orientation; eviction is independent of GPU releases."""
+    global _CPU_INPUT_LAYOUT_LAYER
+    from safetensors import safe_open
+    require(checkpoint_stat(spec['path']) == spec['checkpoint_stat'], 'Immutable native checkpoint stat changed')
+    if _CPU_INPUT_LAYOUT_LAYER != spec['layer']:
+        if _CPU_INPUT_LAYOUT_CACHE:
+            _METRICS['CPU_input_layer_evictions'] += 1
+        _CPU_INPUT_LAYOUT_CACHE.clear()
+        _METRICS['CPU_input_layout_bytes'] = 0
+        _CPU_INPUT_LAYOUT_LAYER = spec['layer']
+    key = (spec['path'], spec['group_stems'], spec['group_shape'])
+    if key in _CPU_INPUT_LAYOUT_CACHE:
+        _METRICS['CPU_input_layout_hits'] += 1
+        return _CPU_INPUT_LAYOUT_CACHE[key]
+    n, k = spec['group_shape']
+    size = n * k * 9 // 16
+    require(_METRICS['CPU_input_layout_bytes'] + size <= CPU_LIMIT_BYTES,
+        'Exact current-layer CPU input layout cache bound exceeded')
+    with safe_open(spec['path'], framework='pt', device='cpu') as reader:
+        arrays = {stem: (reader.get_tensor(stem + '.weight_packed'), reader.get_tensor(stem + '.weight_scale'))
+            for stem in set(spec['group_stems'])}
+    q_cpu = torch.cat([arrays[stem][0] for stem in spec['group_stems']], dim=0)
+    s_cpu = torch.cat([arrays[stem][1] for stem in spec['group_stems']], dim=0)
+    del arrays
+    require(q_cpu.dtype == torch.int32 and tuple(q_cpu.shape) == (n, k // 8)
+        and s_cpu.dtype == torch.bfloat16 and tuple(s_cpu.shape) == (n, k // 32),
+        'Exact immutable packed/scales shape or dtype differs')
+    layouts = (q_cpu.t().contiguous(), s_cpu.t().contiguous())
+    del q_cpu, s_cpu
+    require(sum(value.numel() * value.element_size() for value in layouts) == size,
+        'Exact CPU input layout byte count differs')
+    _CPU_INPUT_LAYOUT_CACHE[key] = layouts
+    _METRICS['CPU_input_layout_bytes'] += size
+    _METRICS['CPU_input_peak_layout_bytes'] = max(_METRICS['CPU_input_peak_layout_bytes'],
+        _METRICS['CPU_input_layout_bytes'])
+    _METRICS['CPU_input_layout_misses'] += 1
+    return layouts
+
+
 def _native_prepared(spec, device):
+    global _NO_CPU_MIRROR_DEVICE
+    if not _CPU_PREPARED_MIRROR_ENABLED:
+        require(device.type == 'cuda' and device.index == torch.cuda.current_device(),
+            'No CPU mirror requires the current rank CUDA device')
+        if _NO_CPU_MIRROR_DEVICE is None:
+            _NO_CPU_MIRROR_DEVICE = device.index
+        require(device.index == _NO_CPU_MIRROR_DEVICE and not _CPU_CACHE,
+            'No CPU mirror supports one CUDA device per process and no prepared CPU cache')
     from safetensors import safe_open
     from vllm import _custom_ops as ops
     from vllm.model_executor.layers.quantization.utils import marlin_utils as marlin
@@ -109,29 +191,39 @@ def _native_prepared(spec, device):
     _current_layer(device.index, spec['layer'])
     n, k = spec['group_shape']
     if key not in _CPU_CACHE:
-        with safe_open(spec['path'], framework='pt', device='cpu') as reader:
-            arrays = {stem: (reader.get_tensor(stem + '.weight_packed'), reader.get_tensor(stem + '.weight_scale'))
-                for stem in set(spec['group_stems'])}
-        q_cpu = torch.cat([arrays[stem][0] for stem in spec['group_stems']], dim=0)
-        s_cpu = torch.cat([arrays[stem][1] for stem in spec['group_stems']], dim=0)
-        del arrays
-        require(q_cpu.dtype == torch.int32 and tuple(q_cpu.shape) == (n, k // 8)
-            and s_cpu.dtype == torch.bfloat16 and tuple(s_cpu.shape) == (n, k // 32),
-            'Exact immutable packed/scales shape or dtype differs')
-        padded_n, padded_k = marlin.marlin_padded_nk(n, k, 32)
-        require((padded_n, padded_k) == (n, k), 'Frozen text projection requires no native padding')
-        q = ops.gptq_marlin_repack(q_cpu.t().contiguous().to(device),
-            size_k=k, size_n=n, num_bits=4, is_a_8bit=False)
-        scales = marlin.marlin_permute_scales(s_cpu.t().contiguous().to(device),
-            size_k=k, size_n=n, group_size=32, is_a_8bit=False)
-        del q_cpu, s_cpu  # Original mmap views do not persist beside prepared cache.
-        prepared_cpu = (q.cpu(), scales.cpu())
-        size = sum(value.numel() * value.element_size() for value in prepared_cpu)
-        require(_METRICS['CPU_prepared_bytes'] + size <= CPU_LIMIT_BYTES,
-            'Exact current-layer CPU native cache bound exceeded')
-        _CPU_CACHE[key] = prepared_cpu
-        _METRICS['CPU_prepared_bytes'] += size
-        _METRICS['CPU_peak_prepared_bytes'] = max(_METRICS['CPU_peak_prepared_bytes'], _METRICS['CPU_prepared_bytes'])
+        if _CPU_INPUT_LAYOUT_CACHE_ENABLED:
+            q_layout, s_layout = _cpu_input_layout(spec)
+            padded_n, padded_k = marlin.marlin_padded_nk(n, k, 32)
+            require((padded_n, padded_k) == (n, k), 'Frozen text projection requires no native padding')
+            q = ops.gptq_marlin_repack(q_layout.to(device),
+                size_k=k, size_n=n, num_bits=4, is_a_8bit=False)
+            scales = marlin.marlin_permute_scales(s_layout.to(device),
+                size_k=k, size_n=n, group_size=32, is_a_8bit=False)
+        else:
+            with safe_open(spec['path'], framework='pt', device='cpu') as reader:
+                arrays = {stem: (reader.get_tensor(stem + '.weight_packed'), reader.get_tensor(stem + '.weight_scale'))
+                    for stem in set(spec['group_stems'])}
+            q_cpu = torch.cat([arrays[stem][0] for stem in spec['group_stems']], dim=0)
+            s_cpu = torch.cat([arrays[stem][1] for stem in spec['group_stems']], dim=0)
+            del arrays
+            require(q_cpu.dtype == torch.int32 and tuple(q_cpu.shape) == (n, k // 8)
+                and s_cpu.dtype == torch.bfloat16 and tuple(s_cpu.shape) == (n, k // 32),
+                'Exact immutable packed/scales shape or dtype differs')
+            padded_n, padded_k = marlin.marlin_padded_nk(n, k, 32)
+            require((padded_n, padded_k) == (n, k), 'Frozen text projection requires no native padding')
+            q = ops.gptq_marlin_repack(q_cpu.t().contiguous().to(device),
+                size_k=k, size_n=n, num_bits=4, is_a_8bit=False)
+            scales = marlin.marlin_permute_scales(s_cpu.t().contiguous().to(device),
+                size_k=k, size_n=n, group_size=32, is_a_8bit=False)
+            del q_cpu, s_cpu  # Original mmap views do not persist beside prepared cache.
+        if _CPU_PREPARED_MIRROR_ENABLED:
+            prepared_cpu = (q.cpu(), scales.cpu())
+            size = sum(value.numel() * value.element_size() for value in prepared_cpu)
+            require(_METRICS['CPU_prepared_bytes'] + size <= CPU_LIMIT_BYTES,
+                'Exact current-layer CPU native cache bound exceeded')
+            _CPU_CACHE[key] = prepared_cpu
+            _METRICS['CPU_prepared_bytes'] += size
+            _METRICS['CPU_peak_prepared_bytes'] = max(_METRICS['CPU_peak_prepared_bytes'], _METRICS['CPU_prepared_bytes'])
         _METRICS['native_repack_calls'] += 1
     else:
         q, scales = (value.to(device) for value in _CPU_CACHE[key])

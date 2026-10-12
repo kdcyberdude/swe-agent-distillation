@@ -1,11 +1,12 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 22:28 IST. Training work is authorized and incomplete.
+Updated: 12 October 2026, 23:32 IST. Training work is authorized and incomplete.
 
 ## Immediate allocation and critical path
 
-Three default agents prepare a cache-shape witness, a small-model selected-query
-prototype, and the uncovered large-model attention mask/gradient operation. Root owns admission and
+Default agents completed the cache witness, selected-query prototype/binder,
+attention numerics, peer-route and zero-signal audits. The next independent
+tasks are a grouped-KV decode kernel screen and large-prefill memory diagnosis. Root owns admission and
 leases. The new small12 and large14 warmed probes both closed with two callbacks
 and a genuine positive-LR update, using private caches and a read-only runtime.
 These short matrix episodes establish functional learning, not 32K occupancy,
@@ -17,12 +18,13 @@ Controlled LongBench jobs from another thread use all-GPU reservations. The
 Llama900 and small pilots are closed. Small LongBench pilot8 completed a real
 31K learner update after seven naturally zero-signal groups. Its bounds-only
 change preserves rewards and G2. The controlled small sustained900-v8 baseline
-is running; consult current owners/leases before admitting another GPU job. Do not dispatch competing work, change its sources,
+is closed; its measured window had no fresh learning signal. Consult current
+owners/leases before admitting another GPU job. Do not dispatch competing work, change its sources,
 or treat reserved idle cards as free. GPU6 remains excluded.
 Consult local queue status at admission/completion; monitoring stays quiet.
-Two new source-reviewed attention diagnostics are queued on disjoint physical
-GPU5/SM120 andGPU2/SM89, behind the controlled baseline. They test only uncovered
-absolute offsets/padding and grouped-KV backward numerics. Each has a120s worker,
+Both source-reviewed attention diagnostics completed on disjoint physical
+GPU5/SM120 andGPU2/SM89. All offset/padding and grouped-KV numerical cases passed
+within declared tolerances; full-model quality remains unqualified. Each has a120s worker,
 180s queue bound,2GiB allocated VRAM cap and32MiB output cap. Existing long-prefix
 controls are reused. Queue/parent enforce fresh actual leases and reject existing
 compute owners; these diagnostics cannot qualify isolated timing or MFU.
@@ -69,6 +71,36 @@ guard rejected CPU integer padding metadata. Actual native loss source proves
 this field is unused at that seam. Small8 removes only that field from a shallow
 copy there; all used tensors, caller data, context and native math are preserved.
 
+The small LongBench900 baseline closed with a930.99s completed-cycle hull.
+Its11 measured cycles all had zero reward signal; the only audited update was
+before the window. All-six PM byte coverage was retained, but useful MFU remains
+unknown and raw matrix estimates credit zero-signal learner work. Do not promote
+that source estimate. This is a learning/measurement qualification failure.
+
+The first all-six large pilot stopped after model loading: its native planner
+usedGPU0–4 and leftGPU5 without weights, while an observer incorrectly required
+weights on every visible card. No generation/learner failure was reached. An
+observer-only correction validates actual map/parameter consistency and CUDA
+residency, records unused cards, and preserves native placement and math.
+Existing sources/failure stay retained; the next bounded pilot uses fresh
+keeper2 identity and unique receipts. Genuinefit/update is still unmeasured.
+Current-boot peer-access queries areTrue for all30 directed GPU pairs. Recent
+remote-memory correctness/bulk timings coverfourpairs; other actual wire paths
+and current throughput remain unknown. This stop was not a P2P rejection.
+
+The corrected placement pilot passed its observer, then the queue killed its
+parent when GPU0 added memory reached30,070MiB above the30,000MiB cap. The owned
+container is terminal137/OOMKilledFalse and retained; no nativeCUDAOOM or model
+fit was established. Do not read this guard cutoff as a physical ceiling.
+
+Two default-off grouped8head D512 decode screens are now prepared onGPU5/GPU2,
+behind the current foreign smallG8 andGPTOSS20B reservations. They avoid explicit
+KV repetition and use stableFP32 split merging, with an inference-only contract.
+120s/2GiB/32MiB bounds and reference tolerances are declared. Compile, numerical
+accuracy, cache-layout compatibility and speed remain unknown. All candidate
+sources are pinned; dispatch uses actual owned leases. Larger groups and other
+models are separate cohorts, not speedups over the retained G2/Gemma baselines.
+
 Next decisions, in order:
 1. The four composed-loss numerical cases and CPU/D2H guards passed operation3;
    operation2 separately reproduced the cold unsupported-hook failure. Both raw
@@ -108,7 +140,8 @@ witnesses. Selected-logprob functional VJP and its saved-gradient backward do
 not earn head GEMMs. Actual runtime numerator remains unknown. The current-boot
 GPU2/AD102 andGPU0/GB202 passive PM20 probes passed on the current boot. All-six
 under-load coverage and common energy/query brackets remain separate gates
-before a qualified MFU measurement.
+before a qualified MFU measurement. The closed small900 interval retained all-six
+PM byte coverage but did not qualify useful MFU or learning.
 
 The completed default reference spends90.37% of measured training wall in
 generation,8.43% in remaining rollout preparation/rewards and1.03% in learner

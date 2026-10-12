@@ -617,6 +617,20 @@ def build():
             if version == 8:
                 cards[2]['dependency'] = ('A separate LongBench 32K pilot completed a verified learner update. '
                     'Its controlled sustained baseline is the next qualification; MFU, bandwidth and quality remain unknown.')
+    sustained_readout = RESEARCH/'baseline32k-foreign-LongBench-small-sustained900-closed-readout-v8.json'
+    if read(sustained_readout):
+        cards[2]['evidence'].append(link(sustained_readout))
+        cards[2]['dependency'] = ('The separate LongBench 15-minute baseline finished. All measured cycles had zero reward signal; '
+            'its verified learner update occurred before the window. Sustained useful MFU remains unqualified.')
+    memory_failure = RESEARCH/'baseline32k-large-native-placement-observer-closed-readout-v1.json'
+    if read(memory_failure):
+        cards[3]['evidence'].append(link(memory_failure))
+        cards[3]['dependency'] = ('The separate 32K pilot passed placement, then exceeded its GPU memory guard. '
+            'Native CUDA OOM and learner fit remain unknown. A grouped-attention kernel screen is prepared.')
+    for card in cards[2:4]:
+        kernel_proposal = RESEARCH/'baseline32k-D512-GQA-decode-PREP-v1.json'
+        if read(kernel_proposal):
+            card['evidence'].append(link(kernel_proposal))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
