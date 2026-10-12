@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 08:04 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 08:28 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -53,12 +53,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
 
 ## Current decisions and critical path
 
-The user's latest priority is **functional Unsloth GRPO first**, then compare
-its generation, rewards and real learner update with our implementation. Keep
-the official notebook and dataset in the separate reference cohort. Native SWE
-TRAIN task#49 is prepared but held for this dependency; the goal stays active.
-Prepare the small-SFT checkpoint diagnosis and applicable FlashAttention paths
-independently on CPU. Root alone dispatches after checking owners and leases.
+The separate **Unsloth GRPO reference now completes a genuine learner update**.
+Compare its generation, rewards and update contract with the native implementation;
+the official notebook and dataset remain a separate cohort. Native SWE TRAIN#49
+reset/reference/empty controls passed in15.509s; prepare a fresh bounded cycle
+with the original rewards and score guards. FA4 compiled onSM120 but failed
+backward accuracy; diagnose before integration or timing. Independent source
+work continues on CPU. Root alone dispatches after checking owners and leases.
 
 1. **Large SFT arithmetic and performance.** The fused global dK/dV contraction
    passes the retained nonzero32K operation screen and takes5.189ms versus
@@ -234,8 +235,10 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    its preparation stopped before controls/actor/selection artifacts. Select the
    next unchanged eligible TRAIN task, carrying31/40/43/46/47 exactly once and
    preserving original rewards, fresh seeds and genuine-update requirements.
-   That task is#49 fastapi_11355. Its bounded controls/carry packet is ready,
-   but runtime dispatch is held for the official Unsloth comparison.
+   That task is#49 fastapi_11355. After the separate Unsloth functional pass,
+   its controls passed in15.509s: clean original tree, referencepytest0 and
+   empty-patchpytest1, no exclusions. No actor or learner ran in these controls.
+   Bind their actual receipts before the fresh bounded native continuation.
    The six serial collector phases consumed963.132s (≈89% of whole-job time),
    including generation, tools and grading. The actor already permits six
    concurrent sequences. Prepare a concurrency2 scheduling plan with independent
@@ -296,6 +299,11 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    Native actual-q agreement,32K,absolute accuracy and pilot/broader quality stay
    unqualified. Raw trainer rate metrics use configured100steps rather than the
    observed2 and must not be treated as measured throughput.
+   The isolated installation is retained by a new CPU-only keeper onCPU41,
+   with an explicit7200s lifetime and no GPU devices. The original keeper was
+   removed after the new mount preserved its shared quota. Future reference
+   workers require new source bindings; old pinned container identities remain
+   immutable and cannot be reused as authority for the new keeper.
 6. **FlashAttention applicability.** The requested FlashAttention4 paper
    (arXiv2603.05451) reports B200 results, not our RTX5090 measurements. Pinned
    upstream94e22c906678e5483fa0e9e24d8e787bc2c0ed4c has an SM120 path;
@@ -309,9 +317,14 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    All60 CuTe package sources are pinned and verified without installing into
    the native environment. SM120 D256 defaults exceed its99KiB shared-memory
    limit. The private launch adapter uses FW64×64 and BW32×32/atom2; source and
-   CPU contract checks pass. Actual compilation, complete FW/VJP against a
-   bounded tiled FP32 reference, and native agreement are the next operation
-   screen. FA4 performance and training integration remain held.
+   CPU contract checks pass. The actual operation screen closed in19.506s;
+   compilation and execution passed, numerical qualification failed. Against
+   identical-input FP32, FA4 dQ/dK/dV relativeL2 errors are42.185%/49.404%/4.845%,
+   versus native0.265%/0.303%/0.268%. Native also fails the declared coordinate
+   bounds. No timing, MFU or training qualification follows from operational
+   completion. Audit valid backward layouts before another discriminating screen;
+   the64×64/V-in-registers alternative exceeds source-declared shared storage
+   and is not ready. FA4 performance and training integration remain held.
 
 ## Evidence and next verification
 

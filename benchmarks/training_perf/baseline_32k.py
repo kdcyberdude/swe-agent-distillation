@@ -340,6 +340,15 @@ def build():
     if functional_pass.exists():
         cards[2]['evidence'].append(link(functional_pass))
         cards[2]['dependency'] = 'The separate Unsloth reference completed a genuine update after a prompt compatibility repair. Native 32K actor–learner agreement and sustained utilization remain unverified; no qualified complete-cycle result yet.'
+    task49 = RESULTS/'baseline32k-small-grpo-task49-controls-v2/result.json'
+    if (read(task49) or {}).get('passed'):
+        cards[2]['evidence'].append(link(task49))
+        cards[2]['dependency'] = 'Unsloth completed a separate genuine update. Task49 grader checks pass; a fresh native cycle is being prepared. Native score agreement and sustained utilization remain unverified; no qualified complete-cycle result yet.'
+    fa4 = RESEARCH/'baseline32k-small-sft-fa4-local32k-readout-v1.json'
+    fa4_result = read(fa4)
+    if fa4_result:
+        cards[0]['evidence'].append(link(fa4))
+        cards[0]['dependency'] = 'FlashAttention 4 runs on the RTX 5090, but backward accuracy checks fail. Investigating before training integration; no qualified sustained gain.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
@@ -431,8 +440,9 @@ def build():
         spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]
         if not spec:
             continue
-        activities.append(dict(label=directory.name,at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
-            status=('completed' if receipt['exit_code']==0 else 'failed') if receipt else ('running' if launch else 'prepared'),
+        validation_failed = directory.name == 'baseline32k-small-SFT-FA4-local32K-SM120-v1' and fa4_result and not fa4_result['operation_numerical_qualified']
+        activities.append(dict(label=directory.name+(' · numerical validation failed' if validation_failed else ''),at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
+            status=('completed' if receipt['exit_code']==0 and not validation_failed else 'failed') if receipt else ('running' if launch else 'prepared'),
             href=link(directory/('receipt.json' if receipt else 'job.json'))))
     if admission_failure.exists():
         activities.append(dict(label='Large GRPO learner admission failed before GPU dispatch; exact failure time unknown',
