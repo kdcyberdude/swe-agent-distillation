@@ -349,7 +349,7 @@ def run():
             trainable_parameters=sum(p.numel() for p in trainable.values()),trainable_tensor_count=len(trainable),trainable_bytes=trainable_bytes,
             trainable_devices=sorted({str(p.device) for p in trainable.values()}),actual_model_gradient_checkpointing=getattr(model,'is_gradient_checkpointing',None),
             default_max_context=scope['max_seq_length'],maximum_prompt_length=int(scope['maximum_length']),dataset_rows=len(scope['dataset']),
-            CPU_activation_offload='Official checkpointing=unsloth; effective residency unknown until measured.',
+            CPU_activation_offload='Derived checkpointing=True; embedding/layer offload disabled; saved floating activations require CUDA. Actual transfer traffic remains unprofiled.',
             effective_GRPOConfig={k:getattr(args,k,None) for k in ('max_steps','warmup_ratio','lr_scheduler_type','learning_rate','optim',
                 'per_device_train_batch_size','gradient_accumulation_steps','num_generations','max_completion_length','loss_type','mask_truncated_completions',
                 'temperature','top_p','top_k','epsilon','epsilon_high','delta','use_vllm','bf16','fp16','seed','save_strategy')})
