@@ -212,6 +212,11 @@ def build():
                     scope='One real32K reset/Adam1; native reference timing was profiled; no comparable or sustained gain.')
                 card['evidence'].append(card['provisional_training_pilot']['href'])
                 card['dependency'] = 'The 32K pilot completed real updates at about15 seconds each, but failed gradient and optimizer comparisons. Retained-input diagnosis is next; no qualified sustained gain.'
+            diagnostic = JOBS/'baseline32k-small-SFT-local32K-window-diagnostic-AD102-v2'
+            diagnostic_result = read(diagnostic/'worker/window32k.result.json')
+            if diagnostic_result and diagnostic_result.get('native_agreement_pass'):
+                card['evidence'].append(link(diagnostic/'worker/window32k.result.json'))
+                card['dependency'] = 'The retained 32K attention operation closely matches original outputs and complete gradients. The full training pilot still fails; locating its first gradient divergence is next. No qualified sustained gain.'
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
@@ -234,6 +239,8 @@ def build():
     if task47_result and task47_result.get('passed'):
         cards[2]['dependency'] = 'Task46 had zero rewards and correctly skipped its update. Task47 reference and empty-patch controls now pass; the fresh actor/learner continuation is being prepared. No qualified complete-cycle training MFU yet.'
         cards[2]['evidence'].append(link(task47))
+    if cards[2]['current_experiment'] == 'baseline32k-small-grpo-TRAIN47-fullcycle-v12':
+        cards[2]['dependency'] = 'A fresh task47 cycle is running with six original attempts and the unchanged reward, score and zero-variance skip rules. Genuine learner updates and complete-cycle qualification remain pending.'
     cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v2/handoff_result.json'),
         link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6/receipt.json'),
         link(RESEARCH/'baseline32k-large-grpo-cycle-cost6-parity-readout-v1.json'),
@@ -300,6 +307,11 @@ def build():
     if depth_pair.exists():
         cards[3]['evidence'].append(link(depth_pair))
         cards[3]['dependency'] = 'Both captures reproduce their controls through all60 layers. Drift grows sharply at local attention layers21 and25; their full attended inputs are the next check. The original score gate still fails; no qualified complete-cycle result yet.'
+    window_pair = RESEARCH/'baseline32k-large-grpo-depth-window-paired-readout-v2.json'
+    window_reference = RESEARCH/'baseline32k-large-grpo-depth-window-CPU-reference-readout-v1.json'
+    if window_pair.exists() and window_reference.exists():
+        cards[3]['evidence'] += [link(window_pair),link(window_reference)]
+        cards[3]['dependency'] = 'The attention calculation closely matches its own input reference. Differences in earlier cached keys and values explain most of the observed drift; their origin is the next check. The original score gate still fails; no qualified complete-cycle result yet.'
     admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
     if admission_failure.exists():
         cards[3]['evidence'].append(link(admission_failure))
@@ -400,6 +412,13 @@ def build():
     if admission_failure.exists():
         activities.append(dict(label='Large GRPO learner admission failed before GPU dispatch; exact failure time unknown',
             at=None,status='failed',href=link(admission_failure)))
+    for version in (1,2,3):
+        install_path = RESEARCH/f'baseline32k-unsloth-package-install-v{version}.json'
+        install = read(install_path)
+        if install:
+            activities.append(dict(label=f'Separate Unsloth reference: isolated package installation {version}',
+                at=install.get('finished_UTC'),status='completed' if install['passed'] else 'failed',
+                href=link(install_path)))
     return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
         context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
         local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),

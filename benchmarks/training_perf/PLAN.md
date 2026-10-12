@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 05:54 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 06:22 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -28,7 +28,7 @@ Do not compound their gains or substitute inference operation timings for GRPO.
 
 | Recipe | Sustained32K-cap baseline | Next dependency |
 | --- | --- | --- |
-| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. Each minute stays below25%; numerical and pilot/broader quality remain held. The historical8166 local-window operation completed: direct original/candidate outputs and VJPs closely agree, but both fail the same FP32 coordinate bounds. Three paired timings measured247.198→19.729ms (12.529× provisional operation gain); absolute accuracy held. Prepare actual32K training pilot; no sustained MFU promotion. |
+| Small SFT | Original **17 genuine updates /607.237s /6.451% useful MFU**. The corrected original-loop observer completed17 updates; actual shared600s useful MFU **6.309–6.529%**, all-six whole/minute counter coverage passed. Latest distinct-boundary606.854s loop:5401.8 input tokens/s,1,443,896.552J six boards. | No comparable gain claimed. The32K pilot completed real updates at≈15s but failed raw-gradient/state gates. Its retained32K local attention operation matches original outputs and complete VJPs; locate the full training path's first divergence before another pilot. Numerical and pilot/broader quality remain held; no sustained MFU promotion. |
 | Large SFT | Original **3 genuine updates /676.362s /11.704% useful MFU /855.3 input tokens/s /2530.47W six boards**. The new original-loop run gives **12.131–12.249% useful MFU bounds over an actual shared600s**, all-six counter/ten-window coverage passed. | No comparable gain claimed: different window endpoints. Per-minute MFU varies substantially; some minute upper bounds are below10%. Numerical, pilot/broader quality and all-six observer overhead remain held. Exact power for the same minutes is unknown. Backward≈181s/update, forward≈44s; gradient sync≈15ms. |
 | Small vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Existing inference components and actual rollout receipts remain retained. | Bind useful query/head/attention FLOPs to actual scheduler rows and an explicit allocation; preserve32K combined cap, precision, sampling and concurrency. |
 | Large vLLM inference | No independently qualified continuous600-second prefill+decode baseline with ten one-minute MFU windows yet. Current single-row actor and header-derived roofline remain separate component evidence. | Quantify prefill/decode, actual cache reuse, concurrency, launch/wait time and per-GPU imbalance before selecting persistent/fused scheduling changes. |
@@ -114,6 +114,12 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    Diagnose native-mask/window/default-split/one-split VJPs on those same32K
    inputs before any600s run; the older8166 strict-deterministic screen is a
    separate operation cohort. Profiled control timing cannot qualify a gain.
+   The first32K operation attempt failed before math on a metadata key mismatch.
+   Its sole-key repair completed in8.143s: original masked SDPA, default window
+   and one-split window all closely agree on full outputs and VJPs, twice each.
+   This rejects the simple default-split explanation at captured layer33;
+   whole-pilot raw-gradient failure remains. Inspect the original/candidate
+   full-path binding and first divergence; no new oracle, training or MFU claim.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -151,6 +157,18 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    not its cause. Prepare passive full attended KV windows at21/25, retaining
    every original60 field hash and the original controls. Global5 reference
    remains held because the paid depth evidence prioritizes local21/25.
+   Native full-window capture completed in36.074s with every original control
+   and current-field hash unchanged. The first learner wrapper failed before
+   GPU on missing argparse globals; the sole binding repair completed in30.117s
+   and reproduced all six learner controls and every60 current field.
+   Paired retained-input CPU reference screens then completed in0.255s:
+   native/learner own-input output relativeL2≈0.16–0.19%, with no declared
+   conditional-envelope outliers. Layer25 KV-only substitution changes output
+   by34.3%, versus1.21% for Q-only; layer21 KV-only changes4.46% versus0.80% Q-only.
+   Past-window KV drift dominates amplification; identify its positions, source
+   tokens/cache mapping and first upstream divergence before another model run.
+   The original q gate remains rejected, with0 backward/Adam. Diagnostic PM files
+   add≈822MB per closed learner;128MiB was a payload reserve, not an aggregate cap.
    No shortened row, manufactured reward/update,
    or inference-component substitution for a complete GRPO cycle.
 4. **Small GRPO continuation.** Task46 completed all six original attempts with
@@ -165,8 +183,10 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    The fresh47 binder/carry and actual collector/learner routing proof passed.
    Root independently checked502 source pins/1.029GB and unchanged model/adapter
    identities in0.763s. Original reward/q/skip/seeds and consumed31+40+43+46 state
-   remain intact. Fresh admission/performance dispatch waits installation closure;
-   no actor, learner or reward was fabricated.
+   remain intact. After installation and short diagnostic closures, fresh root
+   admission passed and the bounded TRAIN47 full-cycle job was dispatched at
+   06:18 IST. All0–5 stay exclusively reserved; actual actorGPU0/learnerGPU2.
+   Current work is fresh rollout/reward collection, not a qualified update or MFU.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official
@@ -179,12 +199,15 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    shared quota/16GiB CPU keeper and empty isolated venv now passed actual
    runtime checks in0.914s:12GiB filesystem,16GiB cgroup,no extra swap,
    no GPU devices,readonly source mounts and zero installed distributions.
-   A bounded exact101-package CPU installation is now running in this same
-   environment: CPU44,16GiB RAM,12GiB shared quota,900s maximum, no GPU devices
-   or model/dataset downloads. Only disjoint CPU43/45 preparation and explicitly
-   admitted nonperformance GPU correctness captures may overlap; controlled
-   speed comparisons remain held. No ABI, model readiness or baseline result
-   is earned by installation.
+   The first installation correctly rejected a Triton archive hash; the second
+   rejected multiple hashes on a selected direct URL before fetching. Exact
+   selected original hashes fixed ingress without changing101 package versions.
+   Installation3 passed in282.233s, ending06:12 IST: installed inventory matches
+   all101 pins and metadata dependency checks pass. Actual shared-quota usage
+   5.579GB, peak memory11.434GB, no OOM, no GPU/model/dataset actions.
+   ABI/import/model readiness and convergence remain unknown. Prepare a cheap
+   isolated compatibility check; keep default notebooks/datasets as the user's
+   separate baseline. Retain original lock and label the effective v3 lock.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 
@@ -216,6 +239,9 @@ headroom. Exact deduplication of closed SFT state replicas reclaimed1.637GB;
 all payload hashes/paths and original rank2 canonical inodes remain intact.
 Raw gradients were untouched. Proposed reserves are not enforceable aggregate
 disk quotas.
+Exact closed large-GRPO source-snapshot deduplication additionally reclaimed
+3.078GB in2.441s after streaming3.497GB; all original paths and payload hashes
+remain. Worker data, PM files, controls, tensors and compile caches were untouched.
 
 Qualification progresses through operation semantics/finite checks, numerical
 accuracy and targeted training screens, then matched pilot/broader quality and
