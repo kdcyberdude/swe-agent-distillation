@@ -1,7 +1,8 @@
-"""Quiet local four-recipe 32K baseline graphs from retained evidence only."""
+"""Quiet local six-recipe 32K baseline graphs from retained evidence only."""
 import csv
 from datetime import datetime, timedelta, timezone
 import json
+import math
 from pathlib import Path
 from urllib.parse import quote
 
@@ -22,10 +23,57 @@ def link(path):
     return '/' + quote(str(path.relative_to(ROOT)))
 
 
+def common600_memory_pct(counters):
+    if len(counters) != 6 or {device.get('gpu') for device in counters} != set(range(6)):
+        return None
+    whole = [[row for row in device.get('windows', []) if row.get('index') is None]
+             for device in counters]
+    if any(len(rows) != 1 or rows[0].get('seconds') != 600
+           or not rows[0].get('full_window_counter_coverage') for rows in whole):
+        return None
+    values = [rows[0].get('DRAM_PCIe_read_write_GB_s_lower') for rows in whole]
+    if any(not isinstance(value, list) or len(value) != 3
+           or not isinstance(value[0], (int, float)) or not math.isfinite(value[0])
+           or value[0] < 0 for value in values):
+        return None
+    return 100*sum(value[0] for value in values)/8400
+
+
+def sustained_mfu_status(measured, target):
+    """MFU consistency only; numerical, quality and other metric gates stay separate."""
+    unknown = dict(status='unknown', below_target_minutes=[])
+    if not measured or not measured.get('native_runtime_complete') or not measured.get('observer_capture_complete'):
+        return unknown
+    common = measured.get('common600', {})
+    if any(type(common.get(key)) is not int for key in ('start_ns', 'end_ns', 'observed_end_ns')):
+        return unknown
+    if (not common.get('actual_all6_ingress') or not common.get('ingress_waits_included')
+            or common['end_ns']-common['start_ns'] != 600_000_000_000
+            or common['observed_end_ns'] < common['end_ns']):
+        return unknown
+    work = measured.get('useful_FLOPs', {})
+    if (work.get('nominal_peak_TFLOPS') != [209.5, 209.5, 165.2, 165.2, 165.2, 209.5]
+            or work.get('full_six_peak_TFLOPS') != 1124.1):
+        return unknown
+    windows = work.get('windows', [])
+    if len(windows) != 10 or [row.get('index') for row in windows] != list(range(10)):
+        return unknown
+    rows = [work.get('whole', {}), *[row.get('full_six', {}) for row in windows]]
+    bounds = [(row.get('MFU_lower_pct'), row.get('MFU_upper_pct')) for row in rows]
+    if any(not isinstance(lo, (int, float)) or not isinstance(hi, (int, float))
+           or not math.isfinite(lo) or not math.isfinite(hi) or not 0 <= lo <= hi for lo, hi in bounds):
+        return unknown
+    failed = [index+1 for index, (_, hi) in enumerate(bounds[1:]) if hi < target]
+    status = 'below_target' if bounds[0][1] < target or failed else (
+        'mfu_met' if all(lo >= target for lo, _ in bounds) else 'unknown')
+    return dict(status=status, below_target_minutes=failed)
+
+
 def build():
     cards = [dict(id=key, name=name, status='Awaiting a genuine 32K baseline',
                   average_mfu_pct=None, average_memory_pct=None, average_power_watts=None,
                   productive_seconds=None, numerical=False, pilot=False, broader=False,
+                  sustained_mfu={str(target): sustained_mfu_status(None, target) for target in (10, 15, 20, 25)},
                   charts=dict(mfu=[], bandwidth=[], power=[]), evidence=[])
              for key,name in [('small_sft','Small SFT'),('large_sft','Large SFT'),
                               ('small_grpo','Small GRPO'),('large_grpo','Large GRPO')]]
@@ -130,6 +178,7 @@ def build():
                 average_mfu_range=[bounds['MFU_lower_pct'], bounds['MFU_upper_pct']],
                 productive_seconds=600, updates=energy['updates'],
                 minute_measurement=measured['useful_FLOPs'],
+                sustained_mfu={str(target): sustained_mfu_status(measured, target) for target in (10, 15, 20, 25)},
                 counter_600_measurement=measured['counters'],
                 common600_energy_joules=measured['common600_energy_joules'],
                 common600_power_watts=measured['minutely_average_board_watts'],
@@ -141,11 +190,9 @@ def build():
             card['input_tokens_per_second'] = energy.get('input_tokens_per_second')
             if size == 'large':
                 card['input_tokens_per_second'] = sum(row['actual_input_tokens'] for row in latest_native['per_rank'])*energy['updates']/energy['seconds']
-            complete_windows = all(row['full_window_counter_coverage']
-                for device in measured['counters'] for row in device['windows']) and len(measured['counters']) == 6
-            if complete_windows:
-                card['average_memory_pct'] = 100*sum(row['DRAM_PCIe_read_write_GB_s_lower'][0]
-                    for device in measured['counters'] for row in device['windows'])/10/8400
+            memory_pct = common600_memory_pct(measured['counters'])
+            if memory_pct is not None:
+                card['average_memory_pct'] = memory_pct
                 card['memory_average_kind'] = 'common600 lower bound; straddling counter bytes bounded'
             for window in measured['useful_FLOPs']['windows']:
                 b = window['full_six']
@@ -520,6 +567,24 @@ def build():
     closed_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-readout-v5.json'
     if read(closed_reference):
         cards[2]['evidence'].append(link(closed_reference))
+    closed_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-closed-readout-v6.json'
+    if read(closed_reference):
+        cards[2]['evidence'].append(link(closed_reference))
+    for card, size, version in [(cards[2], 'E2B', 8), (cards[3], 'large', 11)]:
+        recent = RESEARCH/f'baseline32k-unsloth-{size}-parallel-readout-v{version}.json'
+        if read(recent):
+            card['evidence'].append(link(recent))
+            card['status'] = 'No qualified complete-cycle result yet'
+            card['dependency'] = ('The latest pilot reached learner loss, but the monitoring guard rejected unused CPU padding metadata. '
+                'A source-reviewed correction preserves the loss math; genuine learner updates are the next check. '
+                'The completed 4K reference is a separate workload; sustained 32K MFU remains unknown.')
+            if read(recent).get('status') == 'PASS_FUNCTIONAL_PILOT_ONLY':
+                card['dependency'] = ('Two learner callbacks completed with a verified positive-learning-rate parameter update. '
+                    'A generation profile and isolated ten-minute baseline are next. '
+                    'Actual context occupancy was below 32K; sustained MFU and training quality remain unknown.')
+    phase_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-phase-readout-v6.json'
+    if read(phase_reference):
+        cards[2]['evidence'].append(link(phase_reference))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
@@ -527,18 +592,33 @@ def build():
             activities.append(dict(label=f'Unsloth TF5.8 environment: dependency installation {version}; GPU readiness unknown',
                 at=install.get('finished_UTC'),status='completed' if install['passed'] else 'failed',
                 href=link(install_path)))
-    return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
-        context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
+    for size in ('small', 'large'):
+        cards.append(dict(id=f'{size}_vllm', name=f'{size.title()} vLLM inference',
+            status='Awaiting continuous prefill and decode measurement',
+            average_mfu_pct=None, average_memory_pct=None, average_power_watts=None,
+            productive_seconds=None, numerical=False, pilot=False, broader=False,
+            sustained_mfu={str(target): sustained_mfu_status(None, target) for target in (10, 15, 20, 25)},
+            charts=dict(mfu=[], bandwidth=[], power=[]), evidence=[],
+            dependency='Bind useful prefill, decode, head and attention FLOPs to actual scheduler work, then measure the complete workload for 600 seconds and ten one-minute windows. Component profiles do not qualify a sustained baseline.'))
+    panels = [cards[index] for index in (0, 1, 4, 5, 2, 3)]
+    milestones = [dict(target_pct=target, mfu_consistency_met=all(
+        card['sustained_mfu'][str(target)]['status'] == 'mfu_met' for card in panels),
+        per_recipe={card['id']: card['sustained_mfu'][str(target)] for card in panels})
+        for target in (10, 15, 20, 25)]
+    return dict(schema='six_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
+        context_cap=32768,required_productive_seconds=600,required_minute_windows=10,
+        panels=panels,activity=activities,milestones=milestones,
         local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),
         reference_scope='Useful FLOPs / elapsed time / nominal dense BF16 peak of allocated cards. GPU busy is separate. DRAM uses per-card nominal memory bandwidth; PCIe uses Gen4 x16 endpoint encoding capacity, not a proven cable ceiling.',
         limits=['Baseline measurement is separate from numerical, pilot and broader-quality qualification.',
+                'MFU consistency requires the full 600-second interval and each of ten 60-second windows. It does not establish numerical or quality qualification, or coverage of power, bandwidth and P2P measurements.',
                 'Averages from incompatible workloads/allocations are not combined.',
                 'No speedup or time-to-equivalent-quality claim; flat or missing data does not prove a hardware limit.'])
 
 
-HTML = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>32K training baselines</title>
+HTML = r'''<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Six recipe 32K baselines</title>
 <style>body{font:15px system-ui;margin:32px auto;max-width:1180px;padding:0 20px;color:#222;background:#fafafa}h1{font-size:25px;margin-bottom:8px}p{color:#666;line-height:1.5}.grid{display:grid;grid-template-columns:1fr 1fr;gap:20px}article{background:white;border:1px solid #ddd;border-radius:10px;padding:20px}h2{font-size:20px;margin:0 0 8px}.status{color:#777;font-size:13px}.metrics{display:flex;justify-content:space-between;margin:20px 0;font-size:13px}.metrics b{display:block;font-size:23px;color:#222}svg{width:100%;height:150px}.plot{margin:16px 0}.label{font-size:13px;color:#555}.unknown{color:#999;padding:34px 0;text-align:center;border-bottom:1px solid #eee}a{color:#3565b6}details{font-size:13px;color:#666;margin-top:18px}li{margin:6px 0}footer{font-size:12px;color:#777;margin:20px 0}table{width:100%;border-collapse:collapse;font-size:13px;margin-top:24px}td,th{text-align:left;padding:12px;border-bottom:1px solid #ddd}#tip{position:fixed;background:#222;color:white;border-radius:6px;padding:10px;font-size:12px;pointer-events:none;display:none;max-width:330px;z-index:5}@media(max-width:750px){.grid{grid-template-columns:1fr}}</style>
-<h1>32K training baselines</h1><p>Ten-minute training measurements. Each recipe stays separate. Hover over a point for detail; click for evidence.</p><div id="refresh"></div><div class="grid" id="panels"></div><table id="summary"></table><details><summary>Experiments and measurement scope</summary><p id="scope"></p><ul id="activity"></ul></details><footer>Measured results can still have quality checks pending. Empty graphs mean missing evidence, not zero utilization or a hardware limit. <a href="baseline_32k.json">Machine-readable data</a></footer><div id="tip"></div>
+<h1>Six recipe 32K baselines</h1><p>Ten-minute workload measurements. MFU consistency requires the whole run and every one-minute window. Hover over a point for detail; click for evidence.</p><div id="refresh"></div><div class="grid" id="panels"></div><table id="summary"></table><details><summary>Experiments and measurement scope</summary><p id="scope"></p><ul id="activity"></ul></details><footer>Measured results can still have quality checks pending. Empty graphs mean missing evidence, not zero utilization or a hardware limit. <a href="baseline_32k.json">Machine-readable data</a></footer><div id="tip"></div>
 <script>
 const D=__DATA__, ns='http://www.w3.org/2000/svg';
 const all=D.panels.flatMap(p=>Object.values(p.charts).flat()),ts=all.map(p=>Date.parse(p.at)),lo=ts.length?Math.min(...ts):Date.now()-600000,hi=ts.length?Math.max(...ts):Date.now();
@@ -552,7 +632,7 @@ let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over
 let x=t=>42+438*(Date.parse(t)-lo)/Math.max(1,hi-lo),y=v=>115-100*v/top;
 for(let v of [0,top/2,top]){element('line',{x1:42,x2:480,y1:y(v),y2:y(v),stroke:'#eee'},svg);let text=element('text',{x:35,y:y(v)+4,'text-anchor':'end',fill:'#888','font-size':10},svg);text.textContent=Math.round(v)+(kind==='power'?'W':'%')}
 for(let[t,anchor]of [[lo,'start'],[(lo+hi)/2,'middle'],[hi,'end']]){let text=element('text',{x:42+438*(t-lo)/Math.max(1,hi-lo),y:139,'text-anchor':anchor,fill:'#888','font-size':10},svg);text.textContent=fmt(t)}
-if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fill:'#999','font-size':12},svg);text.textContent='No measured '+(kind==='mfu'?'training MFU':kind==='bandwidth'?'byte bandwidth':'board power')+' yet';return}
+if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fill:'#999','font-size':12},svg);text.textContent='No measured '+(kind==='mfu'?'workload MFU':kind==='bandwidth'?'byte bandwidth':'board power')+' yet';return}
 if(kind==='mfu'){element('line',{x1:42,x2:480,y1:y(25),y2:y(25),stroke:'#bbb','stroke-dasharray':'4 4'},svg);let text=element('text',{x:475,y:y(25)-4,'text-anchor':'end',fill:'#999','font-size':9},svg);text.textContent='25% target'}
 for(const p of points){if(p.value!=null||p.lower==null||p.upper==null)continue;let color=kind==='mfu'?'#3775ca':p.series.startsWith('Memory')?'#329b75':p.series.startsWith('PCIe read')?'#9b65ba':'#c27099';let a=element('a',{href:p.href,target:'_blank'},svg),l=element('line',{x1:x(p.at),x2:x(p.at),y1:y(p.lower),y2:y(p.upper),stroke:color,'stroke-width':5,'data-measurement':'range'},a),title=element('title',{},l);title.textContent=p.series+' · '+val(p.lower)+' to '+val(p.upper)+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;}
 let series={};for(const p of points)(series[p.series]??=[]).push(p);
@@ -562,7 +642,8 @@ for(const p of ps){if(p.value==null)continue;let a=element('a',{href:p.href,targ
 for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+mfuVal(p)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
 for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · '+(p.power_scope||'all allocated GPU boards')]]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key,p.power_reference_watts);article.append(box)}
 let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence';detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?' · '+Math.round(p.input_tokens_per_second)+' input tokens/s · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
-document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th></tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+mfuVal(p)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td></tr>').join('');
+const consistency=s=>s==='below_target'?'Below target':s==='mfu_met'?'MFU met · other checks separate':'Unproven';
+document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th>'+D.milestones.map(m=>'<th>'+m.target_pct+'% consistency</th>').join('')+'</tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+mfuVal(p)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td>'+D.milestones.map(m=>'<td>'+consistency(p.sustained_mfu[String(m.target_pct)].status)+'</td>').join('')+'</tr>').join('');
 document.querySelector('#scope').textContent=D.reference_scope;for(const e of D.activity){let li=document.createElement('li'),a=document.createElement('a');a.href=e.href;a.textContent=(e.at?fmt(Date.parse(e.at))+' IST · ':'')+e.status+' · '+e.label;li.append(a);document.querySelector('#activity').append(li)}
 </script></html>'''
 
@@ -572,4 +653,4 @@ if __name__ == '__main__':
     RESULTS.mkdir(exist_ok=True)
     (RESULTS/'baseline_32k.json').write_text(json.dumps(data,indent=2,allow_nan=False)+'\n')
     (RESULTS/'baseline_32k.html').write_text(HTML.replace('__DATA__',json.dumps(data,allow_nan=False).replace('</',r'<\/')))
-    print(json.dumps(dict(url='http://127.0.0.1:8878/benchmarks/results/training_perf/baseline_32k.html',panels=4,refreshed_utc=data['refreshed_utc'])))
+    print(json.dumps(dict(url='http://127.0.0.1:8878/benchmarks/results/training_perf/baseline_32k.html',panels=len(data['panels']),refreshed_utc=data['refreshed_utc'])))

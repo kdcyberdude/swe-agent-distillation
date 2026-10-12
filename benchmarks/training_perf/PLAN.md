@@ -1,53 +1,59 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 17:04 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 19:23 IST. Training work is resumed and incomplete.
 
 ## Immediate allocation and critical path
 
-Use disjoint diagnostic allocations while establishing functional GRPO baselines:
-GPU2 for the saved official reference continuation, GPUs3–4 for E2B32K, and
-GPUs0/1/5 for native31B-QAT32K. Three default agents prepare and review separate
-packets; root owns leases and dispatch. These concurrent learning checks do not
-qualify isolated speed, bandwidth, energy or sustained MFU comparisons.
+Three default agents prepare the learner repair, verify it independently, and read
+the retained results. Root owns admission and leases. Small pilot8 is dispatched
+on GPUs3–4; large worker9 is being frozen for pilot12 on GPUs0/1/5.
+Reserve GPUs0–5 together for isolated600s measurements. Concurrent diagnostics
+do not qualify isolated speed, bandwidth, energy or sustained MFU.
 
-The first parallel checks launched at10:44UTC and closed with retained failures:
-small3 loaded the model but lacked a top-level device map; its planner log put all
-weights on one card. Remove the explicit activation reserve that overrides the
-balanced policy, then audit actual parameter placement. Large2 stopped before
-imports on protected native-file access. A CPU-only runc check verified the narrow
-DAC_READ_SEARCH capability with exact native config bytes; parent3 preserves the
-worker and all model files. Prepare each corrected packet before retrying.
+The official Unsloth reference completed100 scheduled updates across the retained
+33-step prefix and restored67-step continuation. Adapter/optimizer/scheduler/RNG
+restoration passed, and genuine changes were audited at34 and100. RNG advanced
+during interrupted generation34; the continued trajectory differs from an
+uninterrupted run. Held-out results were unchanged. Its default4K/r32/G2 workload
+is a separate baseline, not a32K result or convergence gain.
 
-Reference5 was stopped safely at33 completed optimizer updates for this user-
-requested reallocation. Its validated adapter, optimizer and scheduler are retained,
-alongside step20 and the earlier interrupted controls. Continue33→100 on GPU2 with
-actual state-restoration checks. RNG advanced during interrupted generation34;
-do not claim the original random trajectory or add prior steps to new segment rates.
+Balanced placement passed actual small two-GPU and large three-GPU audits.
+Large11 also passed all410 native packed modules and returned native-stop106
+rollouts with nonzero reward variance. Small7 and large11 passed scoped model/head
+monitoring, then stopped before an update because the strict functional-input
+guard rejected CPU integer padding metadata. Actual native loss source proves
+this field is unused at that seam. Small8 removes only that field from a shallow
+copy there; all used tensors, caller data, context and native math are preserved.
 
-The balancing correction passed actual residency audits: small4 used both GPUs;
-large5 used all three and passed the410-module native packed audit. Small4 reached
-learner loss but rejected an unclassified CPU float. Diagnostic5 identifies that
-first tensor as a4-byte FP32 scalar, not a dense activation; its AOT provenance is
-still unknown, so no exemption is admitted. Next small experiment isolates the
-exact log-probability helper on GPU3, with identical inputs and AOT graph capture,
-instead of repeating generation. GPU4 has no ready independent experiment yet.
+Next decisions, in order:
+1. The four composed-loss numerical cases and CPU/D2H guards passed operation3;
+   operation2 separately reproduced the cold unsupported-hook failure. Both raw
+   overall failures and the cached negative's UNKNOWN remain retained. Reuse
+   this joined operation evidence for the source-proven dead metadata route;
+   do not relabel the new helper as the old GPU-tested helper.
+2. Run both bounded two-update pilots on disjoint allocations with fresh source,
+   owner and lease checks. Verify every required read-only evidence mount before
+   dispatch. Large10's missing-mount failure remains retained; corrected large11
+   exposed the metadata issue. Do not rerun known failing workers.
+3. After genuine learner updates work, measure complete600s baselines, actual
+   context occupancy, each minute's useful MFU, byte counters and board energy.
+   Profile generation, CPU rewards, learner work and GPU imbalance separately.
+   Model placement alone does not establish parallel GPU execution; scheduling
+   changes need matched objective, update and quality comparisons.
 
-Large5 timed out in its first generation763s after entry, at the900s consumer bound,
-with no learner update. Actual source proves a native stop/PAD contract mismatch;
-its contribution to this timeout is unknown without emitted-token evidence. Next
-large packet corrects native stops, inclusive cropping, both truncation checks and
-explicit PAD together, preserving the inference-mode wrapper and training objective.
-It is being implemented and independently reviewed before admitting GPUs0/1/5.
+The completed default reference spends90.37% of measured training wall in
+generation,8.43% in remaining rollout preparation/rewards and1.03% in learner
+calls outside rollout. These retained phase brackets justify generation profiling
+next; they do not establish the32K adaptations' bottleneck or a hardware ceiling.
 
-Reference6 restored exact adapter/optimizer/scheduler state33 and archived RNG,
-then verified a genuine step34. It continues the bounded original100-step schedule
-on GPU2. Compare its concurrent segment separately from the isolated prefix.
-Prepare and admit useful disjoint diagnostics while it runs; reserve GPUs0–5
-together for isolated600s measurements after the baseline dependencies clear.
+Fresh official NVIDIA peer diagnostics passed remote-memory correctness on all
+four shard-group edges:0–1,0–5,1–5 and3–4. Synthetic payload rates were26.26–28.09
+decimal GB/s; these are diagnostic copy timings, not training bandwidth or a
+physical ceiling. Actual training transfer routes still need profiling.
 
-New large outputs will use the existing /alex NVMe, which has2.5TiB free. The root
-filesystem has under9GiB free. Keep old evidence and running sources untouched;
-only new output directories and project evidence links use the new storage base.
+Only new outputs use the existing /alex NVMe with2.5TiB free. The root filesystem
+has under8GiB free. Retain all old inputs, sources, checkpoints, failures and
+controls. The shared environment keeper expires15:07:37UTC; do not extend it.
 
 ## Current priority and success criteria
 
