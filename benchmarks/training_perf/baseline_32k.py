@@ -631,6 +631,13 @@ def build():
         kernel_proposal = RESEARCH/'baseline32k-D512-GQA-decode-PREP-v1.json'
         if read(kernel_proposal):
             card['evidence'].append(link(kernel_proposal))
+    kernel_failure = RESEARCH/'baseline32k-D512-GQA-decode-closed-readout-v1.json'
+    if failure := read(kernel_failure):
+        for job in failure['jobs']:
+            activities.append(dict(label='Grouped decode screen: helper library failed to load before kernel compilation',
+                at=job['queue']['finished_utc'], status='failed', href=link(kernel_failure)))
+        for card in cards[2:4]:
+            card['evidence'].append(link(kernel_failure))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
