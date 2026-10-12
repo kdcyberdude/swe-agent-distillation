@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 14:40 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 15:35 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -82,6 +82,44 @@ This is a separate library cohort from the interrupted TF5.5 stock reference.
 Prepare rank32/32768 E2B and31B sharded runners concurrently; use actual installed
 source gates and CUDA placement/update outcomes before sustained measurements.
 No GRPO optimization is admitted ahead of honest speed and learning baselines.
+
+The fresh103 environment is installed: corrected direct-wheel install2 passed
+in274.811s, all103 exact versions and dependency checks pass. The first attempt's
+xformers hash mismatch remains retained; the corrected transport accepts only
+previously verified artifact hashes. Actual TF5.8/TRL sources required the earned
+boolean-availability adapter; its exact target bytes passed a CPU-only application.
+Twenty-one actual installed source hashes are bound in the runtime gate. Imports,
+CUDA loading and quality are separate outcomes. Reordered identical Docker mounts
+now pass canonical comparison; altered mounts still fail.
+
+Reference5 launched at09:41:25UTC (15:11:25IST), controller PID34907. It reserves
+GPUs0–5 exclusively while GPU2 runs the stock4096/rank32/G2 original100-step
+schedule in the explicitly separate103/TF5.8 cohort. At the latest check23 callbacks
+and one directly audited positive-LR parameter update were persisted. It retains
+standard LoRA/optimizer/RNG saves at20/40/60/80 plus final or controlled partial,
+with file/directory fsync and2GiB aggregate guards. Checkpoint time is outside
+individual step walls and included in whole training wall. No step60 continuation,
+qualified speedup, convergence or32K/MFU result is claimed.
+
+The step20 trained checkpoint is actually saved and fsynced: adapter238,986,960B,
+optimizer/RNG99,699,153B plus small metadata; all recorded sizes match disk. Writer
+and fsync cost0.690455s, including0.070700s of fsync. These are actual new-cohort
+sizes, not the old101 prediction; a snapshot does not certify all intermediate
+updates or exact mid-step continuation. Subsequent boundary/final saves stay
+bounded and retained. The interrupted60-step control remains untouched.
+
+The large31B native-QAT/rank32/32768 two-update packet and its independent source
+review are CPU-prepared; actual packed loading, gradients and CUDA placement remain
+held. Fresh native metadata2 verifies the unchanged header/sidecars after reboot;
+full tensor hashes are still unknown. E2B32K packet2 is being rebound to actual
+TF5.8 source: shared KV now has an explicit argument/dictionary API. Preserve the
+earlier101 packet rather than reusing its passive observer against the new API.
+E2B packet2 and both new103 root parents are prepared/default-off, with actual
+installed-source and fresh-boot guards; GPU admission waits for baseline readout.
+The conditional31B cache constructor issue is CPU-proved: zero shared layers can
+select full caches for all60 layers rather than50 sliding/10 full caches. The
+59.056GB versus7.046GB B2/32K figures are logical predictions; actual runtime class,
+resident allocation and transferred bytes remain unknown. No running code changed.
 
 The already-started vLLM head-gap diagnostic completed normally; no further GRPO
 optimization job is admitted before baseline work. Small-SFT metadata capturev3

@@ -349,6 +349,33 @@ def build():
     if fa4_result:
         cards[0]['evidence'].append(link(fa4))
         cards[0]['dependency'] = 'FlashAttention 4 runs on the RTX 5090, but backward accuracy checks fail. Investigating before training integration; no qualified sustained gain.'
+    fa2 = RESEARCH/'baseline32k-small-sft-fa2-local32k-actual-readout-v1.json'
+    if read(fa2):
+        cards[0]['evidence'].append(link(fa2))
+    pad32 = RESEARCH/'baseline32k-small-sft-fa4-pad32-actual-rejection-v1.json'
+    if read(pad32):
+        cards[0]['evidence'].append(link(pad32))
+        cards[0]['dependency'] = 'FA4 padding failed backward checks and produced gradients on future rows. FA2 has much smaller errors, but numerical and training checks remain pending; no verified sustained gain.'
+    mask_fix = RESEARCH/'baseline32k-fa4-sm120-mask-actual-readout-v1.json'
+    if read(mask_fix):
+        cards[0]['evidence'].append(link(mask_fix))
+        cards[0]['dependency'] = 'The attention mask fix removed the future-row gradient leak. Coordinate checks and whole-training gradients remain unresolved; no verified sustained gain.'
+    native49 = JOBS/'baseline32k-small-grpo-TRAIN49-fullcycle-v13'
+    if (native49/'job.json').exists():
+        cards[2]['evidence'].append(link(native49/'job.json'))
+        cards[2]['dependency'] = 'The native task49 cycle has been dispatched with original rewards and score checks. A genuine qualified learner update is still unknown; no qualified complete-cycle result yet.'
+    native49_readout = RESEARCH/'baseline32k-small-grpo-cycle13-actual-readout-v1.json'
+    if read(native49_readout):
+        cards[2]['evidence'].append(link(native49_readout))
+        cards[2]['dependency'] = 'The task49 cycle finished with zero rewards and no learner update. Score agreement failed; no qualified complete-cycle result yet.'
+    inference = RESEARCH/'baseline32k-vllm-batch-readout-v1.json'
+    inference_failure = RESEARCH/'baseline32k-vllm-batch-root-startup-failure-v1.json'
+    for path in (inference,inference_failure):
+        if read(path):
+            cards[3]['evidence'].append(link(path))
+    inference_profile = RESEARCH/'baseline32k-vllm-batch-actual-readout-v3.json'
+    if read(inference_profile):
+        cards[3]['evidence'].append(link(inference_profile))
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
@@ -435,15 +462,36 @@ def build():
                     card['charts']['bandwidth'].append(dict(at=at,value=value,series=series+' · collection '+str(version),
                         note='Collection only · sum of six duration-weighted sampled bins · missing intervals unknown',
                         href=link(measured_path)))
+    latest_cycle = read(native49_readout)
+    if latest_cycle:
+        energy = latest_cycle['board_energy']
+        cards[2].update(average_power_watts=energy['mean_board_watts'],
+            board_energy_joules=energy['joules'],board_energy_scope=energy['scope'],
+            power_scope='Task49 · GPUs0+2 · interval average · zero learner updates')
+        cards[2]['charts']['power'].append(dict(at=latest_cycle['finished_utc'],
+            value=energy['mean_board_watts'],series='Task49 · selected-board interval average',
+            note='GPU0+2 boards averaged over '+str(round(energy['measurement_seconds'],3))+'s; includes waits; whole-job/all-six energy unknown; no learner update',
+            href=link(native49_readout)))
     activities = []
     for directory in sorted(JOBS.glob('baseline32k-*')):
         spec, launch, receipt = [read(directory/n) for n in ('job.json','launch.json','receipt.json')]
         if not spec:
             continue
         validation_failed = directory.name == 'baseline32k-small-SFT-FA4-local32K-SM120-v1' and fa4_result and not fa4_result['operation_numerical_qualified']
-        activities.append(dict(label=directory.name+(' · numerical validation failed' if validation_failed else ''),at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
+        validation_held = (directory.name == 'baseline32k-small-SFT-FA2-local32K-AD102-v2' and read(fa2)) or (directory.name == 'baseline32k-small-SFT-FA4-private-mask-pad32-SM120-v1' and read(mask_fix))
+        suffix = ' · numerical validation failed' if validation_failed else ' · executed; numerical qualification held' if validation_held else ''
+        if receipt and receipt.get('reason') == 'host_reboot_orphan_reconciled':
+            suffix += ' · host reboot interrupted; displayed time is recovery check, exact stop time unknown'
+        activities.append(dict(label=directory.name+suffix,at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
             status=('completed' if receipt['exit_code']==0 and not validation_failed else 'failed') if receipt else ('running' if launch else 'prepared'),
             href=link(directory/('receipt.json' if receipt else 'job.json'))))
+    if read(inference_failure):
+        activities.append(dict(label='vLLM batch profile: earlier-boot authorization rejected before dispatch; failure time unknown',
+            at=None,status='failed',href=link(inference_failure)))
+    mirage = RESEARCH/'baseline32k-mirage-rmsnorm-operation-HELD-v1.json'
+    if read(mirage):
+        activities.append(dict(label='Mirage kernel preparation and CPU checks; GPU performance remains unknown',
+            at=read(mirage)['created_utc'],status='prepared',href=link(mirage)))
     if admission_failure.exists():
         activities.append(dict(label='Large GRPO learner admission failed before GPU dispatch; exact failure time unknown',
             at=None,status='failed',href=link(admission_failure)))
@@ -460,6 +508,19 @@ def build():
         activities.append(dict(label='Separate Unsloth reference: CPU imports and tensor check; GPU model readiness unknown',
             at=compatibility.get('finished_UTC'),status='completed' if compatibility['passed'] else 'failed',
             href=link(compatibility_path)))
+    interrupted_path = RESEARCH/'baseline32k-unsloth-GRPO-reference-interrupted-readout-v1.json'
+    interrupted = read(interrupted_path)
+    if interrupted:
+        cards[2]['evidence'].append(link(interrupted_path))
+        activities.append(dict(label='Separate Unsloth 4K reference: 60 completed steps retained after reboot; terminal quality unknown',
+            at=interrupted['created_UTC'],status='validation',href=link(interrupted_path)))
+    for version in (1,2):
+        install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
+        install = read(install_path)
+        if install:
+            activities.append(dict(label=f'Unsloth TF5.8 environment: dependency installation {version}; GPU readiness unknown',
+                at=install.get('finished_UTC'),status='completed' if install['passed'] else 'failed',
+                href=link(install_path)))
     return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
         context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
         local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),
