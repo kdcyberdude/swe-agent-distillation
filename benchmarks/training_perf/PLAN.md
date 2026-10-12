@@ -1,6 +1,53 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 15:35 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 17:04 IST. The goal is active and incomplete.
+
+## Immediate allocation and critical path
+
+Use disjoint diagnostic allocations while establishing functional GRPO baselines:
+GPU2 for the saved official reference continuation, GPUs3–4 for E2B32K, and
+GPUs0/1/5 for native31B-QAT32K. Three default agents prepare and review separate
+packets; root owns leases and dispatch. These concurrent learning checks do not
+qualify isolated speed, bandwidth, energy or sustained MFU comparisons.
+
+The first parallel checks launched at10:44UTC and closed with retained failures:
+small3 loaded the model but lacked a top-level device map; its planner log put all
+weights on one card. Remove the explicit activation reserve that overrides the
+balanced policy, then audit actual parameter placement. Large2 stopped before
+imports on protected native-file access. A CPU-only runc check verified the narrow
+DAC_READ_SEARCH capability with exact native config bytes; parent3 preserves the
+worker and all model files. Prepare each corrected packet before retrying.
+
+Reference5 was stopped safely at33 completed optimizer updates for this user-
+requested reallocation. Its validated adapter, optimizer and scheduler are retained,
+alongside step20 and the earlier interrupted controls. Continue33→100 on GPU2 with
+actual state-restoration checks. RNG advanced during interrupted generation34;
+do not claim the original random trajectory or add prior steps to new segment rates.
+
+The balancing correction passed actual residency audits: small4 used both GPUs;
+large5 used all three and passed the410-module native packed audit. Small4 reached
+learner loss but rejected an unclassified CPU float. Diagnostic5 identifies that
+first tensor as a4-byte FP32 scalar, not a dense activation; its AOT provenance is
+still unknown, so no exemption is admitted. Next small experiment isolates the
+exact log-probability helper on GPU3, with identical inputs and AOT graph capture,
+instead of repeating generation. GPU4 has no ready independent experiment yet.
+
+Large5 timed out in its first generation763s after entry, at the900s consumer bound,
+with no learner update. Actual source proves a native stop/PAD contract mismatch;
+its contribution to this timeout is unknown without emitted-token evidence. Next
+large packet corrects native stops, inclusive cropping, both truncation checks and
+explicit PAD together, preserving the inference-mode wrapper and training objective.
+It is being implemented and independently reviewed before admitting GPUs0/1/5.
+
+Reference6 restored exact adapter/optimizer/scheduler state33 and archived RNG,
+then verified a genuine step34. It continues the bounded original100-step schedule
+on GPU2. Compare its concurrent segment separately from the isolated prefix.
+Prepare and admit useful disjoint diagnostics while it runs; reserve GPUs0–5
+together for isolated600s measurements after the baseline dependencies clear.
+
+New large outputs will use the existing /alex NVMe, which has2.5TiB free. The root
+filesystem has under9GiB free. Keep old evidence and running sources untouched;
+only new output directories and project evidence links use the new storage base.
 
 ## Current priority and success criteria
 
@@ -92,10 +139,10 @@ Twenty-one actual installed source hashes are bound in the runtime gate. Imports
 CUDA loading and quality are separate outcomes. Reordered identical Docker mounts
 now pass canonical comparison; altered mounts still fail.
 
-Reference5 launched at09:41:25UTC (15:11:25IST), controller PID34907. It reserves
-GPUs0–5 exclusively while GPU2 runs the stock4096/rank32/G2 original100-step
-schedule in the explicitly separate103/TF5.8 cohort. At the latest check23 callbacks
-and one directly audited positive-LR parameter update were persisted. It retains
+Reference5 launched at09:41:25UTC (15:11:25IST), controller PID34907. It reserved
+GPUs0–5 exclusively while GPU2 ran the stock4096/rank32/G2 original100-step
+schedule in the explicitly separate103/TF5.8 cohort. It closed after33 callbacks
+and at least one directly audited positive-LR parameter update. It retains
 standard LoRA/optimizer/RNG saves at20/40/60/80 plus final or controlled partial,
 with file/directory fsync and2GiB aggregate guards. Checkpoint time is outside
 individual step walls and included in whole training wall. No step60 continuation,

@@ -482,8 +482,11 @@ def build():
         suffix = ' · numerical validation failed' if validation_failed else ' · executed; numerical qualification held' if validation_held else ''
         if receipt and receipt.get('reason') == 'host_reboot_orphan_reconciled':
             suffix += ' · host reboot interrupted; displayed time is recovery check, exact stop time unknown'
+        controlled_stop = directory.name == 'baseline32k-unsloth-GRPO-reference-v5' and read(RESEARCH/'baseline32k-parallel-stop-checkpoint-validation-v1.json')
+        if controlled_stop:
+            suffix += ' · stopped for parallel allocation; 33 updates and trained checkpoint retained'
         activities.append(dict(label=directory.name+suffix,at=(receipt or {}).get('finished_utc') or (launch or {}).get('started_utc'),
-            status=('completed' if receipt['exit_code']==0 and not validation_failed else 'failed') if receipt else ('running' if launch else 'prepared'),
+            status=('validation' if controlled_stop else 'completed' if receipt['exit_code']==0 and not validation_failed else 'failed') if receipt else ('running' if launch else 'prepared'),
             href=link(directory/('receipt.json' if receipt else 'job.json'))))
     if read(inference_failure):
         activities.append(dict(label='vLLM batch profile: earlier-boot authorization rejected before dispatch; failure time unknown',
@@ -514,6 +517,9 @@ def build():
         cards[2]['evidence'].append(link(interrupted_path))
         activities.append(dict(label='Separate Unsloth 4K reference: 60 completed steps retained after reboot; terminal quality unknown',
             at=interrupted['created_UTC'],status='validation',href=link(interrupted_path)))
+    closed_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-readout-v5.json'
+    if read(closed_reference):
+        cards[2]['evidence'].append(link(closed_reference))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
