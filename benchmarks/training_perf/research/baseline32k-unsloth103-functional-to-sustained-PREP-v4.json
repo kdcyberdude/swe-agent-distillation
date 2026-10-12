@@ -1,0 +1,159 @@
+{
+  "schema": "baseline32k_generation_profile_helper_v4_CPUproof",
+  "passed": true,
+  "default_off": true,
+  "dispatch_allowed": false,
+  "source": {
+    "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/baseline32k-unsloth103-functional-to-sustained-PREP-v4.py",
+    "bytes": 5703,
+    "sha256": "1ae6ae27dce897293a9f77c9600289c5a7a31d85429a8d50f72cf6508e327b4b"
+  },
+  "protected_helper3": {
+    "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/baseline32k-unsloth103-functional-to-sustained-PREP-v3.py",
+    "bytes": 3640,
+    "sha256": "68bd5bd85d38d6dfca89e04aab2bfeeff2c71575169e485d2f6dfca65b04cb71"
+  },
+  "previous_unadmitted_CPU_draft": {
+    "source_sha256": "23093a2d21cf5e7b8bd2d3faaa581622705d56d5032e8cf2b5263a11ec927e40",
+    "source_text": "\"\"\"Default-off exact native generation profiler helper; no framework imports here.\"\"\"\nimport hashlib\nfrom pathlib import Path\nimport time\n\nPROFILER_SOURCE_SHA='2e7e248cba6f46787aeb693cd3fb82a1328936dc37e41be86a8e490ea1051eb9'\n\ndef quant_state_snapshot(torch,model):\n    \"\"\"Read private cached Python metadata only; never invoke quant_state getters.\"\"\"\n    rows=[]\n    for name,module in model.named_modules():\n        fields=vars(module);qs=fields.get('_int4_quant_state')\n        if qs is None and module.__class__.__name__!='Int4PackedLinear':continue\n        row=dict(module=name,module_class=module.__class__.__name__,module_training=fields.get('training'),quant_state_present=qs is not None)\n        if qs is not None:\n            assert qs.__class__.__name__=='Int4QuantState'\n            row.update(quant_state_training=object.__getattribute__(qs,'training'),layout=object.__getattribute__(qs,'layout'),\n                bits=object.__getattribute__(qs,'bits'),dtype=str(object.__getattribute__(qs,'dtype')),\n                fast_cache_is_None=object.__getattribute__(qs,'_fast') is None)\n        assert len(rows)<1024;rows.append(row)\n    return dict(modules=rows,module_count=len(rows),grad_enabled=torch.is_grad_enabled(),\n        scope='Cached Pythonquant-state snapshot inside actual generation TextModel.forward return; no property creation, Tensorvalues/copy or route execution. Kernelroute still requires actualtrace.')\n\ndef bind_generation_profile(torch,model,result,trace_path):\n    \"\"\"One isolated diagnostic only; install after preheldout, before training entry.\"\"\"\n    import inspect\n    actual_source=Path(inspect.getfile(torch.profiler.profile))\n    assert hashlib.sha256(actual_source.read_bytes()).hexdigest()==PROFILER_SOURCE_SHA, 'Actual profiler source identity differs'\n    owners=[m for m in model.modules() if m.__class__.__name__=='Gemma4TextModel'];assert len(owners)==1\n    owner=owners[0];original_forward=owner.forward;original_generate=model.generate\n    profiler=torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,torch.profiler.ProfilerActivity.CUDA],\n        record_shapes=False,profile_memory=False,with_stack=False,with_flops=False)\n    state=dict(attempted=False,active=False,calls=[],restored=False,soft_stop_seconds=30,maximum_calls=32,\n        diagnostic_only=True,scope='Native first training-generation trace including prefill/compile/decode. Stop after at most32 completed model calls or first return after30s. Profiler has overhead and may synchronize; no controlled throughput/MFU promotion.')\n    state.update(profiler_source_sha256=PROFILER_SOURCE_SHA,record_shapes=False,profile_memory=False,with_stack=False,with_flops=False,quant_state_snapshots={},quant_state_snapshot_scope='First returned TextModel call and final threshold-matched returned call inside activegeneration only; if generation ends early last threshold snapshot remainsunknown.')\n    result['generation_profile']=state\n    def restore():\n        if state['restored']:return\n        assert owner.forward is observed_forward and model.generate is observed_generate\n        owner.forward=original_forward;model.generate=original_generate;state['restored']=True\n    def stop():\n        if not state['active']:return\n        state['active']=False\n        try:profiler.stop()\n        finally:restore()\n        profiler.export_chrome_trace(str(trace_path))\n        size=trace_path.stat().st_size;state['trace_bytes']=size\n        assert 0<size<=16*2**20, 'Retain oversize trace as failed capture; never silently truncate'\n    def observed_forward(*args,**kwargs):\n        if not state['active']:return original_forward(*args,**kwargs)\n        started=time.monotonic_ns();value=original_forward(*args,**kwargs)\n        shapes={k:list(v.shape) for k,v in kwargs.items() if k in ('input_ids','inputs_embeds','attention_mask','position_ids') and hasattr(v,'shape')}\n        cache=kwargs.get('past_key_values');layers=getattr(cache,'layers',None)\n        state['calls'].append(dict(start_ns=started,end_ns=time.monotonic_ns(),input_shapes=shapes,\n            cache_class=type(cache).__module__+'.'+type(cache).__qualname__ if cache is not None else None,\n            cache_layer_classes=[type(x).__name__ for x in layers] if isinstance(layers,(list,tuple)) else None,\n            offloading=getattr(cache,'offloading',None),scope='Python shapes/classes only; no tensor.item/copy; preparation shape does not prove all native body work.'))\n        final=len(state['calls'])>=32 or time.monotonic()-state['began']>=30\n        if len(state['calls'])==1:state['quant_state_snapshots']['first']=quant_state_snapshot(torch,model)\n        if final:state['quant_state_snapshots']['last']=quant_state_snapshot(torch,model)\n        if final:stop()\n        return value\n    def observed_generate(*args,**kwargs):\n        assert not state['attempted'];state.update(attempted=True,active=True,began=time.monotonic())\n        try:\n            profiler.start()\n            return original_generate(*args,**kwargs)\n        finally:\n            if state['active']:stop()\n    owner.forward=observed_forward;model.generate=observed_generate\n    return restore\n\nif __name__=='__main__':\n    print('{\"default_off\":true,\"GPU_framework_Docker_AP_calls\":0,\"dispatch_allowed\":false}')\n",
+    "proof": {
+      "schema": "baseline32k_generation_profile_helper_v4_CPUproof",
+      "passed": true,
+      "default_off": true,
+      "dispatch_allowed": false,
+      "source": {
+        "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/baseline32k-unsloth103-functional-to-sustained-PREP-v4.py",
+        "bytes": 5287,
+        "sha256": "23093a2d21cf5e7b8bd2d3faaa581622705d56d5032e8cf2b5263a11ec927e40"
+      },
+      "protected_helper3": {
+        "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/baseline32k-unsloth103-functional-to-sustained-PREP-v3.py",
+        "bytes": 3640,
+        "sha256": "68bd5bd85d38d6dfca89e04aab2bfeeff2c71575169e485d2f6dfca65b04cb71"
+      },
+      "exact_helper3_inverse_except_cached_Python_metadata": true,
+      "actual_profiler_source": {
+        "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/unsloth103-profiler-source-v1/profiler.py",
+        "bytes": 64912,
+        "sha256": "2e7e248cba6f46787aeb693cd3fb82a1328936dc37e41be86a8e490ea1051eb9"
+      },
+      "record_shapes_memory_stack_flops_disabled": true,
+      "original_parameters_returns_and_profile_bounds_restore_unchanged": true,
+      "no_quant_state_property_getter_called": true,
+      "no_tensor_values_copies_extra_native_calls": true,
+      "first_and_threshold_last_inside_actual_generation_return": true,
+      "incomplete_shortgeneration_last_snapshot_unknown": true,
+      "CPU_facade_actualhelper_calls": 32,
+      "CPU_facade_native_calls": 40,
+      "idempotent_restore": true,
+      "native_Int4_sources": [
+        {
+          "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/unsloth-large-package-source-v1/unsloth/kernels/int4_packed.py",
+          "bytes": 29781,
+          "sha256": "3a01b7d048ffae27b295ee8c316d5084165a5e3f370ff73f649be20692b4cc19"
+        },
+        {
+          "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/unsloth-large-package-source-v1/unsloth/models/compressed_tensors_int4.py",
+          "bytes": 17526,
+          "sha256": "406b7f1dfd3fc3457c0f64ffa291690c371b2e4092635a5b89160659fc6c2f13"
+        }
+      ],
+      "source_decision": "Native GEMV_MAX_ROWS1; M2 uses dense-dequant+matmul if fastlayout path is unavailable. Snapshot actualtraining/layout/fastcachedtype undergeneration, then join actualkerneltrace. No branch inferred merely from checkpointW4.",
+      "actual_GPU_route_qualified": false,
+      "framework_GPU_DSO_Docker_AP_queue_Git_calls": 0
+    },
+    "reason": "OriginalCPUfacade did not cover actual Unsloth temporary generate_with_clone context; helper3real failure showed outer restoration atcapturestop invalid. Revised beforeanyhelper4GPU/AP."
+  },
+  "actual_profiler_source": {
+    "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/unsloth103-profiler-source-v1/profiler.py",
+    "bytes": 64912,
+    "sha256": "2e7e248cba6f46787aeb693cd3fb82a1328936dc37e41be86a8e490ea1051eb9"
+  },
+  "actual_RL_clone_source": {
+    "path": "/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/unsloth103-RL-wrapper-source-v1/rl.py",
+    "bytes": 221936,
+    "sha256": "ffdc3afe332bfa3304b7bcf293ee9dd590fbba3c0fcb4d7e8be2194851869d1c"
+  },
+  "actual_RL_clone_function_AST_sha256": "b065ce23c46dd56ae4bdef715671bb6f6cf1d1ed730fa3b00dac3d2287baf9d9",
+  "actual_RL_context_cases": [
+    {
+      "case": "normal32_then_second_generation",
+      "source_actual_CM_executed": true,
+      "temporary_outer_preserved": true,
+      "terminal_originals_restored": true,
+      "observed_calls": 32,
+      "native_calls": 80,
+      "events": [
+        "start",
+        "stop",
+        "export"
+      ]
+    },
+    {
+      "case": "early_stop",
+      "source_actual_CM_executed": true,
+      "temporary_outer_preserved": true,
+      "terminal_originals_restored": true,
+      "observed_calls": 3,
+      "native_calls": 3,
+      "events": [
+        "start",
+        "stop",
+        "export"
+      ]
+    },
+    {
+      "case": "native_error",
+      "source_actual_CM_executed": true,
+      "temporary_outer_preserved": true,
+      "terminal_originals_restored": true,
+      "observed_calls": 0,
+      "native_calls": 1,
+      "events": [
+        "start",
+        "stop",
+        "export"
+      ]
+    },
+    {
+      "case": "profiler_error",
+      "source_actual_CM_executed": true,
+      "temporary_outer_preserved": true,
+      "terminal_originals_restored": true,
+      "observed_calls": 32,
+      "native_calls": 32,
+      "events": [
+        "start",
+        "stop"
+      ]
+    },
+    {
+      "case": "Tensor_clone_preserved",
+      "source_actual_CM_executed": true,
+      "temporary_outer_preserved": true,
+      "terminal_originals_restored": true,
+      "observed_calls": 32,
+      "native_calls": 40,
+      "events": [
+        "start",
+        "stop",
+        "export",
+        "native_clone"
+      ]
+    }
+  ],
+  "record_shapes_memory_stack_flops_disabled": true,
+  "no_quant_state_property_getter_called": true,
+  "no_tensor_values_copies_extra_native_calls": true,
+  "first_threshold_last_metadata_inside_generation_return": true,
+  "early_end_last_snapshot_unknown": true,
+  "stop_restores_only_owned_inner_forward": true,
+  "outer_generate_restore_deferred_until_after_actual_CM": true,
+  "repeated_generation_passthrough_no_new_capture": true,
+  "original_native_Tensor_clone_preserved": true,
+  "terminal_idempotent_restore": true,
+  "original_profiler_API_bounds_stop_export_and_native_math_unchanged": true,
+  "source_decision": "NativeGEMV_MAX_ROWS1; M2dense-dequant iffastlayout unavailable. Actualqs/Pythonfields+kerneltrace required, no routeassumed.",
+  "actual_GPU_CUPTI_route_qualified": false,
+  "framework_GPU_DSO_Docker_AP_queue_Git_calls": 0
+}
