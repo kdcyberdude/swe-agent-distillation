@@ -570,7 +570,7 @@ def build():
     closed_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-closed-readout-v6.json'
     if read(closed_reference):
         cards[2]['evidence'].append(link(closed_reference))
-    for card, size, version in [(cards[2], 'E2B', 8), (cards[3], 'large', 11)]:
+    for card, size, version in [(cards[2], 'E2B', 8), (cards[3], 'large', 12)]:
         recent = RESEARCH/f'baseline32k-unsloth-{size}-parallel-readout-v{version}.json'
         if read(recent):
             card['evidence'].append(link(recent))
@@ -585,6 +585,38 @@ def build():
     phase_reference = RESEARCH/'baseline32k-unsloth-GRPO-reference-phase-readout-v6.json'
     if read(phase_reference):
         cards[2]['evidence'].append(link(phase_reference))
+    for card, size, version in [(cards[2], 'E2B', 10), (cards[3], 'large', 13)]:
+        trace_readout = RESEARCH/f'baseline32k-unsloth-{size}-generation-profiletrace-readout-v{version}.json'
+        if read(trace_readout):
+            card['evidence'].append(link(trace_readout))
+    for card, size, version in [(cards[2], 'E2B', 12), (cards[3], 'large', 14)]:
+        label = f'baseline32k-unsloth-{size}-copy-profile-v{version}'
+        result_path = RESULTS/label/'reference.json'
+        result = read(result_path)
+        closed = read(JOBS/label/'receipt.json')
+        if not result or not closed or not result.get('closed'):
+            continue
+        card['evidence'].append(link(result_path))
+        if result.get('passed'):
+            card['dependency'] = ('The warmed generation pilot completed two learner callbacks and a genuine update. '
+                'Actual episodes were shorter than 32K; sustained MFU and training quality remain unknown. '
+                'The separate real 32K attention repair pilot now has a verified learner update.')
+        profile = result.get('generation_profile', {})
+        if profile.get('profiling_status') == 'FAIL':
+            activities.append(dict(label=f'{size} generation capture failed its preset size limit; native learner outcome is separate',
+                at=closed.get('finished_utc'), status='failed', href=link(result_path)))
+        for suffix in ('copy-profile-closed-readout', 'generation-profiletrace-readout'):
+            evidence = RESEARCH/f'baseline32k-unsloth-{size}-{suffix}-v{version}.json'
+            if read(evidence):
+                card['evidence'].append(link(evidence))
+    for version in (7, 8):
+        repair_path = RESEARCH/f'baseline32k-foreign-LongBench-attention-repair-closed-readout-v{version}.json'
+        repair = read(repair_path)
+        if repair:
+            cards[2]['evidence'].append(link(repair_path))
+            if version == 8:
+                cards[2]['dependency'] = ('A separate LongBench 32K pilot completed a verified learner update. '
+                    'Its controlled sustained baseline is the next qualification; MFU, bandwidth and quality remain unknown.')
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)

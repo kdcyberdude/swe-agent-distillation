@@ -1,14 +1,58 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 19:23 IST. Training work is resumed and incomplete.
+Updated: 12 October 2026, 22:28 IST. Training work is authorized and incomplete.
 
 ## Immediate allocation and critical path
 
-Three default agents prepare the learner repair, verify it independently, and read
-the retained results. Root owns admission and leases. Small pilot8 is dispatched
-on GPUs3–4; large worker9 is being frozen for pilot12 on GPUs0/1/5.
+Three default agents prepare a cache-shape witness, a small-model selected-query
+prototype, and the uncovered large-model attention mask/gradient operation. Root owns admission and
+leases. The new small12 and large14 warmed probes both closed with two callbacks
+and a genuine positive-LR update, using private caches and a read-only runtime.
+These short matrix episodes establish functional learning, not 32K occupancy,
+convergence, sustained MFU, or a speed improvement.
 Reserve GPUs0–5 together for isolated600s measurements. Concurrent diagnostics
 do not qualify isolated speed, bandwidth, energy or sustained MFU.
+
+Controlled LongBench jobs from another thread use all-GPU reservations. The
+Llama900 and small pilots are closed. Small LongBench pilot8 completed a real
+31K learner update after seven naturally zero-signal groups. Its bounds-only
+change preserves rewards and G2. The controlled small sustained900-v8 baseline
+is running; consult current owners/leases before admitting another GPU job. Do not dispatch competing work, change its sources,
+or treat reserved idle cards as free. GPU6 remains excluded.
+Consult local queue status at admission/completion; monitoring stays quiet.
+Two new source-reviewed attention diagnostics are queued on disjoint physical
+GPU5/SM120 andGPU2/SM89, behind the controlled baseline. They test only uncovered
+absolute offsets/padding and grouped-KV backward numerics. Each has a120s worker,
+180s queue bound,2GiB allocated VRAM cap and32MiB output cap. Existing long-prefix
+controls are reused. Queue/parent enforce fresh actual leases and reject existing
+compute owners; these diagnostics cannot qualify isolated timing or MFU.
+
+Corrected small10/large13 profiles restored native wrappers and computational
+guards but exceeded the unchanged16MiB trace acceptance limit. Full traces and
+failures remain retained; analyze them without rerunning for smaller files.
+Small10's captured interval is mostly cold compilation. Its actual placement
+puts all35 text decoder layers on physicalGPU3; physicalGPU4 mostly holds the
+large per-layer embedding table and auxiliary modules. Parameter-byte balance
+does not establish compute balance. A serial layer split alone cannot promise
+overlap or faster generation. Large13 likewise does not prove a hardware limit.
+
+The new warmed traces also exceeded their unchanged16MiB acceptance limit, but
+their native learner runs completed. Full small32.65MB/large64.87MB traces parsed
+without truncation; stop and wrapper restoration passed. Small records all280
+attention kernels on physicalGPU3. Large records3280 TinyGEMM launches and no
+captured cross-device kernel overlap; a blanketM2 dequantization fallback claim
+is contradicted by these kernel names. CUDA-only capture leaves host/compile
+attribution unknown. Kernel gaps are not themselves a measured MFU or idle rate.
+
+The old103 keeper expired naturally at15:07:37UTC. Fresh empty keeper2 is bounded
+from15:09:39 to21:09:39UTC onCPU40. Its installer was rejected before downloading
+because a controlled benchmark had started. A retained exact103 environment
+copy on/alex passed the current103 metadata/21source/stat bridge in1.97s and
+served both new workers read-only, with separately monitored private caches.
+Original installation IDs are historical provenance. Full current payload
+immutability remains unknown; recheck listed stats/sources before new imports.
+The goal tool still reports the old maintenance pause. No goal/objective or
+accounting replacement is authorized; automatic continuation needs app resume.
 
 The official Unsloth reference completed100 scheduled updates across the retained
 33-step prefix and restored67-step continuation. Adapter/optimizer/scheduler/RNG
@@ -17,7 +61,7 @@ during interrupted generation34; the continued trajectory differs from an
 uninterrupted run. Held-out results were unchanged. Its default4K/r32/G2 workload
 is a separate baseline, not a32K result or convergence gain.
 
-Balanced placement passed actual small two-GPU and large three-GPU audits.
+Multi-GPU parameter placement passed actual small two-GPU and large three-GPU audits.
 Large11 also passed all410 native packed modules and returned native-stop106
 rollouts with nonzero reward variance. Small7 and large11 passed scoped model/head
 monitoring, then stopped before an update because the strict functional-input
@@ -31,15 +75,40 @@ Next decisions, in order:
    overall failures and the cached negative's UNKNOWN remain retained. Reuse
    this joined operation evidence for the source-proven dead metadata route;
    do not relabel the new helper as the old GPU-tested helper.
-2. Run both bounded two-update pilots on disjoint allocations with fresh source,
-   owner and lease checks. Verify every required read-only evidence mount before
-   dispatch. Large10's missing-mount failure remains retained; corrected large11
-   exposed the metadata issue. Do not rerun known failing workers.
-3. After genuine learner updates work, measure complete600s baselines, actual
+2. Reuse the passed functional pilots. Prepare warmed CUDA-only profiling and
+   source-backed generation scheduling hypotheses in parallel. The real31K
+   LongBench learner requested30.65GiB inside native SDPA before any optimizer
+   update; generation fit alone does not establish training fit. A retained
+   SM120/D512 efficient-attention forward/backward probe passed with repeated
+   K/V and math disabled. The foreign repair pilots already implement that
+   workaround: small pilot8 now passed with finite gradients and an audited
+   parameter change at step8. It has no measurement window and qualifies only
+   functional learning. Large Q32/KV4/D512 causal/boolean128 numerics and causal
+   31K finite FW/BW already passed separate SM120/SM89 probes. Reuse these controls
+   rather than dispatch duplicates. New numerical checks target only uncovered
+   absolute offsets, padding masks and grouped-KV gradients.
+   Audit actual cache extents and query dependencies before proposing removal
+   of masked work. All old failures, sources and controls remain retained.
+3. Reuse the live sustained900-v8 measurement; do not duplicate it. Measure
+   complete600s baselines, actual
    context occupancy, each minute's useful MFU, byte counters and board energy.
    Profile generation, CPU rewards, learner work and GPU imbalance separately.
    Model placement alone does not establish parallel GPU execution; scheduling
    changes need matched objective, update and quality comparisons.
+
+Source audits also show that small layers15–34 share K/V from full-prefix
+producers13/14; a private selected-query learner/prefill path is possible only
+with offset-correct masks and producer-gradient verification. Large has60layers
+and zero shared-KV layers, so that hypothesis does not apply to it. Static-cache
+source returns backing capacity; actual runtime lengths remain unrecorded. The
+next lightweight shape witness distinguishes capacity from valid positions.
+
+The source-bound FLOP contract now rejects missing pass/cache/mask/device/call
+witnesses. Selected-logprob functional VJP and its saved-gradient backward do
+not earn head GEMMs. Actual runtime numerator remains unknown. The current-boot
+GPU2/AD102 andGPU0/GB202 passive PM20 probes passed on the current boot. All-six
+under-load coverage and common energy/query brackets remain separate gates
+before a qualified MFU measurement.
 
 The completed default reference spends90.37% of measured training wall in
 generation,8.43% in remaining rollout preparation/rewards and1.03% in learner
@@ -53,7 +122,7 @@ physical ceiling. Actual training transfer routes still need profiling.
 
 Only new outputs use the existing /alex NVMe with2.5TiB free. The root filesystem
 has under8GiB free. Retain all old inputs, sources, checkpoints, failures and
-controls. The shared environment keeper expires15:07:37UTC; do not extend it.
+controls. Do not extend or restart an expired keeper.
 
 ## Current priority and success criteria
 
