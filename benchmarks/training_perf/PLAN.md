@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 05:28 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 05:54 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -107,6 +107,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    historical8K gain does not qualify32K MFU. Retained large32K four-layer
    event bounds also distinguish slower groups containing global attention,
    but do not isolate attention time or establish a removable-time floor.
+   The actual32K local-window pilot completed all6 original warmup/reset/Adam1
+   lifecycles in47.783s; measured updates were15.007–15.013s. Its raw-gradient,
+   moment and parameter gates failed: rank0 raw-gradient relativeL2 reaches
+   0.719. Preserve this rejected candidate and its real409MiB layer33 operands.
+   Diagnose native-mask/window/default-split/one-split VJPs on those same32K
+   inputs before any600s run; the older8166 strict-deterministic screen is a
+   separate operation cohort. Profiled control timing cannot qualify a gain.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -131,6 +138,19 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    1.745 log-probability gap changes its importance ratio to0.175, materially
    changing its training weight. Prepare a passive60-layer depth sweep while
    preserving the original q/sampler/hidden controls and quality guards.
+   Native depth1 preserved original q/sampler/hidden/cache and all50 local
+   rows, but its composite guard rejected all10 global rows. Retained manager
+   logs and the installed page unifier establish local16/global32 cache tokens
+   per equal-byte page; global reads need51 pages for1610 keys. Append-only
+   depth2 keeps original math/controls and records actual guard predicates.
+   Corrected native2 captured all60 layers and exactly reproduced original
+   q/sampler/finalhidden/cache controls. The paired full1646 learner then
+   reproduced all six original controls in29.934s; its unchanged q gate rejects.
+   Layer21 output relativeL2 grows to0.047, layer25 to0.372 despite much smaller
+   current Q/KV drift; layer26 then diverges sharply. This locates amplification,
+   not its cause. Prepare passive full attended KV windows at21/25, retaining
+   every original60 field hash and the original controls. Global5 reference
+   remains held because the paid depth evidence prioritizes local21/25.
    No shortened row, manufactured reward/update,
    or inference-component substitution for a complete GRPO cycle.
 4. **Small GRPO continuation.** Task46 completed all six original attempts with
@@ -142,8 +162,11 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    exceeded the wrapper45s cap. No reference grade/reward or empty arm was earned;
    the bounded append-only retry passed in85.786s: reference pytest0,
    empty pytest1, original tests/no exclusions, earned reset reused.
-   CPU44 and owned Docker resources are released. Prepare fresh47 binder/carry
-   against these earned controls; no actor, learner or reward was fabricated.
+   The fresh47 binder/carry and actual collector/learner routing proof passed.
+   Root independently checked502 source pins/1.029GB and unchanged model/adapter
+   identities in0.763s. Original reward/q/skip/seeds and consumed31+40+43+46 state
+   remain intact. Fresh admission/performance dispatch waits installation closure;
+   no actor, learner or reward was fabricated.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official
@@ -156,8 +179,12 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    shared quota/16GiB CPU keeper and empty isolated venv now passed actual
    runtime checks in0.914s:12GiB filesystem,16GiB cgroup,no extra swap,
    no GPU devices,readonly source mounts and zero installed distributions.
-   Package installation remains deferred during controlled performance tests;
-   no ABI, model readiness or baseline result is earned.
+   A bounded exact101-package CPU installation is now running in this same
+   environment: CPU44,16GiB RAM,12GiB shared quota,900s maximum, no GPU devices
+   or model/dataset downloads. Only disjoint CPU43/45 preparation and explicitly
+   admitted nonperformance GPU correctness captures may overlap; controlled
+   speed comparisons remain held. No ABI, model readiness or baseline result
+   is earned by installation.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 

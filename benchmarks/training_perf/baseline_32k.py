@@ -200,6 +200,18 @@ def build():
                     href=link(timing_job/'worker/local8166.result.json'))
                 card['evidence'].append(card['provisional_operation']['href'])
                 card['dependency'] = f'Local attention measured{timing["speedup_provisional"]:.1f}× faster on the retained 8K operation. Its absolute accuracy checks remain held. An actual 32K training pilot is next; no sustained MFU gain is qualified.'
+        if size == 'small':
+            pilot_job = JOBS/'baseline32k-small-SFT-native-window32K-pilot-v1'
+            pilot = read(pilot_job/'worker/window-pilot.json')
+            pilot_receipt = read(pilot_job/'receipt.json')
+            if pilot and pilot_receipt:
+                card['provisional_training_pilot'] = dict(at_utc=pilot_receipt['finished_utc'],
+                    step_seconds=[row['candidate_step_seconds'] for row in pilot['per_rank']],
+                    comparison_passed=pilot['passed'],numerical_qualified=False,training_quality_qualified=False,
+                    sustained_MFU=None,href=link(pilot_job/'worker/window-pilot.json'),
+                    scope='One real32K reset/Adam1; native reference timing was profiled; no comparable or sustained gain.')
+                card['evidence'].append(card['provisional_training_pilot']['href'])
+                card['dependency'] = 'The 32K pilot completed real updates at about15 seconds each, but failed gradient and optimizer comparisons. Retained-input diagnosis is next; no qualified sustained gain.'
     for card,size,dependency in [(cards[2],'small','Task46\'s five paid attempts are validated for reuse, all reward 0. Attempt5 has not run; a continuation is being prepared. No learner update or complete-cycle MFU is available.'),
                                   (cards[3],'large','The normalization diagnostic still failed the score correspondence limits on all six retained calls. No backward or optimizer step ran. A comparison of output-head arithmetic on identical hidden states is being prepared. Complete-cycle MFU remains unknown.')]:
         card.update(status='No qualified complete-cycle result yet',dependency=dependency,
@@ -280,6 +292,14 @@ def build():
     if reference.exists():
         cards[3]['evidence'].append(link(reference))
         cards[3]['dependency'] = 'The retained layer0 accuracy check supports input drift, but the score mismatch still changes the training objective. A passive comparison through all layers is being prepared. No qualified complete-cycle result yet.'
+    depth = RESEARCH/'baseline32k-large-grpo-depth-sweep-native-readout-v1.json'
+    if depth.exists():
+        cards[3]['evidence'].append(link(depth))
+        cards[3]['dependency'] = 'The diagnostic preserved the original rollout and captured50 local layers; a global-cache page assumption prevented the other10 captures. The corrected diagnostic is next. No qualified complete-cycle result yet.'
+    depth_pair = RESEARCH/'baseline32k-large-grpo-depth-sweep-paired-readout-v2.json'
+    if depth_pair.exists():
+        cards[3]['evidence'].append(link(depth_pair))
+        cards[3]['dependency'] = 'Both captures reproduce their controls through all60 layers. Drift grows sharply at local attention layers21 and25; their full attended inputs are the next check. The original score gate still fails; no qualified complete-cycle result yet.'
     admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
     if admission_failure.exists():
         cards[3]['evidence'].append(link(admission_failure))
