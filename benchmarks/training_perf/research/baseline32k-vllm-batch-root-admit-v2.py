@@ -1,0 +1,121 @@
+"""Fresh root admission for the native M2 batch profile; no automatic dispatch."""
+import argparse
+import copy
+from datetime import datetime,timezone
+import fcntl
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import resource
+import shutil
+import socket
+import sys
+import time
+
+ROOT=Path(__file__).resolve().parents[3];H=Path(__file__).resolve().parent
+P='baseline32k-vllm-batch-';OUTPUT=P+'root-v2-'
+IDENTITY='RESUMHEADPP1BATCH12B';PORT=18821
+SOURCE=H/'baseline32k-vllm-batch-root-proposals-v2.py'
+SOURCE_SHA='de52be1b18603b8cce5e4b33d94904cfbc448f332c7b33b32a18de10d5aec0b7'
+PREP=H/(P+'manifest-PREP-v2.json')
+PREP_SHA='5ada7998b0840558b3fa9ba15a15bc4d2eb27e257c250d908cd6989cb604a04b'
+
+
+def ref(path):
+    path=Path(path);raw=path.read_bytes()
+    return dict(path=str(path),bytes=len(raw),sha256=hashlib.sha256(raw).hexdigest())
+
+
+def create(path,value,mode=0o444):
+    raw=(json.dumps(value,sort_keys=True,indent=2,allow_nan=False)+'\n').encode()
+    assert len(raw)<=2**21
+    with Path(path).open('xb') as stream:stream.write(raw);stream.flush();os.fsync(stream.fileno())
+    Path(path).chmod(mode)
+    return ref(path)
+
+
+def load(path):
+    spec=importlib.util.spec_from_file_location('_root_profile_'+path.stem,path)
+    module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module);return module
+
+
+def admit():
+    assert os.sched_getaffinity(0)=={46} and os.environ.get('CUDA_VISIBLE_DEVICES')==''
+    resource.setrlimit(resource.RLIMIT_AS,(2**30,2**30))
+    assert ref(SOURCE)['sha256']==SOURCE_SHA and ref(PREP)['sha256']==PREP_SHA
+    source=load(SOURCE);source.P=P
+    assert source._inverse==source._original
+    propose=source.propose
+    inputs=dict(schema='grpo31_profile_root_proposal_inputs_v1',manifest_id=IDENTITY,port=PORT,
+        child_CPU_affinity=[0,1],parent_CPU_affinity=2,isolated_queue_GPU_indices=list(range(6)),
+        root_authority_output_prefix=str(H/OUTPUT),existing_root_refs={})
+    initial=propose(inputs);held=json.loads(PREP.read_text());began=time.monotonic();total=0
+    pins={**initial['proposals']['review']['reviewed_source_sha256'],**held['source_sha256']}
+    for path in (Path(__file__).resolve(),SOURCE,PREP):pins[str(path.relative_to(ROOT))]=ref(path)['sha256']
+    for name,digest in pins.items():
+        path=ROOT/name;raw=path.read_bytes();total+=len(raw)
+        assert total<=64*2**20 and hashlib.sha256(raw).hexdigest()==digest,name
+    proof=source.checked(held['source_proof']);assert proof['status']=='PASS' and proof['framework_imports']==0
+    controller=load(Path(held['controller']['path']));parent=load(Path(held['parent_preparation']['path']).with_name(P+'parent-v2.py'))
+    controller.private_run_tree(parent._compiled.encode())
+    sys.path[:0]=[str(H),str(H.parent)];from gpu_queue import LAB,sample
+    owners=sample(LAB);queue=json.loads((ROOT/'benchmarks/results/training_perf/gpu_queue/status.json').read_text())
+    assert not queue['paused'] and not queue['running'] and not queue['pending'] and not queue['orphaned_jobs']
+    assert not owners['active_lab_jobs'] and all(x['type']=='G' for g in owners['gpus'].values() for x in g['owners'])
+    files=[];leases=[]
+    try:
+        for path in [LAB/'lease.lock',*sorted((LAB/'gpu-leases').glob('*.lock'))]:
+            stream=path.open('r');files.append(stream);fcntl.flock(stream,fcntl.LOCK_EX|fcntl.LOCK_NB);leases.append(str(path))
+    finally:
+        for stream in reversed(files):stream.close()
+    with socket.socket() as sock:sock.bind(('127.0.0.1',PORT))
+    free=shutil.disk_usage(ROOT).free;assert free>=9*2**30
+    memory=int(next(row.split()[1] for row in Path('/proc/meminfo').read_text().splitlines() if row.startswith('MemAvailable:')))*1024
+    assert memory>=50*2**30
+    reviewed=initial['proposals']['review'];reviewed.update(schema='baseline32k_vllm_batch_actual_root_source_review_v1',
+        source_review_passed=True,blockers=[],reviewed_source_sha256=pins,source_bytes=total,
+        reviewed_utc=datetime.now(timezone.utc).isoformat(),review_seconds=time.monotonic()-began,
+        exact_original_parent_queue_inverse=True,current_owners=owners,queue_snapshot=queue,
+        lease_locks_available_during_CPU_admission=leases,disk_free_bytes=free,host_RAM_available_bytes=memory,
+        actual_GPU_execution_reviewed=False,strict_model_quality_or_performance_qualified=False,
+        current_stat_checks=initial['current_stat_checks'])
+    refs=inputs['existing_root_refs'];refs['review']=create(initial['target_refs']['review']['path'],reviewed)
+    proposals=propose(inputs)['proposals']
+    lifecycle=proposals['lifecycle'];lifecycle.update(root_authorized_once=True,source_review_passed=True,root_lifecycle_admitted=True)
+    refs['lifecycle']=create(initial['target_refs']['lifecycle']['path'],lifecycle)
+    availability=proposals['availability'];availability.update(root_authorized_once=True,
+        exclusive_GPU0_queue_reservation_held_until_terminal=True,readiness='Fresh owner/port/disk/RAM/all7lock checks PASS; controller must inherit actual all6 reservation before startup.',
+        live_owner_and_queue_evidence=queue,observed_GPU_owners=owners,issued_utc=datetime.now(timezone.utc).isoformat())
+    refs['availability']=create(initial['target_refs']['availability']['path'],availability)
+    proposals=propose(inputs)['proposals'];startup=proposals['startup']
+    startup.update(root_authorized_once=True,root_lifecycle_admitted=True)
+    refs['startup']=create(initial['target_refs']['startup']['path'],startup)
+    proposals=propose(inputs)['proposals'];runtime=proposals['runtime']
+    runtime.update(root_authorized_once=True,source_review_passed=True)
+    refs['runtime']=create(initial['target_refs']['runtime']['path'],runtime)
+    helper=load(Path(held['helper']['path']));manifest_path=Path(initial['target_refs']['manifest']['path'])
+    manifest=helper.build_current_manifest(refs['startup'],refs['runtime'],IDENTITY,PORT,manifest_path)
+    manifest=helper.current().current_source_union(manifest,pins)
+    manifest_path.parent.mkdir(mode=0o700);refs['manifest']=create(manifest_path,manifest,0o600)
+    final=propose(inputs);permit=final['proposals']['parent']
+    permit.update(root_authorized_once=True,source_review_passed=True,
+        exclusive_GPU0_queue_reservation_held_until_terminal=True,queue_lab_EX_handoff_admitted=True)
+    refs['parent']=create(initial['target_refs']['parent']['path'],permit)
+    final=propose(inputs)
+    sources={str(ROOT/name):digest for name,digest in pins.items()}
+    sources.update({row['path']:row['sha256'] for row in refs.values()})
+    queued=dict(label='baseline32k-large-vllm-native-M2-batch-profile-v2',kind='diagnostic',
+        command=['/usr/bin/python3',held['controller']['path'],'--execute','--permit',refs['parent']['path'],'--permit-sha',refs['parent']['sha256']],
+        gpus=list(range(6)),cpu_threads=3,worker_threads=1,max_ram_gib=50,timeout_seconds=340,
+        max_gpu_memory_mib={str(i):30000 if i==0 else 512 for i in range(6)},source_sha256=sources,
+        decision='Profile original native W4/Marlin first-two requests: actual batch rows, prefill/decode CUDA forward spans and stream gaps; original sampling/q/KV/prompts unchanged. No whole-GRPO or steady performance promotion.')
+    queue_ref=create(H/(OUTPUT+'queue-manifest.json'),queued)
+    return dict(passed=True,queue_manifest=queue_ref,manifest=refs['manifest'],permit=refs['parent'],
+        source_pins=len(sources),source_bytes=total,current_stat_checks=initial['current_stat_checks'],GPU_launches=0)
+
+
+if __name__=='__main__':
+    parser=argparse.ArgumentParser();parser.add_argument('--admit',action='store_true')
+    print(json.dumps(admit() if parser.parse_args().admit else dict(default_off=True,GPU_launches=0)))
