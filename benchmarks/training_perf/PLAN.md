@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 07:18 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 07:52 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -134,6 +134,11 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    different tensor set, which may change replay over mutable shared-KV state;
    this is a hypothesis, not an established cause. Preserve full32K and all6
    original warmup/reset paths; cap diagnostic100/110/120s and export raw grads.
+   The actual early-stop ablation reached all six raw-gradient exports, then
+   failed on an exclusive report-file collision. CPU recovery reused those
+   gradients without training: all six agree exactly, but native relativeL2
+   still reaches0.713 against0.02. Provenance confirms the intended full replay.
+   Missing measured loss/norm/time stay unknown; no numerical or speed promotion.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -277,6 +282,13 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    and run actual generation/rewards plus a finite, nonzero learner update.
    A tiny optimizer ABI test, global_step alone or zero advantages cannot qualify
    functional GRPO. This short default reference cannot qualify sustained32K MFU.
+   The isolated optional-availability repair passed its actual CPU fixtures and
+   the second GPU ABI screen. The next real-model functional screen loaded the
+   official BF16 model, LoRA and patched Unsloth trainer, then failed before
+   rewards/loss/Adam on a string-index TypeError. Retain this26.278s failure and
+   inspect its generated trainer and Gemma4 processor sources before retrying.
+   Original rewards, dataset,100-step schedule and4096 context remain intact;
+   zero genuine updates and no convergence or sustained-utilization claim.
 6. **FlashAttention applicability.** The requested FlashAttention4 paper
    (arXiv2603.05451) reports B200 results, not our RTX5090 measurements. Pinned
    upstream94e22c906678e5483fa0e9e24d8e787bc2c0ed4c has an SM120 path;
@@ -287,6 +299,12 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    deterministic/custom-score/block-mask modes. Preserve semantics and retained
    FW/VJP inputs, then measure applicable candidates. Source review establishes
    neither a speedup nor numerical/training qualification.
+   All60 CuTe package sources are pinned and verified without installing into
+   the native environment. SM120 D256 defaults exceed its99KiB shared-memory
+   limit. The private launch adapter uses FW64×64 and BW32×32/atom2; source and
+   CPU contract checks pass. Actual compilation, complete FW/VJP against a
+   bounded tiled FP32 reference, and native agreement are the next operation
+   screen. FA4 performance and training integration remain held.
 
 ## Evidence and next verification
 

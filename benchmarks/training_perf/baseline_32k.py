@@ -328,6 +328,14 @@ def build():
     admission_failure = RESEARCH/'baseline32k-large-grpo-layer0-attention-seam-learner-admission-failure-v1.json'
     if admission_failure.exists():
         cards[3]['evidence'].append(link(admission_failure))
+    checkpoint = RESEARCH/'baseline32k-small-SFT-checkpoint-ablation-recovery-readout-v1.json'
+    if checkpoint.exists():
+        cards[0]['evidence'].append(link(checkpoint))
+        cards[0]['dependency'] = 'Saved gradients recovered after a report-writing failure. Changing checkpoint replay still fails numerical checks; the faster training candidate remains unqualified.'
+    functional = RESEARCH/'baseline32k-unsloth-GRPO-functional-v1-actual-readout-v1.json'
+    if functional.exists():
+        cards[2]['evidence'].append(link(functional))
+        cards[2]['dependency'] = 'The separate Unsloth reference loaded its model and trainer, then failed before rewards or updates on a prompt-processing error. Repairing that compatibility issue is next; no qualified complete-cycle result yet.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]
