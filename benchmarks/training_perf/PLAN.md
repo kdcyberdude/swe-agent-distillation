@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 08:28 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 11:46 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -23,6 +23,85 @@ and decode; GRPO includes rollout generation, rewards and learner updates.
 Extend validated gains to hours. A flat graph does not prove a hardware limit.
 Earlier8K small-SFT and<=2K large-SFT cohorts remain separate retained evidence.
 Do not compound their gains or substitute inference operation timings for GRPO.
+
+## Unsloth GRPO baseline first: latest user priority
+
+Establish speed and learning evidence before further GRPO optimizations. First
+extend the pinned official E2B matrix GRPO reference beyond its two-step functional
+slice. Keep its default4096/rank32/G2/BNPO/100-step schedule as a separate cohort.
+Record actual completed updates and generated/learner token counts, complete cycle
+and phase times, reward components/variance, learning curves, held-out checks,
+board energy and available utilization counters. The earlier configured100-step
+trainer rates from an actual2-step run are not a baseline or convergence proof.
+
+Then adapt the reference to E2B and Gemma4-31B with LoRA rank32 and the32768 combined
+cap. Verify model/precision/template/reward/seed contracts and true distributed
+placement before measuring600s and one-minute windows. Raise context caps without
+padding useful work. Treat official default, requested32K adaptations and native
+SWE/QAT cohorts separately. Use the same inputs and quality criteria for later
+optimization comparisons. Record learning that does or does not occur; a completed
+schedule alone cannot establish convergence.
+
+Three default agents own disjoint CPU work: official notebook/reward/learning
+contracts, isolated environment/model compatibility, and actual multiGPU/DDP/FSDP
+support. Root alone authorizes setup and GPU jobs after fresh leases/owner checks.
+The expired keeper2 is retained and will not be restarted; its tmpfs environment
+requires a freshly bounded isolated rebuild. All original sources/results remain.
+
+The already-started vLLM head-gap diagnostic completed normally; no further GRPO
+optimization job is admitted before baseline work. Small-SFT metadata capturev3
+is ready/source-reviewed but held for this user priority. Its v2 attempt failed
+before training because manifest.environment omitted the required allocator flag.
+No forward/backward/archive was produced; preserve the failure and strict guard.
+
+## Current bounded work after maintenance
+
+The same goal resumed with its original accounting. Native small GRPO TRAIN#49
+`fastapi_11355` cycle13 completed in899.678s, with six zero rewards, zero variance
+and no backward/Adam update. Actual-q maximum error0.81368 exceeds0.1; mean0.01617
+is below0.02. This is a completed lifecycle, not qualified learning. Selected
+GPU0/2 energy is181,536.81J over896.152s; all-six whole-job energy remains unknown.
+Do not dispatch another rewardless cycle without a new causal hypothesis.
+
+The FA4 backward failure is traced to a stride8 R2P assumption applied to actual
+stride16 MMA columns. A private explicit-coordinate mask removed all seven leaked
+future KV rows and reduced dQ/dK/dV relative error from42%/49%/4.8% to0.245%/0.228%/
+0.207% on the same retained32K input. Original coordinate gates still fail both
+native and candidate. A31,788-byte CPU audit finds cancellation ratios72–131 at
+shared Y outliers; modeled BF16 probability-rounding errors can exceed those
+coordinate scales. Actual failing values remain unknown. Preserve the old gates,
+inspect true normalized outliers and the whole-pilot first divergence before
+promoting training. Padding alone is rejected; do not repeat that diagnostic.
+
+The original large vLLM M2 profile now completes with current-boot identity guards
+and verified cleanup. Its418 naturally generated tokens take12.215s (34.221tok/s),
+separate from the older511-token/15.291s result; no comparable speedup is claimed.
+Sampled decode forward median13.04ms contrasts with adjacent stream gaps35.37ms.
+Those gaps may contain GPU head/sampler work, copies, host work and waits; they are
+not proof of GPU idleness. With remaining gaps fixed, deleting forward work gives
+only a conditional1.365× sample speed ceiling. Prepare passive head/sampler/hash
+attribution first, preserving actual-q, prompts, seeds and precision. Both boot
+binding failures and their exact source controls remain retained. The closedv3
+profile now measures32 M2 batches: forward median12.917ms, head1.673ms and sampler
+0.318ms, with35.402ms adjacent gaps. Three durable receipt categories cost about
+31ms per batch in their measured disjoint wall union; this is JSON/open/write/
+flush/fsync time, not fsync-only or a complete partition of the CUDA gap. Four raw
+D2H calls total about0.31ms per batch; copy batching is not the first measured
+bottleneck. Actual492-token outputs and all1476 q/current/raw receipt joins pass;
+no comparable speedup, sustained MFU or GRPO learning is claimed. Keep candidate
+work prepared while the user-requested Unsloth baseline takes priority.
+
+Mirage revision`f9eb70c254acefc9f3667b2a973d0dcf25471fce` is pinned. Private SM120
+routing/shared-memory fixes and a native-IR RMSNorm primitive are CPU-prepared.
+The eager-operation control does not establish actual actor Inductor fusion cost;
+hold its GPU screen while attributing the larger measured gap. Full-model Gemma4
+attention/sampling and PCIe remote-signalling contracts remain unresolved. No
+Mirage GPU speedup or absolute hardware limit is measured.
+
+Independent CPU tasks: prepare the next bounded vLLM gap profile, inspect the
+small-SFT full-path gradient divergence, and design Mirage candidates from actual
+head/sampling contracts. Root alone refreshes admission and dispatches GPU work.
+GPU monitoring stays local and quiet. Sources are frozen for every running job.
 
 ## Baseline evidence and next decisions
 
@@ -56,8 +135,8 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
 The separate **Unsloth GRPO reference now completes a genuine learner update**.
 Compare its generation, rewards and update contract with the native implementation;
 the official notebook and dataset remain a separate cohort. Native SWE TRAIN#49
-reset/reference/empty controls passed in15.509s; prepare a fresh bounded cycle
-with the original rewards and score guards. FA4 compiled onSM120 but failed
+reset/reference/empty controls passed in15.509s; the actual cycle then completed
+without a learner update. Inspect score and reward evidence before another cycle. FA4 compiled onSM120 but failed
 backward accuracy; diagnose before integration or timing. Independent source
 work continues on CPU. Root alone dispatches after checking owners and leases.
 
