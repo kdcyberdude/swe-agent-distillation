@@ -638,6 +638,15 @@ def build():
                 at=job['queue']['finished_utc'], status='failed', href=link(kernel_failure)))
         for card in cards[2:4]:
             card['evidence'].append(link(kernel_failure))
+    for name, label in [('baseline32k-D512-GQA-decode-closed-readout-v2.json', 'Grouped decode primitive'),
+                        ('baseline32k-D512-prealigned-bool-bias-closed-readout-v1.json', 'Prealigned mask primitive')]:
+        evidence = RESEARCH/name
+        if result := read(evidence):
+            for job in result['jobs']:
+                activities.append(dict(label=label+' numerical checks '+('passed' if job['qualified_operation'] else 'failed')+'; model integration and sustained MFU remain unqualified',
+                    at=job['queue']['finished_utc'], status='validated' if job['qualified_operation'] else 'failed', href=link(evidence)))
+            for card in cards[2:4]:
+                card['evidence'].append(link(evidence))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
