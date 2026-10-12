@@ -1,7 +1,0 @@
-Placement readerV1 source review PASS: 16 gates, no blockers.
-
-The frozen current reader composition accepts all42 rank-specific warm/productive rows and exact fixed-policy assignment. Wrong warm/final rank witnesses, global batch/denominator corruption, all9 unrelated arithmetic fields,12 missing root keys and11 mandatory provider omissions reject. Ordered per-rank initial adapter/parameter comparisons remain exact, and the canonical Adam6 finite body is unchanged.
-
-Exact current AP/MF/source admission/helperV2 and inherited lease/descriptor source refs are joined. Forward-only counts remain raw827/async413/sync414/privateVJP4900. New reduction cohort, numerical/fit/quality qualification and a fresh unprofiled matching control remain held. Unchanged source/archive/C0/releases/finite/tiny-before-export and physical controls are reused from the pinned creator proof; no broad fixture replay or actual artifact scan.
-
-Only sanitized physical defaultoff executes; all reserved writes are denied. CPU44, empty CUDA, math1,512MiB/60s/source32MiB limits; actual CPU46 reader/source/archive/runtime/351104240B finite invocation still requires root permit after successful C0 and released leases. Details and exact pins: [sft31-current-hardware-aware-placement-current-resume-20261011-reader-independent-review-v1.json](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-hardware-aware-placement-current-resume-20261011-reader-independent-review-v1.json).

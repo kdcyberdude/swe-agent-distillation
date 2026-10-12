@@ -6,11 +6,8 @@ does not start a model, allocate GPUs, or change rollout data.
 
 ## Stage 1: capture the trained HF policy
 
-For the real three-rank `train-step`, apply
-`resum_train_step_one_task_diagnostic_candidate.patch`, then
-`resum_train_step_skip_zero_advantage_candidate.patch`, then
-`resum_post_update_hf_capture_candidate.patch`. Add
-`--capture-post-update-hf` to the training command. Immediately after the
+For `train-step`, add `--capture-post-update-hf` to the training command.
+Capture is integrated into the trainer. Immediately after the
 adapter export/reload check, all ranks score the same first 128 tokens from
 the shortest real rollout segment; rank 0 writes
 `OUTPUT/hf_post_update_capture.json`. The artifact records the source task,

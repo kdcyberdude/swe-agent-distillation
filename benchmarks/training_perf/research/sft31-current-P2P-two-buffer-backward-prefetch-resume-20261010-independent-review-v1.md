@@ -1,9 +1,0 @@
-Independent source review passed for the frozen backward prefetch component. The first backward entry joins pending FSDP Work and the device before raw58 is issued while raw59 remains current. Raw ready fences cover the four distinct shared communication streams; the caller remains free to consume the current raw layer.
-
-The exact source inverse preserves tensor arithmetic, private VJP, helper/native stat guards, original two slots and 3,346,366,464-byte raw cap. Actual constructor switches reject missing/false or altered opt-ins. Added descriptor probes reject stale slot epochs, stale private VJP layers and changed raw views, including native prepared-cache hits. Final partial-scope joins release resources; the frozen six-rank proof retains buffers, inputs, Work and the private group after required join failures.
-
-The packet remains held and contains no GPU job. Descriptor evidence covers warm plus Adam1:237 gathers,236 asynchronous,240 entries,1,400 private VJP entries and476 broad joins. CUDA/NCCL runtime ordering, fit, performance and training quality remain unqualified. Root must compose and admit a new private continuous worker, preserve GPU activation storage and original math/corpus/stat/lifetime contracts, then run a bounded ordering/fit/finite screen.
-
-Review used CPU45, empty CUDA visibility, one math thread and4GiB/120s bounds, with source/metadata reads below32MiB. No framework, GPU, queue, payload, reference or trace operations occurred. The producer full six-rank descriptor proof was reused without replay.
-
-A separate pending root-group Work probe confirmed that the all61-group inherited drain joins root Work before raw58. An injected root Work failure prevents reverse issue and retains both buffers, all60 local inputs and the private group. The metadata sequence does not model every root CUDA collective.

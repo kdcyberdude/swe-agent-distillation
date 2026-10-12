@@ -1,3 +1,0 @@
-Arm A independent source review PASS 11 gates/71 negative controls. One Ready factory and actual two compiler/lease namespaces are bound; exact cache and controller inverses retain native VJP/cache lifetime/equality and earn only selected policy lengths. All42 witnesses preserve six global batches, normalization, seed/reset/Adam and distinct reduction cohort. The published map contains all657 PREP sources and the mandatory ten provider keys.
-
-Source/metadata descriptor controls only; no actual GPU/framework/payload/archive/runtime/queue calls. Existing cache seven-cycle and failed-join controls are reused by exact source inverse. Actual root admission, combined reader, fresh fit/finite, numerical, matched performance and quality remain held.

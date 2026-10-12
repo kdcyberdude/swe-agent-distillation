@@ -12,15 +12,15 @@ evidence to decide what to investigate next.
 
 ## Start with the current evidence
 
-- Read the [optimization plan](../PLAN.md) and applicable repository instructions
-  for the current priority. Plans can lag running work; inspect the corresponding
-  retained receipts before relying on a status or result.
+- Read the [training contract](../AGENTS.md) for priorities and qualification.
+  Inspect local queue state and retained receipts for current work; historical
+  plans and status notes are not dispatch instructions.
 - Inspect [hardware references and accounting](../references.json) and
   [experiment results](../../results/training_perf/). Establish the actual GPU
   allocation, topology, driver, precision, shapes and measured phase times.
-- Consult the existing [megakernel research notes](megakernel-resume-20261008-research.md)
-  and [six-recipe research notes](six_recipe_20261012_research_v1.md) before
-  repeating an investigation. Their conclusions retain their original scope.
+- When continuing a prior investigation, consult its local retained notes and
+  receipts. Historical megakernel and six-recipe notes are available locally or
+  from the pre-cleanup Git checkpoint; their conclusions retain their original scope.
 - Choose a source because its mechanism addresses a measured bottleneck. Derive
   an upper bound on the possible whole-job gain from the affected phase's share
   of runtime before investing in an implementation.

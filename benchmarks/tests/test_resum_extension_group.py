@@ -34,6 +34,8 @@ def test_two_seed_extension_is_disjoint_and_balanced():
 
 def test_group_manifest_freezes_controller_hash(tmp_path, monkeypatch):
     monkeypatch.setattr(group_runner.experiment, "RESULTS", tmp_path)
+    monkeypatch.setattr(group_runner.experiment, "desired_manifest",
+                        lambda plan: {"plan": plan})
     plan = extension_plan()
     root = tmp_path / "resum-48-v1"
     root.mkdir()

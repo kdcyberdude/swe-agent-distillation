@@ -1,9 +1,0 @@
-Independent source review V2: PASS; source_review_passed:true. Frozen V1 HOLD remains unchanged.
-
-The corrected retained installer receives the complete registry owned before any private or retained hook mutation. Exact worker/controller inverse and the unchanged original6 tensor-training observation inverse passed. Independently replaying the former late-FSDP failure now restores all60 model and3 native methods while preserving the original exception identity and private descriptors/namespace. The real frozen proof callable also passed its15 checks, including partial64-hook rollback, full67-hook success restoration, productive primary plus cleanup failure, and cleanup-only rejection. No proof file was overwritten.
-
-Complete-update coverage retains clip, normallreduce, Adam, final barrier/synchronize and energy stop; trace export stays outside. Original workload, native backend, private namespace,600/630/690/720 lifetimes,512MiB pertrace and4GiB total caps remain intact. Fixed worker/AP V2 namespaces and expanded queue output `/home/kd/Desktop/proj/gemma_swe/benchmarks/results/training_perf/gpu_queue/jobs/sft31_current_replica32_complete_update6_profile_resume_20261010_v2/worker` match the held contract.
-
-Readonly review of `/tmp/sft31-replica32-profile-root-admit-20261010.py` (SHA256 `c4d2dcea422487f337935c8b186fb5e7b68559840671fca88a491f261b47f25b`) confirms fresh source checks, immutable protected preparation, exact AP plus root/prerequisite registry, exact MF=APregistry+APpin, actual worker.admission and queue.validate calls. It was not executed. Root must perform those actual gates and acquire all0–5 leases before dispatch.
-
-Review JSON 4690 bytes, SHA256 `833ec021ea84f765ab365557e6db96cae0bd44343751521ab5dc1bf1ee43a1fc`. CPU46/math1, AS512MiB/<30s; 185276 explicit source/metadata bytes. No framework/tensor/model/GPU/queue or live-source edits. Actual CUDA/model profiler coverage and every optimization qualification remain held.

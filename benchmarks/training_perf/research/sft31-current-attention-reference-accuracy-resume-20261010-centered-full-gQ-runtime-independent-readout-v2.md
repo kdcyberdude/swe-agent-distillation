@@ -1,7 +1,0 @@
-Actual centered full-gQ V2: C1, repeat failure preserved; source/runtime metadata closure passes.
-
-The job finished in7.567s (worker5.994s), failing the combined native-or-centered exact-repeat gate on the second tile repeat1. First tile repeats are exact. The report retains three complete cases; source ordering implies the fourth native and centered calls returned before the gate, but the rejected repeat1 hashes/results are absent. The differing component remains unknown. No retry or qualification is inferred.
-
-All three retained selected Decimal120 rows pass the original1% diagnostic. Full retained-FP32 policies fail: first tile has2row failures/0coordinate failures; second tile has0row failures/3coordinate failures. The kernel actually compiled/ran with174registers/thread, zero spills and4096shared bytes in the retained cases. The original error helper now returned real finite metrics. Native incoming/selected captured gQ and source strides joined. These are hybrid manual-P gQ/native gK/gV diagnostics with unresolved full-VJP/reference scope.
-
-Fresh63current+archive pins joined the protected AP/MF, actual command, GPU1 UUID/SM120, CPU/math environment and reported inherited lease FDs. Worker ledgers report one fixture and one FP32-reference pass totaling567,411,672B; this reviewer read neither payload. Flags restored, secondary errors empty and final allocator0. All numerical, quality, performance and hardware-limit qualification remains false. Operation timing, energy, MFU and peak memory are unknown.

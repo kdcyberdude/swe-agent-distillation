@@ -1,51 +1,48 @@
-# Gemma 4 Developer Agent Competition
+# Gemma SWE
 
-This repository is a local workspace for [Google's Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview). The goal is to post-train Gemma 4 into an autonomous software engineering agent that can navigate Python repositories and produce patches for real bug reports and feature requests. Kaggle also runs an [optional research paper track](https://www.kaggle.com/competitions/gemma-4-developer-agent-paper).
+Local tools for adapting Gemma into a software engineering agent for [Google's Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview). The [official rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) and downloaded `data/HARNESS_README.md` define the submission and evaluator contract.
 
-## Competition at a glance
+## Start with the workflow you need
 
-| Item | Details |
+| Work | Entry point |
 | --- | --- |
-| Task | Resolve Python repository issues with an agent using the required Gemma 4 base model. |
-| Public development set | 129 tasks from FastAPI, Rich, Requests, and HTTPX, with repository snapshots, code graphs, node embeddings, and offline dependency wheels. |
-| Evaluation | A patch passes an issue when its validation tests pass. The overall score is the percentage of resolved issues. |
-| Agent submission | `submission.zip` with `agent.yaml` at its root; prompts, tools, skills, and PEFT LoRA adapters are optional. |
-| Base model | [`gemma-4-31b-it-qat-w4a16-ct`](https://www.kaggle.com/models/google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct), currently the only variant permitted for agents and subagents. |
-| Time budget | 12 hours across all evaluation tasks, including sandbox setup. |
-| Prizes | $65,000 for the agent competition and $35,000 for the optional paper award. |
+| Run and grade local agent tasks | [Benchmark setup and commands](benchmarks/README.md) |
+| Prepare external SFT data | [Data admission and rebuilding](benchmarks/sft_data/README.md) |
+| Train/profile small and large Gemma | [Training performance tools](benchmarks/training_perf/README.md) |
+| Inspect canonical task numbers and task metadata | `benchmarks/task_ids.json`, `benchmarks/task_atlas/build.py` |
+| Measure workstation hardware | [GPU setup tools](benchmarks/gpu_setup/README.md) |
+| Work on the retained QAT training runtime | [GRPO lab contract](grpo_workstation_lab/AGENTS.md) |
+| Inspect optional local harness/quantization experiments | [OpenScience lab contract](openscience_workstation_lab/AGENTS.md) |
 
-**Key dates (11:59 p.m. UTC):** November 12, 2026 for the optional paper; November 25, 2026 to enter and merge teams; December 2, 2026 for the final agent submission. Check the [official timeline](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview/timeline) for updates.
+## Local prerequisites
 
-## Local data and model
+Run commands from this repository's root. The existing workstation environments are `benchmarks/.venv` for model/training work, `benchmarks/agent-env` for harnesses, and `benchmarks/proxy-env` for the Claude-compatible proxy. New installations are described in the benchmark README; reconcile shared resources before starting model or Docker jobs.
 
-The competition assets are intentionally excluded from Git. Kaggle lists approximately 22.4 GB of competition files and 23.3 GB for the required model version. Leave additional space for the download archives and extraction.
+Competition assets and model weights are excluded from Git. Configure the Kaggle CLI, accept the competition rules, then download the data and the pinned QAT model version:
 
-1. Install the [Kaggle CLI](https://github.com/Kaggle/kaggle-cli), configure your Kaggle credentials, and accept the competition rules on Kaggle.
-2. From this repository's root, download and extract the public development data:
+```sh
+mkdir -p data
+kaggle competitions download gemma-4-developer-agent -p data
+unzip data/gemma-4-developer-agent.zip -d data
+mkdir -p models/gemma-4-31b-it-qat-w4a16-ct
+kaggle models instances versions download \
+  google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2 \
+  -p models/gemma-4-31b-it-qat-w4a16-ct --untar
+```
 
-   ```bash
-   mkdir -p data
-   kaggle competitions download gemma-4-developer-agent -p data
-   unzip data/gemma-4-developer-agent.zip -d data
-   ```
+The local evaluator also needs the snapshots, wheels, and sandbox files from that download. SFT preparation needs its documented external corpus and local tokenizer checkpoints.
 
-3. Download the exact model version used for this workspace:
+## Tests
 
-   ```bash
-   mkdir -p models/gemma-4-31b-it-qat-w4a16-ct
-   kaggle models instances versions download \
-     google/gemma-4/other/gemma-4-31b-it-qat-w4a16-ct/2 \
-     -p models/gemma-4-31b-it-qat-w4a16-ct --untar
-   ```
+```sh
+uv run --no-project --python benchmarks/.venv/bin/python --with pytest python -m pytest
+uv run --no-project --python benchmarks/.venv/bin/python --with pytest python -m pytest benchmarks/tests
+```
 
-The main data files are `data/tasks.jsonl`, `data/snapshots/`, `data/graphs/`, `data/embeddings/`, `data/wheels/`, `data/docker/`, `data/sandbox/`, `data/sample_submission/`, and `data/HARNESS_README.md`. The task records include the issue text, base commit, reference fix, and test patch for local development. The hidden test set replaces these public tasks during scoring; do not include reference fixes or tests in an agent submission. The model weights are in `models/gemma-4-31b-it-qat-w4a16-ct/`.
+Root `pytest.ini` selects the maintained training-performance and SFT-data CPU suites by default. `benchmarks/tests` is the separate classic harness suite. Run the relevant suite for a change; historical experiment directories are excluded from default collection.
 
-## Agent submission
+## Repository and artifact policy
 
-Build a declarative [Google ADK Agent Config](https://adk.dev/agents/config/) with `agent.yaml` at the root of `submission.zip`. The archive can include prompts, subagent YAML, skill directories, and `.safetensors` PEFT LoRA adapters. The permitted tools and sandbox rules are documented on Kaggle's [evaluation](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview/evaluation) and [model and harness rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview/model-selection-budget-and-harness-rules) pages. Start with `data/sample_submission/` and read `data/HARNESS_README.md` for the local evaluator and exact submission schema.
+Git contains maintained entrypoints, their runtime dependencies, durable contracts, and focused regressions. Generated results, source snapshots, versioned experiment proposals, and dispatch histories stay local and ignored. Inspect receipts and live owners for current state; old Markdown status entries do not establish an active job.
 
-The Kaggle overview, [data description](https://www.kaggle.com/competitions/gemma-4-developer-agent/data), and [rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) are the authoritative references if requirements change.
-
-## Local model and harness exploration
-
-The [benchmark setup](benchmarks/README.md) now runs a focused 48-task comparison: Gemma QAT across five harnesses, followed by all six local models on the selected harness. Its enabled systemd target resumes the two GPU groups and missing model downloads after a restart. Use `benchmarks/agent-env/bin/python benchmarks/focused_progress.py` for progress, token summaries, and ETA. Traces, patches, token usage, and grader outcomes remain in the local ignored `benchmarks/results/` cache. The earlier 129-task full matrix and its [completion script](benchmarks/finalize.py) remain available for manual analysis.
+The pre-cleanup tracked tree is preserved at `0bb4a909127`. Recover a historical file with `git show 0bb4a909127:relative/path`. Cleanup preserves local artifact bytes; a fresh clone does not include those artifacts.

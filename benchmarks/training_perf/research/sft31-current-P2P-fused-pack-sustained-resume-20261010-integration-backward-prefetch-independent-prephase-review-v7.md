@@ -1,3 +1,0 @@
-The retained CPU-affinity and relative-review-path failures both precede source binding, metadata construction, archive closure, runtime validation and finite validation. Independent negative probes executed the exact composed main code and observed zero actual-phase calls with every write forbidden.
-
-Root retained the original 405-byte source-probe receipt (SHA eeeae0b6…) and 431-byte relative-path preflight receipt (SHA 41c308f7…) under distinct names. The unchanged reviewed V7 reader can execute its first actual data phase using the exact absolute prepared command and existing cost; qualification and the one-pass finite limit remain held. This review reads no actual runtime/archive/finite contents and does not erase the historical producer output-isolation failure.

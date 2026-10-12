@@ -1,9 +1,0 @@
-Centered full-gQ source review: HOLD.
-
-The exact pinned worker's `absolute_metric` calls `scope['errors'](value, reference, paired=False)` at line90. The real retained `errors` function has signature `(torch, value, reference, *, paired)`. Compiling and invoking that actual function with the worker's arguments raises `TypeError: errors() missing 1 required positional argument: 'reference'` before its body. The first tile would therefore fail after GPU work.
-
-The smallest valid immutable successor passes `torch` explicitly into `absolute_metric` from `run_tile`, then calls the retained helper with all three positional arguments. Do not assume `base.torch` exists. Add an execution check of this actual call seam using tensor-free fake scalar APIs.
-
-The existing92-check proof passed once under a read-only final-write capture, confirming why it missed this defect: it checks the metric's source inverse rather than invoking `absolute_metric`. The represented-input/stride/incoming joins, two original four-head tiles, rawscale/causal pivot-difference arithmetic, original Decimal1201% diagnostic, global retained FP32 RMS and explicit hybrid-VJP limitation otherwise agree with the declared diagnostic scope. Numerical policy failures stay visible with qualification false; structural, finite, repeat, spill, cleanup and hard resource errors reject.
-
-The inherited queue checker omits `max_artifact_bytes`; root must enforce the declared64MiB actual MF/queue cap separately. Physical register/shared fit and completion within60s remain unknown until compilation/launch. Virtual32×512 matrix extents cannot establish either. This review used CPU46/thread1/AS256MiB/30s, source and small metadata only. No tensor, current raw trace, framework, GPU, AP/MF or queue mutation occurred. All qualification remains held.

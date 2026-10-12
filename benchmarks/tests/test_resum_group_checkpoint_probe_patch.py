@@ -52,7 +52,8 @@ class GroupCheckpointProbePatchTests(unittest.TestCase):
 
         policy = SimpleNamespace(text_model=TextModel(), parameters=lambda: [parameter])
 
-        def initialize(model, base):
+        def initialize(model, base, *, cpu_offload_first_layers):
+            self.assertEqual(cpu_offload_first_layers, 0)
             events.append("fsdp")
             return model, object()
 

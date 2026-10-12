@@ -1,9 +1,0 @@
-# Frozen prospective action-parity contract v2
-
-The machine-readable contract is `configs/action_parity_contract_v2.json`, frozen before any v2 live capture. It preselects four training-split case IDs (#5 `fastapi_14301`, #6 `rich_3882`) and requires a hash-frozen exact-input manifest before the first server response. Case selectors include a natural first action, a post-tool action, a 1,025-token sliding-boundary context, and a separately labeled synthetic 128-token decode. An unavailable selector or short natural output fails admission; outcome-based replacement is forbidden.
-
-Every case is tested with zero and a preselected nonzero exported rank-32 q/v adapter. Each serving group (5090 indices 0/1/5 and 4090 indices 2/3/4) supplies exact generated IDs, replayed on all six learner GPUs. For **each call/rank/architecture/adapter**, every trained action token must meet the unchanged provisional mean absolute difference ≤0.02 nat and maximum ≤0.10 nat. All shared action positions must also pass the same bounds when a later suffix is appended. Exact pre-action tokens, masks, policy version, raw-model probability basis, and source/worker/effective-weight attestation are mandatory. Prompt scores remain diagnostic; they are not silently discarded from the investigation.
-
-This changes only the proposed *scope* of a future numerical gate to match action-masked GRPO. Q0LIVE remains a failed all-token screen, and its action-only reanalysis also contains one 0.106921-nat failure. No Q0LIVE datum can pass v2 retroactively. The contract grants no real optimizer permission. The genuine 32,768-input plus 32,768-output cycle and compaction tests remain separate later gates.
-
-Sources: `reports/action_parity_gate_proposal.md`, `reports/evaluation_contract.md`, `experiments/Q0LIVE/replay.json`, `experiments/Q0S2/live_capture.json`, `inventory/hardware.json`, and `configs/next_group_selection.json`.

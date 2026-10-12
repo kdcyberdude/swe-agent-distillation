@@ -177,4 +177,4 @@ def test_updated_runner_requires_explicit_frozen_summary_alias():
                "--policy-checkpoint", "a" * 64]
     result = subprocess.run(command, capture_output=True, text=True, check=False)
     assert result.returncode == 2
-    assert "frozen BF16 base" in result.stderr
+    assert "frozen same-model base" in result.stderr

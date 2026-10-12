@@ -13,6 +13,11 @@ import resum_base_campaign as campaign
 from test_resum_collect import write_episode
 
 
+@pytest.fixture(autouse=True)
+def isolated_controller_manifest(tmp_path, monkeypatch):
+    monkeypatch.setattr(campaign, "MANIFEST", tmp_path / "controller_manifest.json")
+
+
 def test_server_manifest_survives_identical_restart(tmp_path, monkeypatch):
     monkeypatch.setattr(campaign, "SERVER_CONFIG", tmp_path / "base/server_config.json")
     monkeypatch.setattr(campaign, "MANIFEST", tmp_path / "base/controller_manifest.json")

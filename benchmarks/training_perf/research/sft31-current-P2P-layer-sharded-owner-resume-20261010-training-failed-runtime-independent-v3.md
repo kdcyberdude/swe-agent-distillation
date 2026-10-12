@@ -1,7 +1,0 @@
-# Actual V3 failed run
-
-All375 current pins and374 archived digest files match in one fresh CPU46 pass. All6 startup/retention records join actual entry/AP/argv/UUIDs and the real inherited ancestor witness validator. Each reports source ec78cf62 and incomplete training. Six identical ValueErrors occur at sft.py main line64: continuous CPU-storage guard rejected GPU activation argv before model construction. Wrapper device/flag setup is distinct from learner execution. This is a startup contract failure, not a numerical result.
-
-Outer exit1 wall13.790637s; child exit1 wall8.651730s. Child-only NVML six-board energy2441.540J over8.591608s includes idle/graphics and excludes CPU/RAM/PSU/conditioning. No loop/MFU/throughput/gradient/optimizer/export result exists. Rank allocated/reserved peaks and native forwards were zero. Unknown learner values remain null.
-
-Initial/final flags and native/raw method restoration are reported; strict completed restoration is false because no scopes installed. Full protocol cleanup, post-init fit, aggregate host peak and current lease availability are not inferred. Root owns any new immutable guard review/admission, with no automatic retry. Numerical, pilot, controlled speed, sustained25%useful MFU and hardware-limit qualification remain false. The first local reader harness stopped before the source pass on a reference-envelope mistake; only the harness was corrected.

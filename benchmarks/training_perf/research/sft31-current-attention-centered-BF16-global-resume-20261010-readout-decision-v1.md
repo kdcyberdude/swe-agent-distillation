@@ -1,9 +1,0 @@
-The retained global attention screen passed on physical GPU0 and GPU3. Both queue jobs exited0 without timeout; exact current/archive source, launch, UUID, workspace, math-thread, resource, manual-scope and cleanup joins pass. Each card completed two full forward/VJP operations and624 BF16-input/FP32-output matrix products. Peak allocator was2.022GB, final allocator0, within the declared3GiB cap.
-
-All eight unchanged BF16 component screens pass with zero coordinate, nonzero-row or exact-zero failures. All64 reference-zero dQ rows and four each dK/dV rows are preserved. The two repetitions are exact in the reported metrics. Relative L2 errors are approximately0.163% forY,0.165% for dQ/dK and0.169% for dV. Historical tighter FP32 diagnostic failures remain recorded separately.
-
-This closes the retained global operation precision screen. It does not qualify full-model numerics, pilot training quality, broader quality, training speed, useful MFU or a hardware limit. The manual ideal-attention VJP remains approximate for the rounded candidate forward. A new training integration and downstream qualification are required; old common-forward pilot evidence cannot be assumed reusable.
-
-Profiled backward GPU union was12.373ms onSM120 and20.007ms onSM89; profiled host operation was24.004/30.059ms. These are instrumented operation diagnostics without a controlled training comparison. Additional dense arithmetic and replay earn no useful-model FLOP credit.
-
-Machine evidence: `sft31-current-attention-centered-BF16-global-resume-20261010-readout-actual-v1.json`, SHA256 `7af35719442bdb1fc5a887e69f23d3d429bf0555eeaddd638113a7739e6cf7b5`. The CPU reader consumed4,991,005 logical source/metadata bytes in0.014s, with no raw trace, tensor/reference payload, framework or GPU reads. It checked artifact sizes using file metadata only.

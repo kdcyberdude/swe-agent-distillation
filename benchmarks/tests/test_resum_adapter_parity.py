@@ -4,7 +4,6 @@ import hashlib
 import io
 import json
 from pathlib import Path
-import subprocess
 import sys
 
 import pytest
@@ -280,21 +279,3 @@ def test_distributed_capture_forwards_on_nonwriter_rank(tmp_path, monkeypatch):
                             source={"task_id": "x"}, distributed=True)
     assert policy.forwards == 1
     assert not output.exists()
-
-
-def test_post_update_capture_patch_applies_after_one_task_and_skip_zero(tmp_path):
-    root = Path(__file__).resolve().parents[2]
-    target = tmp_path / "benchmarks"
-    target.mkdir()
-    (target / "resum_training.py").write_bytes((root / "benchmarks/resum_training.py").read_bytes())
-    for name in ("resum_train_step_one_task_diagnostic_candidate.patch",
-                 "resum_train_step_skip_zero_advantage_candidate.patch",
-                 "resum_post_update_hf_capture_candidate.patch"):
-        subprocess.run(["patch", "-s", "-p1", "-d", str(tmp_path), "-i",
-                        str(root / "benchmarks/patches" / name)], check=True)
-    compiled = compile((target / "resum_training.py").read_text(), str(target), "exec")
-    assert compiled is not None
-    text = (target / "resum_training.py").read_text()
-    assert text.index("verify_adapter_reload(policy, Path(args.output)") < text.index(
-        "capture_ids, capture_positions, capture_source = training_segment_capture(rollouts)")
-    assert "known_base_sha256=actual_base_sha256" in text

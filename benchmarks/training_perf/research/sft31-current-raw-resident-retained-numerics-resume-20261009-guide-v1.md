@@ -1,7 +1,0 @@
-Default-off CPU-only retained diagnostics. Root separately admits actual array reads in a quiet window after the controlled GPU comparison closes. Exact command and root plan fields are in preparation-v1.json;26 files/2GiB/CPU46/math1/120s are capped. No framework, GPU or new training.
-
-The same source-bound complete6 protocol/common initial220 adapter bytes and local/global geometry are joined to the actual direct CPU receipt. Native-relative gradients are update1 AFTER FSDP reduction and BEFORE clipping. Terminal local/full adapter and Adam states are after all6 updates. Names/geometry/coverage, finite values, source-proved exact-zero update1 LoRA-A, nonnegative Adam second moments and step6 are hard invariants. One native BF16/F32 ULP and fixed distribution bands are diagnostic, never a quality acceptance rule. FP64 is confined to CPU vector statistics; no model/GEMM/reference contractions.
-
-Output reports named stage-relative errors,cosine/RMS,zero/sign differences and significant coordinates. All numerical/repeatability/pilot/broader/performance qualifications remain false. Existing native higher-reference outliers stay common baseline holds. Local unreduced divergence and full paired prewarmup head/norm equality remain unknown.
-
-The cheapest fresh pilot is terminal-only common-native scoring of existing saved full adapters on unchanged44-task fixture, preserving original0.01-nat and upper95repo bootstrap policy. Separate held source preparation follows; no training rerun is needed.

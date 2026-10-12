@@ -1,9 +1,0 @@
-# Held V3 reader: actual worker proof-key correction
-
-V3 changes one exact effective-close proof lookup target from `executed_training_source_sha256` to `rendered_training_source_sha256`. The actual frozen worker V2 proof uses the latter field. The whole inverse restores frozen reader V2 byte for byte. Worker preparation, entry/controller, AP/MF and job namespaces remain V2; costs, receipt fields and23 inherited close seams are otherwise unchanged.
-
-The actual frozen proof's rendered digest equals PREP.source_check.executed_training_source_sha256, exactly ec78cf623fee6d799fe71584107e4231daf797dff5b0d845e3a258a60a7d1feb. Actual effective-function lookup expressions were evaluated against that proof metadata; helper signatures, compile/AST/default-off and exact source/function inverse passed. Prior broad checks were reused without rerunning. V1/V2 remain frozen with their failure/HOLD evidence.
-
-Root must review [this reader](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-P2P-layer-sharded-owner-resume-20261010-training-runtime-reader-v3.py) and bind actual AP/MF-v2, source-admission and postrun archive closure before `--run`. The [held proposal](/home/kd/Desktop/proj/gemma_swe/benchmarks/training_perf/research/sft31-current-P2P-layer-sharded-owner-resume-20261010-training-runtime-reader-proposal-v3.json) retains exact prerequisite pins and null actual references. No real close, worker admission, tensor/reference/raw-trace read, framework import, GPU or queue action occurred.
-
-Future CPU46/thread1,CUDA hidden,512MiB AS/120s/128MiB metadata-source/2MiB append-only report limits remain unchanged. The actual one-update architecture diagnostic cannot establish quality, controlled speed, sustained25%useful MFU or a hardware limit. Finite tensor evidence remains a separate root-admitted pass, and loop/whole-child/outer-queue energy scopes stay separate.

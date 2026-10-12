@@ -1,9 +1,0 @@
-# Witness batch binding: conditional source design
-
-The actual CURRENT sampler closure looks up module-global `observe_native_call` on every call and retains the canonical original sampler. The smallest actor seam is the existing successful after-load `export_startup` hook, before request registration, in a new private actor provider. Registration, native M2 seeds/full support, actual-q/commit checks and postprocess acknowledgments stay intact.
-
-The existing prototype cannot be assigned directly while preserving complete head3 profiling. Its exact-body fingerprint rejects the timed CURRENT function. Binding before profiler attachment would be overwritten; binding its saved unwrapped body afterward would lose individual raw/q/hash timing scopes. A fresh small provider/candidate revision therefore needs explicit timing-helper composition, with exact source inverses and original call targets. It must time the two actual full-batch exports separately, the canonical sampler once, the packed integer handoff separately, and the original per-row q/hash work. Existing forward/head/sampler events, durable-write timers and separate sampling-finally cleanup remain.
-
-The narrow source opportunity is four full-row raw exports becoming two full-batch exports, and five CURRENT sampler-result materialization requests becoming one packed integer handoff. Six fewer requests does not predict a speedup. Both paths still export2MiB/M2 and write all six durable receipts; q reductions remain unchanged. A padded row stride could add a candidate GPU-contiguous copy, and integer stacking adds work.
-
-All six prototype files remain frozen. No implementation, numerical test, actor binding, admission or GPU work was added. Await actual closed head3 attribution; only if it supports this bottleneck should the root select the already prepared20/30/40-second operation screen and later a fresh pinned actor provider.

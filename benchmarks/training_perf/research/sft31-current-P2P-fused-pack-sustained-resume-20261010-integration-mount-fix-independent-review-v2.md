@@ -1,5 +1,0 @@
-Independent V2 source review passed. Training identity and private ledger retain their separate original scopes; only device stat66308→66307 changes. Pinned fresh/currentboot full/header SHA proofs earn the transition. Controller and raw owner still require exact current stat.
-
-Actual post-factory outer/main render regressions pass in integration and sustained modes. Tensor SHA remains c1f300403fc648ef63862db5c3a912d5adffbf1912a718d119b4ae07a65e499e. Original corpus, arithmetic, counts, geometry, resources and qualification policy remain exact. Seventeen unsafe identity/proof/ledger changes and stale controller/raw stat cases fail before payload. Historical packets and failed V1 controls remain unchanged.
-
-CPU45 source/metadata only, empty CUDA visibility, one math thread, 4GiB/120s bounds. No framework/GPU/payload/queue calls and no numerical/training rerun. Root must run the frozen CPU47 real admission helper next, then inspect six genuine Adam updates before sustained admission. All numerical, quality and performance qualification remains held.

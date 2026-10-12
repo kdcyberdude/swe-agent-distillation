@@ -1,10 +1,7 @@
 """CPU checks for the 32k allocator-trim diagnostic."""
 
 import importlib.util
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,7 +11,6 @@ import torch
 
 
 BENCHMARKS = Path(__file__).resolve().parents[1]
-PATCH = BENCHMARKS / "patches/resum_cache_trim_probe.patch"
 TRAINER = BENCHMARKS / "resum_training.py"
 GIB = 2**30
 
@@ -22,14 +18,7 @@ GIB = 2**30
 class CacheTrimProbePatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        target = Path(cls.temp.name) / "benchmarks/resum_training.py"
-        target.parent.mkdir()
-        shutil.copy2(TRAINER, target)
-        if "def _probe_forward_gpu_headroom" not in target.read_text():
-            subprocess.run(["patch", "--forward", "--batch", "--silent", "-d", cls.temp.name,
-                            "-p1", "--input", str(PATCH)], check=True)
-        spec = importlib.util.spec_from_file_location("resum_cache_trim_patch_test", target)
+        spec = importlib.util.spec_from_file_location("resum_cache_trim_patch_test", TRAINER)
         cls.module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = cls.module
         spec.loader.exec_module(cls.module)
@@ -37,7 +26,6 @@ class CacheTrimProbePatchTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         sys.modules.pop("resum_cache_trim_patch_test", None)
-        cls.temp.cleanup()
 
     def test_default_uses_peak_and_does_not_trim(self):
         with mock.patch.object(torch.cuda, "get_device_properties",
@@ -78,7 +66,8 @@ class CacheTrimProbePatchTests(unittest.TestCase):
         args = SimpleNamespace(group_checkpoint_four=False, rank=32, alpha=64,
                                probe_lengths="8192", memory_diagnostic=True,
                                trim_cache_before_backward=True, output=None,
-                               min_host_available_gib=32, selected_tokens=256)
+                               min_host_available_gib=32, selected_tokens=256,
+                               chunked_lora_delta=False, fsdp_cpu_offload_first_layers=0)
         with self.assertRaisesRegex(ValueError, "isolated 32768 memory diagnostic"):
             self.module.gpu_probe(args)
         args.probe_lengths = "32768"

@@ -1,7 +1,0 @@
-Exact placement postcheck recovery reader independent source review PASS.
-
-The original outer exit1 and child exit0 remain explicit and immutable. All three changed C0 gates require the pinned known packing-volume failure, exact child/AP/MF/log and independent validator receipt. The controller changes only selected rank lengths; unrelated runtime predicates, selected objective/trajectory, rank initialization, native arithmetic/counts/cleanup and one Adam6 finite body remain inherited. Existing all42 semantic and export controls are reused.
-
-The missing parent stays missing. A distinct RAM descriptor uses actual child wall and conservative whole-job controller upper bound; measured peaks, sensor coverage and fit remain unknown. Queue source establishes configured sampled process-group/board enforcement only; exceptions and terminal polling prevent any full-coverage inference. Explicit root authorization of this narrower scope is mandatory. Focused negatives reject fabricated peaks/cap substitutions, generic failures, missing authorizations/provider keys, incorrect logs/closure and deadlines; metadata callbacks restore even on failure.
-
-Physical entry stops before actual closure. Actual source/archive/all-rank runtime/descriptors/leases and one separately permitted finite pass remain held, as do timing/energy comparability and every numerical or quality promotion. This source review read no actual job/archive/runtime/state/tensor/trace data and used no framework or GPU.

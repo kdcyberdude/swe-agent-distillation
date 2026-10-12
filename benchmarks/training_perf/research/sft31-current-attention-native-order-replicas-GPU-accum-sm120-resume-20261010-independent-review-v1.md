@@ -1,9 +1,0 @@
-SM120 continuation source review: PASS, runtime and all qualification held.
-
-The frozen wrapper has six exact runner card seams and two queue-card seams. Their whole-source inverses pass. GPU0 is pinned to UUID `GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4`, capability 12.0 and rank0 operation scope; the private PREP/AP, executed job/worker path, prepared admission and exact MF source shape retain the prior guards. Both R32 CPU/GPU candidates, represented inputs, incoming gradients, references, declared tolerances, eight calls and original final CPU casts are unchanged.
-
-The actual focused proof ran once in a read-only harness. Only its AS ceiling was lowered to 256 MiB and its final proof-file write captured in memory. It exercised the real completed GPU3 closure/receipt/scalar/AP/MF gate, rejected missing evidence, a wrong scalar pin, a failed pair metric and GPU3 queue placement, checked real retained helper signatures, and ran the default-off CLI. The inherited rollback, primary-preserving cleanup, allocator and artifact/deadline contracts remain source-identical except card scopes.
-
-Fresh source integrity joined 62 registered files (4,851,037 bytes). This explicitly includes the permitted historical local-default trace (2,648,766 bytes), hashed without parsing. No current raw trace, tensor/reference payload, framework or GPU was read. The parent project-file open bound plus the conservative child reserve is 8,474,742 bytes, below 16 MiB; the assigned CPU46/thread1/AS256 MiB/30-second bounds were enforced.
-
-Root must perform fresh actual source/AP/MF/argv/lease admission before execution. No SM120 CUDA result is claimed. The retained absolute-reference failures remain unresolved, and this operation screen cannot promote training speed, numerical or quality qualification or establish a hardware limit.

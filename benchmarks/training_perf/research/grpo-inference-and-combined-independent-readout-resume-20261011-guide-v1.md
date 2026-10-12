@@ -1,7 +1,0 @@
-Independent compact readout/catalog review PASS: 16 gates, no blockers.
-
-All12 eager/graph paired medians reproduce from pinned worker JSON. Graph timings divide one100 reset+expand batch by100 and include equal GPU reset cost. Native FP32 scratch graph speedups span1.518–3.001x; BF16 scratch results are conditional. Smaller eager cases regress or are near neutral. These synthetic primitive screens earn operation correctness only; exact equality is diagnostic. Actor, sampler, learner, energy and whole-cycle quality/performance remain held.
-
-Pinned exit0/source/runtime/count/lifecycle metadata and one existing finite pass close the six-update SFT candidate. Useful work and the fixed1124.1TFLOP/s denominator reproduce20.065887981% MFU,1837.979377244 tokens/s,62602.927965J and1953.197938467W over32.051502171s with fully covered six-board timestamps. Child/queue scopes stay separate. No tensor or source-archive bytes were read; full finite SHA is reused from earlier same-review reads and tinygate flags rechecked.
-
-The proposed exact-SHA catalog entry is approved for two separate-cohort provisional candidate MFU/power points dated at actual job start. No baseline/gain, fit, numerical/pilot/broader quality, sustained600s/25% or time-to-quality promotion. Existing238points/qualified-series SHA9fb7cb… are root-supplied publication constraints, not a fresh dashboard verification. Catalog/status/builder/template were not changed. Two reviewer assumption failures are retained separately.

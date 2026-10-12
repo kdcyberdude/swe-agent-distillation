@@ -1,9 +1,0 @@
-This held diagnostic compares native CPU gradient-buffer accumulation with the existing GPU-buffer candidate on the same retained rank1 local and global T1924 fixtures. Each implementation runs twice under strict determinism, giving eight full operations. The actual strict native repeats were exact; its absolute-reference and first-query zero failures remain unresolved.
-
-The original represented BF16 inputs/incoming gradient, recorded strides, masks, caller scalars, iteration, partial attention kernels and accumulation order stay pinned. Frozen V3 implementation/error helpers and existing FP32 references are reused unchanged. There is no singleton work, new reference contraction or FP64 work. Default mode is a separate reduction cohort.
-
-A passing pair establishes only residency equivalence for these exact SM120 inputs. All numerical, training-quality and performance promotion flags stay false. Shared absolute failures and outliers remain visible. Timing is diagnostic only. SM89 coverage and complete training remain held; the root native q59 quality-recovery path takes priority.
-
-The unchanged V3 lifecycle scaffold requires inherited GPU1 leases, actual UUID/capability/Torch pins and CUBLAS_WORKSPACE_CONFIG=None. It restores flags, preserves primary versus secondary failures and requires allocator return to initial baseline. Caps: host4GiB, allocator3GiB, board increment4GiB, worker60s, queue90s, scalar report1MiB. No tensors are exported. Root review, actual admission and dispatch are required; the packet is default off.
-
-Whole-source inverse, protected cleanup/strict-context equality, actual public default-off import/CLI and actual run_case namespace/strict-scope checks with scalar fakes passed without frameworks, arrays or GPU work. These checks are source preparation evidence only.

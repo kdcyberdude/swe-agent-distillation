@@ -1,5 +1,0 @@
-V2 source review passes. The exact inner grouped-binding context preserves the original training exception when its receipt write also fails, retains the secondary in notes/stderr, and rejects receipt-only failure. Actual stdlib function execution passed success, primary-only, combined-failure and receipt-only cases. V1 HOLD evidence stays immutable.
-
-Only this cleanup seam and PREP/AP/entry namespaces changed. The installer is byte-stable; the generated tensor-training source retains SHA47fb8c1ec41c66691a1317609e21e18ca8e2886e66365f09653ebfa60bc51569. Candidate-only, observer-free original warmup/reset plus six continuous Adam updates remain, with120warmup/720productive regions,840restores and420complete False5 backward returns per rank. Original600/630/690/720-second deadlines,2GiB artifacts, source/lease/argv/registry guards and fresh actual update1/28-boundary prerequisite pins remain.
-
-This is source approval only. Root must freshly validate the full exact AP/MF closure and admission before dispatch. Actual six-update counts/state/export/memory, numerical accuracy, terminal pilot, controlled speed and hardware limits remain held.

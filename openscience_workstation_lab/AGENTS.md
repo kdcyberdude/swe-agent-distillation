@@ -1,9 +1,12 @@
-# OpenScience workstation lab
+# OpenScience and quantization experiments
 
-Read project-root `AGENTS.md`, `workstation_campaign/GOALS.md`, `workstation_campaign/STATUS.md`, this lab's `GOAL.md`, and `STATUS.md` before editing. The canonical task index is `benchmarks/task_ids.json` and is one-based. Preserve all existing benchmark results and uncommitted work.
+Apply the root instructions. This directory preserves optional local integration experiments; historical adapters, configs, reports, and STATUS records are not a supported standalone CLI in a fresh clone. Read the specific retained source and receipt only when assigned to continue that experiment.
 
-Keep new harness adapters, configs, logs, reports, and state under this directory. Reuse the existing task runner, grader, task manifest, and local model checkpoints through narrow adapters. Do not expose verifier patches or hidden tests to an acting model.
+## Durable study contract
 
-Only `/root` authorizes GPU, Docker, model serving, heavy profiling, installs that affect the active environment, and shared resource leases. Subagents own only assigned files; discovery work may use CPU/source inspection and a pinned isolated shallow clone when explicitly assigned. No paid provider, model redownload, system change, unrelated process stop, or GPU 6 use.
-
-Record source revisions, actual commands, model/checkpoint/quantization provenance, seeds, reset/grader identity, pass/fail, timeouts, resource telemetry, and terminal cleanup. Distinguish observed outcomes, estimates, and proposed configurations.
+- Compare OpenScience with existing harness rows on the original first 24 tasks in `benchmarks/focused_tasks.json`, using the same verifier/reset semantics and declared generation/episode limits. Preserve the frozen 48-task winner and results.
+- Quantization comparisons use the existing Agentic-27B checkpoint and the same mini-SWE-agent harness. Record the actual weight representation, source/calibration, hardware/backend support, context, and sampler settings; do not silently substitute a model.
+- Repeated-attempt cohorts come from actual saved baseline failures, with predeclared seeds and complete attempt costs. Report per-task outcomes and uncertainty; incomplete attempts do not establish pass-at-k.
+- Reuse task runners, graders, manifests, and checkpoints through narrow adapters. Never expose reference fixes or verifier internals to an acting model.
+- Subagents own only assigned files and bounded CPU work. The primary agent coordinates GPU, Docker, serving, heavy profiling, installs affecting the active environment, and shared leases. GPU6 and unrelated services remain excluded.
+- Preserve local results and pinned sources. Record actual commands, model/checkpoint provenance, reset/grader identity, outcomes, timeouts, resource use, and cleanup. Keep observations separate from estimates and proposed configurations.

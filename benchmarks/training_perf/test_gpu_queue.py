@@ -265,10 +265,10 @@ def test_ready_recipe_cannot_change_its_archived_decision(setup):
 
 def test_rank_threads_are_capped_inside_reserved_cpu_allocation(setup):
     dispatcher, job, _, _ = setup
-    job("rank_threads", cpu=4, worker_threads=2,
-        text="import os\nassert all(os.environ[k]=='2' for k in ('OMP_NUM_THREADS','MKL_NUM_THREADS','OPENBLAS_NUM_THREADS'))\n")
+    job("rank_threads", cpu=2, worker_threads=1,
+        text="import os\nassert all(os.environ[k]=='1' for k in ('OMP_NUM_THREADS','MKL_NUM_THREADS','OPENBLAS_NUM_THREADS'))\n")
     dispatcher.tick()
-    assert len(dispatcher.running["rank_threads"]["cores"]) == 4
+    assert len(dispatcher.running["rank_threads"]["cores"]) == 2
     complete(dispatcher)
     receipt = json.loads((dispatcher.queue / "jobs/rank_threads/receipt.json").read_text())
     assert receipt["exit_code"] == 0

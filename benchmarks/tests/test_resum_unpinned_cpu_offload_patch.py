@@ -1,10 +1,7 @@
-"""CPU checks for the opt-in unpinned saved-tensor probe patch."""
+"""CPU checks for the integrated opt-in unpinned saved-tensor probe."""
 
 import importlib.util
-import shutil
-import subprocess
 import sys
-import tempfile
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
@@ -14,21 +11,13 @@ import torch
 
 
 BENCHMARKS = Path(__file__).resolve().parents[1]
-PATCH = BENCHMARKS / "patches/resum_unpinned_cpu_offload_probe.patch"
 TRAINER = BENCHMARKS / "resum_training.py"
 
 
 class UnpinnedOffloadPatchTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        cls.temp = tempfile.TemporaryDirectory()
-        target = Path(cls.temp.name) / "benchmarks/resum_training.py"
-        target.parent.mkdir()
-        shutil.copy2(TRAINER, target)
-        if "unpinned CPU offload requires --memory-diagnostic" not in target.read_text():
-            subprocess.run(["patch", "--forward", "--batch", "--silent",
-                            "-d", cls.temp.name, "-p1", "--input", str(PATCH)], check=True)
-        spec = importlib.util.spec_from_file_location("resum_unpinned_patch_test", target)
+        spec = importlib.util.spec_from_file_location("resum_unpinned_patch_test", TRAINER)
         cls.module = importlib.util.module_from_spec(spec)
         sys.modules[spec.name] = cls.module
         spec.loader.exec_module(cls.module)
@@ -36,7 +25,6 @@ class UnpinnedOffloadPatchTests(unittest.TestCase):
     @classmethod
     def tearDownClass(cls):
         sys.modules.pop("resum_unpinned_patch_test", None)
-        cls.temp.cleanup()
 
     def test_pinned_default_and_unpinned_hook_preserve_cpu_gradient(self):
         real = torch.autograd.graph.save_on_cpu
@@ -96,7 +84,8 @@ class UnpinnedOffloadPatchTests(unittest.TestCase):
         args = SimpleNamespace(group_checkpoint_four=False, rank=32, alpha=64,
                                probe_lengths="8192", memory_diagnostic=False,
                                unpinned_cpu_offload=True, output=None,
-                               min_host_available_gib=32, selected_tokens=256)
+                               min_host_available_gib=32, selected_tokens=256,
+                               chunked_lora_delta=False, fsdp_cpu_offload_first_layers=0)
         with self.assertRaisesRegex(ValueError, "requires --memory-diagnostic"):
             self.module.gpu_probe(args)
 
