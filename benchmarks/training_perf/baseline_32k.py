@@ -336,6 +336,10 @@ def build():
     if functional.exists():
         cards[2]['evidence'].append(link(functional))
         cards[2]['dependency'] = 'The separate Unsloth reference loaded its model and trainer, then failed before rewards or updates on a prompt-processing error. Repairing that compatibility issue is next; no qualified complete-cycle result yet.'
+    functional_pass = RESEARCH/'baseline32k-unsloth-GRPO-functional-v2-actual-readout-v1.json'
+    if functional_pass.exists():
+        cards[2]['evidence'].append(link(functional_pass))
+        cards[2]['dependency'] = 'The separate Unsloth reference completed a genuine update after a prompt compatibility repair. Native 32K actor–learner agreement and sustained utilization remain unverified; no qualified complete-cycle result yet.'
     measured = read(RESEARCH/'baseline32k-small-grpo-cycle-graph-data-v5.json')
     if measured:
         card = cards[2]

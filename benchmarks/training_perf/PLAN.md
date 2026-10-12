@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 07:52 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 08:04 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -289,6 +289,13 @@ independently on CPU. Root alone dispatches after checking owners and leases.
    inspect its generated trainer and Gemma4 processor sources before retrying.
    Original rewards, dataset,100-step schedule and4096 context remain intact;
    zero genuine updates and no convergence or sustained-utilization claim.
+   The source-confirmed text-only processor adapter preserves the actual notebook
+   prompt bytes. Append-only functionalv2 passed in142.999s: two scheduledsteps,
+   finite nonzero reward advantages/gradients, one genuine effective update at
+   LR5e−6/parameterdeltaL2 0.018909. The first LR0 step correctly changed nothing.
+   Native actual-q agreement,32K,absolute accuracy and pilot/broader quality stay
+   unqualified. Raw trainer rate metrics use configured100steps rather than the
+   observed2 and must not be treated as measured throughput.
 6. **FlashAttention applicability.** The requested FlashAttention4 paper
    (arXiv2603.05451) reports B200 results, not our RTX5090 measurements. Pinned
    upstream94e22c906678e5483fa0e9e24d8e787bc2c0ed4c has an SM120 path;
