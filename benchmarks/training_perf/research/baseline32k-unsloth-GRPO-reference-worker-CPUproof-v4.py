@@ -118,7 +118,7 @@ report = dict(passed=True, CPU_only=True,
               checks=checks, frameworks_GPU_Docker_calls=0,
               model_optimizer_tensor_serialization=False,
               qualification='CPU orchestration regressions only; actual saved payload size, CUDA/runtime, learning and quality remain unqualified.')
-output = HERE/'baseline32k-unsloth-GRPO-reference-worker-CPUproof-v4.json'
+output = HERE/'baseline32k-unsloth-GRPO-reference-worker-CPUproof-v4-transport-v2.json'
 assert not output.exists()
 output.write_text(json.dumps(report, indent=2)+'\n')
 print(json.dumps(report))

@@ -8,7 +8,7 @@ from pathlib import Path
 
 prior = __import__('baseline32k-unsloth-GRPO-reference-worker-v3')
 assert hashlib.sha256(Path(prior.__file__).read_bytes()).hexdigest() == '78e8290807589b9a52b227dfcfd3564955faed436a4b4abf7abe9b8fed393f91'
-LOCK_SHA = '95c98b136dbaaca86967991303c7534867d928b91dd909ac6418af07794a5189'
+LOCK_SHA = '3e2ffd12b1d9e26d774f7fb8cee78ff3f5ed748ba52b1099e4fc8928fbef5890'
 MAX_OUTPUT = 2*2**30
 
 

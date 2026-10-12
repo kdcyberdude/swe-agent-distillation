@@ -103,7 +103,7 @@ def run(output):
         config = keeper['HostConfig']
         assert config['Memory'] == config['MemorySwap'] == 16*2**30 and config['CpusetCpus'] == '41'
         assert not config.get('DeviceRequests') and not config.get('Devices')
-        assert keeper['Mounts'] == runtime['mounts']
+        assert sorted(keeper['Mounts'], key=lambda m: m['Destination']) == sorted(runtime['mounts'], key=lambda m: m['Destination'])
         started = datetime.fromisoformat(keeper['State']['StartedAt'][:26]+'+00:00')
         assert (started+timedelta(seconds=21600)-datetime.now(timezone.utc)).total_seconds() > 7200
         assert NAME not in call(['docker', 'ps', '-a', '--format', '{{.Names}}']).splitlines()
