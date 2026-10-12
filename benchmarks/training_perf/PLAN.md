@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 13:03 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 14:40 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -48,7 +48,7 @@ support. Root alone authorizes setup and GPU jobs after fresh leases/owner check
 The expired keeper2 is retained and will not be restarted; its tmpfs environment
 requires a freshly bounded isolated rebuild. All original sources/results remain.
 
-The fresh exact101-package environment4 is installed in keeper3, bounded to six
+The exact101-package environment4 was installed in keeper3, bounded to six
 hours from06:29:42UTC; expired keeper2 remains untouched. Stock100 referencev3
 closed before model loading: its cap-dropped root consumer could not write the
 host UID/GID1000 output directory. The first caught exception was obscured by the
@@ -56,14 +56,32 @@ failed final receipt write; preserve that uncertainty and the terminal permissio
 failure. Explicit0770 permissions on both new output/work folders and supplemental
 hostGID membership passed an actual CPU-only write check under umask0077.
 
-Source-identical worker3 now runs through corrected controllerv4. The local queue
+Source-identical worker3 ran through corrected controllerv4. The local queue
 launched it at07:29:22.975476UTC (12:59:22IST), reserving GPUs0–5 for an isolated
-comparison while GPU2 performs the stock single-GPU reference. Its first two
-completed steps include one verified genuine parameter update. These are live
-observations, not a finished speed baseline or convergence qualification. Keep
-the100-step schedule and bounded checkpoint controls stable until closure. The
-next32K adaptation, exact packed-QAT input-gradient route and minimum dependency
-delta are CPU preparations; no GRPO optimization is admitted ahead of baselines.
+comparison while GPU2 performed the stock single-GPU reference. A host reboot
+interrupted the run after60 completed callbacks, last persisted at08:45:04UTC.
+At least one genuine parameter update is verified; intermediate parameter deltas
+were deliberately not all audited. The original worker receipt remains unclosed.
+No final trained adapter was saved, so this is partial learning evidence and
+cannot be resumed at step60 or promoted to a completed/converged baseline.
+
+Both owned containers are terminal after the new boot; their objects, pinned
+sources, logs, inputs, initial control and partial receipts remain retained.
+Root reconstructed only a clearly labelled external-reboot recovery receipt
+after checking the exited containers, missing old PIDs and all seven available
+lease locks. Exact interruption time, original process exit status and reboot
+cause remain unknown. The local queue now has no orphan, running or pending job.
+GPU6 stays excluded; monitoring notifications remain disabled.
+
+Critical path: rebuild a freshly bounded CPU-only environment, preserve and
+analyze the completed60-step intervals, then establish the unfinished Unsloth
+baseline with durable intermediate adapter/optimizer controls. The new full103
+hash lock adds TF5.8/CT0.17/loguru0.7.3 for native packed31B-QAT support; all selected
+dependency metadata passes, but no new runtime or GPU qualification is implied.
+This is a separate library cohort from the interrupted TF5.5 stock reference.
+Prepare rank32/32768 E2B and31B sharded runners concurrently; use actual installed
+source gates and CUDA placement/update outcomes before sustained measurements.
+No GRPO optimization is admitted ahead of honest speed and learning baselines.
 
 The already-started vLLM head-gap diagnostic completed normally; no further GRPO
 optimization job is admitted before baseline work. Small-SFT metadata capturev3
