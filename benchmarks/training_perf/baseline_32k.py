@@ -240,7 +240,12 @@ def build():
         cards[2]['dependency'] = 'Task46 had zero rewards and correctly skipped its update. Task47 reference and empty-patch controls now pass; the fresh actor/learner continuation is being prepared. No qualified complete-cycle training MFU yet.'
         cards[2]['evidence'].append(link(task47))
     if cards[2]['current_experiment'] == 'baseline32k-small-grpo-TRAIN47-fullcycle-v12':
-        cards[2]['dependency'] = 'A fresh task47 cycle is running with six original attempts and the unchanged reward, score and zero-variance skip rules. Genuine learner updates and complete-cycle qualification remain pending.'
+        cards[2]['dependency'] = 'A fresh task47 cycle is running with six original attempts and actual behavior scores. Genuine learner updates and complete-cycle qualification remain pending.'
+    completed = RESEARCH/'baseline32k-small-grpo-task47-cycle12-readout-v1.json'
+    cycle = read(completed)
+    if cycle and cycle.get('operational_cycle_complete'):
+        cards[2]['dependency'] = 'Task47 completed in18.1 minutes with six zero rewards and no learner update. The original score comparison also fails. The next eligible training task is being prepared; no qualified complete-cycle result yet.'
+        cards[2]['evidence'].append(link(completed))
     cards[3]['evidence'] = [link(RESEARCH/'baseline32k-large-grpo-cycle-parent-complete-handoff-v2/handoff_result.json'),
         link(JOBS/'baseline32k-large-grpo-original-first-parallel-wave-cost-screen-v6/receipt.json'),
         link(RESEARCH/'baseline32k-large-grpo-cycle-cost6-parity-readout-v1.json'),
@@ -419,6 +424,12 @@ def build():
             activities.append(dict(label=f'Separate Unsloth reference: isolated package installation {version}',
                 at=install.get('finished_UTC'),status='completed' if install['passed'] else 'failed',
                 href=link(install_path)))
+    compatibility_path = RESEARCH/'baseline32k-unsloth-CPU-compatibility-controller-v1.json'
+    compatibility = read(compatibility_path)
+    if compatibility:
+        activities.append(dict(label='Separate Unsloth reference: CPU imports and tensor check; GPU model readiness unknown',
+            at=compatibility.get('finished_UTC'),status='completed' if compatibility['passed'] else 'failed',
+            href=link(compatibility_path)))
     return dict(schema='four_recipe32k_baseline_graphs_v1',refreshed_utc=datetime.now(timezone.utc).isoformat(),
         context_cap=32768,required_productive_seconds=600,panels=cards,activity=activities,
         local_scheduling=dict(observed_utc=queue.get('utc'),running=queue.get('running',[]),prepared=queue.get('pending',[]),idle_reason=queue.get('idle_reason'),availability=queue.get('availability'),scope='Availability is from owners and leases; low GPU activity does not release a leased card.'),

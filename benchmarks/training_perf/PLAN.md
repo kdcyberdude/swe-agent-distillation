@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 12 October 2026, 06:22 IST. The goal is active and incomplete.
+Updated: 12 October 2026, 06:49 IST. The goal is active and incomplete.
 
 ## Current priority and success criteria
 
@@ -120,6 +120,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    This rejects the simple default-split explanation at captured layer33;
    whole-pilot raw-gradient failure remains. Inspect the original/candidate
    full-path binding and first divergence; no new oracle, training or MFU claim.
+   CPU joins exclude different seeds/reset sources and pre-/post-reduction
+   gradient boundaries. Prepare one repetition1 ablation disabling nonreentrant
+   checkpoint early-stop, with passive replay/shared-KV metadata and original
+   raw-gradient checks before clip/Adam. The custom window Function saves a
+   different tensor set, which may change replay over mutable shared-KV state;
+   this is a hypothesis, not an established cause. Preserve full32K and all6
+   original warmup/reset paths; cap diagnostic100/110/120s and export raw grads.
 3. **Large GRPO correspondence.** The auxiliary-output diagnostic changed the
    original score by0.025623 and was rejected for layer attribution. The passive
    existing-cache check then completed in36.243s: exact original q/full sampler/
@@ -167,6 +174,21 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    by34.3%, versus1.21% for Q-only; layer21 KV-only changes4.46% versus0.80% Q-only.
    Past-window KV drift dominates amplification; identify its positions, source
    tokens/cache mapping and first upstream divergence before another model run.
+   Retained CPU localization identifies worst layer25 V at position1431, token
+   236761, with row relativeL2≈1.585. Both fresh and reused positions differ;
+   prefix reuse alone cannot explain this. The passive1430/1431 all60-stage
+   native capture passed in36.198s with original current/window hashes,
+   q/sampler/hidden/cache and actual token/position/live-slot calibration intact.
+   Fresh root checked853 learner pins/213.283MB and admitted the90s paired
+   original1646 learner diagnostic. No backward, Adam or new rollout is requested.
+   Its inherited821.842MB PM output is separate from128MiB diagnostic payload;
+   disk forecast+8GiB headroom was checked before admission.
+   The paired learner completed with the original q rejection unchanged. At
+   position1431, local layer20 output drift jumps to19.7% while current Q/KV drift
+   is≈1.4/1.6%; it grows further upstream of layer25. The layer20 full attended
+   window408..1431 is missing. Prepare only that additional window and own-input
+   reference/substitution, preserving original controls; this is not proof of
+   an attention-kernel error or a speed gain.
    The original q gate remains rejected, with0 backward/Adam. Diagnostic PM files
    add≈822MB per closed learner;128MiB was a payload reserve, not an aggregate cap.
    No shortened row, manufactured reward/update,
@@ -186,7 +208,21 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    remain intact. After installation and short diagnostic closures, fresh root
    admission passed and the bounded TRAIN47 full-cycle job was dispatched at
    06:18 IST. All0–5 stay exclusively reserved; actual actorGPU0/learnerGPU2.
-   Current work is fresh rollout/reward collection, not a qualified update or MFU.
+   The fresh job closed at06:36 IST in1087.427s: all six original grades are zero,
+   so the original zero-variance rule correctly skipped backward/Adam. The actual
+   behavior-score comparison has max error0.6985 above the original0.1 limit;
+   the clipped/off-policy route does not establish original on-policy equivalence.
+   Natural maxcontext5244 fits the32K cap but is not a dense32K workload. Only
+   partial actor/learner bandwidth coverage exists; whole-cycle MFU/quality remain
+   unknown. Canonical#48 requests_7433 belongs to the protected TEST cluster;
+   its preparation stopped before controls/actor/selection artifacts. Select the
+   next unchanged eligible TRAIN task, carrying31/40/43/46/47 exactly once and
+   preserving original rewards, fresh seeds and genuine-update requirements.
+   The six serial collector phases consumed963.132s (≈89% of whole-job time),
+   including generation, tools and grading. The actor already permits six
+   concurrent sequences. Prepare a concurrency2 scheduling plan with independent
+   seeds/receipts/containers and bounded aggregate host resources; do not label
+   collection time as pure inference or infer a speedup from concurrency alone.
 5. **Separate Unsloth reference.** The user confirmed official default notebooks
    and datasets as a separate cohort. Keep their default1024/8192 SFT and4096
    GRPO contexts separate from32K adaptations and native SWE/QAT. No official
@@ -205,9 +241,13 @@ endpoint reference, not a proven fabric ceiling. GPU busy percentage is separate
    Installation3 passed in282.233s, ending06:12 IST: installed inventory matches
    all101 pins and metadata dependency checks pass. Actual shared-quota usage
    5.579GB, peak memory11.434GB, no OOM, no GPU/model/dataset actions.
-   ABI/import/model readiness and convergence remain unknown. Prepare a cheap
-   isolated compatibility check; keep default notebooks/datasets as the user's
-   separate baseline. Retain original lock and label the effective v3 lock.
+   The actual CPU compatibility check passed in10.907s: all11 imports, CPU tensor
+   VJP and Gemma4 classes, observed RSS909.988MB, no CUDA initialization. This
+   does not qualify GPU kernels, Unsloth FastModel loading, training or convergence.
+   Prepare a cheap leased GPU readiness check using the installed isolated venv;
+   keep default notebooks/datasets as the user's separate baseline. Original RO
+   lock35feca... is distinct from effective executed v3 lock1188de...; source review
+   verifies both identities and exact101 inventory.
    Do not change the native vLLM environment or download the19GB model
    into the current low-headroom filesystem.
 
