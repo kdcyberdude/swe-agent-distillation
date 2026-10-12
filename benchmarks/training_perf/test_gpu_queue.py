@@ -317,3 +317,11 @@ def test_waiting_jobs_do_not_hash_inputs_during_busy_gpu_or_performance(setup, m
     assert set(dispatcher.running) == {"performance"}
     monkeypatch.setattr(queue, "sha", lambda _: pytest.fail("Active performance must not hash queued inputs"))
     dispatcher.tick()
+
+
+def test_two_hour_baseline_keeps_a_finite_duration_bound(setup):
+    _, job, _, _ = setup
+    admitted = job("two_hour_baseline", timeout=7200)
+    assert queue.validate(admitted) == admitted
+    with pytest.raises(ValueError, match="Invalid timeout_seconds"):
+        job("above_two_hours", timeout=7201)

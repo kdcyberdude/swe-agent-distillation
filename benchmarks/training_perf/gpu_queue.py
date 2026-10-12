@@ -130,7 +130,7 @@ def validate(job, *, verify_sources=True):
             or kind == "cpu" and indices or kind == "diagnostic" and not indices
             or kind == "performance" and indices != list(range(6))):
         raise ValueError("CPU jobs use no GPUs; diagnostics use distinct GPUs0–5; performance reserves all six")
-    for key, maximum in (("cpu_threads", 32), ("timeout_seconds", 3600)):
+    for key, maximum in (("cpu_threads", 32), ("timeout_seconds", 7200)):
         if type(job[key]) is not int or not 1 <= job[key] <= maximum:
             raise ValueError(f"Invalid {key}")
     threads = job.get("worker_threads", job["cpu_threads"])
