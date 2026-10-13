@@ -8,8 +8,12 @@ Tools for small/large Gemma SFT, complete-cycle GRPO experiments, and measuremen
 | --- | --- |
 | `prepare.py`, `prepare_varying.py` | Freeze admitted external SFT fixtures with exact tokenizer and target-mask checks |
 | `sft.py` | Small/large SFT runs, profiling, and optional adapter/quality readouts |
+| `small_sft_run.py`, `small_sft_attention.py`, `small_sft_attention_cache.py` | Resident E2B natural-32K SFT with opt-in native-forward/window-backward attention and selective output caching; see [usage and qualification](small_sft_README.md) |
+| `small_sft_readout.py` | Validate closed small-SFT600 evidence, common-window counters/energy, and matched held-out checkpoint provenance |
 | `run.py` | Bounded launch wrapper with source snapshots, GPU leases, and telemetry |
 | `gpu_queue.py` | Lease-aware admission and prepared bounded experiment dispatch |
+| `large_sft_run.py`, `large_sft_attention.py` | Queued natural-32K large SFT experiments with original or opt-in fused attention |
+| `large_sft_attention_probe.py`, `large_sft_quality.py`, `large_sft_readout.py` | Attention oracle checks, common-native held-out scoring, and closed-run MFU/energy accounting |
 | `references.json`, `energy.py`, `counter_windows.py` | Hardware references, energy, and measurement accounting |
 | `baseline_32k.py`, `improvement_timeline.py`, `simple_hardware_overview.py` | Build local evidence dashboards |
 | `research/README.md` | Durable user-provided paper/repository/tutorial index |
@@ -24,6 +28,8 @@ uv run --no-project --python benchmarks/.venv/bin/python python benchmarks/train
 ```
 
 Consult live owners and lab leases at admission/completion. Prepared jobs need pinned sources, a decision, and CPU/GPU/RAM/time/output bounds. Controlled performance comparisons reserve all GPUs0–5; disjoint diagnostic probes do not establish isolated timing. Monitoring stays local and quiet.
+
+`large_sft_run.py --plan PLAN --output OUTPUT` runs only through the queue with an explicit source-pinned plan. It preserves the six natural documents, QAT checkpoint, rank32 LoRA, original masked loss and AdamW. Pilot plans request a fixed number of genuine updates; sustained plans require at least600 post-warmup seconds. Optional held-out scoring runs after measurement and state export. `large_sft_readout.py --closed JOB --output REPORT` validates retained sources and reports conservative event and cumulative-energy bounds. Fused attention changes arithmetic and remains opt-in until its operation, training-quality and sustained-performance evidence is assessed separately.
 
 `prepare.py --context short` and `--context 8k` create bounded diagnostic fixtures from existing admitted `data/sft_seed/` windows and local tokenizers. They do not create a 32K workload. Use the [SFT data workflow](../sft_data/README.md) for admission/rebuilding, then inspect `sft.py --help` for the selected workload's explicit options.
 

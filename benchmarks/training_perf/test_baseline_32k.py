@@ -1,7 +1,7 @@
 import copy
 import unittest
 
-from baseline_32k import common600_memory_pct, sustained_mfu_status
+from baseline_32k import common600_memory_pct, small_sft_candidate_card, sustained_mfu_status
 
 
 class SustainedMeasurementTests(unittest.TestCase):
@@ -98,6 +98,41 @@ class SustainedMeasurementTests(unittest.TestCase):
             counters = self.counters()
             counters[-1]['windows'][-1]['DRAM_PCIe_read_write_GB_s_lower'] = value
             self.assertIsNone(common600_memory_pct(counters))
+
+    def candidate(self):
+        measured = self.measurement()
+        measured.update(schema='small_sft_closed600_readout_v1',
+            performance_milestone_over10_qualified=True, operation_numerical_qualified=True,
+            matched_update17_heldout_pilot_pass=True, counters=self.counters(), updates=29,
+            ingress_witnesses=[dict(utc_ns=1_000_000_000)],
+            numerical_scope='Operation only', quality_scope='Held-out pilot only', heldout_quality={})
+        for device in measured['counters']:
+            for window in device['windows']:
+                window['DRAM_PCIe_read_write_GB_s_upper'] = [130, 1, 1]
+        measured['energy'] = dict(scope='Same common windows', windows=[dict(index=index,
+            watts_lower=2000, watts_upper=2010, joules_lower=2000 * seconds, joules_upper=2010 * seconds)
+            for index, seconds in [(None, 600), *[(index, 60) for index in range(10)]]])
+        return measured
+
+    def test_candidate_requires_numerical_pilot_and_sustained_gates(self):
+        for key in ('performance_milestone_over10_qualified', 'operation_numerical_qualified',
+                    'matched_update17_heldout_pilot_pass'):
+            measured = self.candidate()
+            measured[key] = False
+            self.assertIsNone(small_sft_candidate_card(measured, '/evidence'))
+        measured = self.candidate()
+        measured['useful_FLOPs']['windows'][0]['full_six']['MFU_lower_pct'] = 9.9
+        self.assertIsNone(small_sft_candidate_card(measured, '/evidence'))
+
+    def test_candidate_preserves_common_window_ranges_without_midpoints(self):
+        card = small_sft_candidate_card(self.candidate(), '/evidence')
+        self.assertIsNone(card['average_power_watts'])
+        self.assertEqual(card['average_power_range'], [2000, 2010])
+        self.assertEqual(card['common600_energy_joules'], [1200000, 1206000])
+        self.assertEqual([len(card['charts'][key]) for key in ('mfu', 'bandwidth', 'power')], [10, 30, 10])
+        self.assertEqual(card['charts']['power'][0]['at'], '1970-01-01T00:01:01+00:00')
+        self.assertTrue(all(row['value'] is None for rows in card['charts'].values() for row in rows))
+        self.assertFalse(card['broader'])
 
 
 if __name__ == '__main__':

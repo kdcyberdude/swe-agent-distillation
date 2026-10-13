@@ -27,7 +27,27 @@ def transform(source):
         trainer.accelerator.backward(loss)
         synchronize_devices(torch)
         diag_trace.event('native_backward_returned')"""
-    after="""        from native_B1_learner_profile import NativeLearnerProfile
+    after="""        warm_started=time.monotonic()
+        diag_trace.event('native_fixture_warmup_begin')
+        with trainer.accelerator.autocast(),trainer.compute_loss_context_manager():warm_loss=trainer.compute_loss(model,inputs,return_outputs=False,num_items_in_batch=None)
+        diag_trace.event('native_fixture_warmup_loss_returned')
+        trainer.accelerator.backward(warm_loss)
+        synchronize_devices(torch)
+        diag_trace.event('native_fixture_warmup_backward_returned')
+        warm_gradients=[param.grad for param in trainable.values() if param.grad is not None]
+        assert warm_gradients and all(bool(torch.isfinite(value).all()) for value in warm_gradients)
+        warm_nonzero=any(bool((value!=0).any()) for value in warm_gradients)
+        assert warm_nonzero and bool(torch.isfinite(warm_loss.detach())) and trainer.optimizer is None
+        result['native_learner_warmup']=dict(seconds=time.monotonic()-warm_started,loss=float(warm_loss.detach()),
+            finite=True,nonzero_actual_gradient=True,actor_calls=0,optimizer_calls=0,
+            scope='One unchanged represented-input native loss/backward warmup, including existing observers and synchronization. No weight update, no RNG reseed, no timing qualification.')
+        model.zero_grad(set_to_none=True)
+        assert all(param.grad is None for param in trainable.values())
+        result['native_learner_warmup']['trainable_gradients_cleared_to_None']=True
+        del warm_loss,warm_gradients
+        publish()
+        diag_trace.event('native_profiled_learner_begin')
+        from native_B1_learner_profile import NativeLearnerProfile
         native_profile=NativeLearnerProfile(torch,result,Path('/output/native-B1-learner.trace.json'))
         native_profile.start()
         try:
@@ -42,7 +62,7 @@ def transform(source):
             native_profile.finish(native_error)
             raise
         else:native_profile.finish()"""
-    pairs=[('MAX_SECONDS=600','MAX_SECONDS=360'),('baseline32k_large_B1_tail_trim_learner_actual_v1','baseline32k_large_B1_tail_trim_learner_profile_actual_v1'),(before,after)]
+    pairs=[('MAX_SECONDS=600','MAX_SECONDS=420'),('baseline32k_large_B1_tail_trim_learner_actual_v1','baseline32k_large_B1_tail_trim_learner_profile_actual_v1'),(before,after)]
     changed=source
     for a,b in pairs:
         assert changed.count(a)==1,a[:100]

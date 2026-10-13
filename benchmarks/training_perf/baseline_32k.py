@@ -69,6 +69,56 @@ def sustained_mfu_status(measured, target):
     return dict(status=status, below_target_minutes=failed)
 
 
+def small_sft_candidate_card(measured, evidence_href):
+    """Publish a closed candidate only after its separate milestone and pilot gates."""
+    if not measured or measured.get('schema') != 'small_sft_closed600_readout_v1' or not all(
+            measured.get(key) is True for key in ('performance_milestone_over10_qualified',
+                'operation_numerical_qualified', 'matched_update17_heldout_pilot_pass')):
+        return None
+    if sustained_mfu_status(measured, 10)['status'] != 'mfu_met':
+        return None
+    work, energy = measured['useful_FLOPs'], measured['energy']
+    whole = work['whole']
+    power = next(row for row in energy['windows'] if row['index'] is None)
+    start = datetime.fromtimestamp(measured['ingress_witnesses'][0]['utc_ns'] / 1e9, timezone.utc)
+    charts = dict(mfu=[], bandwidth=[], power=[])
+    for window in work['windows']:
+        index, bounds = window['index'], window['full_six']
+        at = (start + timedelta(seconds=60 * (index + 1))).isoformat()
+        charts['mfu'].append(dict(at=at, value=None, lower=bounds['MFU_lower_pct'],
+            upper=bounds['MFU_upper_pct'], series='60-second MFU bounds', href=evidence_href,
+            note='Actual useful-work completion bounds; communication and waits included'))
+        devices = [next(row for row in device['windows'] if row['index'] == index)
+                   for device in measured['counters']]
+        for column, series, reference in [(0, 'Memory', 8400),
+                (1, 'PCIe read', 6 * 31.5076923077), (2, 'PCIe write', 6 * 31.5076923077)]:
+            charts['bandwidth'].append(dict(at=at, value=None,
+                lower=100 * sum(row['DRAM_PCIe_read_write_GB_s_lower'][column] for row in devices) / reference,
+                upper=100 * sum(row['DRAM_PCIe_read_write_GB_s_upper'][column] for row in devices) / reference,
+                series=series + ' · 60-second bounds', href=evidence_href,
+                note='Same common minute; straddling counter samples bounded without interpolation'))
+        watts = next(row for row in energy['windows'] if row['index'] == index)
+        charts['power'].append(dict(at=at, value=None, lower=watts['watts_lower'],
+            upper=watts['watts_upper'], series='Six boards · 60-second bounds', href=evidence_href,
+            note='Same common minute; bracketed cumulative board-energy counters'))
+    return dict(status='Measured · all ten minutes above 10% MFU · held-out pilot passed',
+        cohort='E2B BF16 natural32K; native local forward/window backward; sixteen cached attention outputs; GPUs0–5',
+        scope='Hybrid attention with sixteen cached outputs. Actual useful-work bounds over a common600 interval include validation, Adam, DDP, inter-update waits and observer overhead.',
+        average_mfu_pct=None, average_mfu_range=[whole['MFU_lower_pct'], whole['MFU_upper_pct']],
+        average_memory_pct=common600_memory_pct(measured['counters']),
+        memory_average_kind='common600 lower bound; straddling counter bytes bounded',
+        average_power_watts=None, average_power_range=[power['watts_lower'], power['watts_upper']],
+        average_power_scope_seconds=600, productive_seconds=600, updates=measured['updates'],
+        summary_scope='600-second common measurement · scope & evidence', input_tokens_per_second=None,
+        board_energy_scope=energy['scope'], common600_energy_joules=[power['joules_lower'], power['joules_upper']],
+        common600_power_watts=energy['windows'], minute_measurement=work,
+        counter_600_measurement=measured['counters'], charts=charts,
+        numerical=True, pilot=True, broader=False, numerical_scope=measured['numerical_scope'],
+        quality_scope=measured['quality_scope'], heldout_quality=measured['heldout_quality'],
+        sustained_mfu={str(target): sustained_mfu_status(measured, target) for target in (10, 15, 20, 25)},
+        dependency='The full 600-second interval and all ten minutes exceed 10% useful MFU. Retained attention forward/backward numerical checks and the external NLL pilot at update 17 passed. Broader training quality and convergence remain unqualified.')
+
+
 def build():
     cards = [dict(id=key, name=name, status='Awaiting a genuine 32K baseline',
                   average_mfu_pct=None, average_memory_pct=None, average_power_watts=None,
@@ -752,6 +802,10 @@ def build():
             sustained_mfu={str(target): sustained_mfu_status(None, target) for target in (10, 15, 20, 25)},
             charts=dict(mfu=[], bandwidth=[], power=[]), evidence=[],
             dependency='Bind useful prefill, decode, head and attention FLOPs to actual scheduler work, then measure the complete workload for 600 seconds and ten one-minute windows. Component profiles do not qualify a sustained baseline.'))
+    small_candidate_path = RESEARCH/'baseline32k-small-sft-hybrid-cache16-closed-readout-v1.json'
+    if candidate := small_sft_candidate_card(read(small_candidate_path), link(small_candidate_path)):
+        cards[0].update(candidate)
+        cards[0]['evidence'].append(link(small_candidate_path))
     panels = [cards[index] for index in (0, 1, 4, 5, 2, 3)]
     milestones = [dict(target_pct=target, mfu_consistency_met=all(
         card['sustained_mfu'][str(target)]['status'] == 'mfu_met' for card in panels),
@@ -777,25 +831,26 @@ const all=D.panels.flatMap(p=>Object.values(p.charts).flat()),ts=all.map(p=>Date
 const fmt=t=>new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}).format(new Date(t));
 const val=(x,s='%')=>x==null?'Unknown':x.toFixed(2)+s;
 const mfuVal=p=>p.average_mfu_range?p.average_mfu_range.map(x=>x.toFixed(2)).join('–')+'%':val(p.average_mfu_pct);
+const powerVal=p=>p.average_power_range?p.average_power_range.map(x=>x.toFixed(2)).join('–')+' W':val(p.average_power_watts,' W');
 document.querySelector('#refresh').textContent='Refreshed '+new Intl.DateTimeFormat('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'medium'}).format(new Date(D.refreshed_utc))+' IST';
 function element(tag,attrs={},parent){let e=document.createElementNS(ns,tag);for(const[k,v]of Object.entries(attrs))e.setAttribute(k,v);if(parent)parent.append(e);return e}
 function chart(box,points,kind,powerReference=3150){
-let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over actual IST time'});box.append(svg);let top=kind==='power'?Math.max(powerReference,...points.map(p=>p.value)):100;
+let svg=element('svg',{viewBox:'0 0 500 150',role:'img','aria-label':kind+' over actual IST time'});box.append(svg);let top=kind==='power'?Math.max(powerReference,...points.map(p=>p.upper??p.value??0)):100;
 let x=t=>42+438*(Date.parse(t)-lo)/Math.max(1,hi-lo),y=v=>115-100*v/top;
 for(let v of [0,top/2,top]){element('line',{x1:42,x2:480,y1:y(v),y2:y(v),stroke:'#eee'},svg);let text=element('text',{x:35,y:y(v)+4,'text-anchor':'end',fill:'#888','font-size':10},svg);text.textContent=Math.round(v)+(kind==='power'?'W':'%')}
 for(let[t,anchor]of [[lo,'start'],[(lo+hi)/2,'middle'],[hi,'end']]){let text=element('text',{x:42+438*(t-lo)/Math.max(1,hi-lo),y:139,'text-anchor':anchor,fill:'#888','font-size':10},svg);text.textContent=fmt(t)}
 if(!points.length){let text=element('text',{x:260,y:68,'text-anchor':'middle',fill:'#999','font-size':12},svg);text.textContent='No measured '+(kind==='mfu'?'workload MFU':kind==='bandwidth'?'byte bandwidth':'board power')+' yet';return}
 if(kind==='mfu'){element('line',{x1:42,x2:480,y1:y(25),y2:y(25),stroke:'#bbb','stroke-dasharray':'4 4'},svg);let text=element('text',{x:475,y:y(25)-4,'text-anchor':'end',fill:'#999','font-size':9},svg);text.textContent='25% target'}
-for(const p of points){if(p.value!=null||p.lower==null||p.upper==null)continue;let color=kind==='mfu'?'#3775ca':p.series.startsWith('Memory')?'#329b75':p.series.startsWith('PCIe read')?'#9b65ba':'#c27099';let a=element('a',{href:p.href,target:'_blank'},svg),l=element('line',{x1:x(p.at),x2:x(p.at),y1:y(p.lower),y2:y(p.upper),stroke:color,'stroke-width':5,'data-measurement':'range'},a),title=element('title',{},l);title.textContent=p.series+' · '+val(p.lower)+' to '+val(p.upper)+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;}
+for(const p of points){if(p.value!=null||p.lower==null||p.upper==null)continue;let color=kind==='mfu'?'#3775ca':kind==='power'?'#db9843':p.series.startsWith('Memory')?'#329b75':p.series.startsWith('PCIe read')?'#9b65ba':'#c27099';let a=element('a',{href:p.href,target:'_blank'},svg),l=element('line',{x1:x(p.at),x2:x(p.at),y1:y(p.lower),y2:y(p.upper),stroke:color,'stroke-width':5,'data-measurement':'range'},a),title=element('title',{},l);title.textContent=p.series+' · '+val(p.lower,kind==='power'?' W':'%')+' to '+val(p.upper,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;}
 let series={};for(const p of points)(series[p.series]??=[]).push(p);
 for(const[name,ps]of Object.entries(series)){let color=kind==='mfu'?'#3775ca':kind==='power'?'#db9843':name.startsWith('Memory')?'#329b75':name.startsWith('PCIe read')?'#9b65ba':'#c27099';
 let segment=[];function draw(){if(segment.length)element('polyline',{points:segment.map(p=>x(p.at)+','+y(p.value)).join(' '),fill:'none',stroke:color,'stroke-width':1.4,opacity:kind==='bandwidth'?.5:1},svg);segment=[]}for(const p of ps){if(p.value==null){draw();continue}segment.push(p)}draw();
 for(const p of ps){if(p.value==null)continue;let a=element('a',{href:p.href,target:'_blank'},svg),c=element('circle',{cx:x(p.at),cy:y(p.value),r:kind==='power'?1.5:3,fill:color},a);c.addEventListener('pointerenter',event=>{let t=document.querySelector('#tip');t.textContent=name+' · '+val(p.value,kind==='power'?' W':'%')+' · '+fmt(Date.parse(p.at))+' IST · '+p.note;t.style.display='block';t.style.left=Math.min(event.clientX+12,innerWidth-350)+'px';t.style.top=event.clientY+12+'px'});c.addEventListener('pointerleave',()=>document.querySelector('#tip').style.display='none')}}}
-for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+mfuVal(p)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+val(p.average_power_watts,' W')+'</b>Board power</span>';article.append(m);
+for(const p of D.panels){let article=document.createElement('article');article.dataset.recipe=p.id;let h=document.createElement('h2');h.textContent=p.name;article.append(h);let st=document.createElement('div');st.className='status';st.textContent=p.status;article.append(st);let m=document.createElement('div');m.className='metrics';m.innerHTML='<span><b>'+mfuVal(p)+'</b>Useful MFU</span><span><b>'+val(p.average_memory_pct)+'</b>Memory'+(p.memory_average_kind?' · lower bound':'')+'</span><span><b>'+powerVal(p)+'</b>Board power</span>';article.append(m);
 for(const[key,label]of [['mfu','Useful MFU · nominal BF16 reference = 100%'],['bandwidth','Bandwidth · memory / PCIe read / PCIe write'],['power','Power · '+(p.power_scope||'all allocated GPU boards')]]){let box=document.createElement('div');box.className='plot';let l=document.createElement('div');l.className='label';l.textContent=label;box.append(l);chart(box,p.charts[key],key,p.power_reference_watts);article.append(box)}
-let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence';detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?' · '+Math.round(p.input_tokens_per_second)+' input tokens/s · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
+let detail=document.createElement('details'),summary=document.createElement('summary');summary.textContent=p.summary_scope||(p.productive_seconds?Math.round(p.productive_seconds)+' seconds · '+p.updates+' real updates · scope & evidence':'Dependency & evidence');detail.append(summary);let note=document.createElement('p');note.textContent=(p.dependency||p.cohort||p.scope)+' · Current: '+(p.current_experiment||'None dispatched')+' · Next: '+(p.next_prepared_experiment||'No admitted job')+(p.productive_seconds?(p.input_tokens_per_second==null?'':' · '+Math.round(p.input_tokens_per_second)+' input tokens/s')+' · '+p.board_energy_scope:'');detail.append(note);for(const href of p.evidence){let a=document.createElement('a');a.href=href;a.target='_blank';a.textContent='Evidence';detail.append(a,document.createTextNode(' · '))}article.append(detail);document.querySelector('#panels').append(article)}
 const consistency=s=>s==='below_target'?'Below target':s==='mfu_met'?'MFU met · other checks separate':'Unproven';
-document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th>'+D.milestones.map(m=>'<th>'+m.target_pct+'% consistency</th>').join('')+'</tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+mfuVal(p)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+val(p.average_power_watts,' W')+'</td>'+D.milestones.map(m=>'<td>'+consistency(p.sustained_mfu[String(m.target_pct)].status)+'</td>').join('')+'</tr>').join('');
+document.querySelector('#summary').innerHTML='<tr><th>Recipe</th><th>Productive interval</th><th>MFU average</th><th>Memory average</th><th>Power average</th>'+D.milestones.map(m=>'<th>'+m.target_pct+'% consistency</th>').join('')+'</tr>'+D.panels.map(p=>'<tr><td>'+p.name+'</td><td>'+(p.productive_seconds?Math.round(p.productive_seconds)+'s':'Unknown')+'</td><td>'+mfuVal(p)+'</td><td>'+val(p.average_memory_pct)+(p.memory_average_kind?' ≥':'')+'</td><td>'+powerVal(p)+'</td>'+D.milestones.map(m=>'<td>'+consistency(p.sustained_mfu[String(m.target_pct)].status)+'</td>').join('')+'</tr>').join('');
 document.querySelector('#scope').textContent=D.reference_scope;for(const e of D.activity){let li=document.createElement('li'),a=document.createElement('a');a.href=e.href;a.textContent=(e.at?fmt(Date.parse(e.at))+' IST · ':'')+e.status+' · '+e.label;li.append(a);document.querySelector('#activity').append(li)}
 </script></html>'''
 
