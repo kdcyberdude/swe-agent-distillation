@@ -1,6 +1,6 @@
 # Active optimization plan
 
-Updated: 13 October 2026, 03:14 IST. The original six-recipe goal is incomplete.
+Updated: 13 October 2026, 08:33 IST. The original six-recipe goal is active and incomplete.
 
 ## Critical path
 
@@ -11,24 +11,39 @@ learner updates and complete cycles; throughput alone does not prove convergence
 
 1. Direct collectives: completed on physical GPUs2–5. The default control used
    host SHM despite CUDA peer flags; PHB eligibility plus disabled SHM passed
-   fresh all-rank admission and finalized P2P/CUMEM ring logs. Next: real packed
-   column/row forward/backward on this allocation, with the same transport guard
-   before large buffers. This qualifies observed ring routes, not all12peer paths.
+   fresh all-rank admission and finalized P2P/CUMEM ring logs. Packed column/row
+   forward and manual VJPs now passed on all four ranks at real 5376↔21504
+   projection dimensions and full token count. Next: the exact GELU-tanh MLP
+   block, then a memory-feasible model binding. This qualifies observed ring
+   routes, not all peer paths or complete distributed training.
 2. Local D256 attention: short forward/backward checks passed against the same
    represented-input FP32 reference. Original B2/T31488 forward passed on GPU4,
    saving10.99GiB of added peak allocation with matching native output onSM89
    andSM120. Component ratios were~3.71x and~1.15x respectively; whole-model
-   speed and training quality are unknown. Original B2 first-prefill model
-   integration is now queued. No eight-rollout rerun merely to test capacity.
+   speed and training quality are unknown. Original B2 integration returned five
+   local layers, then OOMed at the first global layer. Preserve this failure.
 3. Global D512 attention: native serial-B1 learner still OOMs at full context.
-   Scoped prealigned-bias integration is CPU-ready and the short constructor
-   passed both architectures. Verify actual module ownership and long memory
-   before model admission; online grouped attention remains a separate kernel
-   hypothesis requiring forward and all input-gradient qualification.
+   The prealigned bias still triggered an additional native allocation. Direct
+   grouped online forward passed six short cases on SM120. An eight-warp launch
+   removed compiler spills. Full B2/Q31488/K32511 forward then passed with
+   a 6.29GiB peak and selected-row FP32 agreement on SM120. SM89 and original
+   model-mask binding are next. Backward remains unqualified and must not be
+   routed through this kernel.
 4. Packed TP: canonical group32 signed-nibble repack and rank32 column/row math
-   passed18native/shard numerical sets. Distributed execution, SM120 TinyGEMM,
-   full-model tensor parallel binding, optimizer and training quality remain
-   unqualified. Preserve FP32 LoRA reductions and logical gradient norm once.
+   passed local and four-rank numerical sets including SM120 TinyGEMM. Full-model
+   tensor parallel binding, optimizer and training quality remain unqualified.
+   Preserve FP32 LoRA reductions and logical gradient norm once.
+5. Baseline critical path: small calibrated G8 completed six cycles/four verified
+   updates and 900 seconds of byte/power measurement. All 35 decoder layers are
+   on GPU0. Generation is 35.2% of that window; training-call time outside rollout
+   is 63.5%. Core MFU estimates and interpolated minute values cannot qualify
+   the sustained milestone. Large G8 still needs a working full learner cycle.
+6. Native learner capacity: removing only masked trailing PAD positions passed
+   native attention forward/dQ/dK/dV on SM89/SM120, including the window boundary.
+   The bounded full-length B1 replay passed native loss/backward with finite
+   nonzero gradients and all936 trace events closed. Another owner has started
+   the original-sampled G8 pilot with the same trim; its source review passed.
+   Reuse that result instead of dispatching a duplicate. No optimizer ran in B1.
 
 ## Resource plan
 
@@ -37,14 +52,17 @@ CPU43/44/45, one thread and<=2GiB each. Root usesCPU46. No agent installs packag
 changes pinned sources or dispatches GPU jobs. GPU6 is excluded. New outputs use
 bounded storage on/alex and the verified read-only copied runtime.
 
-At21:43UTC, the shared queue still reserved GPUs0–5 for the isolated
-rl32k-longbench-small-sustained900-calibration-group8-v3 run. This is a lease
-snapshot, not continuing authority; check fresh status at admission/completion.
-D512 online forward onGPU0 and TP4 packed forward/backward onGPUs2–5 are queued
-to run concurrently when compatible leases release. TP4v2 hit a proved8GiB
-host-memory OOM before rank receipts; v3 changes only that host limit to16GiB.
-A separate prepared large calibrationv4 precedes our all-six originalB2
-first-prefill allocation probe in the shared queue. Preserve every running source.
+This turn closed passing two-card padding numerics, the eight-warp screen,
+full-shape online attention on GPU0, real projections on GPUs2–5, and the native
+B1 learner replay. The all-six G8 pilot is running. SM89 attention and the sharded
+MLP are frozen and queued behind it. Three agents prepare original-model attention
+binding, review the baseline, and derive a feasible concurrent model split.
+Equal TP3 cannot divide this model's attention heads; TP2 has clean divisibility.
+A strictly one-GPU-at-a-time BF16 path has a conditional18.64% all-six MFU ceiling,
+so local kernel gains alone cannot meet25%. Actual overlap remains to be profiled.
+Admit only frozen sources;
+check fresh owners/leases at every admission. No expired keeper is required by
+the copied-runtime bridge. Preserve every running source and retained failure.
 All-six performance comparisons exclude competing experiments. Low utilization
 never releases a reserved card. Keep monitoring local and quiet.
 
@@ -78,13 +96,17 @@ hardware limit. Dashboard maintenance only uses retained evidence.
 
 ## Current evidence
 
-- Handoff: research/baseline32k-baseline-first-resume-state-v13.json
+- Current handoff: research/baseline32k-baseline-first-resume-state-v14.json
 - Direct routing: research/baseline32k-TP4-current-fabric-closed-readout-v7.json
 - Long local attention: research/baseline32k-large-banded-prefill-long-shape-closed-readout-v2.json
-- Shard math: research/baseline32k-TP4-packed-LoRA-operation-closed-readout-v1.json
+- Shard math: research/baseline32k-TP4-packed-LoRA-distributed-operation-closed-readout-v3.json
+- Real projections: research/baseline32k-TP4-real-projection-operation-closed-readout-v2.json
+- Small baseline: research/baseline32k-small-calibrated-phase-closed-readout-v1.json
+- Padding numerics: research/baseline32k-native-tail-trim-attention-closed-readout-v2.json
+- Full native learner: research/baseline32k-large-B1-tail-trim-learner-closed-readout-v1.json
+- Concurrent model capacity: research/baseline32k-large-TP-SP-PP-memory-plan-v1.json
 - Native learner failure: research/baseline32k-foreign-group8-cost-v6-closed-audit-v3.json
 - Progress: http://127.0.0.1:8878/benchmarks/results/training_perf/baseline_32k.html
 
 History stays in receipts, snapshots and commits. Preserve the original objective
-and usage accounting. The goal service still reports its maintenance pause;
-automatic goal turns need app resume, while authorized manual work continues.
+and usage accounting. The goal service reports active; continue the full goal.

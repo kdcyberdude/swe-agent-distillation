@@ -696,6 +696,47 @@ def build():
     guard_audit_path = RESEARCH/'baseline32k-large-native-calibration-first-learner-guard-audit-v3.json'
     if read(guard_audit_path):
         cards[3]['evidence'].append(link(guard_audit_path))
+    calibrated_path = RESEARCH/'baseline32k-small-calibrated-phase-closed-readout-v1.json'
+    if calibrated := read(calibrated_path):
+        cards[2]['evidence'].append(link(calibrated_path))
+        curves = RESEARCH/'rl32k_extra_models_20261012/readout_v5/gemma4_e2b_calibrated_sustained900_counter_v2_runtime4_actual/curves.svg'
+        if curves.exists():
+            cards[2]['evidence'].append(link(curves))
+        cards[2]['provisional_calibrated_baseline'] = calibrated
+        cards[2]['dependency'] = ('Separate calibrated G8 cohort completed six cycles and four verified effective updates. '
+            '900-second byte and energy measurements are retained. Core-matrix MFU is an estimate; '
+            'minute MFU is cycle interpolation, so sustained useful-MFU milestones and convergence remain unqualified. '
+            'All 35 decoder layers reside on GPU0; generation occupies 35% of the measured window.')
+        activities.append(dict(label='Small calibrated G8: 900-second measurement with verified learner updates; placement imbalance and learner time dominate the next optimization decision',
+            at=calibrated['window_UTC'], status='measured', href=link(calibrated_path)))
+    for name, label in [
+        ('baseline32k-TP4-packed-LoRA-distributed-operation-closed-readout-v3.json', 'Four-GPU packed LoRA forward and manual gradients passed through direct P2P; full model and optimizer remain unqualified'),
+        ('baseline32k-TP4-real-projection-operation-closed-readout-v2.json', 'Actual model-sized sharded projections passed forward and gradient checks; full-length native controls exceeded their allocation cap, so no full-length speedup ratio is claimed'),
+        ('baseline32k-native-tail-trim-attention-closed-readout-v2.json', 'Removing masked trailing padding passed native attention forward and gradient checks on both architectures; full learner fit is next'),
+    ]:
+        evidence = RESEARCH/name
+        if result := read(evidence):
+            cards[3]['evidence'].append(link(evidence))
+            activities.append(dict(label=label, at=(result.get('queue') or result.get('queue_receipt'))['finished_utc'], status='validated', href=link(evidence)))
+    joint_path = RESEARCH/'baseline32k-large-joint-first-prefill-closed-readout-v1.json'
+    if read(joint_path):
+        cards[3]['evidence'].append(link(joint_path))
+        cards[3]['dependency'] = ('Five local attention layers returned, then the first global attention layer ran out of memory. '
+            'Direct grouped attention and removal of masked learner padding are being tested independently. '
+            'No qualified complete-cycle result yet.')
+    long_path = RESEARCH/'baseline32k-D512-online-GQA-prefill-long-shape-closed-readout-v1.json'
+    if result := read(long_path):
+        cards[3]['evidence'].append(link(long_path))
+        activities.append(dict(label='Full-length grouped attention forward passed on RTX 5090; synthetic-mask capacity and selected-row agreement only, model and backward unqualified',
+            at=result['queue_finished_UTC'], status='validated', href=link(long_path)))
+    learner_path = RESEARCH/'baseline32k-large-B1-tail-trim-learner-closed-readout-v1.json'
+    if result := read(learner_path):
+        cards[3]['evidence'].append(link(learner_path))
+        cards[3]['dependency'] = ('Removing nine masked trailing tokens allowed native full-length B1 loss and backward to finish with finite nonzero gradients. '
+            'This diagnostic performed no optimizer update. The original-sampled G8 pilot is the next complete-cycle gate. '
+            'No qualified complete-cycle result yet.')
+        activities.append(dict(label='Large native learner: masked-tail trim passed full-length loss/backward capacity; no optimizer or complete-cycle qualification',
+            at=result['queue']['finished_UTC'], status='validated', href=link(learner_path)))
     for version in (1,2):
         install_path = RESEARCH/f'baseline32k-unsloth-large-package-install-v{version}.json'
         install = read(install_path)
