@@ -37,6 +37,8 @@ Consult live owners and lab leases at admission/completion. Prepared jobs need p
 
 Receipts, queue state, dashboards, and source snapshots live in the ignored `benchmarks/results/training_perf/` tree. Historical research proposals/readouts and PLAN/STATUS/history logs remain local; fresh clones contain maintained runtime dependencies and the durable research index, not those old artifacts. Read actual receipts for state and scope.
 
+On this workstation, `benchmarks/results/` is a local symlink into `/alex/gemma_swe_artifacts/benchmarks/results/`. The queue and bounded launcher default temporary files and TorchInductor/Triton/CUDA caches to each run directory, preserving explicitly configured environment paths. Use `/alex/gemma_swe_artifacts/` for explicit training outputs and per-run caches. Historical disposable outputs were cleared on 2026-10-13; preserve downloaded models/datasets and rebuild any retired control needed by a new experiment.
+
 See [dashboard operation](improvement_timeline_README.md) to build or inspect retained measurements. Missing evidence stays unknown; separate provisional performance, numerical qualification, and training quality.
 
 ## CPU checks

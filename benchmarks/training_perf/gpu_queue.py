@@ -344,6 +344,11 @@ class Dispatcher:
             env.update(NCCL_P2P_LEVEL="SYS", NCCL_DEBUG="INFO", NCCL_DEBUG_SUBSYS="INIT,GRAPH,P2P,SHM")
             env.update(job.get("environment", {}))
             env.update({key: str(job.get("worker_threads", job["cpu_threads"])) for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS")})
+            for key, relative in (("TMPDIR", "tmp"), ("TORCHINDUCTOR_CACHE_DIR", "cache/torchinductor"),
+                                  ("TRITON_CACHE_DIR", "cache/triton"), ("CUDA_CACHE_PATH", "cache/cuda")):
+                cache = directory / relative
+                cache.mkdir(parents=True, exist_ok=True)
+                env.setdefault(key, str(cache))
             log = (directory / "log.txt").open("x")
             stack.callback(log.close)
             process = subprocess.Popen(command, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT,
@@ -356,7 +361,7 @@ class Dispatcher:
                 "job_sha256": sha(directory / "job.json"),
                 "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(),
                 "loaded_driver": Path("/proc/driver/nvidia/version").read_text() if Path("/proc/driver/nvidia/version").exists() else None,
-                "environment": {key: value for key, value in env.items() if key.startswith(("CUDA_", "NCCL_", "CUBLAS_", "PYTORCH_", "OMP_", "MKL_", "OPENBLAS_"))},
+                "environment": {key: value for key, value in env.items() if key in ("TMPDIR", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR") or key.startswith(("CUDA_", "NCCL_", "CUBLAS_", "PYTORCH_", "OMP_", "MKL_", "OPENBLAS_"))},
                 "source_sha256": job["source_sha256"], "decision": job["decision"]}, exclusive=True)
             ready.unlink()
             self.event("job_started", label=job["label"], pid=process.pid, gpus=job["gpus"])

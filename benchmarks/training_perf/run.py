@@ -79,6 +79,11 @@ def main():
         # Explicit settings keep inherited shell configuration out of the comparison.
         for key in ("NCCL_P2P_DISABLE", "CUBLAS_WORKSPACE_CONFIG", "PYTORCH_CUDA_ALLOC_CONF", "PYTORCH_ALLOC_CONF"):
             env.pop(key, None)
+        for key, relative in (("TMPDIR", "tmp"), ("TORCHINDUCTOR_CACHE_DIR", "cache/torchinductor"),
+                              ("TRITON_CACHE_DIR", "cache/triton"), ("CUDA_CACHE_PATH", "cache/cuda")):
+            cache = output / relative
+            cache.mkdir(parents=True, exist_ok=True)
+            env.setdefault(key, str(cache))
         command = [x.replace("{output}", str(output)) for x in command]
         sources = [p for p in Path(__file__).parent.iterdir() if p.suffix in (".py", ".cu")]
         record = {"label": args.label, "started_utc": datetime.now(timezone.utc).isoformat(),
@@ -88,7 +93,7 @@ def main():
                   "loaded_driver": Path("/proc/driver/nvidia/version").read_text(), "owners_before": owners,
                   "source_sha256": {p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                     for p in sources},
-                  "environment": {k: v for k, v in env.items() if k.startswith(("CUDA_", "NCCL_", "OMP_", "MKL_", "PYTORCH_"))}}
+                  "environment": {k: v for k, v in env.items() if k in ("TMPDIR", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR") or k.startswith(("CUDA_", "NCCL_", "OMP_", "MKL_", "PYTORCH_"))}}
         snapshot = output / "code"
         snapshot.mkdir()
         for path in sources:

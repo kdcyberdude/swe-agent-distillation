@@ -143,8 +143,10 @@ def test_debounce_and_goal_pause(setup, monkeypatch):
     assert json.loads((dispatcher.queue / "status.json").read_text())["paused"]
 
 
-def test_disjoint_jobs_release_reservations_and_record_environment(setup):
+def test_disjoint_jobs_release_reservations_and_record_environment(setup, monkeypatch):
     dispatcher, job, snapshot, _ = setup
+    for key in ("TMPDIR", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR", "CUDA_CACHE_PATH"):
+        monkeypatch.delenv(key, raising=False)
     job("left", "diagnostic", [0])
     job("right", "diagnostic", [1])
     job("overlap", "diagnostic", [0])
@@ -156,6 +158,11 @@ def test_disjoint_jobs_release_reservations_and_record_environment(setup):
     launch = json.loads((dispatcher.queue / "jobs/left/launch.json").read_text())
     assert launch["environment"]["CUDA_VISIBLE_DEVICES"] == queue.UUIDS[0]
     assert launch["environment"]["NCCL_P2P_LEVEL"] == "SYS"
+    for key, relative in (("TMPDIR", "tmp"), ("TORCHINDUCTOR_CACHE_DIR", "cache/torchinductor"),
+                          ("TRITON_CACHE_DIR", "cache/triton"), ("CUDA_CACHE_PATH", "cache/cuda")):
+        expected = dispatcher.queue / "jobs/left" / relative
+        assert launch["environment"][key] == str(expected)
+        assert expected.is_dir()
     assert launch["uuids"] == [queue.UUIDS[0]] and launch["boot_id"]
     assert [event["event"] for event in events(dispatcher)].count("job_finished") == 2
 

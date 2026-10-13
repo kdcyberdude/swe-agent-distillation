@@ -32,6 +32,10 @@ kaggle models instances versions download \
 
 The local evaluator also needs the snapshots, wheels, and sandbox files from that download. SFT preparation needs its documented external corpus and local tokenizer checkpoints.
 
+Generated experiment outputs belong on `/alex/gemma_swe_artifacts/`. On this workstation, `benchmarks/results/`, `grpo_workstation_lab/experiments/`, and `openscience_workstation_lab/experiments/` point to directories there through local symlinks, so existing launch commands retain their paths. Put explicit output directories and per-run caches on `/alex` as well. Downloaded models, datasets, and working environments stay intact.
+
+Disposable historical experiment artifacts were cleared on 2026-10-13. Their source code is preserved in Git, including the code-only archive at `benchmarks/code_backup/20261013/experiment-code.tar.gz` and its manifest. Extract the archive into a recovery directory to inspect the original paths; it contains source files, not weights or training states. Historical result references may require a fresh experiment.
+
 ## Tests
 
 ```sh
