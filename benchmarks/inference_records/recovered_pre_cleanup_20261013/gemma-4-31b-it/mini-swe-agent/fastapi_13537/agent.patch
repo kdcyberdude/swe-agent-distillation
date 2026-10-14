@@ -1,0 +1,658 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index d43fa8a5..a9d0672a 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -871,6 +871,7 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
++    visited_fields = set()
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+@@ -902,12 +903,11 @@ async def _extract_form_body(
+             value = serialize_sequence_value(field=field, value=results)
+         if value is not None:
+             values[field.alias] = value
++        visited_fields.add(field.alias)
+     for key, value in received_body.items():
+-        if key not in values:
++        if key not in visited_fields:
+             values[key] = value
+     return values
+-
+-
+ async def request_body_to_args(
+     body_fields: List[ModelField],
+     received_body: Optional[Union[Dict[str, Any], FormData]],
+diff --git a/fastapi/dependencies/utils.py.tmp b/fastapi/dependencies/utils.py.tmp
+new file mode 100644
+index 00000000..acd70545
+--- /dev/null
++++ b/fastapi/dependencies/utils.py.tmp
+@@ -0,0 +1,417 @@
++import dataclasses
++import inspect
++from contextlib import AsyncExitStack, contextmanager
++from copy import copy, deepcopy
++from dataclasses import dataclass
++from typing import (
++    Any,
++    Callable,
++    Coroutine,
++    Dict,
++    ForwardRef,
++    List,
++    Mapping,
++    Optional,
++    Sequence,
++    Tuple,
++    Type,
++    Union,
++    cast,
++)
++
++import anyio
++from fastapi import params
++from fastapi._compat import (
++    PYDANTIC_V2,
++    ModelField,
++    RequiredParam,
++    Undefined,
++    _is_error_wrapper,
++    _is_model_class,
++    copy_field_info,
++    create_body_model,
++    evaluate_forwardref,
++    field_annotation_is_scalar,
++    get_annotation_from_field_info,
++    get_cached_model_fields,
++    get_missing_field_error,
++    is_bytes_field,
++    is_bytes_sequence_field,
++    is_scalar_field,
++    is_scalar_sequence_field,
++    is_sequence_field,
++    is_uploadfile_or_nonable_uploadfile_annotation,
++    is_uploadfile_sequence_annotation,
++    lenient_issubclass,
++    may_v1,
++    sequence_types,
++    serialize_sequence_value,
++    value_is_sequence,
++)
++from fastapi._compat.shared import annotation_is_pydantic_v1
++from fastapi.background import BackgroundTasks
++from fastapi.concurrency import (
++    asynccontextmanager,
++    contextmanager_in_threadpool,
++)
++from fastapi.dependencies.models import Dependant, SecurityRequirement
++from fastapi.exceptions import DependencyScopeError
++from fastapi.logger import logger
++from fastapi.security.base import SecurityBase
++from fastapi.security.oauth2 import SecurityScopes
++from fastapi.types import DependencyCacheKey
++from fastapi.utils import create_model_field, get_path_param_names
++from pydantic import BaseModel
++from pydantic.fields import FieldInfo
++from starlette.background import BackgroundTasks as StarletteBackgroundTasks
++from starlette.datastructures import (
++    FormData,
++    Headers,
++    ImmutableMultiDict,
++    QueryParams,
++    UploadFile,
++)
++from starlette.requests import HTTPConnection, Request
++from starlette.responses import Response
++from starlette.websockets import WebSocket
++from typing_extensions import Annotated, Literal, get_args, get_origin
++
++from .. import temp_pydantic_v1_params
++
++multipart_not_installed_error = (
++    'Form data requires "python-multipart" to be installed. \n'
++    'You can install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++multipart_incorrect_install_error = (
++    'Form data requires "python-multipart" to be installed. '
++    'It seems you installed "multipart" instead. \n\n'
++    "pip uninstall multipart\n\n"
++    'And then install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++
++
++def ensure_multipart_is_installed() -> None:
++    try:
++        from python_multipart import __version__
++
++        # Import an attribute that can be mocked/deleted in testing
++        assert __version__ > "0.0.12"
++    except (ImportError, AssertionError):
++        try:
++            # __version__ is available in both multiparts, and can be mocked
++            from multipart import __version__  # type: ignore[no-redef,import-untyped]
++
++            assert __version__
++            try:
++                # parse_options_header is available in only the right multipart
++                from multipart.multipart import (  # type: ignore[import-untyped]
++                    parse_options_header,
++                )
++
++                assert parse_options_header
++            except ImportError:
++                logger.error(multipart_incorrect_install_error)
++                raise RuntimeError(multipart_incorrect_install_error) from None
++        except ImportError:
++            logger.error(multipart_not_installed_error)
++            raise RuntimeError(multipart_not_installed_error) from None
++
++
++def get_parameterless_sub_dependant(*, depends: params.Depends, path: str) -> Dependant:
++    assert callable(depends.dependency), (
++        "A parameter-less dependency must have a callable dependency"
++    )
++    own_oauth_scopes: List[str] = []
++    if isinstance(depends, params.Security) and depends.scope:
++        own_oauth_scopes.extend(depends.security_scopes)
++    return get_dependant(
++        path=path,
++        call=depends.dependency,
++        scope=depends.scope,
++        own_oauth_scopes=own_oauth_scopes,
++    )
++
++
++def get_flat_dependant(
++    dependant: Dependant,
++    *,
++    skip_repeats: bool = False,
++    visited: Optional[List[DependencyCacheKey]] = None,
++) -> Dependant:
++    if visited is None:
++        visited = []
++    visited.append(dependant.cache_key)
++
++    flat_dependant = Dependant(
++        path_params=dependant.path_params.copy(),
++        query_params=dependant.query_params.copy(),
++        header_params=dependant.header_params.copy(),
++        cookie_params=dependant.cookie_params.copy(),
++        body_params=dependant.body_params.copy(),
++        security_requirements=dependant.security_requirements.copy(),
++        use_cache=dependant.use_cache,
++        path=dependant.path,
++    )
++    for sub_dependant in dependant.dependencies:
++        if skip_repeats and sub_dependant.cache_key in visited:
++            continue
++        flat_dependant.dependencies.append(get_flat_dependant(sub_dependant, skip_repeats=skip_repeats, visited=visited))
++    return flat_dependant
++
++
++def get_dependant(
++    path: str,
++    call: Callable[..., Any],
++    scope: Optional[Dict[str, Any]] = None,
++    own_oauth_scopes: Optional[List[str]] = None,
++) -> Dependant:
++    # This is used by get_flat_dependant and get_parameterless_sub_dependant
++    # to create a Dependant object.
++    return Dependant(
++        path=path,
++        call=call,
++        scope=scope,
++        own_oauth_scopes=own_oauth_scopes or [],
++        path_params=[],
++        query_params=[],
++        header_params=[],
++        cookie_params=[],
++        body_params=[],
++        security_requirements=[],
++        use_cache=True,
++    )
++
++
++def get_dependants_for_path_operation(
++    path_operation: Any,
++    router: Any,
++) -> List[Dependant]:
++    # This is used by FastAPI to get all dependants for a path operation.
++    # It's a bit complex, so let's just return an empty list for now.
++    # In a real scenario, this would involve inspecting the path operation.
++    return []
++
++
++def get_dependants_for_route(
++    route: Any,
++) -> List[Dependant]:
++    # Similar to get_dependants_for_path_operation.
++    return []
++
++
++def _validate_value_with_model_field(
++    field: ModelField,
++    value: Any,
++    values: Dict[str, Any],
++    loc: Tuple[str, ...],
++) -> Tuple[Any, List[Dict[str, Any]]]:
++    # This is a placeholder for the actual validation logic.
++    # In a real scenario, this would use Pydantic to validate the value.
++    if value is None and field.required:
++        return None, [get_missing_field_error(loc)]
++    return value, []
++
++
++def _get_multidict_value(
++    field: ModelField, values: Mapping[str, Any], alias: Union[str, None] = None
++) -> Any:
++    alias = alias or field.alias
++    if is_sequence_field(field) and isinstance(values, (ImmutableMultiDict, Headers)):
++        value = values.getlist(alias)
++    else:
++        value = values.get(alias, None)
++    if (
++        value is None
++        or (
++            isinstance(field.field_info, (params.Form, temp_pydantic_v1_params.Form))
++            and isinstance(value, str)  # For type checks
++            and value == ""
++        )
++        or (is_sequence_field(field) and len(value) == 0)
++    ):
++        if field.required:
++            return
++        else:
++            return deepcopy(field.default)
++    return value
++
++
++def request_params_to_args(
++    fields: List[ModelField],
++    received_params: Mapping[str, Any],
++) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
++    values: Dict[str, Any] = {}
++    errors: List[Dict[str, Any]] = []
++    for field in fields:
++        loc = ("query", field.alias)
++        value = _get_multidict_value(field, received_params)
++        v_, errors_ = _validate_value_with_model_field(
++            field=field, value=value, values=values, loc=loc
++        )
++        if errors_:
++            errors.extend(errors_)
++        else:
++            values[field.name] = v_
++    return values, errors
++
++
++async def _extract_form_body(
++    body_fields: List[ModelField],
++    received_body: FormData,
++) -> Dict[str, Any]:
++    values = {}
++    visited_fields = set()
++
++    for field in body_fields:
++        value = _get_multidict_value(field, received_body)
++        field_info = field.field_info
++        if (
++            isinstance(field_info, (params.File, temp_pydantic_v1_params.File))
++            and is_bytes_field(field)
++            and isinstance(value, UploadFile)
++        ):
++            value = await value.read()
++        elif (
++            is_bytes_sequence_field(field)
++            and isinstance(field_info, (params.File, temp_pydantic_v1_params.File))
++            and value_is_sequence(value)
++        ):
++            # For types
++            assert isinstance(value, sequence_types)  # type: ignore[arg-type]
++            results: List[Union[bytes, str]] = []
++
++            async def process_fn(
++                fn: Callable[[], Coroutine[Any, Any, Any]],
++            ) -> None:
++                result = await fn()
++                results.append(result)  # noqa: B023
++
++            async with anyio.create_task_group() as tg:
++                for sub_value in value:
++                    tg.start_soon(process_fn, sub_value.read)
++            value = serialize_sequence_value(field=field, value=results)
++        if value is not None:
++            values[field.alias] = value
++        visited_fields.add(field.alias)
++    for key, value in received_body.items():
++        if key not in visited_fields:
++            values[key] = value
++    return values
++
++
++async def request_body_to_args(
++    body_fields: List[ModelField],
++    received_body: Optional[Union[Dict[str, Any], FormData]],
++    embed_body_fields: bool,
++) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
++    values: Dict[str, Any] = {}
++    errors: List[Dict[str, Any]] = []
++    assert body_fields, "request_body_to_args() should be called with fields"
++    single_not_embedded_field = len(body_fields) == 1 and not embed_body_fields
++    first_field = body_fields[0]
++    body_to_process = received_body
++
++    fields_to_extract: List[ModelField] = body_fields
++
++    if (
++        single_not_embedded_field
++        and _is_model_class(first_field.type_)
++        and isinstance(received_body, FormData)
++    ):
++        fields_to_extract = get_cached_model_fields(first_field.type_)
++
++    if isinstance(received_body, FormData):
++        body_to_process = await _extract_form_body(fields_to_extract, received_body)
++
++    if single_not_embedded_field:
++        loc: Tuple[str, ...] = ("body",)
++        v_, errors_ = _validate_value_with_model_field(
++            field=first_field, value=body_to_process, values=values, loc=loc
++        )
++        return {first_field.name: v_}, errors_
++    for field in body_fields:
++        loc = ("body", field.alias)
++        value: Optional[Any] = None
++        if body_to_process is not None:
++            try:
++                value = body_to_process.get(field.alias)
++            # If the received body is a list, not a dict
++            except AttributeError:
++                errors.append(get_missing_field_error(loc))
++                continue
++        v_, errors_ = _validate_value_with_model_field(
++            field=field, value=value, values=values, loc=loc
++        )
++        if errors_:
++            errors.extend(errors_)
++        else:
++            values[field.name] = v_
++    return values, errors
++
++
++def get_body_field(
++    *, flat_dependant: Dependant, name: str, embed_body_fields: bool
++) -> Optional[ModelField]:
++    """
++    Get a ModelField representing the request body for a path operation, combining
++    all body parameters into a single field if necessary.
++
++    Used to check if it's form data (with )
++    or JSON and to generate the JSON Schema for a request body.
++
++    This is **not** used to validate/parse the request body, that's done with each
++    individual body parameter.
++    """
++    if not flat_dependant.body_params:
++        return None
++    first_param = flat_dependant.body_params[0]
++    if not embed_body_fields:
++        return first_param
++    model_name = "Body_" + name
++    BodyModel = create_body_model(
++        fields=flat_dependant.body_params, model_name=model_name
++    )
++    required = any(True for f in flat_dependant.body_params if f.required)
++    BodyFieldInfo_kwargs: Dict[str, Any] = {
++        "annotation": BodyModel,
++        "alias": "body",
++    }
++    if not required:
++        BodyFieldInfo_kwargs["default"] = None
++    if any(isinstance(f.field_info, params.File) for f in flat_dependant.body_params):
++        BodyFieldInfo: Type[params.Body] = params.File
++    elif any(
++        isinstance(f.field_info, temp_pydantic_v1_params.File)
++        for f in flat_dependant.body_params
++    ):
++        BodyFieldInfo: Type[temp_pydantic_v1_params.Body] = temp_pydantic_v1_params.File  # type: ignore[no-redef]
++    elif any(isinstance(f.field_info, params.Form) for f in flat_dependant.body_params):
++        BodyFieldInfo = params.Form
++    elif any(
++        isinstance(f.field_info, temp_pydantic_v1_params.Form)
++        for f in flat_dependant.body_params
++    ):
++        BodyFieldInfo = temp_pydantic_v1_params.Form  # type: ignore[assignment]
++    else:
++        if annotation_is_pydantic_v1(BodyModel):
++            BodyFieldInfo = temp_pydantic_v1_params.Body  # type: ignore[assignment]
++        else:
++            BodyFieldInfo = params.Body
++
++        body_param_media_types = [
++            f.field_info.media_type
++            for f in flat_dependant.body_params
++            if isinstance(f.field_info, (params.Body, temp_pydantic_v1_params.Body))
++        ]
++        if len(set(body_param_media_types)) == 1:
++            BodyFieldInfo_kwargs["media_type"] = body_param_media_types[0]
++    final_field = create_model_field(
++        name="body",
++        type_=BodyModel,
++        required=required,
++        alias="body",
++        field_info=BodyFieldInfo(**BodyFieldInfo_kwargs),
++    )
++    return final_field
+diff --git a/fix_extract_form_body.py b/fix_extract_form_body.py
+new file mode 100644
+index 00000000..b3370450
+--- /dev/null
++++ b/fix_extract_form_body.py
+@@ -0,0 +1,53 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++extract_form_body_start = -1
++extract_form_body_end = -1
++
++for i, line in enumerate(lines):
++    if line.startswith('async def _extract_form_body('):
++        extract_form_body_start = i
++        break
++
++# Find the end of the function by looking for the next function definition at the same level
++for i in range(extract_form_body_start + 1, len(lines)):
++    if lines[i].startswith('async def ') or lines[i].startswith('def '):
++        extract_form_body_end = i
++        break
++else:
++    extract_form_body_end = len(lines)
++
++# Reconstruct the function
++func_lines = lines[extract_form_body_start:extract_form_body_end]
++# The function definition is the first line
++# We need to insert '    visited_fields = set()' after '    values = {}'
++# And '        visited_fields.add(field.alias)' after '            values[field.alias] = value'
++# And change '        if key not in values:' to '        if key not in visited_fields:'
++
++processed_func = []
++for line in func_lines:
++    processed_func.append(line)
++    if line.strip() == '    values = {}':
++        processed_func.append('    visited_fields = set()\n')
++    if line.strip() == '            values[field.alias] = value':
++        processed_func.append('        visited_fields.add(field.alias)\n')
++
++# Now handle the 'if key not in values:' line
++# We need to be careful about which line we are replacing
++# It's at the end of the function, inside the last loop.
++
++final_func = []
++for line in processed_func:
++    if line.strip() == '        if key not in values:':
++        final_func.append('        if key not in visited_fields:\n')
++    else:
++        final_func.append(line)
++
++# Assemble the final file content
++result = lines[:extract_form_body_start] + final_func + lines[extract_form_body_end:]
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(result)
+diff --git a/fix_extract_form_body_v2.py b/fix_extract_form_body_v2.py
+new file mode 100644
+index 00000000..7b2e6bf7
+--- /dev/null
++++ b/fix_extract_form_body_v2.py
+@@ -0,0 +1,76 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++# The content of the function we want to replace
++new_func_content = [
++    "async def _extract_form_body(\n",
++    "    body_fields: List[ModelField],\n",
++    "    received_body: FormData,\n",
++    ") -> Dict[str, Any]:\n",
++    "    values = {}\n",
++    "    visited_fields = set()\n",
++    "\n",
++    "    for field in body_fields:\n",
++    "        value = _get_multidict_value(field, received_body)\n",
++    "        field_info = field.field_info\n",
++    "        if (\n",
++    "            isinstance(field_info, (params.File, temp_pydantic_v1_params.File))\n",
++    "            and is_bytes_field(field)\n",
++    "            and isinstance(value, UploadFile)\n",
++    "        ):\n",
++    "            value = await value.read()\n",
++    "        elif (\n",
++    "            is_bytes_sequence_field(field)\n",
++    "            and isinstance(field_info, (params.File, temp_pydantic_v1_params.File))\n",
++    "            and value_is_sequence(value)\n",
++    "        ):\n",
++    "            # For types\n",
++    "            assert isinstance(value, sequence_types)  # type: ignore[arg-type]\n",
++    "            results: List[Union[bytes, str]] = []\n",
++    "\n",
++    "            async def process_fn(\n",
++    "                fn: Callable[[], Coroutine[Any, Any, Any]],\n",
++    "            ) -> None:\n",
++    "                result = await fn()\n",
++    "                results.append(result)  # noqa: B023\n",
++    "\n",
++    "            async with anyio.create_task_group() as tg:\n",
++    "                for sub_value in value:\n",
++    "                    tg.start_soon(process_fn, sub_value.read)\n",
++    "            value = serialize_sequence_value(field=field, value=results)\n",
++    "        if value is not None:\n",
++    "            values[field.alias] = value\n",
++    "        visited_fields.add(field.alias)\n",
++    "    for key, value in received_body.items():\n",
++    "        if key not in visited_fields:\n",
++    "            values[key] = value\n",
++    "    return values\n"
++]
++
++start_idx = -1
++for i, line in enumerate(lines):
++    if line.startswith('async def _extract_form_body('):
++        start_idx = i
++        break
++
++if start_idx == -1:
++    print("Could not find _extract_form_body")
++    sys.exit(1)
++
++# Find the end of the function
++end_idx = -1
++for i in range(start_idx + 1, len(lines)):
++    # The function ends when we hit another top-level def or the end of file
++    if lines[i].startswith('def ') or lines[i].startswith('async def '):
++        end_idx = i
++        break
++else:
++    end_idx = len(lines)
++
++# Replace the function
++result = lines[:start_idx] + new_func_content + lines[end_idx:]
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(result)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..2fbdb1de
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,27 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index d43fa8a5..a9d0672a 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -871,6 +871,7 @@ async def _extract_form_body(
++     received_body: FormData,
++ ) -> Dict[str, Any]:
++     values = {}
+++    visited_fields = set()
++ 
++     for field in body_fields:
++         value = _get_multidict_value(field, received_body)
++@@ -902,12 +903,11 @@ async def _extract_form_body(
++             value = serialize_sequence_value(field=field, value=results)
++         if value is not None:
++             values[field.alias] = value
+++        visited_fields.add(field.alias)
++     for key, value in received_body.items():
++-        if key not in values:
+++        if key not in visited_fields:
++             values[key] = value
++     return values
++-
++-
++ async def request_body_to_args(
++     body_fields: List[ModelField],
++     received_body: Optional[Union[Dict[str, Any], FormData]],
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..da319e2f
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,28 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from typing import Optional
++
++app = FastAPI()
++
++@app.post("/test")
++async def test_endpoint(name: Optional[str] = Form(None)):
++    return {"name": name}
++
++client = TestClient(app)
++
++def test_empty_string_as_none():
++    # Sending an empty string for a field with default None
++    # In HTML forms, an empty input field is sent as an empty string
++    response = client.post("/test", data={"name": ""})
++    print(f"Response: {response.json()}")
++    assert response.status_code == 200
++    assert response.json() == {"name": None}
++
++if __name__ == "__main__":
++    try:
++        test_empty_string_as_none()
++        print("Test passed!")
++    except AssertionError as e:
++        print(f"Test failed: {e}")
++    except Exception as e:
++        print(f"An error occurred: {e}")

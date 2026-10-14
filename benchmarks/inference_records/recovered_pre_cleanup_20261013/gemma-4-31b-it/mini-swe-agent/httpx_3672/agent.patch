@@ -1,0 +1,406 @@
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 0000000..2c8361e
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,200 @@
++diff --git a/src/ahttpx/_network.py b/src/ahttpx/_network.py
++index 957e036..db3263f 100644
++--- a/src/ahttpx/_network.py
+++++ b/src/ahttpx/_network.py
++@@ -65,6 +65,7 @@ class NetworkServer:
++         self.host = host
++         self.port = port
++         self._server = server
+++        self._streams = []
++ 
++     # Context managed usage...
++     async def __aenter__(self) -> "NetworkServer":
++@@ -78,6 +79,8 @@ class NetworkServer:
++     ):
++         self._server.close()
++         await self._server.wait_closed()
+++        for stream in self._streams:
+++            await stream.close()
++ 
++ 
++ class NetworkBackend:
++@@ -106,12 +109,22 @@ class NetworkBackend:
++         return NetworkStream(reader, writer, address=address)
++ 
++     async def serve(self, host: str, port: int, handler: typing.Callable[[NetworkStream], None]) -> NetworkServer:
+++        server_instance = None
+++
++         async def callback(reader, writer):
++             stream = NetworkStream(reader, writer)
++-            await handler(stream)
+++            if server_instance:
+++                server_instance._streams.append(stream)
+++            try:
+++                await handler(stream)
+++            finally:
+++                if server_instance:
+++                    server_instance._streams.remove(stream)
+++                await stream.close()
++ 
++         server = await asyncio.start_server(callback, host, port)
++-        return NetworkServer(host, port, server)
+++        server_instance = NetworkServer(host, port, server)
+++        return server_instance
++ 
++ 
++ Semaphore = asyncio.Semaphore
++diff --git a/src/ahttpx/_parsers.py b/src/ahttpx/_parsers.py
++index 8a52a56..afe4f8b 100644
++--- a/src/ahttpx/_parsers.py
+++++ b/src/ahttpx/_parsers.py
++@@ -375,7 +375,7 @@ class HTTPParser:
++             self.recv_state = State.DONE
++         return body
++ 
++-    async def complete(self):
+++    async def reset(self):
++         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++         is_keepalive = self.send_keep_alive and self.recv_keep_alive
++ 
++@@ -404,6 +404,10 @@ class HTTPParser:
++             self.recv_state = State.CLOSED
++             await self.stream.close()
++ 
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
++     def is_idle(self) -> bool:
++         return (
++             self.send_state == State.SEND_METHOD_LINE or
++diff --git a/src/ahttpx/_server.py b/src/ahttpx/_server.py
++index a9103cc..98cd718 100644
++--- a/src/ahttpx/_server.py
+++++ b/src/ahttpx/_server.py
++@@ -3,7 +3,7 @@ import logging
++ import time
++ 
++ from ._content import Text
++-from ._parsers import HTTPParser
+++from ._parsers import HTTPParser, State
++ from ._request import Request
++ from ._response import Response
++ from ._network import NetworkBackend, sleep
++@@ -89,7 +89,10 @@ class HTTPConnection:
++ 
++     # Start it all over again...
++     async def _complete(self):
++-        await self._parser.complete
+++        # Always read request to completion on keep alives.
+++        while self._parser.recv_state == State.RECV_BODY:
+++            await self._parser.recv_body()
+++        await self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++ 
++ 
++@@ -122,5 +125,8 @@ async def serve_http(endpoint):
++ 
++ 
++ async def run(app):
++-    async with await serve_http(app) as server:
++-        server.wait()
+++    try:
+++        async with await serve_http(app) as server:
+++            await server.wait()
+++    except KeyboardInterrupt:
+++        pass
++diff --git a/src/httpx/_network.py b/src/httpx/_network.py
++index 5ea9bb5..e424b7a 100644
++--- a/src/httpx/_network.py
+++++ b/src/httpx/_network.py
++@@ -160,7 +160,7 @@ class NetworkServer:
++         self._max_workers = 5
++         self._executor = None
++         self._thread = None
++-        self._streams = list[NetworkStream]
+++        self._streams = []
++ 
++     @property
++     def host(self):
++@@ -177,6 +177,8 @@ class NetworkServer:
++ 
++     def __exit__(self, exc_type, exc_val, exc_tb):
++         self.listener.close()
+++        for stream in self._streams:
+++            stream.close()
++         self._executor.shutdown(wait=True)
++ 
++     def _serve(self):
++@@ -184,9 +186,11 @@ class NetworkServer:
++             self._executor.submit(self._handler, stream)
++ 
++     def _handler(self, stream):
+++        self._streams.append(stream)
++         try:
++             self.handler(stream)
++         finally:
+++            self._streams.remove(stream)
++             stream.close()
++ 
++ 
++diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
++index 830fccd..ef2d8d4 100644
++--- a/src/httpx/_parsers.py
+++++ b/src/httpx/_parsers.py
++@@ -375,7 +375,7 @@ class HTTPParser:
++             self.recv_state = State.DONE
++         return body
++ 
++-    def complete(self):
+++    def reset(self):
++         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++         is_keepalive = self.send_keep_alive and self.recv_keep_alive
++ 
++@@ -404,6 +404,10 @@ class HTTPParser:
++             self.recv_state = State.CLOSED
++             self.stream.close()
++ 
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
++     def is_idle(self) -> bool:
++         return (
++             self.send_state == State.SEND_METHOD_LINE or
++diff --git a/src/httpx/_server.py b/src/httpx/_server.py
++index 95226d9..0207083 100644
++--- a/src/httpx/_server.py
+++++ b/src/httpx/_server.py
++@@ -3,7 +3,7 @@ import logging
++ import time
++ 
++ from ._content import Text
++-from ._parsers import HTTPParser
+++from ._parsers import HTTPParser, State
++ from ._request import Request
++ from ._response import Response
++ from ._network import NetworkBackend, sleep
++@@ -89,7 +89,10 @@ class HTTPConnection:
++ 
++     # Start it all over again...
++     def _complete(self):
++-        self._parser.complete
+++        # Always read request to completion on keep alives.
+++        while self._parser.recv_state == State.RECV_BODY:
+++            self._parser.recv_body()
+++        self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++ 
++ 
++@@ -122,5 +125,8 @@ def serve_http(endpoint):
++ 
++ 
++ def run(app):
++-    with serve_http(app) as server:
++-        server.wait()
+++    try:
+++        with serve_http(app) as server:
+++            server.wait()
+++    except KeyboardInterrupt:
+++        pass
+diff --git a/src/ahttpx/_network.py b/src/ahttpx/_network.py
+index 957e036..db3263f 100644
+--- a/src/ahttpx/_network.py
++++ b/src/ahttpx/_network.py
+@@ -65,6 +65,7 @@ class NetworkServer:
+         self.host = host
+         self.port = port
+         self._server = server
++        self._streams = []
+ 
+     # Context managed usage...
+     async def __aenter__(self) -> "NetworkServer":
+@@ -78,6 +79,8 @@ class NetworkServer:
+     ):
+         self._server.close()
+         await self._server.wait_closed()
++        for stream in self._streams:
++            await stream.close()
+ 
+ 
+ class NetworkBackend:
+@@ -106,12 +109,22 @@ class NetworkBackend:
+         return NetworkStream(reader, writer, address=address)
+ 
+     async def serve(self, host: str, port: int, handler: typing.Callable[[NetworkStream], None]) -> NetworkServer:
++        server_instance = None
++
+         async def callback(reader, writer):
+             stream = NetworkStream(reader, writer)
+-            await handler(stream)
++            if server_instance:
++                server_instance._streams.append(stream)
++            try:
++                await handler(stream)
++            finally:
++                if server_instance:
++                    server_instance._streams.remove(stream)
++                await stream.close()
+ 
+         server = await asyncio.start_server(callback, host, port)
+-        return NetworkServer(host, port, server)
++        server_instance = NetworkServer(host, port, server)
++        return server_instance
+ 
+ 
+ Semaphore = asyncio.Semaphore
+diff --git a/src/ahttpx/_parsers.py b/src/ahttpx/_parsers.py
+index 8a52a56..afe4f8b 100644
+--- a/src/ahttpx/_parsers.py
++++ b/src/ahttpx/_parsers.py
+@@ -375,7 +375,7 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    async def complete(self):
++    async def reset(self):
+         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+         is_keepalive = self.send_keep_alive and self.recv_keep_alive
+ 
+@@ -404,6 +404,10 @@ class HTTPParser:
+             self.recv_state = State.CLOSED
+             await self.stream.close()
+ 
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
+     def is_idle(self) -> bool:
+         return (
+             self.send_state == State.SEND_METHOD_LINE or
+diff --git a/src/ahttpx/_server.py b/src/ahttpx/_server.py
+index a9103cc..98cd718 100644
+--- a/src/ahttpx/_server.py
++++ b/src/ahttpx/_server.py
+@@ -3,7 +3,7 @@ import logging
+ import time
+ 
+ from ._content import Text
+-from ._parsers import HTTPParser
++from ._parsers import HTTPParser, State
+ from ._request import Request
+ from ._response import Response
+ from ._network import NetworkBackend, sleep
+@@ -89,7 +89,10 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     async def _complete(self):
+-        await self._parser.complete
++        # Always read request to completion on keep alives.
++        while self._parser.recv_state == State.RECV_BODY:
++            await self._parser.recv_body()
++        await self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+@@ -122,5 +125,8 @@ async def serve_http(endpoint):
+ 
+ 
+ async def run(app):
+-    async with await serve_http(app) as server:
+-        server.wait()
++    try:
++        async with await serve_http(app) as server:
++            await server.wait()
++    except KeyboardInterrupt:
++        pass
+diff --git a/src/httpx/_network.py b/src/httpx/_network.py
+index 5ea9bb5..e424b7a 100644
+--- a/src/httpx/_network.py
++++ b/src/httpx/_network.py
+@@ -160,7 +160,7 @@ class NetworkServer:
+         self._max_workers = 5
+         self._executor = None
+         self._thread = None
+-        self._streams = list[NetworkStream]
++        self._streams = []
+ 
+     @property
+     def host(self):
+@@ -177,6 +177,8 @@ class NetworkServer:
+ 
+     def __exit__(self, exc_type, exc_val, exc_tb):
+         self.listener.close()
++        for stream in self._streams:
++            stream.close()
+         self._executor.shutdown(wait=True)
+ 
+     def _serve(self):
+@@ -184,9 +186,11 @@ class NetworkServer:
+             self._executor.submit(self._handler, stream)
+ 
+     def _handler(self, stream):
++        self._streams.append(stream)
+         try:
+             self.handler(stream)
+         finally:
++            self._streams.remove(stream)
+             stream.close()
+ 
+ 
+diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
+index 830fccd..ef2d8d4 100644
+--- a/src/httpx/_parsers.py
++++ b/src/httpx/_parsers.py
+@@ -375,7 +375,7 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    def complete(self):
++    def reset(self):
+         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+         is_keepalive = self.send_keep_alive and self.recv_keep_alive
+ 
+@@ -404,6 +404,10 @@ class HTTPParser:
+             self.recv_state = State.CLOSED
+             self.stream.close()
+ 
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
+     def is_idle(self) -> bool:
+         return (
+             self.send_state == State.SEND_METHOD_LINE or
+diff --git a/src/httpx/_server.py b/src/httpx/_server.py
+index 95226d9..0207083 100644
+--- a/src/httpx/_server.py
++++ b/src/httpx/_server.py
+@@ -3,7 +3,7 @@ import logging
+ import time
+ 
+ from ._content import Text
+-from ._parsers import HTTPParser
++from ._parsers import HTTPParser, State
+ from ._request import Request
+ from ._response import Response
+ from ._network import NetworkBackend, sleep
+@@ -89,7 +89,10 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     def _complete(self):
+-        self._parser.complete
++        # Always read request to completion on keep alives.
++        while self._parser.recv_state == State.RECV_BODY:
++            self._parser.recv_body()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+@@ -122,5 +125,8 @@ def serve_http(endpoint):
+ 
+ 
+ def run(app):
+-    with serve_http(app) as server:
+-        server.wait()
++    try:
++        with serve_http(app) as server:
++            server.wait()
++    except KeyboardInterrupt:
++        pass

@@ -1,0 +1,1022 @@
+diff --git a/apply_all_changes.py b/apply_all_changes.py
+new file mode 100644
+index 00000000..8e23df05
+--- /dev/null
++++ b/apply_all_changes.py
+@@ -0,0 +1,183 @@
++import re
++import os
++
++def update_file(path, transformations):
++    with open(path, "r") as f:
++        content = f.read()
++    for trans in transformations:
++        content = trans(content)
++    with open(path, "w") as f:
++        f.write(content)
++
++# rich/logging.py
++def trans_logging(content):
++    # 1. from __future__ import annotations
++    if not content.startswith("from __future__ import annotations"):
++        content = "from __future__ import annotations\n" + content
++    
++    # 2. Defer Traceback to emit()
++    content = content.replace("from .traceback import Traceback", "")
++    # Find emit method and add import
++    match = re.search(r"def emit\(self, record: LogRecord\) -> None:", content)
++    if match:
++        start = match.start()
++        docstring_end = content.find('"""', start)
++        if docstring_end != -1:
++            docstring_end = content.find('"""', docstring_end + 3) + 3
++            content = content[:docstring_end] + "\n        from .traceback import Traceback" + content[docstring_end:]
++    
++    # 3. TYPE_CHECKING for Console, ConsoleRenderable, Highlighter, FormatTimeCallable
++    # We need to add TYPE_CHECKING to typing import
++    if "TYPE_CHECKING" not in content:
++        content = content.replace("from typing import ClassVar, Iterable, List, Optional, Type, Union", 
++                                 "from typing import TYPE_CHECKING, ClassVar, Iterable, List, Optional, Type, Union")
++    
++    # Move imports to TYPE_CHECKING
++    imports_to_move = [
++        "from .console import Console, ConsoleRenderable",
++        "from .highlighter import Highlighter",
++        "from ._log_render import FormatTimeCallable",
++    ]
++    for imp in imports_to_move:
++        content = content.replace(imp, "")
++    
++    # Add TYPE_CHECKING block
++    if "if TYPE_CHECKING:" not in content:
++        # Find a place to put it, e.g., after other imports
++        match = re.search(r"from .text import Text", content)
++        if match:
++            end = match.end()
++            content = content[:end] + "\n\nif TYPE_CHECKING:\n    from .console import Console, ConsoleRenderable\n    from .highlighter import Highlighter\n    from ._log_render import FormatTimeCallable\n    from .traceback import Traceback" + content[end:]
++
++    # 4. Replace pathlib.Path -> os.path.basename
++    content = content.replace("from pathlib import Path", "")
++    content = content.replace("import os", "import os") # ensure os is imported
++    if "import os" not in content:
++        # Add import os at the top
++        content = "import os\n" + content
++    content = content.replace("Path(record.pathname).name", "os.path.basename(record.pathname)")
++    
++    # Cleanup empty lines
++    content = re.sub(r"\n{3,}", "\n\n", content)
++    return content
++
++# rich/console.py
++def trans_console(content):
++    # 1. Eliminate import inspect and from inspect import isclass
++    content = re.sub(r"^import inspect\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^from inspect import isclass\n", "", content, flags=re.MULTILINE)
++    content = content.replace("not isclass(renderable)", "not isinstance(renderable, type)")
++    content = content.replace("inspect.currentframe", "lambda: sys._getframe(0)")
++    
++    # 2. Defer pretty, scope, getpass, html.escape, zlib
++    # Defer pretty
++    content = re.sub(r"^from \.pretty import Pretty, is_expandable\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def _collect_renderables\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from .pretty import Pretty, is_expandable" + content[doc_end:]
++            
++    # Defer scope
++    content = re.sub(r"^from \.scope import render_scope\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def log\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from .scope import render_scope" + content[doc_end:]
++            
++    # Defer getpass
++    content = re.sub(r"^from getpass import getpass\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def input\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from getpass import getpass" + content[doc_end:]
++            
++    # Defer html.escape and zlib
++    content = re.sub(r"^from html import escape\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^import zlib\n", "", content, flags=re.MULTILINE)
++    
++    match = re.search(r"def export_html\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from html import escape" + content[doc_end:]
++            
++    match = re.search(r"def export_svg\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        import zlib" + content[doc_end:]
++            
++    # 3. Remove dead _svg_hash
++    content = re.sub(r"def _svg_hash\(svg_main_code: str\) -> str:.*?return str\(zlib\.adler32\(svg_main_code\.encode\(\)\)\)\n\n", "", content, flags=re.DOTALL)
++    
++    return content
++
++# rich/segment.py
++def trans_segment(content):
++    content = re.sub(r"^from logging import getLogger\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^log = getLogger\(\"rich\"\)\n", "", content, flags=re.MULTILINE)
++    return content
++
++# rich/theme.py
++def trans_theme(content):
++    content = re.sub(r"^import configparser\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def from_file\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        import configparser" + content[doc_end:]
++    return content
++
++# rich/syntax.py
++def trans_syntax(content):
++    # Move Console, ConsoleOptions, JustifyMethod, RenderResult to TYPE_CHECKING
++    import_line = "from .console import Console, ConsoleOptions, JustifyMethod, RenderResult"
++    if import_line in content:
++        content = content.replace(import_line, "")
++        # Add TYPE_CHECKING block
++        if "if TYPE_CHECKING:" not in content:
++            match = re.search(r"from typing import \(.*?\)", content, re.DOTALL)
++            if match:
++                end = match.end()
++                content = content[:end] + "\n\nif TYPE_CHECKING:\n    from .console import Console, ConsoleOptions, JustifyMethod, RenderResult" + content[end:]
++    return content
++
++# rich/protocol.py
++def trans_protocol(content):
++    content = re.sub(r"^from inspect import isclass\n", "", content, flags=re.MULTILINE)
++    content = content.replace("not isclass(renderable)", "not isinstance(renderable, type)")
++    return content
++
++# rich/repr.py
++def trans_repr(content):
++    content = re.sub(r"^import inspect\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def auto_rich_repr\(self: Type\[T\]\) -> Result:", content)
++    if match:
++        start = match.start()
++        # Find end of line
++        end = content.find("\n", start) + 1
++        content = content[:end] + "\n            import inspect" + content[end:]
++    return content
++
++update_file("rich/logging.py", [trans_logging])
++update_file("rich/console.py", [trans_console])
++update_file("rich/segment.py", [trans_segment])
++update_file("rich/theme.py", [trans_theme])
++update_file("rich/syntax.py", [trans_syntax])
++update_file("rich/protocol.py", [trans_protocol])
++update_file("rich/repr.py", [trans_repr])
+diff --git a/apply_console_changes.py b/apply_console_changes.py
+new file mode 100644
+index 00000000..50b9c188
+--- /dev/null
++++ b/apply_console_changes.py
+@@ -0,0 +1,77 @@
++import sys
++
++with open("rich/console.py", "r") as f:
++    content = f.read()
++
++# 1. Remove import inspect and from inspect import isclass
++import re
++content = re.sub(r"^import inspect\n", "", content, flags=re.MULTILINE)
++content = re.sub(r"^from inspect import isclass\n", "", content, flags=re.MULTILINE)
++
++# 2. Replace isclass(renderable) with isinstance(renderable, type)
++content = content.replace("not isclass(renderable)", "not isinstance(renderable, type)")
++
++# 3. Replace inspect.currentframe with lambda: sys._getframe(0)
++content = content.replace("inspect.currentframe", "lambda: sys._getframe(0)")
++
++# 4. Defer from .pretty import Pretty, is_expandable to _collect_renderables
++content = re.sub(r"^from \.pretty import Pretty, is_expandable\n", "", content, flags=re.MULTILINE)
++# Find _collect_renderables method and insert the import
++# It's around line 1530 in the original file.
++# We can find the def _collect_renderables and insert after the docstring or at the start.
++match = re.search(r"def _collect_renderables\(", content)
++if match:
++    start = match.start()
++    # Find the end of the docstring
++    docstring_end = content.find('"""', start + 20)
++    if docstring_end != -1:
++        docstring_end = content.find('"""', docstring_end + 3) + 3
++        content = content[:docstring_end] + "\n        from .pretty import Pretty, is_expandable" + content[docstring_end:]
++
++# 5. Defer from .scope import render_scope to log()
++content = re.sub(r"^from \.scope import render_scope\n", "", content, flags=re.MULTILINE)
++match = re.search(r"def log\(", content)
++if match:
++    start = match.start()
++    docstring_end = content.find('"""', start + 10)
++    if docstring_end != -1:
++        docstring_end = content.find('"""', docstring_end + 3) + 3
++        content = content[:docstring_end] + "\n        from .scope import render_scope" + content[docstring_end:]
++
++# 6. Defer from getpass import getpass to input()
++content = re.sub(r"^from getpass import getpass\n", "", content, flags=re.MULTILINE)
++match = re.search(r"def input\(", content)
++if match:
++    start = match.start()
++    docstring_end = content.find('"""', start + 10)
++    if docstring_end != -1:
++        docstring_end = content.find('"""', docstring_end + 3) + 3
++        content = content[:docstring_end] + "\n        from getpass import getpass" + content[docstring_end:]
++
++# 7. Defer from html import escape and import zlib
++content = re.sub(r"^from html import escape\n", "", content, flags=re.MULTILINE)
++content = re.sub(r"^import zlib\n", "", content, flags=re.MULTILINE)
++
++# Defer escape to export_html
++match = re.search(r"def export_html\(", content)
++if match:
++    start = match.start()
++    docstring_end = content.find('"""', start + 20)
++    if docstring_end != -1:
++        docstring_end = content.find('"""', docstring_end + 3) + 3
++        content = content[:docstring_end] + "\n        from html import escape" + content[docstring_end:]
++
++# Defer zlib to export_svg
++match = re.search(r"def export_svg\(", content)
++if match:
++    start = match.start()
++    docstring_end = content.find('"""', start + 20)
++    if docstring_end != -1:
++        docstring_end = content.find('"""', docstring_end + 3) + 3
++        content = content[:docstring_end] + "\n        import zlib" + content[docstring_end:]
++
++# 8. Remove _svg_hash function
++content = re.sub(r"def _svg_hash\(svg_main_code: str\) -> str:.*?return str\(zlib\.adler32\(svg_main_code\.encode\(\)\)\)\n\n", "", content, flags=re.DOTALL)
++
++with open("rich/console.py", "w") as f:
++    f.write(content)
+diff --git a/apply_final_changes.py b/apply_final_changes.py
+new file mode 100644
+index 00000000..fe03f0d1
+--- /dev/null
++++ b/apply_final_changes.py
+@@ -0,0 +1,152 @@
++import re
++
++def update_file(path, transformations):
++    with open(path, "r") as f:
++        content = f.read()
++    for trans in transformations:
++        content = trans(content)
++    with open(path, "w") as f:
++        f.write(content)
++
++def trans_logging(content):
++    if not content.startswith("from __future__ import annotations"):
++        content = "from __future__ import annotations\n" + content
++    
++    # Defer Traceback
++    content = content.replace("from .traceback import Traceback", "")
++    match = re.search(r"def emit\(self, record: LogRecord\) -> None:", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from .traceback import Traceback" + content[doc_end:]
++    
++    # TYPE_CHECKING
++    content = content.replace("from typing import ClassVar, Iterable, List, Optional, Type, Union", 
++                              "from typing import TYPE_CHECKING, ClassVar, Iterable, List, Optional, Type, Union")
++    
++    content = content.replace("from .console import Console, ConsoleRenderable", "")
++    content = content.replace("from .highlighter import Highlighter, ReprHighlighter", "from .highlighter import ReprHighlighter")
++    content = content.replace("from ._log_render import FormatTimeCallable, LogRender", "from ._log_render import LogRender")
++    
++    if "if TYPE_CHECKING:" not in content:
++        match = re.search(r"from .text import Text", content)
++        if match:
++            end = match.end()
++            content = content[:end] + "\n\nif TYPE_CHECKING:\n    from .console import Console, ConsoleRenderable\n    from .highlighter import Highlighter\n    from ._log_render import FormatTimeCallable\n    from .traceback import Traceback" + content[end:]
++    
++    # Path -> os.path.basename
++    if "import os" not in content:
++        # Insert after from __future__
++        content = content.replace("from __future__ import annotations", "from __future__ import annotations\nimport os", 1)
++    content = content.replace("Path(record.pathname).name", "os.path.basename(record.pathname)")
++    content = content.replace("from pathlib import Path", "")
++    
++    return content
++
++def trans_console(content):
++    content = re.sub(r"^import inspect\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^from inspect import isclass\n", "", content, flags=re.MULTILINE)
++    content = content.replace("not isclass(renderable)", "not isinstance(renderable, type)")
++    content = content.replace("inspect.currentframe", "lambda: sys._getframe(0)")
++    
++    # Defer imports
++    content = re.sub(r"^from \.pretty import Pretty, is_expandable\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def _collect_renderables\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from .pretty import Pretty, is_expandable" + content[doc_end:]
++            
++    content = re.sub(r"^from \.scope import render_scope\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def log\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from .scope import render_scope" + content[doc_end:]
++            
++    content = re.sub(r"^from getpass import getpass\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def input\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from getpass import getpass" + content[doc_end:]
++            
++    content = re.sub(r"^from html import escape\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^import zlib\n", "", content, flags=re.MULTILINE)
++    
++    match = re.search(r"def export_html\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        from html import escape" + content[doc_end:]
++            
++    match = re.search(r"def export_svg\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        import zlib" + content[doc_end:]
++            
++    content = re.sub(r"def _svg_hash\(svg_main_code: str\) -> str:.*?return str\(zlib\.adler32\(svg_main_code\.encode\(\)\)\)\n\n", "", content, flags=re.DOTALL)
++    
++    return content
++
++def trans_segment(content):
++    content = re.sub(r"^from logging import getLogger\n", "", content, flags=re.MULTILINE)
++    content = re.sub(r"^log = getLogger\(\"rich\"\)\n", "", content, flags=re.MULTILINE)
++    return content
++
++def trans_theme(content):
++    content = re.sub(r"^import configparser\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def from_file\(", content)
++    if match:
++        start = match.start()
++        doc_end = content.find('"""', start)
++        if doc_end != -1:
++            doc_end = content.find('"""', doc_end + 3) + 3
++            content = content[:doc_end] + "\n        import configparser" + content[doc_end:]
++    return content
++
++def trans_syntax(content):
++    import_line = "from .console import Console, ConsoleOptions, JustifyMethod, RenderResult"
++    if import_line in content:
++        content = content.replace(import_line, "")
++        if "if TYPE_CHECKING:" not in content:
++            match = re.search(r"from typing import \(.*?\)", content, re.DOTALL)
++            if match:
++                end = match.end()
++                content = content[:end] + "\n\nif TYPE_CHECKING:\n    from .console import Console, ConsoleOptions, JustifyMethod, RenderResult" + content[end:]
++    return content
++
++def trans_protocol(content):
++    content = re.sub(r"^from inspect import isclass\n", "", content, flags=re.MULTILINE)
++    content = content.replace("not isclass(renderable)", "not isinstance(renderable, type)")
++    return content
++
++def trans_repr(content):
++    content = re.sub(r"^import inspect\n", "", content, flags=re.MULTILINE)
++    match = re.search(r"def auto_rich_repr\(self: Type\[T\]\) -> Result:", content)
++    if match:
++        start = match.start()
++        end = content.find("\n", start) + 1
++        content = content[:end] + "\n            import inspect" + content[end:]
++    return content
++
++update_file("rich/logging.py", [trans_logging])
++update_file("rich/console.py", [trans_console])
++update_file("rich/segment.py", [trans_segment])
++update_file("rich/theme.py", [trans_theme])
++update_file("rich/syntax.py", [trans_syntax])
++update_file("rich/protocol.py", [trans_protocol])
++update_file("rich/repr.py", [trans_repr])
+diff --git a/apply_syntax_changes.py b/apply_syntax_changes.py
+new file mode 100644
+index 00000000..b43a9550
+--- /dev/null
++++ b/apply_syntax_changes.py
+@@ -0,0 +1,28 @@
++import re
++
++with open("rich/syntax.py", "r") as f:
++    content = f.read()
++
++# Move Console, ConsoleOptions, JustifyMethod, RenderResult to TYPE_CHECKING
++# Find the line: from .console import Console, ConsoleOptions, JustifyMethod, RenderResult
++pattern = r"from \.console import Console, ConsoleOptions, JustifyMethod, RenderResult"
++match = re.search(pattern, content)
++if match:
++    import_line = match.group(0)
++    content = content.replace(import_line, "")
++    
++    # Add TYPE_CHECKING to typing import if not present
++    if "TYPE_CHECKING" not in content:
++        content = re.sub(r"from typing import \(", "from typing import (\n    TYPE_CHECKING,", content)
++    
++    # Add the TYPE_CHECKING block
++    # Find a good place to put it, maybe after other imports
++    # We can find the end of the typing imports.
++    typing_match = re.search(r"from typing import \(.*?\)", content, re.DOTALL)
++    if typing_match:
++        end_pos = typing_match.end()
++        type_checking_block = f"\n\nif TYPE_CHECKING:\n    from .console import Console, ConsoleOptions, JustifyMethod, RenderResult\n"
++        content = content[:end_pos] + type_checking_block + content[end_pos:]
++
++with open("rich/syntax.py", "w") as f:
++    f.write(content)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..3d0c77ae
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,276 @@
++diff --git a/rich/console.py b/rich/console.py
++index ad92d529..98c4336d 100644
++--- a/rich/console.py
+++++ b/rich/console.py
++@@ -1,15 +1,10 @@
++-import inspect
++ import os
++ import sys
++ import threading
++-import zlib
++ from abc import ABC, abstractmethod
++ from dataclasses import dataclass, field
++ from datetime import datetime
++ from functools import wraps
++-from getpass import getpass
++-from html import escape
++-from inspect import isclass
++ from itertools import islice
++ from math import ceil
++ from time import monotonic
++@@ -50,10 +45,8 @@ from .highlighter import NullHighlighter, ReprHighlighter
++ from .markup import render as render_markup
++ from .measure import Measurement, measure_renderables
++ from .pager import Pager, SystemPager
++-from .pretty import Pretty, is_expandable
++ from .protocol import rich_cast
++ from .region import Region
++-from .scope import render_scope
++ from .screen import Screen
++ from .segment import Segment
++ from .style import Style, StyleType
++@@ -1321,7 +1314,7 @@ class Console:
++         render_iterable: RenderResult
++ 
++         renderable = rich_cast(renderable)
++-        if hasattr(renderable, "__rich_console__") and not isclass(renderable):
+++        if hasattr(renderable, "__rich_console__") and not isinstance(renderable, type):
++             render_iterable = renderable.__rich_console__(self, _options)
++         elif isinstance(renderable, str):
++             text_renderable = self.render_str(
++@@ -1528,6 +1521,7 @@ class Console:
++         Returns:
++             List[ConsoleRenderable]: A list of things to render.
++         """
+++        from .pretty import Pretty, is_expandable
++         renderables: List[ConsoleRenderable] = []
++         _append = renderables.append
++         text: List[Text] = []
++@@ -1901,14 +1895,14 @@ class Console:
++     @staticmethod
++     def _caller_frame_info(
++         offset: int,
++-        currentframe: Callable[[], Optional[FrameType]] = inspect.currentframe,
+++        currentframe: Callable[[], Optional[FrameType]] = lambda: sys._getframe(0),
++     ) -> Tuple[str, int, Dict[str, Any]]:
++         """Get caller frame information.
++ 
++         Args:
++             offset (int): the caller offset within the current frame stack.
++             currentframe (Callable[[], Optional[FrameType]], optional): the callable to use to
++-                retrieve the current frame. Defaults to ``inspect.currentframe``.
+++                retrieve the current frame. Defaults to ``lambda: sys._getframe(0)``.
++ 
++         Returns:
++             Tuple[str, int, Dict[str, Any]]: A tuple containing the filename, the line number and
++@@ -1961,6 +1955,7 @@ class Console:
++                 was called. Defaults to False.
++             _stack_offset (int, optional): Offset of caller from end of call stack. Defaults to 1.
++         """
+++        from .scope import render_scope
++         if not objects:
++             objects = (NewLine(),)
++ 
++@@ -2163,6 +2158,7 @@ class Console:
++         Returns:
++             str: Text read from stdin.
++         """
+++        from getpass import getpass
++         if prompt:
++             self.print(prompt, markup=markup, emoji=emoji, end="")
++         if password:
++@@ -2242,6 +2238,7 @@ class Console:
++         Returns:
++             str: String containing console contents as HTML.
++         """
+++        from html import escape
++         assert (
++             self.record
++         ), "To export console contents set record=True in the constructor or instance"
++@@ -2352,6 +2349,7 @@ class Console:
++             unique_id (str, optional): unique id that is used as the prefix for various elements (CSS styles, node
++                 ids). If not set, this defaults to a computed value based on the recorded content.
++         """
+++        import zlib
++ 
++         from rich.cells import cell_len
++ 
++@@ -2616,17 +2614,6 @@ class Console:
++             write_file.write(svg)
++ 
++ 
++-def _svg_hash(svg_main_code: str) -> str:
++-    """Returns a unique hash for the given SVG main code.
++-
++-    Args:
++-        svg_main_code (str): The content we're going to inject in the SVG envelope.
++-
++-    Returns:
++-        str: a hash of the given content
++-    """
++-    return str(zlib.adler32(svg_main_code.encode()))
++-
++ 
++ if __name__ == "__main__":  # pragma: no cover
++     console = Console(record=True)
++diff --git a/rich/logging.py b/rich/logging.py
++index c3e7a5f6..aedb21a0 100644
++--- a/rich/logging.py
+++++ b/rich/logging.py
++@@ -1,18 +1,26 @@
+++from __future__ import annotations
+++import os
++ import logging
++ from datetime import datetime
++ from logging import Handler, LogRecord
++-from pathlib import Path
+++
++ from types import ModuleType
++-from typing import ClassVar, Iterable, List, Optional, Type, Union
+++from typing import TYPE_CHECKING, ClassVar, Iterable, List, Optional, Type, Union
++ 
++ from rich._null_file import NullFile
++ 
++ from . import get_console
++-from ._log_render import FormatTimeCallable, LogRender
++-from .console import Console, ConsoleRenderable
++-from .highlighter import Highlighter, ReprHighlighter
+++from ._log_render import LogRender
+++
+++from .highlighter import ReprHighlighter
++ from .text import Text
++-from .traceback import Traceback
+++
+++if TYPE_CHECKING:
+++    from .console import Console, ConsoleRenderable
+++    from .highlighter import Highlighter
+++    from ._log_render import FormatTimeCallable
+++    from .traceback import Traceback
+++
++ 
++ 
++ class RichHandler(Handler):
++@@ -131,6 +139,7 @@ class RichHandler(Handler):
++ 
++     def emit(self, record: LogRecord) -> None:
++         """Invoked by logging."""
+++        from .traceback import Traceback
++         message = self.format(record)
++         traceback = None
++         if (
++@@ -221,7 +230,7 @@ class RichHandler(Handler):
++         Returns:
++             ConsoleRenderable: Renderable to display log.
++         """
++-        path = Path(record.pathname).name
+++        path = os.path.basename(record.pathname)
++         level = self.get_level_text(record)
++         time_format = None if self.formatter is None else self.formatter.datefmt
++         log_time = datetime.fromtimestamp(record.created)
++diff --git a/rich/protocol.py b/rich/protocol.py
++index c6923dd7..ae13856f 100644
++--- a/rich/protocol.py
+++++ b/rich/protocol.py
++@@ -1,5 +1,4 @@
++ from typing import Any, cast, Set, TYPE_CHECKING
++-from inspect import isclass
++ 
++ if TYPE_CHECKING:
++     from rich.console import RenderableType
++@@ -28,7 +27,7 @@ def rich_cast(renderable: object) -> "RenderableType":
++     from rich.console import RenderableType
++ 
++     rich_visited_set: Set[type] = set()  # Prevent potential infinite loop
++-    while hasattr(renderable, "__rich__") and not isclass(renderable):
+++    while hasattr(renderable, "__rich__") and not isinstance(renderable, type):
++         # Detect object which claim to have all the attributes
++         if hasattr(renderable, _GIBBERISH):
++             return repr(renderable)
++diff --git a/rich/repr.py b/rich/repr.py
++index 95331006..9727b5fa 100644
++--- a/rich/repr.py
+++++ b/rich/repr.py
++@@ -1,4 +1,3 @@
++-import inspect
++ from functools import partial
++ from typing import (
++     Any,
++@@ -66,7 +65,8 @@ def auto(
++                 return f"{self.__class__.__name__}({', '.join(repr_str)})"
++ 
++         def auto_rich_repr(self: Type[T]) -> Result:
++-            """Auto generate __rich_rep__ from signature of __init__"""
+++
+++            import inspect            """Auto generate __rich_rep__ from signature of __init__"""
++             try:
++                 signature = inspect.signature(self.__init__)
++                 for name, param in signature.parameters.items():
++diff --git a/rich/segment.py b/rich/segment.py
++index 0df63fde..b3210089 100644
++--- a/rich/segment.py
+++++ b/rich/segment.py
++@@ -1,7 +1,6 @@
++ from enum import IntEnum
++ from functools import lru_cache
++ from itertools import filterfalse
++-from logging import getLogger
++ from operator import attrgetter
++ from typing import (
++     TYPE_CHECKING,
++@@ -29,7 +28,6 @@ from .style import Style
++ if TYPE_CHECKING:
++     from .console import Console, ConsoleOptions, RenderResult
++ 
++-log = getLogger("rich")
++ 
++ 
++ class ControlType(IntEnum):
++diff --git a/rich/syntax.py b/rich/syntax.py
++index 5e17b48f..033239bc 100644
++--- a/rich/syntax.py
+++++ b/rich/syntax.py
++@@ -6,7 +6,7 @@ import sys
++ import textwrap
++ from abc import ABC, abstractmethod
++ from pathlib import Path
++-from typing import (
+++from typing import (TYPE_CHECKING, 
++     Any,
++     Dict,
++     Iterable,
++@@ -20,6 +20,9 @@ from typing import (
++     Union,
++ )
++ 
+++if TYPE_CHECKING:
+++    from .console import Console, ConsoleOptions, JustifyMethod, RenderResult
+++
++ from pygments.lexer import Lexer
++ from pygments.lexers import get_lexer_by_name, guess_lexer_for_filename
++ from pygments.style import Style as PygmentsStyle
++@@ -44,7 +47,7 @@ from rich.padding import Padding, PaddingDimensions
++ from ._loop import loop_first
++ from .cells import cell_len
++ from .color import Color, blend_rgb
++-from .console import Console, ConsoleOptions, JustifyMethod, RenderResult
+++
++ from .jupyter import JupyterMixin
++ from .measure import Measurement
++ from .segment import Segment, Segments
++diff --git a/rich/theme.py b/rich/theme.py
++index 227f1d86..0d11633a 100644
++--- a/rich/theme.py
+++++ b/rich/theme.py
++@@ -1,4 +1,3 @@
++-import configparser
++ from typing import IO, Dict, List, Mapping, Optional
++ 
++ from .default_styles import DEFAULT_STYLES
++@@ -49,6 +48,7 @@ class Theme:
++         Returns:
++             Theme: A New theme instance.
++         """
+++        import configparser
++         config = configparser.ConfigParser()
++         config.read_file(config_file, source=source)
++         styles = {name: Style.parse(value) for name, value in config.items("styles")}
+diff --git a/rich/console.py b/rich/console.py
+index ad92d529..98c4336d 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -1,15 +1,10 @@
+-import inspect
+ import os
+ import sys
+ import threading
+-import zlib
+ from abc import ABC, abstractmethod
+ from dataclasses import dataclass, field
+ from datetime import datetime
+ from functools import wraps
+-from getpass import getpass
+-from html import escape
+-from inspect import isclass
+ from itertools import islice
+ from math import ceil
+ from time import monotonic
+@@ -50,10 +45,8 @@ from .highlighter import NullHighlighter, ReprHighlighter
+ from .markup import render as render_markup
+ from .measure import Measurement, measure_renderables
+ from .pager import Pager, SystemPager
+-from .pretty import Pretty, is_expandable
+ from .protocol import rich_cast
+ from .region import Region
+-from .scope import render_scope
+ from .screen import Screen
+ from .segment import Segment
+ from .style import Style, StyleType
+@@ -1321,7 +1314,7 @@ class Console:
+         render_iterable: RenderResult
+ 
+         renderable = rich_cast(renderable)
+-        if hasattr(renderable, "__rich_console__") and not isclass(renderable):
++        if hasattr(renderable, "__rich_console__") and not isinstance(renderable, type):
+             render_iterable = renderable.__rich_console__(self, _options)
+         elif isinstance(renderable, str):
+             text_renderable = self.render_str(
+@@ -1528,6 +1521,7 @@ class Console:
+         Returns:
+             List[ConsoleRenderable]: A list of things to render.
+         """
++        from .pretty import Pretty, is_expandable
+         renderables: List[ConsoleRenderable] = []
+         _append = renderables.append
+         text: List[Text] = []
+@@ -1901,14 +1895,14 @@ class Console:
+     @staticmethod
+     def _caller_frame_info(
+         offset: int,
+-        currentframe: Callable[[], Optional[FrameType]] = inspect.currentframe,
++        currentframe: Callable[[], Optional[FrameType]] = lambda: sys._getframe(0),
+     ) -> Tuple[str, int, Dict[str, Any]]:
+         """Get caller frame information.
+ 
+         Args:
+             offset (int): the caller offset within the current frame stack.
+             currentframe (Callable[[], Optional[FrameType]], optional): the callable to use to
+-                retrieve the current frame. Defaults to ``inspect.currentframe``.
++                retrieve the current frame. Defaults to ``lambda: sys._getframe(0)``.
+ 
+         Returns:
+             Tuple[str, int, Dict[str, Any]]: A tuple containing the filename, the line number and
+@@ -1961,6 +1955,7 @@ class Console:
+                 was called. Defaults to False.
+             _stack_offset (int, optional): Offset of caller from end of call stack. Defaults to 1.
+         """
++        from .scope import render_scope
+         if not objects:
+             objects = (NewLine(),)
+ 
+@@ -2163,6 +2158,7 @@ class Console:
+         Returns:
+             str: Text read from stdin.
+         """
++        from getpass import getpass
+         if prompt:
+             self.print(prompt, markup=markup, emoji=emoji, end="")
+         if password:
+@@ -2242,6 +2238,7 @@ class Console:
+         Returns:
+             str: String containing console contents as HTML.
+         """
++        from html import escape
+         assert (
+             self.record
+         ), "To export console contents set record=True in the constructor or instance"
+@@ -2352,6 +2349,7 @@ class Console:
+             unique_id (str, optional): unique id that is used as the prefix for various elements (CSS styles, node
+                 ids). If not set, this defaults to a computed value based on the recorded content.
+         """
++        import zlib
+ 
+         from rich.cells import cell_len
+ 
+@@ -2616,17 +2614,6 @@ class Console:
+             write_file.write(svg)
+ 
+ 
+-def _svg_hash(svg_main_code: str) -> str:
+-    """Returns a unique hash for the given SVG main code.
+-
+-    Args:
+-        svg_main_code (str): The content we're going to inject in the SVG envelope.
+-
+-    Returns:
+-        str: a hash of the given content
+-    """
+-    return str(zlib.adler32(svg_main_code.encode()))
+-
+ 
+ if __name__ == "__main__":  # pragma: no cover
+     console = Console(record=True)
+diff --git a/rich/logging.py b/rich/logging.py
+index c3e7a5f6..aedb21a0 100644
+--- a/rich/logging.py
++++ b/rich/logging.py
+@@ -1,18 +1,26 @@
++from __future__ import annotations
++import os
+ import logging
+ from datetime import datetime
+ from logging import Handler, LogRecord
+-from pathlib import Path
++
+ from types import ModuleType
+-from typing import ClassVar, Iterable, List, Optional, Type, Union
++from typing import TYPE_CHECKING, ClassVar, Iterable, List, Optional, Type, Union
+ 
+ from rich._null_file import NullFile
+ 
+ from . import get_console
+-from ._log_render import FormatTimeCallable, LogRender
+-from .console import Console, ConsoleRenderable
+-from .highlighter import Highlighter, ReprHighlighter
++from ._log_render import LogRender
++
++from .highlighter import ReprHighlighter
+ from .text import Text
+-from .traceback import Traceback
++
++if TYPE_CHECKING:
++    from .console import Console, ConsoleRenderable
++    from .highlighter import Highlighter
++    from ._log_render import FormatTimeCallable
++    from .traceback import Traceback
++
+ 
+ 
+ class RichHandler(Handler):
+@@ -131,6 +139,7 @@ class RichHandler(Handler):
+ 
+     def emit(self, record: LogRecord) -> None:
+         """Invoked by logging."""
++        from .traceback import Traceback
+         message = self.format(record)
+         traceback = None
+         if (
+@@ -221,7 +230,7 @@ class RichHandler(Handler):
+         Returns:
+             ConsoleRenderable: Renderable to display log.
+         """
+-        path = Path(record.pathname).name
++        path = os.path.basename(record.pathname)
+         level = self.get_level_text(record)
+         time_format = None if self.formatter is None else self.formatter.datefmt
+         log_time = datetime.fromtimestamp(record.created)
+diff --git a/rich/protocol.py b/rich/protocol.py
+index c6923dd7..ae13856f 100644
+--- a/rich/protocol.py
++++ b/rich/protocol.py
+@@ -1,5 +1,4 @@
+ from typing import Any, cast, Set, TYPE_CHECKING
+-from inspect import isclass
+ 
+ if TYPE_CHECKING:
+     from rich.console import RenderableType
+@@ -28,7 +27,7 @@ def rich_cast(renderable: object) -> "RenderableType":
+     from rich.console import RenderableType
+ 
+     rich_visited_set: Set[type] = set()  # Prevent potential infinite loop
+-    while hasattr(renderable, "__rich__") and not isclass(renderable):
++    while hasattr(renderable, "__rich__") and not isinstance(renderable, type):
+         # Detect object which claim to have all the attributes
+         if hasattr(renderable, _GIBBERISH):
+             return repr(renderable)
+diff --git a/rich/repr.py b/rich/repr.py
+index 95331006..9727b5fa 100644
+--- a/rich/repr.py
++++ b/rich/repr.py
+@@ -1,4 +1,3 @@
+-import inspect
+ from functools import partial
+ from typing import (
+     Any,
+@@ -66,7 +65,8 @@ def auto(
+                 return f"{self.__class__.__name__}({', '.join(repr_str)})"
+ 
+         def auto_rich_repr(self: Type[T]) -> Result:
+-            """Auto generate __rich_rep__ from signature of __init__"""
++
++            import inspect            """Auto generate __rich_rep__ from signature of __init__"""
+             try:
+                 signature = inspect.signature(self.__init__)
+                 for name, param in signature.parameters.items():
+diff --git a/rich/segment.py b/rich/segment.py
+index 0df63fde..b3210089 100644
+--- a/rich/segment.py
++++ b/rich/segment.py
+@@ -1,7 +1,6 @@
+ from enum import IntEnum
+ from functools import lru_cache
+ from itertools import filterfalse
+-from logging import getLogger
+ from operator import attrgetter
+ from typing import (
+     TYPE_CHECKING,
+@@ -29,7 +28,6 @@ from .style import Style
+ if TYPE_CHECKING:
+     from .console import Console, ConsoleOptions, RenderResult
+ 
+-log = getLogger("rich")
+ 
+ 
+ class ControlType(IntEnum):
+diff --git a/rich/syntax.py b/rich/syntax.py
+index 5e17b48f..033239bc 100644
+--- a/rich/syntax.py
++++ b/rich/syntax.py
+@@ -6,7 +6,7 @@ import sys
+ import textwrap
+ from abc import ABC, abstractmethod
+ from pathlib import Path
+-from typing import (
++from typing import (TYPE_CHECKING, 
+     Any,
+     Dict,
+     Iterable,
+@@ -20,6 +20,9 @@ from typing import (
+     Union,
+ )
+ 
++if TYPE_CHECKING:
++    from .console import Console, ConsoleOptions, JustifyMethod, RenderResult
++
+ from pygments.lexer import Lexer
+ from pygments.lexers import get_lexer_by_name, guess_lexer_for_filename
+ from pygments.style import Style as PygmentsStyle
+@@ -44,7 +47,7 @@ from rich.padding import Padding, PaddingDimensions
+ from ._loop import loop_first
+ from .cells import cell_len
+ from .color import Color, blend_rgb
+-from .console import Console, ConsoleOptions, JustifyMethod, RenderResult
++
+ from .jupyter import JupyterMixin
+ from .measure import Measurement
+ from .segment import Segment, Segments
+diff --git a/rich/theme.py b/rich/theme.py
+index 227f1d86..0d11633a 100644
+--- a/rich/theme.py
++++ b/rich/theme.py
+@@ -1,4 +1,3 @@
+-import configparser
+ from typing import IO, Dict, List, Mapping, Optional
+ 
+ from .default_styles import DEFAULT_STYLES
+@@ -49,6 +48,7 @@ class Theme:
+         Returns:
+             Theme: A New theme instance.
+         """
++        import configparser
+         config = configparser.ConfigParser()
+         config.read_file(config_file, source=source)
+         styles = {name: Style.parse(value) for name, value in config.items("styles")}

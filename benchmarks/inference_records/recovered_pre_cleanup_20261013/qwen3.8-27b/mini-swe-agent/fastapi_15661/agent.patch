@@ -1,0 +1,348 @@
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 000000000..ba137f117
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,171 @@
++diff --git a/scripts/prepare_release.py b/scripts/prepare_release.py
++new file mode 100644
++index 000000000..84b2d106e
++--- /dev/null
+++++ b/scripts/prepare_release.py
++@@ -0,0 +1,165 @@
+++"""Automate release preparation.
+++
+++Preparing a release currently requires a couple of manual steps:
+++
+++1. Bump the version in ``fastapi/__init__.py``.
+++2. Insert a new release header under the ``## Latest Changes`` section in
+++   ``docs/en/docs/release-notes.md``. The "Latest Changes" bot keeps appending
+++   PR entries there, so the new version header re-parents all of those entries
+++   under the released version while leaving an empty "Latest Changes" section
+++   ready to accumulate entries for the next release. The date of the new
+++   release header is added separately by the ``add_latest_release_date.py``
+++   pre-commit hook.
+++
+++This script automates those steps.
+++"""
+++
+++import re
+++from pathlib import Path
+++from typing import Annotated
+++
+++import typer
+++
+++RELEASE_NOTES_FILE = Path("docs/en/docs/release-notes.md")
+++INIT_FILE = Path("fastapi/__init__.py")
+++
+++LATEST_CHANGES_HEADER = "## Latest Changes"
+++
+++LATEST_CHANGES_HEADER_PATTERN = re.compile(
+++    r"^## Latest Changes\s*$(?=\n)", re.MULTILINE
+++)
+++CURRENT_VERSION_PATTERN = re.compile(r'^\s*__version__\s*=\s*["\']?[^"\']+')
+++
+++
+++def get_current_version(init_file: Path = INIT_FILE) -> str:
+++    """Return the version currently defined in ``fastapi/__init__.py``."""
+++    for line in init_file.read_text(encoding="utf-8").splitlines():
+++        match = CURRENT_VERSION_PATTERN.match(line)
+++        if match:
+++            value = match.group(0).split("=", 1)[1].strip().strip('"').strip("'")
+++            return value
+++    msg = f"Could not find `__version__` in {init_file}"
+++    raise ValueError(msg)
+++
+++
+++def bump_patch_version(current_version: str) -> str:
+++    """Return ``current_version`` with its patch number incremented by one."""
+++    parts = current_version.split(".")
+++    if len(parts) != 3 or not all(part.isdigit() for part in parts):
+++        msg = (
+++            f"Could not infer the next version from `{current_version}`, "
+++            f"pass an explicit `--version`."
+++        )
+++        raise ValueError(msg)
+++    major, minor, patch = (int(part) for part in parts)
+++    return f"{major}.{minor}.{patch + 1}"
+++
+++
+++def prepare_version(
+++    version: str | None, init_file: Path = INIT_FILE
+++) -> tuple[str, bool]:
+++    """Bump the version in ``fastapi/__init__.py`` in place.
+++
+++    When ``version`` is provided the version is set to it. Otherwise the
+++    patch number of the current version is incremented by one. Only the
+++    ``__version__`` line is modified, the rest of the file is preserved.
+++
+++    Returns the new version and whether the file was modified.
+++    """
+++    current_version = get_current_version(init_file)
+++    if version is None:
+++        version = bump_patch_version(current_version)
+++    if version == current_version:
+++        typer.echo(f"Version is already `{version}` in {init_file}, nothing to do")
+++        return version, False
+++    lines = init_file.read_text(encoding="utf-8").splitlines(keepends=True)
+++    replaced = False
+++    for i, line in enumerate(lines):
+++        if CURRENT_VERSION_PATTERN.match(line):
+++            lines[i] = line.replace(current_version, version, 1)
+++            replaced = True
+++            break
+++    if not replaced:
+++        msg = f"Could not update `__version__` in {init_file}"
+++        raise ValueError(msg)
+++    init_file.write_text("".join(lines), encoding="utf-8")
+++    typer.echo(f"Updated version in {init_file}: {current_version} -> {version}")
+++    return version, True
+++
+++
+++def prepare_release_notes(
+++    version: str, release_notes_file: Path = RELEASE_NOTES_FILE
+++) -> bool:
+++    """Insert a new ``## <version>`` release header under "Latest Changes".
+++
+++    This re-parents the entries accumulated under "Latest Changes" so they
+++    belong to the new release, leaving an empty "Latest Changes" section for
+++    the upcoming changes. Returns whether the file was modified.
+++    """
+++    content = release_notes_file.read_text(encoding="utf-8")
+++    match = LATEST_CHANGES_HEADER_PATTERN.search(content)
+++    if not match:
+++        msg = (
+++            f"Could not find the `{LATEST_CHANGES_HEADER}` header "
+++            f"in {release_notes_file}"
+++        )
+++        raise ValueError(msg)
+++    # The "Latest Changes" header must be the first `## ` header of the file,
+++    # otherwise the release we are preparing would not be the latest.
+++    if re.search(r"^## ", content[: match.start()], re.MULTILINE):
+++        msg = (
+++            f"`{LATEST_CHANGES_HEADER}` is not the first release section "
+++            f"in {release_notes_file}"
+++        )
+++        raise ValueError(msg)
+++    replacement = f"{LATEST_CHANGES_HEADER}\n\n## {version}\n"
+++    release_notes_file.write_text(
+++        content[: match.start()] + replacement + content[match.end() :],
+++        encoding="utf-8",
+++    )
+++    typer.echo(f"Inserted new release header `{version}` in {release_notes_file}")
+++    return True
+++
+++
+++def prepare_release(
+++    version: str | None,
+++    init_file: Path = INIT_FILE,
+++    release_notes_file: Path = RELEASE_NOTES_FILE,
+++) -> str:
+++    """Prepare a release: bump the version and update the release notes.
+++
+++    Returns the version that was prepared (bumped or the one provided).
+++    """
+++    new_version, _ = prepare_version(version, init_file)
+++    prepare_release_notes(new_version, release_notes_file)
+++    return new_version
+++
+++
+++app = typer.Typer()
+++cli = app
+++
+++
+++@app.command()
+++def main(
+++    version: Annotated[
+++        str | None,
+++        typer.Argument(
+++            help="The new version. If not provided, the patch number of the "
+++            "current version is incremented.",
+++        ),
+++    ] = None,
+++    init_file: Annotated[
+++        Path,
+++        typer.Argument(help="Path to the file defining `__version__`."),
+++    ] = INIT_FILE,
+++    release_notes_file: Annotated[
+++        Path,
+++        typer.Argument(help="Path to the release notes markdown file."),
+++    ] = RELEASE_NOTES_FILE,
+++) -> None:
+++    """Prepare a new release: bump the version and update the release notes."""
+++    prepare_release(version, init_file, release_notes_file)
+++
+++
+++if __name__ == "__main__":
+++    app()
+diff --git a/scripts/prepare_release.py b/scripts/prepare_release.py
+new file mode 100644
+index 000000000..84b2d106e
+--- /dev/null
++++ b/scripts/prepare_release.py
+@@ -0,0 +1,165 @@
++"""Automate release preparation.
++
++Preparing a release currently requires a couple of manual steps:
++
++1. Bump the version in ``fastapi/__init__.py``.
++2. Insert a new release header under the ``## Latest Changes`` section in
++   ``docs/en/docs/release-notes.md``. The "Latest Changes" bot keeps appending
++   PR entries there, so the new version header re-parents all of those entries
++   under the released version while leaving an empty "Latest Changes" section
++   ready to accumulate entries for the next release. The date of the new
++   release header is added separately by the ``add_latest_release_date.py``
++   pre-commit hook.
++
++This script automates those steps.
++"""
++
++import re
++from pathlib import Path
++from typing import Annotated
++
++import typer
++
++RELEASE_NOTES_FILE = Path("docs/en/docs/release-notes.md")
++INIT_FILE = Path("fastapi/__init__.py")
++
++LATEST_CHANGES_HEADER = "## Latest Changes"
++
++LATEST_CHANGES_HEADER_PATTERN = re.compile(
++    r"^## Latest Changes\s*$(?=\n)", re.MULTILINE
++)
++CURRENT_VERSION_PATTERN = re.compile(r'^\s*__version__\s*=\s*["\']?[^"\']+')
++
++
++def get_current_version(init_file: Path = INIT_FILE) -> str:
++    """Return the version currently defined in ``fastapi/__init__.py``."""
++    for line in init_file.read_text(encoding="utf-8").splitlines():
++        match = CURRENT_VERSION_PATTERN.match(line)
++        if match:
++            value = match.group(0).split("=", 1)[1].strip().strip('"').strip("'")
++            return value
++    msg = f"Could not find `__version__` in {init_file}"
++    raise ValueError(msg)
++
++
++def bump_patch_version(current_version: str) -> str:
++    """Return ``current_version`` with its patch number incremented by one."""
++    parts = current_version.split(".")
++    if len(parts) != 3 or not all(part.isdigit() for part in parts):
++        msg = (
++            f"Could not infer the next version from `{current_version}`, "
++            f"pass an explicit `--version`."
++        )
++        raise ValueError(msg)
++    major, minor, patch = (int(part) for part in parts)
++    return f"{major}.{minor}.{patch + 1}"
++
++
++def prepare_version(
++    version: str | None, init_file: Path = INIT_FILE
++) -> tuple[str, bool]:
++    """Bump the version in ``fastapi/__init__.py`` in place.
++
++    When ``version`` is provided the version is set to it. Otherwise the
++    patch number of the current version is incremented by one. Only the
++    ``__version__`` line is modified, the rest of the file is preserved.
++
++    Returns the new version and whether the file was modified.
++    """
++    current_version = get_current_version(init_file)
++    if version is None:
++        version = bump_patch_version(current_version)
++    if version == current_version:
++        typer.echo(f"Version is already `{version}` in {init_file}, nothing to do")
++        return version, False
++    lines = init_file.read_text(encoding="utf-8").splitlines(keepends=True)
++    replaced = False
++    for i, line in enumerate(lines):
++        if CURRENT_VERSION_PATTERN.match(line):
++            lines[i] = line.replace(current_version, version, 1)
++            replaced = True
++            break
++    if not replaced:
++        msg = f"Could not update `__version__` in {init_file}"
++        raise ValueError(msg)
++    init_file.write_text("".join(lines), encoding="utf-8")
++    typer.echo(f"Updated version in {init_file}: {current_version} -> {version}")
++    return version, True
++
++
++def prepare_release_notes(
++    version: str, release_notes_file: Path = RELEASE_NOTES_FILE
++) -> bool:
++    """Insert a new ``## <version>`` release header under "Latest Changes".
++
++    This re-parents the entries accumulated under "Latest Changes" so they
++    belong to the new release, leaving an empty "Latest Changes" section for
++    the upcoming changes. Returns whether the file was modified.
++    """
++    content = release_notes_file.read_text(encoding="utf-8")
++    match = LATEST_CHANGES_HEADER_PATTERN.search(content)
++    if not match:
++        msg = (
++            f"Could not find the `{LATEST_CHANGES_HEADER}` header "
++            f"in {release_notes_file}"
++        )
++        raise ValueError(msg)
++    # The "Latest Changes" header must be the first `## ` header of the file,
++    # otherwise the release we are preparing would not be the latest.
++    if re.search(r"^## ", content[: match.start()], re.MULTILINE):
++        msg = (
++            f"`{LATEST_CHANGES_HEADER}` is not the first release section "
++            f"in {release_notes_file}"
++        )
++        raise ValueError(msg)
++    replacement = f"{LATEST_CHANGES_HEADER}\n\n## {version}\n"
++    release_notes_file.write_text(
++        content[: match.start()] + replacement + content[match.end() :],
++        encoding="utf-8",
++    )
++    typer.echo(f"Inserted new release header `{version}` in {release_notes_file}")
++    return True
++
++
++def prepare_release(
++    version: str | None,
++    init_file: Path = INIT_FILE,
++    release_notes_file: Path = RELEASE_NOTES_FILE,
++) -> str:
++    """Prepare a release: bump the version and update the release notes.
++
++    Returns the version that was prepared (bumped or the one provided).
++    """
++    new_version, _ = prepare_version(version, init_file)
++    prepare_release_notes(new_version, release_notes_file)
++    return new_version
++
++
++app = typer.Typer()
++cli = app
++
++
++@app.command()
++def main(
++    version: Annotated[
++        str | None,
++        typer.Argument(
++            help="The new version. If not provided, the patch number of the "
++            "current version is incremented.",
++        ),
++    ] = None,
++    init_file: Annotated[
++        Path,
++        typer.Argument(help="Path to the file defining `__version__`."),
++    ] = INIT_FILE,
++    release_notes_file: Annotated[
++        Path,
++        typer.Argument(help="Path to the release notes markdown file."),
++    ] = RELEASE_NOTES_FILE,
++) -> None:
++    """Prepare a new release: bump the version and update the release notes."""
++    prepare_release(version, init_file, release_notes_file)
++
++
++if __name__ == "__main__":
++    app()

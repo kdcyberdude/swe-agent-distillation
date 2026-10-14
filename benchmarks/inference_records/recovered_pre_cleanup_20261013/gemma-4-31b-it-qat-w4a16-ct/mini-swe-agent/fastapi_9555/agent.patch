@@ -1,0 +1,235 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index fbb666a7..f5b66bce 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -77,26 +77,29 @@ class Dependant:
+ 
+     @cached_property
+     def is_gen_callable(self) -> bool:
+-        if inspect.isgeneratorfunction(self.call):
++        unwrapped_call = inspect.unwrap(self.call)
++        if inspect.isgeneratorfunction(unwrapped_call):
+             return True
+-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
+-        return inspect.isgeneratorfunction(dunder_call)
++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
++        return inspect.isgeneratorfunction(inspect.unwrap(dunder_call))
+ 
+     @cached_property
+     def is_async_gen_callable(self) -> bool:
+-        if inspect.isasyncgenfunction(self.call):
++        unwrapped_call = inspect.unwrap(self.call)
++        if inspect.isasyncgenfunction(unwrapped_call):
+             return True
+-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
+-        return inspect.isasyncgenfunction(dunder_call)
++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
++        return inspect.isasyncgenfunction(inspect.unwrap(dunder_call))
+ 
+     @cached_property
+     def is_coroutine_callable(self) -> bool:
+-        if inspect.isroutine(self.call):
+-            return iscoroutinefunction(self.call)
+-        if inspect.isclass(self.call):
++        unwrapped_call = inspect.unwrap(self.call)
++        if inspect.isroutine(unwrapped_call):
++            return iscoroutinefunction(unwrapped_call)
++        if inspect.isclass(unwrapped_call):
+             return False
+-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
+-        return iscoroutinefunction(dunder_call)
++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
++        return iscoroutinefunction(inspect.unwrap(dunder_call))
+ 
+     @cached_property
+     def computed_scope(self) -> Union[str, None]:
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..63dba0f2
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,45 @@
++diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
++index fbb666a7..f5b66bce 100644
++--- a/fastapi/dependencies/models.py
+++++ b/fastapi/dependencies/models.py
++@@ -77,26 +77,29 @@ class Dependant:
++ 
++     @cached_property
++     def is_gen_callable(self) -> bool:
++-        if inspect.isgeneratorfunction(self.call):
+++        unwrapped_call = inspect.unwrap(self.call)
+++        if inspect.isgeneratorfunction(unwrapped_call):
++             return True
++-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
++-        return inspect.isgeneratorfunction(dunder_call)
+++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
+++        return inspect.isgeneratorfunction(inspect.unwrap(dunder_call))
++ 
++     @cached_property
++     def is_async_gen_callable(self) -> bool:
++-        if inspect.isasyncgenfunction(self.call):
+++        unwrapped_call = inspect.unwrap(self.call)
+++        if inspect.isasyncgenfunction(unwrapped_call):
++             return True
++-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
++-        return inspect.isasyncgenfunction(dunder_call)
+++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
+++        return inspect.isasyncgenfunction(inspect.unwrap(dunder_call))
++ 
++     @cached_property
++     def is_coroutine_callable(self) -> bool:
++-        if inspect.isroutine(self.call):
++-            return iscoroutinefunction(self.call)
++-        if inspect.isclass(self.call):
+++        unwrapped_call = inspect.unwrap(self.call)
+++        if inspect.isroutine(unwrapped_call):
+++            return iscoroutinefunction(unwrapped_call)
+++        if inspect.isclass(unwrapped_call):
++             return False
++-        dunder_call = getattr(self.call, "__call__", None)  # noqa: B004
++-        return iscoroutinefunction(dunder_call)
+++        dunder_call = getattr(unwrapped_call, "__call__", None)  # noqa: B004
+++        return iscoroutinefunction(inspect.unwrap(dunder_call))
++ 
++     @cached_property
++     def computed_scope(self) -> Union[str, None]:
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..84f6495e
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,79 @@
++import asyncio
++from functools import cache, wraps
++from typing import Awaitable, Callable, Generic, Iterator, ParamSpec, TypeVar
++from fastapi import Depends, FastAPI
++from pydantic import BaseModel
++from fastapi.dependencies.utils import solve_dependencies
++from fastapi.dependencies.models import Dependant
++from starlette.requests import Request
++from contextlib import AsyncExitStack
++
++P = ParamSpec('P')
++T = TypeVar('T')
++
++class Reawaitable(Generic[T]):
++    __sentinel = object()
++
++    def __init__(self, awaitable: Awaitable[T]) -> None:
++        self.awaitable = awaitable
++        self.result = self.__sentinel
++
++    def __await__(self) -> Iterator[T]:
++        if self.result is self.__sentinel:
++            self.result = yield from self.awaitable.__await__()
++        return self.result
++
++def reawaitable(func: Callable[P, Awaitable[T]]) -> Callable[P, Reawaitable[T]]:
++    @wraps(func)
++    def wrapper(*args: P.args, **kwargs: P.kwargs) -> Reawaitable[T]:
++        return Reawaitable(func(*args, **kwargs))
++    return wrapper
++
++class Settings(BaseModel):
++    foo: str = 'bar'
++
++@cache
++@reawaitable
++async def get_settings() -> Settings:
++    return Settings()
++
++async def test_reproduction():
++    # Setup request and scopes
++    scope = {
++        "type": "http",
++        "query_string": b"",
++        "headers": [],
++    }
++    request = Request(scope)
++    request.scope["fastapi_inner_astack"] = AsyncExitStack()
++    request.scope["fastapi_function_astack"] = AsyncExitStack()
++    
++    # Create a Dependant for get_settings
++    dependant = Dependant(call=get_settings)
++    print(f"is_coroutine_callable: {dependant.is_coroutine_callable}")
++    
++    # Now try to solve it
++    try:
++        async with AsyncExitStack() as stack:
++            # We need a root Dependant that has get_settings as a dependency
++            root_dependant = Dependant(dependencies=[dependant])
++            dependant.name = "settings"
++            
++            result = await solve_dependencies(
++                request=request,
++                dependant=root_dependant,
++                async_exit_stack=stack,
++                embed_body_fields=False,
++            )
++            print(f"Solved values: {result.values}")
++            settings = result.values["settings"]
++            print(f"Settings type: {type(settings)}")
++            print(f"Settings foo: {settings.foo}")
++            print("Success!")
++    except Exception as e:
++        print(f"Caught exception: {e}")
++        import traceback
++        traceback.print_exc()
++
++if __name__ == "__main__":
++    asyncio.run(test_reproduction())
+diff --git a/test_unwrap.py b/test_unwrap.py
+new file mode 100644
+index 00000000..70f18e2c
+--- /dev/null
++++ b/test_unwrap.py
+@@ -0,0 +1,19 @@
++import functools
++import inspect
++import asyncio
++
++async def foo():
++    return "bar"
++
++@functools.cache
++async def cached_foo():
++    return await foo()
++
++print(f"cached_foo: {cached_foo}")
++unwrapped = inspect.unwrap(cached_foo)
++print(f"unwrapped: {unwrapped}")
++
++# Check if it's a coroutine function
++import asyncio
++print(f"is_coroutine_function(cached_foo): {asyncio.iscoroutinefunction(cached_foo)}")
++print(f"is_coroutine_function(unwrapped): {asyncio.iscoroutinefunction(unwrapped)}")
+diff --git a/test_unwrap_class.py b/test_unwrap_class.py
+new file mode 100644
+index 00000000..358887a9
+--- /dev/null
++++ b/test_unwrap_class.py
+@@ -0,0 +1,23 @@
++import functools
++import inspect
++import asyncio
++
++def wrapped_call():
++    print("called")
++
++class CallableClass:
++    @functools.cache
++    def __call__(self):
++        print("class called")
++
++obj = CallableClass()
++print(f"obj: {obj}")
++unwrapped_obj = inspect.unwrap(obj)
++print(f"unwrapped_obj: {unwrapped_obj}")
++# obj is not a function, it's an instance of CallableClass. 
++# inspect.unwrap works on functions/methods.
++
++dunder_call = getattr(obj, "__call__", None)
++print(f"dunder_call: {dunder_call}")
++unwrapped_dunder_call = inspect.unwrap(dunder_call)
++print(f"unwrapped_dunder_call: {unwrapped_dunder_call}")

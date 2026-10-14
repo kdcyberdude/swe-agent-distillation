@@ -1,0 +1,331 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index d43fa8a5..9f554e7d 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -871,6 +871,7 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
++    processed_keys = set()
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+@@ -902,8 +903,9 @@ async def _extract_form_body(
+             value = serialize_sequence_value(field=field, value=results)
+         if value is not None:
+             values[field.alias] = value
++        processed_keys.add(field.alias)
+     for key, value in received_body.items():
+-        if key not in values:
++        if key not in processed_keys:
+             values[key] = value
+     return values
+ 
+diff --git a/fastapi/dependencies/utils.py.new b/fastapi/dependencies/utils.py.new
+new file mode 100644
+index 00000000..62798a38
+--- /dev/null
++++ b/fastapi/dependencies/utils.py.new
+@@ -0,0 +1,131 @@
++import dataclasses
++import inspect
++from contextlib import AsyncExitStack, contextmanager
++from copy import copy, deepcopy
++from dataclasses import dataclass
++from typing import (
++    Any,
++    Callable,
++    Coroutine,
++    Dict,
++    ForwardRef,
++    List,
++    Mapping,
++    Optional,
++    Sequence,
++    Tuple,
++    Type,
++    Union,
++    cast,
++)
++
++import anyio
++from fastapi import params
++from fastapi._compat import (
++    PYDANTIC_V2,
++    ModelField,
++    RequiredParam,
++    Undefined,
++    _is_error_wrapper,
++    _is_model_class,
++    copy_field_info,
++    create_body_model,
++    evaluate_forwardref,
++    field_annotation_is_scalar,
++    get_annotation_from_field_info,
++    get_cached_model_fields,
++    get_missing_field_error,
++    is_bytes_field,
++    is_bytes_sequence_field,
++    is_scalar_field,
++    is_scalar_sequence_field,
++    is_sequence_field,
++    is_uploadfile_or_nonable_uploadfile_annotation,
++    is_uploadfile_sequence_annotation,
++    lenient_issubclass,
++    may_v1,
++    sequence_types,
++    serialize_sequence_value,
++    value_is_sequence,
++)
++from fastapi._compat.shared import annotation_is_pydantic_v1
++from fastapi.background import BackgroundTasks
++from fastapi.concurrency import (
++    asynccontextmanager,
++    contextmanager_in_threadpool,
++)
++from fastapi.dependencies.models import Dependant, SecurityRequirement
++from fastapi.exceptions import DependencyScopeError
++from fastapi.logger import logger
++from fastapi.security.base import SecurityBase
++from fastapi.security.oauth2 import SecurityScopes
++from fastapi.types import DependencyCacheKey
++from fastapi.utils import create_model_field, get_path_param_names
++from pydantic import BaseModel
++from pydantic.fields import FieldInfo
++from starlette.background import BackgroundTasks as StarletteBackgroundTasks
++from starlette.concurrency import run_in_threadpool
++from starlette.datastructures import (
++    FormData,
++    Headers,
++    ImmutableMultiDict,
++    QueryParams,
++    UploadFile,
++)
++from starlette.requests import HTTPConnection, Request
++from starlette.responses import Response
++from starlette.websockets import WebSocket
++from typing_extensions import Annotated, Literal, get_args, get_origin
++
++from .. import temp_pydantic_v1_params
++
++multipart_not_installed_error = (
++    'Form data requires "python-multipart" to be installed. \n'
++    'You can install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++multipart_incorrect_install_error = (
++    'Form data requires "python-multipart" to be installed. '
++    'It seems you installed "multipart" instead. \n'
++    'You can remove "multipart" with: \n\n'
++    "pip uninstall multipart\n\n"
++    'And then install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++
++
++def ensure_multipart_is_installed() -> None:
++    try:
++        from python_multipart import __version__
++
++        # Import an attribute that can be mocked/deleted in testing
++        assert __version__ > "0.0.12"
++    except (ImportError, AssertionError):
++        try:
++            # __version__ is available in both multiparts, and can be mocked
++            from multipart import __version__  # type: ignore[no-redef,import-untyped]
++
++            assert __version__
++            try:
++                # parse_options_header is available in only the right multiparts
++                from multipart.multipart import (  # type: ignore[import-untyped]
++                    parse_options_header,
++                )
++
++                assert parse_options_header
++            except ImportError:
++                logger.error(multipart_incorrect_install_error)
++                raise RuntimeError(multipart_incorrect_install_error) from None
++        except ImportError:
++            logger.error(multipart_not_installed_error)
++            raise RuntimeError(multipart_not_installed_error) from None
++
++
++def get_parameterless_sub_dependant(*, depends: params.Depends, path: str) -> Dependant:
++    assert callable(depends.dependency), (
++        "A parameter-less dependency must have a callable dependency"
++    )
++    own_oauth_scopes: List[str] = []
++    if isinstance(depends.scopes, params.Security):
++        # This part might be wrong based on the original file, let's just use the original
++        pass
+diff --git a/fix_extract_form_body.py b/fix_extract_form_body.py
+new file mode 100644
+index 00000000..f1a5f105
+--- /dev/null
++++ b/fix_extract_form_body.py
+@@ -0,0 +1,24 @@
++import sys
++
++file_path = 'fastapi/dependencies/utils.py'
++with open(file_path, 'r') as f:
++    content = f.read()
++
++# Find the start and end of _extract_form_body
++start_marker = 'async def _extract_form_body(\n    body_fields: List[ModelField],\n    received_body: FormData,\n) -> Dict[str, Any]:'
++end_marker = '    return values\n\n\nasync def request_body_to_args('
++
++# This marker might be slightly off. Let's use a more robust way.
++# Find 'async def _extract_form_body(' and the next 'async def request_body_to_args('
++import re
++
++pattern = re.compile(r'(async def _extract_form_body\(.*?\)\s->\sDict\[str, Any\]:.*?)\n\n\nasync def request_body_to_args\(', re.DOTALL)
++match = pattern.search(content)
++
++if match:
++    old_func = match.group(1)
++    # We need to replace old_func with new_func
++    # But the pattern might be tricky.
++    pass
++
++# Let's just use a simpler replacement.
+diff --git a/fix_utils.py b/fix_utils.py
+new file mode 100644
+index 00000000..2c136852
+--- /dev/null
++++ b/fix_utils.py
+@@ -0,0 +1,72 @@
++import re
++
++def replace_extract_form_body():
++    with open('fastapi/dependencies/utils.py', 'r') as f:
++        content = f.read()
++
++    # Use regex to find the entire _extract_form_body function
++    # It starts with 'async def _extract_form_body(' and ends before 'async def request_body_to_args('
++    start_pattern = r'async def _extract_form_body\('
++    end_pattern = r'async def request_body_to_args\('
++    
++    start_match = re.search(start_pattern, content)
++    end_match = re.search(end_pattern, content)
++    
++    if not start_match or not end_match:
++        print("Could not find function markers")
++        return
++
++    start_index = start_match.start()
++    end_index = end_match.start()
++    
++    new_func = r"""async def _extract_form_body(
++    body_fields: List[ModelField],
++    received_body: FormData,
++) -> Dict[str, Any]:
++    values = {}
++    processed_keys = set()
++
++    for field in body_fields:
++        value = _get_multidict_value(field, received_body)
++        field_info = field.field_info
++        if (
++            isinstance(field_info, (params.File, temp_pydantic_v1_params.File))
++            and is_bytes_field(field)
++            and isinstance(value, UploadFile)
++        ):
++            value = await value.read()
++        elif (
++            is_bytes_sequence_field(field)
++            and isinstance(field_info, (params.File, temp_pydantic_v1_params.File))
++            and value_is_sequence(value)
++        ):
++            # For types
++            assert isinstance(value, sequence_types)  # type: ignore[arg-type]
++            results: List[Union[bytes, str]] = []
++
++            async def process_fn(
++                fn: Callable[[], Coroutine[Any, Any, Any]],
++            ) -> None:
++                result = await fn()
++                results.append(result)  # noqa: B023
++
++            async with anyio.create_task_group() as tg:
++                for sub_value in value:
++                    tg.start_soon(process_fn, sub_value.read)
++            value = serialize_sequence_value(field=field, value=results)
++        if value is not None:
++            values[field.alias] = value
++        processed_keys.add(field.alias)
++    for key, value in received_body.items():
++        if key not in processed_keys:
++            values[key] = value
++    return values
++"""
++    
++    final_content = content[:start_index] + new_func + "\n\n" + content[end_index:]
++    
++    with open('fastapi/dependencies/utils.py', 'w') as f:
++        f.write(final_content)
++
++if __name__ == "__main__":
++    replace_extract_form_body()
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..23032298
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,23 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index d43fa8a5..9f554e7d 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -871,6 +871,7 @@ async def _extract_form_body(
++     received_body: FormData,
++ ) -> Dict[str, Any]:
++     values = {}
+++    processed_keys = set()
++ 
++     for field in body_fields:
++         value = _get_multidict_value(field, received_body)
++@@ -902,8 +903,9 @@ async def _extract_form_body(
++             value = serialize_sequence_value(field=field, value=results)
++         if value is not None:
++             values[field.alias] = value
+++        processed_keys.add(field.alias)
++     for key, value in received_body.items():
++-        if key not in values:
+++        if key not in processed_keys:
++             values[key] = value
++     return values
++ 
+diff --git a/reproduction.py b/reproduction.py
+new file mode 100644
+index 00000000..282491a5
+--- /dev/null
++++ b/reproduction.py
+@@ -0,0 +1,28 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++import json
++
++app = FastAPI()
++
++@app.post("/test_int")
++async def test_int_endpoint(q: int = Form(default=None)):
++    return {"q": q}
++
++client = TestClient(app)
++
++def test_int_empty_string():
++    print("Sending request with q=''...")
++    response = client.post("/test_int", data={"q": ""})
++    print(f"Status code: {response.status_code}")
++    print(f"Response body: {response.text}")
++    assert response.status_code == 200, f"Expected 200, got {response.status_code}. Response: {response.text}"
++    assert response.json() == {"q": None}
++
++if __name__ == "__main__":
++    try:
++        test_int_empty_string()
++        print("Test passed!")
++    except Exception as e:
++        print(f"Test failed: {e}")
++        import traceback
++        traceback.print_exc()

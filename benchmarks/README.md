@@ -1,6 +1,17 @@
 # Local agent evaluation
 
-Run public Gemma SWE tasks with local model servers and mini-SWE-agent, live-SWE-agent, Codex, Claude Code, or Pi. `run_one.py` runs and grades one episode; `run_batch.py` resumes a selected batch; `analyze.py` summarizes retained results. Results, trajectories, patches, verifier logs, and token telemetry stay under the local ignored `benchmarks/results/` tree.
+Run public Gemma SWE tasks with local model servers and mini-SWE-agent, live-SWE-agent, Codex, Claude Code, or Pi. `run_one.py` runs and grades one episode; `run_batch.py` resumes a selected batch; `analyze.py` summarizes retained results. Runtime outputs live under `benchmarks/results/` on `/alex`; durable inference records are copied into the Git-trackable `benchmarks/inference_records/` directory.
+
+Completed, failed, cached, and timed-out episodes automatically retain byte-exact trajectories, CLI events and session JSONL, request telemetry, context/training-call records, generated patches, serving metadata, and grading logs. Retried partial attempts are retained before replacement. Each snapshot has file hashes, source provenance, and the canonical task number; changed snapshots are kept separately. Files larger than 64 MiB are retained as ordered chunks listed in `stored_paths`; concatenate those chunks to recover the original bytes. Workspaces, credentials, model files, and reference/verifier patches are excluded. Keep these record copies out of acting agents' workspaces and treat them as retained evaluation evidence, not training data.
+
+To retain an existing episode and include record copies in a commit:
+
+```sh
+uv run --no-project --python benchmarks/.venv/bin/python python benchmarks/retain_inference.py benchmarks/results/MODEL/HARNESS/INSTANCE
+git add benchmarks/inference_records
+```
+
+Adding files to this directory does not itself commit or push them. Include the records when committing benchmark work and when a push is requested. Do not delete them during runtime-artifact cleanup.
 
 ## Prerequisites
 
@@ -61,6 +72,8 @@ For a batch, use `run_batch.py` with the same model, URLs, and `--context`, expl
 
 `focused_tasks.json`, `focused_runs.py`, and `focused_progress.py` retain the classic 48-task harness/model comparison. `continue_runs.py`, `progress.py`, and `finalize.py` retain the older full-matrix workflow. These are manual legacy entrypoints; their presence does not mean a campaign or service is active.
 
+The focused campaign is complete, with mini-SWE-agent selected. Its durable completion record is `focused_campaign_48.json`, outside the disposable results tree. The controller checks that record before model/GPU work and exits for the completed campaign even if the results are missing. Missing, invalid, or mismatched campaign state refuses a launch. Completion state does not replace the original scores or trajectories. The legacy target has no login-start installation rule.
+
 The units in `systemd/` use checkout-specific paths and historical GPU assignments. Reconcile their placements and leases before starting them. Inspect existing units and focused results with:
 
 ```sh
@@ -68,7 +81,7 @@ systemctl --user status gemma-swe.target gemma-swe-5090.service gemma-swe-4090.s
 uv run --no-project --python benchmarks/agent-env/bin/python python benchmarks/focused_progress.py
 ```
 
-For an explicitly assigned legacy campaign, `systemctl --user start gemma-swe.target` resumes cached progress; `systemctl --user stop gemma-swe.target` stops its units. Reconcile unit ownership and hardware assignments before either action.
+For an explicitly assigned new focused campaign, prepare a matching `active` campaign record before starting its units. `systemctl --user start gemma-swe.target` resumes that active campaign; `systemctl --user stop gemma-swe.target` stops its units. The 5090 controller records durable completion only after both groups and the final BF16 comparison finish. Reconcile unit ownership and hardware assignments before either action.
 
 Frozen harness-selection outcomes and task cohorts belong to their original experiment. Keep development-selection tasks separate from any later training/held-out protocol used to judge the selected policy.
 

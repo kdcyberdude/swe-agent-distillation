@@ -1,0 +1,439 @@
+diff --git a/edit_network.py b/edit_network.py
+new file mode 100644
+index 0000000..cfb2f9e
+--- /dev/null
++++ b/edit_network.py
+@@ -0,0 +1,103 @@
++import re
++
++with open('src/httpx/_network.py', 'r') as f:
++    lines = f.readlines()
++
++# Modify NetworkServer.__exit__ to close streams
++# Original:
++#     def __exit__(self, exc_type, exc_val, exc_tb):
++#         self.listener.close()
++#         self._executor.shutdown(wait=True)
++
++# New:
++#     def __exit__(self, exc_type, exc_val, exc_tb):
++#         for stream in self._streams:
++#             stream.close()
++#         self.listener.close()
++#         self._executor.shutdown(wait=True)
++
++# First we need to make sure self._streams is a list
++# Original:
++#         self._streams = list[NetworkStream]
++# New:
++#         self._streams = []
++
++for i in range(len(lines)):
++    if 'self._streams = list[NetworkStream]' in lines[i]:
++        lines[i] = '        self._streams = []\n'
++
++# Now modify __exit__
++start_index = -1
++for i in range(len(lines)):
++    if 'def __exit__(self, exc_type, exc_val, exc_tb):' in lines[i]:
++        start_index = i
++        break
++
++if start_index != -1:
++    # Replace the body of __exit__
++    new_exit_body = [
++        '        for stream in self._streams:\n',
++        '            stream.close()\n',
++        '        self.listener.close()\n',
++        '        self._executor.shutdown(wait=True)\n'
++    ]
++    # Find where the body ends
++    end_index = start_index + 1
++    while end_index < len(lines) and (lines[end_index].startswith('        ') or lines[end_index].strip() == ''):
++        end_index += 1
++    lines[start_index+1:end_index] = new_exit_body
++
++# Also need to add streams to self._streams in _handler
++# Original:
++#     def _handler(self, stream):
++#         try:
++#             self.handler(stream)
++#         finally:
++#             stream.close()
++
++# New:
++#     def _handler(self, stream):
++#         self._streams.append(stream)
++#         try:
++#             self.handler(stream)
++#         finally:
++#             stream.close()
++#             self._streams.remove(stream)
++
++start_index = -1
++for i in range(len(lines)):
++    if 'def _handler(self, stream):' in lines[i]:
++        start_index = i
++        break
++
++if start_index != -1:
++    # Find the try block
++    try_index = -1
++    for j in range(start_index + 1, len(lines)):
++        if 'try:' in lines[j]:
++            try_index = j
++            break
++    
++    if try_index != -1:
++        lines.insert(try_index, '        self._streams.append(stream)\n')
++        
++        # Find the finally block and add remove
++        finally_index = -1
++        for j in range(try_index + 1, len(lines)):
++            if 'finally:' in lines[j]:
++                finally_index = j
++                break
++        
++        if finally_index != -1:
++            # Find the stream.close() line
++            close_index = -1
++            for j in range(finally_index + 1, len(lines)):
++                if 'stream.close()' in lines[j]:
++                    close_index = j
++                    break
++            
++            if close_index != -1:
++                lines.insert(close_index + 1, '            self._streams.remove(stream)\n')
++
++with open('src/httpx/_network.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/edit_pool.py b/edit_pool.py
+new file mode 100644
+index 0000000..3ef8a24
+--- /dev/null
++++ b/edit_pool.py
+@@ -0,0 +1,14 @@
++import re
++
++with open('src/httpx/_pool.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'self._parser.complete()' in line:
++        new_lines.append(line.replace('self._parser.complete()', 'self._parser.reset()'))
++    else:
++        new_lines.append(line)
++
++with open('src/httpx/_pool.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/edit_run.py b/edit_run.py
+new file mode 100644
+index 0000000..c802332
+--- /dev/null
++++ b/edit_run.py
+@@ -0,0 +1,22 @@
++import re
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    if lines[i].strip() == 'def run(app):':
++        new_lines.append(lines[i])
++        new_lines.append('    try:\n')
++        new_lines.append('        with serve_http(app) as server:\n')
++        new_lines.append('            server.wait()\n')
++        new_lines.append('    except KeyboardInterrupt:\n')
++        new_lines.append('        pass\n')
++        i += 3 # skip the next 2 lines of the original run()
++    else:
++        new_lines.append(lines[i])
++        i += 1
++
++with open('src/httpx/_server.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/edit_server.py b/edit_server.py
+new file mode 100644
+index 0000000..3b4b866
+--- /dev/null
++++ b/edit_server.py
+@@ -0,0 +1,38 @@
++import re
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++# Add State import from ._parsers
++import_line = "from ._parsers import HTTPParser\n"
++new_import_line = "from ._parsers import HTTPParser, State\n"
++for i in range(len(lines)):
++    if lines[i] == import_line:
++        lines[i] = new_import_line
++        break
++
++# Replace _complete method
++new_complete_method = [
++    '    def _complete(self):\n',
++    '        while self._parser.recv_state == State.RECV_BODY:\n',
++    '            self._parser.recv_body()\n',
++    '        self._parser.reset()\n',
++    '        self._idle_expiry = time.monotonic() + self._keepalive_duration\n'
++]
++
++start_index = -1
++for i in range(len(lines)):
++    if 'def _complete(self):' in lines[i]:
++        start_index = i
++        break
++
++if start_index != -1:
++    # Find the end of the method
++    end_index = start_index + 1
++    while end_index < len(lines) and (lines[end_index].startswith('    ') or lines[end_index].strip() == ''):
++        end_index += 1
++    
++    lines[start_index:end_index] = new_complete_method
++
++with open('src/httpx/_server.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 0000000..0451bdf
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,116 @@
++diff --git a/src/httpx/_network.py b/src/httpx/_network.py
++index 5ea9bb5..231861f 100644
++--- a/src/httpx/_network.py
+++++ b/src/httpx/_network.py
++@@ -160,7 +160,7 @@ class NetworkServer:
++         self._max_workers = 5
++         self._executor = None
++         self._thread = None
++-        self._streams = list[NetworkStream]
+++        self._streams = []
++ 
++     @property
++     def host(self):
++@@ -176,18 +176,21 @@ class NetworkServer:
++         return self
++ 
++     def __exit__(self, exc_type, exc_val, exc_tb):
+++        for stream in self._streams:
+++            stream.close()
++         self.listener.close()
++         self._executor.shutdown(wait=True)
++-
++     def _serve(self):
++         while stream := self.listener.accept():
++             self._executor.submit(self._handler, stream)
++ 
++     def _handler(self, stream):
+++        self._streams.append(stream)
++         try:
++             self.handler(stream)
++         finally:
++             stream.close()
+++            self._streams.remove(stream)
++ 
++ 
++ class NetworkBackend:
++diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
++index 830fccd..cbd1e9b 100644
++--- a/src/httpx/_parsers.py
+++++ b/src/httpx/_parsers.py
++@@ -80,7 +80,7 @@ class HTTPParser:
++     client.recv_status_line()
++     client.recv_headers()
++     client.recv_body()
++-    client.complete()
+++    client.reset()
++     client.close()
++     """
++     def __init__(self, stream: Stream, mode: str) -> None:
++@@ -375,9 +375,13 @@ class HTTPParser:
++             self.recv_state = State.DONE
++         return body
++ 
++-    def complete(self):
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
+++    def reset(self):
++         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++-        is_keepalive = self.send_keep_alive and self.recv_keep_alive
+++        is_keepalive = self.keep_alive
++ 
++         if not (is_fully_complete and is_keepalive):
++             self.close()
++diff --git a/src/httpx/_pool.py b/src/httpx/_pool.py
++index 7193f8d..64f4fe0 100644
++--- a/src/httpx/_pool.py
+++++ b/src/httpx/_pool.py
++@@ -237,7 +237,7 @@ class Connection(Transport):
++ 
++     # Request/response cycle complete...
++     def _complete(self) -> None:
++-        self._parser.complete()
+++        self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++ 
++     def _close(self) -> None:
++diff --git a/src/httpx/_server.py b/src/httpx/_server.py
++index 95226d9..8dda497 100644
++--- a/src/httpx/_server.py
+++++ b/src/httpx/_server.py
++@@ -3,7 +3,7 @@ import logging
++ import time
++ 
++ from ._content import Text
++-from ._parsers import HTTPParser
+++from ._parsers import HTTPParser, State
++ from ._request import Request
++ from ._response import Response
++ from ._network import NetworkBackend, sleep
++@@ -89,10 +89,10 @@ class HTTPConnection:
++ 
++     # Start it all over again...
++     def _complete(self):
++-        self._parser.complete
+++        while self._parser.recv_state == State.RECV_BODY:
+++            self._parser.recv_body()
+++        self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++-
++-
++ class HTTPServer:
++     def __init__(self, host, port):
++         self.url = f"http://{host}:{port}/"
++@@ -122,5 +122,8 @@ def serve_http(endpoint):
++ 
++ 
++ def run(app):
++-    with serve_http(app) as server:
++-        server.wait()
+++    try:
+++        with serve_http(app) as server:
+++            server.wait()
+++    except KeyboardInterrupt:
+++        pass
+diff --git a/src/httpx/_network.py b/src/httpx/_network.py
+index 5ea9bb5..231861f 100644
+--- a/src/httpx/_network.py
++++ b/src/httpx/_network.py
+@@ -160,7 +160,7 @@ class NetworkServer:
+         self._max_workers = 5
+         self._executor = None
+         self._thread = None
+-        self._streams = list[NetworkStream]
++        self._streams = []
+ 
+     @property
+     def host(self):
+@@ -176,18 +176,21 @@ class NetworkServer:
+         return self
+ 
+     def __exit__(self, exc_type, exc_val, exc_tb):
++        for stream in self._streams:
++            stream.close()
+         self.listener.close()
+         self._executor.shutdown(wait=True)
+-
+     def _serve(self):
+         while stream := self.listener.accept():
+             self._executor.submit(self._handler, stream)
+ 
+     def _handler(self, stream):
++        self._streams.append(stream)
+         try:
+             self.handler(stream)
+         finally:
+             stream.close()
++            self._streams.remove(stream)
+ 
+ 
+ class NetworkBackend:
+diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
+index 830fccd..cbd1e9b 100644
+--- a/src/httpx/_parsers.py
++++ b/src/httpx/_parsers.py
+@@ -80,7 +80,7 @@ class HTTPParser:
+     client.recv_status_line()
+     client.recv_headers()
+     client.recv_body()
+-    client.complete()
++    client.reset()
+     client.close()
+     """
+     def __init__(self, stream: Stream, mode: str) -> None:
+@@ -375,9 +375,13 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    def complete(self):
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
++    def reset(self):
+         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+-        is_keepalive = self.send_keep_alive and self.recv_keep_alive
++        is_keepalive = self.keep_alive
+ 
+         if not (is_fully_complete and is_keepalive):
+             self.close()
+diff --git a/src/httpx/_pool.py b/src/httpx/_pool.py
+index 7193f8d..64f4fe0 100644
+--- a/src/httpx/_pool.py
++++ b/src/httpx/_pool.py
+@@ -237,7 +237,7 @@ class Connection(Transport):
+ 
+     # Request/response cycle complete...
+     def _complete(self) -> None:
+-        self._parser.complete()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+     def _close(self) -> None:
+diff --git a/src/httpx/_server.py b/src/httpx/_server.py
+index 95226d9..8dda497 100644
+--- a/src/httpx/_server.py
++++ b/src/httpx/_server.py
+@@ -3,7 +3,7 @@ import logging
+ import time
+ 
+ from ._content import Text
+-from ._parsers import HTTPParser
++from ._parsers import HTTPParser, State
+ from ._request import Request
+ from ._response import Response
+ from ._network import NetworkBackend, sleep
+@@ -89,10 +89,10 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     def _complete(self):
+-        self._parser.complete
++        while self._parser.recv_state == State.RECV_BODY:
++            self._parser.recv_body()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+-
+-
+ class HTTPServer:
+     def __init__(self, host, port):
+         self.url = f"http://{host}:{port}/"
+@@ -122,5 +122,8 @@ def serve_http(endpoint):
+ 
+ 
+ def run(app):
+-    with serve_http(app) as server:
+-        server.wait()
++    try:
++        with serve_http(app) as server:
++            server.wait()
++    except KeyboardInterrupt:
++        pass

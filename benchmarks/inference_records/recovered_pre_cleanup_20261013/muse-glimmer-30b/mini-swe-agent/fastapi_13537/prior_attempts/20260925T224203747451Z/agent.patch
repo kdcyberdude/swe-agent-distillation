@@ -1,0 +1,652 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index d43fa8a5..1a13820a 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -735,6 +735,11 @@ def _get_multidict_value(
+             and isinstance(value, str)  # For type checks
+             and value == ""
+         )
++        or (
++            isinstance(values, FormData)
++            and isinstance(value, str)  # For type checks
++            and value == ""
++        )
+         or (is_sequence_field(field) and len(value) == 0)
+     ):
+         if field.required:
+@@ -871,6 +876,7 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
++    processed_keys = set()
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+@@ -902,8 +908,9 @@ async def _extract_form_body(
+             value = serialize_sequence_value(field=field, value=results)
+         if value is not None:
+             values[field.alias] = value
++        processed_keys.add(field.alias)
+     for key, value in received_body.items():
+-        if key not in values:
++        if key not in processed_keys:
+             values[key] = value
+     return values
+ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..130a26e1
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,62 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++client = TestClient(app)
++
++# Test with empty string for optional field - should be treated as missing, default to None
++print("Test 1: Empty string for optional field with None default (FormModel)")
++response = client.post("/test/", data={"name": "Alice", "age": ""})
++print(f"Status: {response.status_code}")
++if response.status_code == 200:
++    print(f"Success: {response.json()}")
++    print("PASSED - Empty string treated as missing")
++else:
++    print(f"Error: {response.text}")
++    print("FAILED - Empty string should be treated as missing (None)")
++
++print("\nTest 2: No age field provided")
++response = client.post("/test/", data={"name": "Alice"})
++print(f"Status: {response.status_code}")
++if response.status_code == 200:
++    print(f"Success: {response.json()}")
++    print("PASSED")
++else:
++    print(f"Error: {response.text}")
++
++print("\nTest 3: Valid age provided")
++response = client.post("/test/", data={"name": "Alice", "age": "25"})
++print(f"Status: {response.status_code}")
++if response.status_code == 200:
++    print(f"Success: {response.json()}")
++    print("PASSED")
++else:
++    print(f"Error: {response.text}")
++
++print("\nTest 4: Non-model form fields")
++app2 = FastAPI()
++
++@app2.post("/test2/")
++def test2(name: str = Form(), age: Optional[int] = Form(None)):
++    return {"name": name, "age": age}
++
++client2 = TestClient(app2)
++response = client2.post("/test2/", data={"name": "Alice", "age": ""})
++print(f"Status: {response.status_code}")
++if response.status_code == 200:
++    print(f"Success: {response.json()}")
++    print("PASSED - Empty string treated as missing for non-model form")
++else:
++    print(f"Error: {response.text}")
++    print("FAILED")
+diff --git a/reproduce_issue2.py b/reproduce_issue2.py
+new file mode 100644
+index 00000000..b7174c5e
+--- /dev/null
++++ b/reproduce_issue2.py
+@@ -0,0 +1,34 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++    nickname: Optional[str] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++client = TestClient(app)
++
++print("Test 1: Empty string for optional int field")
++response = client.post("/test/", data={"name": "Alice", "age": "", "nickname": "Al"})
++print(f"Status: {response.status_code}, Response: {response.json() if response.status_code == 200 else response.text}")
++print("Expected: age=None, nickname='Al'")
++print()
++
++print("Test 2: Empty string for optional str field")
++response = client.post("/test/", data={"name": "Alice", "age": "25", "nickname": ""})
++print(f"Status: {response.status_code}, Response: {response.json() if response.status_code == 200 else response.text}")
++print("Expected: age=25, nickname=None")
++print()
++
++print("Test 3: Both empty strings")
++response = client.post("/test/", data={"name": "Alice", "age": "", "nickname": ""})
++print(f"Status: {response.status_code}, Response: {response.json() if response.status_code == 200 else response.text}")
++print("Expected: age=None, nickname=None")
+diff --git a/test_form_debug4.py b/test_form_debug4.py
+new file mode 100644
+index 00000000..bb49f326
+--- /dev/null
++++ b/test_form_debug4.py
+@@ -0,0 +1,65 @@
++# According to PR description, the issue is:
++# _get_multidict_value uses None to represent both absence and default value of None
++# When values are collected, they are only added if not None
++# Later code adds missing keys from received_body, which includes empty string
++# This happens for form body extraction
++
++# Let's trace through the actual code path
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++# The flow:
++# 1. request_body_to_args called with body_fields=[ModelField for FormModel], received_body=FormData, embed_body_fields=False
++# 2. single_not_embedded_field = True
++# 3. fields_to_extract = get_cached_model_fields(FormModel)
++# 4. body_to_process = await _extract_form_body(fields_to_extract, received_body)
++# 5. _extract_form_body loops through fields, gets value via _get_multidict_value
++# 6. _get_multidict_value for age with empty string: field.field_info is Pydantic FieldInfo, not Form
++#    So it doesn't check for empty string, returns '' as-is
++# 7. value is not None, so values['age'] = ''
++# 8. Then for key, value in received_body.items(), if key not in values, add it
++# 9. This should NOT add age again since it's already in values
++# 10. So values = {'name': 'Alice', 'age': ''}
++
++# Then request_body_to_args validates with Pydantic, which fails on empty string for int
++
++# So the issue is different from PR description?
++# PR says: "The _get_multidict_value uses None to represent both the absence a value in the dict, and a default value of None for that field."
++# "When the values are collected in _extract_form_body, they are only added to the values if they are not None."
++# "Later (#12134), some code was added that attempted to complement the model values with values not explicitely in the model, if values for those fields were not already processed earlier."
++# "The issue is that since we didn't add values to the initial value dict if they were none, we attempted to add them again in that second iteration."
++
++# Ah! So when _get_multidict_value returns default (None) for empty string Form field, it doesn't add to values dict
++# Then second loop adds it with empty string!
++
++# So the issue is for fields WITH Form field_info, not Pydantic model fields!
++
++# Let's test with non-model Form fields
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++
++app2 = FastAPI()
++
++@app2.post("/test2/")
++def test2(name: str = Form(), age: Optional[int] = Form(None)):
++    return {"name": name, "age": age}
++
++client2 = TestClient(app2)
++response = client2.post("/test2/", data={"name": "Alice", "age": ""})
++print(f"Non-model form test:")
++print(f"  Status: {response.status_code}")
++print(f"  Response: {response.text}")
++
++# This should work! Let's see
+diff --git a/test_form_debug5.py b/test_form_debug5.py
+new file mode 100644
+index 00000000..071ca07e
+--- /dev/null
++++ b/test_form_debug5.py
+@@ -0,0 +1,39 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from typing import Optional
++
++app = FastAPI()
++
++@app.post("/test/")
++def test(name: str = Form(), age: Optional[int] = Form(None)):
++    return {"name": name, "age": age}
++
++client = TestClient(app)
++response = client.post("/test/", data={"name": "Alice", "age": ""})
++print(f"Status: {response.status_code}")
++print(f"Response: {response.text}")
++
++# Let's trace
++from fastapi.dependencies.utils import _get_multidict_value
++from fastapi import params
++
++# Simulate field with Form field_info
++field_info = params.Form()
++
++class MockField:
++    def __init__(self):
++        self.field_info = field_info
++        self.alias = 'age'
++        self.default = None
++        self.required = False
++
++field = MockField()
++
++from starlette.datastructures import ImmutableMultiDict
++form_data = ImmutableMultiDict([('age', '')])
++
++val = _get_multidict_value(field, form_data)
++print(f"\n_get_multidict_value result for empty string Form field: {val!r}")
++print(f"Expected: None (default)")
++
++print("\nYes! This is the bug!")
+diff --git a/test_form_debug6.py b/test_form_debug6.py
+new file mode 100644
+index 00000000..b64fc8c5
+--- /dev/null
++++ b/test_form_debug6.py
+@@ -0,0 +1,69 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from typing import Optional
++from fastapi.dependencies.utils import _extract_form_body
++from fastapi._compat import get_cached_model_fields
++import asyncio
++
++app = FastAPI()
++
++@app.post("/test/")
++def test(name: str = Form(), age: Optional[int] = Form(None)):
++    return {"name": name, "age": age}
++
++# Get the fields
++from fastapi.routing import APIRoute
++route = None
++for r in app.routes:
++    if isinstance(r, APIRoute) and r.path == '/test/':
++        route = r
++        break
++
++dependant = route.dependant
++body_params = dependant.body_params
++print(f"Body params: {body_params}")
++for param in body_params:
++    print(f"  {param.name}: field_info={param.field_info}, default={param.default!r}")
++
++from starlette.datastructures import FormData
++from io import BytesIO
++
++# Simulate FormData
++# FormData is tricky, let's just test the logic
++from starlette.datastructures import ImmutableMultiDict
++
++form_data = ImmutableMultiDict([
++    ('name', 'Alice'),
++    ('age', ''),
++])
++
++print(f"\nForm data: {list(form_data.items())}")
++
++# Simulate _extract_form_body
++async def simulate():
++    values = {}
++    processed = set()
++    for field in body_params:
++        from fastapi.dependencies.utils import _get_multidict_value
++        value = _get_multidict_value(field, form_data)
++        print(f"\nField {field.name}: value from _get_multidict_value = {value!r}")
++        if value is not None:
++            values[field.alias] = value
++            print(f"  Added to values: {values}")
++        else:
++            print(f"  NOT added to values (value is None)")
++        processed.add(field.alias)
++    
++    print(f"\nValues before second loop: {values}")
++    print(f"Processed keys: {processed}")
++    
++    for key, value in form_data.items():
++        if key not in values:
++            print(f"\nSecond loop: key '{key}' not in values, adding with value '{value}'")
++            values[key] = value
++        else:
++            print(f"\nSecond loop: key '{key}' already in values, skipping")
++    
++    print(f"\nFinal values: {values}")
++
++asyncio.run(simulate())
+diff --git a/test_form_debug6_fixed.py b/test_form_debug6_fixed.py
+new file mode 100644
+index 00000000..d0c74750
+--- /dev/null
++++ b/test_form_debug6_fixed.py
+@@ -0,0 +1,68 @@
++from fastapi import FastAPI, Form
++from fastapi.testclient import TestClient
++from typing import Optional
++from fastapi.dependencies.utils import _extract_form_body
++from fastapi._compat import get_cached_model_fields
++import asyncio
++
++app = FastAPI()
++
++@app.post("/test/")
++def test(name: str = Form(), age: Optional[int] = Form(None)):
++    return {"name": name, "age": age}
++
++# Get the fields
++from fastapi.routing import APIRoute
++route = None
++for r in app.routes:
++    if isinstance(r, APIRoute) and r.path == '/test/':
++        route = r
++        break
++
++dependant = route.dependant
++body_params = dependant.body_params
++print(f"Body params: {body_params}")
++
++from starlette.datastructures import ImmutableMultiDict
++form_data = ImmutableMultiDict([
++    ('name', 'Alice'),
++    ('age', ''),
++])
++
++print(f"\nForm data: {list(form_data.items())}")
++
++# Simulate _extract_form_body with fix
++async def simulate():
++    values = {}
++    processed_keys = set()
++    for field in body_params:
++        from fastapi.dependencies.utils import _get_multidict_value
++        value = _get_multidict_value(field, form_data)
++        print(f"\nField {field.name}: value from _get_multidict_value = {value!r}")
++        if value is not None:
++            values[field.alias] = value
++            print(f"  Added to values: {values}")
++        else:
++            print(f"  NOT added to values (value is None)")
++        processed_keys.add(field.alias)
++        print(f"  Processed keys: {processed_keys}")
++    
++    print(f"\nValues before second loop: {values}")
++    print(f"Processed keys: {processed_keys}")
++    
++    for key, value in form_data.items():
++        if key not in processed_keys:
++            print(f"\nSecond loop: key '{key}' not in processed_keys, adding with value '{value}'")
++            values[key] = value
++        else:
++            print(f"\nSecond loop: key '{key}' in processed_keys, skipping")
++    
++    print(f"\nFinal values: {values}")
++
++asyncio.run(simulate())
++
++print("\nNow test with actual client:")
++client = TestClient(app)
++response = client.post("/test/", data={"name": "Alice", "age": ""})
++print(f"Status: {response.status_code}")
++print(f"Response: {response.text}")
+diff --git a/test_form_model_debug.py b/test_form_model_debug.py
+new file mode 100644
+index 00000000..65941a0f
+--- /dev/null
++++ b/test_form_model_debug.py
+@@ -0,0 +1,67 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++from fastapi.dependencies.utils import _extract_form_body, _get_multidict_value
++from fastapi._compat import get_cached_model_fields
++from starlette.datastructures import FormData
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++    nickname: Optional[str] = None
++
++import asyncio
++from starlette.datastructures import FormData
++
++# Create mock form data - need to use _form_data
++from starlette.datastructures import MultiDict
++
++form_data = FormData()
++# FormData expects a list of tuples
++# Let's create it properly
++from starlette.datastructures import FormData
++data = [(b'name', 'Alice'), (b'age', ''), (b'nickname', '')]
++# Actually FormData is complex, let's just test with MultiDict
++from starlette.datastructures import ImmutableMultiDict
++
++form_data = ImmutableMultiDict([
++    ('name', 'Alice'),
++    ('age', ''),
++    ('nickname', ''),
++])
++
++print("Form data items:")
++for key, value in form_data.items():
++    print(f"  {key}: '{value}'")
++
++print("\nTesting _get_multidict_value:")
++fields = get_cached_model_fields(FormModel)
++for field in fields:
++    val = _get_multidict_value(field, form_data)
++    print(f"  field {field.name} (alias={field.alias}): value={val!r}, default={field.default!r}")
++
++print("\nSimulating _extract_form_body logic:")
++values = {}
++processed_keys = set()
++for field in fields:
++    value = _get_multidict_value(field, form_data)
++    print(f"  Processing {field.name}: value={value!r}")
++    if value is not None:
++        values[field.alias] = value
++        print(f"    Added to values")
++    processed_keys.add(field.alias)
++    print(f"    Processed keys now: {processed_keys}")
++
++print(f"\nValues before second loop: {values}")
++print(f"Processed keys: {processed_keys}")
++
++print("\nSecond loop - adding remaining keys:")
++for key, value in form_data.items():
++    if key not in values:
++        print(f"  Adding key '{key}' with value '{value}' (not in values)")
++        values[key] = value
++    else:
++        print(f"  Skipping key '{key}' (already in values)")
++
++print(f"\nFinal values: {values}")
+diff --git a/test_form_model_debug2.py b/test_form_model_debug2.py
+new file mode 100644
+index 00000000..147183c9
+--- /dev/null
++++ b/test_form_model_debug2.py
+@@ -0,0 +1,29 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++from fastapi.routing import APIRoute
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++print("Routes:")
++for route in app.routes:
++    if isinstance(route, APIRoute):
++        print(f"  APIRoute: {route.path}")
++        dependant = route.dependant
++        print(f"    Body params: {dependant.body_params}")
++        for param in dependant.body_params:
++            print(f"      Param: {param.name}, type: {param.type_}, field_info: {param.field_info}")
++
++client = TestClient(app)
++response = client.post("/test/", data={"name": "Alice", "age": ""})
++print(f"\nResponse status: {response.status_code}")
++print(f"Response: {response.text}")
+diff --git a/test_form_model_debug3.py b/test_form_model_debug3.py
+new file mode 100644
+index 00000000..5729b158
+--- /dev/null
++++ b/test_form_model_debug3.py
+@@ -0,0 +1,32 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++from fastapi.dependencies.utils import _get_multidict_value
++from fastapi._compat import get_cached_model_fields
++from starlette.datastructures import ImmutableMultiDict
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++    nickname: Optional[str] = None
++
++fields = get_cached_model_fields(FormModel)
++print("Model fields:")
++for f in fields:
++    print(f"  {f.name}: field_info={f.field_info}, default={f.default!r}, type={f.type_}")
++
++form_data = ImmutableMultiDict([
++    ('name', 'Alice'),
++    ('age', ''),
++    ('nickname', ''),
++])
++
++print("\nTesting _get_multidict_value for each field:")
++for field in fields:
++    val = _get_multidict_value(field, form_data)
++    print(f"  {field.name}: val={val!r}, default={field.default!r}")
++
++print("\nConclusion: For Pydantic model fields, field_info is Pydantic FieldInfo, NOT Form")
++print("So _get_multidict_value does NOT treat empty string as missing")
++print("Thus empty string is returned as-is, causing validation error")
+diff --git a/test_model_form_debug.py b/test_model_form_debug.py
+new file mode 100644
+index 00000000..989dd3df
+--- /dev/null
++++ b/test_model_form_debug.py
+@@ -0,0 +1,54 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++from fastapi.routing import APIRoute
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++# Check route
++for r in app.routes:
++    if isinstance(r, APIRoute) and r.path == '/test/':
++        route = r
++        break
++
++dependant = route.dependant
++print(f"Body params: {dependant.body_params}")
++for param in dependant.body_params:
++    print(f"  Param name: {param.name}, type: {param.type_}, field_info: {param.field_info}")
++
++# When request_body_to_args is called
++# single_not_embedded_field = True
++# fields_to_extract = get_cached_model_fields(FormModel)
++# _extract_form_body is called with fields_to_extract
++
++from fastapi._compat import get_cached_model_fields
++fields = get_cached_model_fields(FormModel)
++print(f"\nFields to extract:")
++for f in fields:
++    print(f"  {f.name}: field_info={f.field_info}, default={f.default!r}")
++
++# The fields have Pydantic FieldInfo, not Form field_info
++# So _get_multidict_value won't treat empty string as missing for these fields
++# It will return '' as-is
++
++from fastapi.dependencies.utils import _get_multidict_value
++from starlette.datastructures import ImmutableMultiDict
++form_data = ImmutableMultiDict([('name', 'Alice'), ('age', '')])
++
++print(f"\nTesting _get_multidict_value for model fields:")
++for f in fields:
++    val = _get_multidict_value(f, form_data)
++    print(f"  {f.name}: val={val!r}")
++
++print("\nThe issue is that for Pydantic model fields, field_info is Pydantic FieldInfo")
++print("So _get_multidict_value doesn't check for empty string")
++print("We need to handle empty string for form fields even when extracting from model")
+diff --git a/test_model_form_debug2.py b/test_model_form_debug2.py
+new file mode 100644
+index 00000000..0fc23b6b
+--- /dev/null
++++ b/test_model_form_debug2.py
+@@ -0,0 +1,32 @@
++from fastapi import FastAPI, Form
++from pydantic import BaseModel
++from typing import Optional
++from fastapi.testclient import TestClient
++from fastapi.routing import APIRoute
++from fastapi import params
++
++app = FastAPI()
++
++class FormModel(BaseModel):
++    name: str
++    age: Optional[int] = None
++
++@app.post("/test/")
++def test(form: FormModel = Form()):
++    return form
++
++for r in app.routes:
++    if isinstance(r, APIRoute) and r.path == '/test/':
++        route = r
++        break
++
++dependant = route.dependant
++body_params = dependant.body_params
++param = body_params[0]
++print(f"Body param: {param.name}, type: {param.type_}, field_info: {param.field_info}")
++print(f"Field info is Form: {isinstance(param.field_info, params.Form)}")
++
++client = TestClient(app)
++response = client.post("/test/", data={"name": "Alice", "age": ""})
++print(f"\nResponse status: {response.status_code}")
++print(f"Response: {response.text}")

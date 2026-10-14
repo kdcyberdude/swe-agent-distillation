@@ -1,0 +1,156 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 9a33db4a..3f8cd496 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ - Fixed cached hash preservation upon clearing meta and links https://github.com/Textualize/rich/issues/2942
+ - Fixed overriding the `background_color` of `Syntax` not including padding https://github.com/Textualize/rich/issues/3295
+ - Fixed selective enabling of highlighting when disabled in the `Console` https://github.com/Textualize/rich/issues/3419
++- Handle `BrokenPipeError` when the stdout is closed (for example, when piping to `head`) https://github.com/Textualize/rich/issues/1591
+ 
+ ### Changed
+ 
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..bb7d6180
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,75 @@
++diff --git a/CHANGELOG.md b/CHANGELOG.md
++index 9a33db4a..3f8cd496 100644
++--- a/CHANGELOG.md
+++++ b/CHANGELOG.md
++@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
++ - Fixed cached hash preservation upon clearing meta and links https://github.com/Textualize/rich/issues/2942
++ - Fixed overriding the `background_color` of `Syntax` not including padding https://github.com/Textualize/rich/issues/3295
++ - Fixed selective enabling of highlighting when disabled in the `Console` https://github.com/Textualize/rich/issues/3419
+++- Handle `BrokenPipeError` when the stdout is closed (for example, when piping to `head`) https://github.com/Textualize/rich/issues/1591
++ 
++ ### Changed
++ 
++diff --git a/rich/console.py b/rich/console.py
++index ee543553..b6486b2a 100644
++--- a/rich/console.py
+++++ b/rich/console.py
++@@ -1989,6 +1989,31 @@ class Console:
++             ):
++                 buffer_extend(line)
++ 
+++    def _handle_broken_pipe(self) -> None:
+++        """Handles a broken pipe and suppresses the related error messages from ``sys.excepthook``."""
+++        # A broken pipe (for example, when piping to ``head``) raises ``BrokenPipeError``
+++        # when writing. Redirect the underlying file descriptor to devnull so that
+++        # subsequent writes - and the interpreter's final flush of the standard streams -
+++        # are discarded silently instead of raising or printing error messages.
+++        #
+++        # See https://github.com/python/cpython/issues/70577 for background on the approach.
+++        try:
+++            fileno = self.file.fileno()
+++        except (AttributeError, OSError, ValueError):
+++            return
+++        if not isinstance(fileno, int) or fileno < 0:
+++            return
+++        try:
+++            devnull = os.open(os.devnull, os.O_WRONLY)
+++        except OSError:
+++            return
+++        try:
+++            os.dup2(devnull, fileno)
+++        except OSError:
+++            pass
+++        finally:
+++            os.close(devnull)
+++
++     def _check_buffer(self) -> None:
++         """Check if the buffer may be rendered. Render it if it can (e.g. Console.quiet is False)
++         Rendering is supported on Windows, Unix and Jupyter environments. For
++@@ -2054,6 +2079,8 @@ class Console:
++                                     if batch:
++                                         write("".join(batch))
++                                         batch.clear()
+++                            except BrokenPipeError:
+++                                self._handle_broken_pipe()
++                             except UnicodeEncodeError as error:
++                                 error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
++                                 raise
++@@ -2061,11 +2088,16 @@ class Console:
++                         text = self._render_buffer(self._buffer[:])
++                         try:
++                             self.file.write(text)
+++                        except BrokenPipeError:
+++                            self._handle_broken_pipe()
++                         except UnicodeEncodeError as error:
++                             error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
++                             raise
++ 
++-                    self.file.flush()
+++                    try:
+++                        self.file.flush()
+++                    except BrokenPipeError:
+++                        self._handle_broken_pipe()
++                     del self._buffer[:]
++ 
++     def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+diff --git a/rich/console.py b/rich/console.py
+index ee543553..b6486b2a 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -1989,6 +1989,31 @@ class Console:
+             ):
+                 buffer_extend(line)
+ 
++    def _handle_broken_pipe(self) -> None:
++        """Handles a broken pipe and suppresses the related error messages from ``sys.excepthook``."""
++        # A broken pipe (for example, when piping to ``head``) raises ``BrokenPipeError``
++        # when writing. Redirect the underlying file descriptor to devnull so that
++        # subsequent writes - and the interpreter's final flush of the standard streams -
++        # are discarded silently instead of raising or printing error messages.
++        #
++        # See https://github.com/python/cpython/issues/70577 for background on the approach.
++        try:
++            fileno = self.file.fileno()
++        except (AttributeError, OSError, ValueError):
++            return
++        if not isinstance(fileno, int) or fileno < 0:
++            return
++        try:
++            devnull = os.open(os.devnull, os.O_WRONLY)
++        except OSError:
++            return
++        try:
++            os.dup2(devnull, fileno)
++        except OSError:
++            pass
++        finally:
++            os.close(devnull)
++
+     def _check_buffer(self) -> None:
+         """Check if the buffer may be rendered. Render it if it can (e.g. Console.quiet is False)
+         Rendering is supported on Windows, Unix and Jupyter environments. For
+@@ -2054,6 +2079,8 @@ class Console:
+                                     if batch:
+                                         write("".join(batch))
+                                         batch.clear()
++                            except BrokenPipeError:
++                                self._handle_broken_pipe()
+                             except UnicodeEncodeError as error:
+                                 error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+                                 raise
+@@ -2061,11 +2088,16 @@ class Console:
+                         text = self._render_buffer(self._buffer[:])
+                         try:
+                             self.file.write(text)
++                        except BrokenPipeError:
++                            self._handle_broken_pipe()
+                         except UnicodeEncodeError as error:
+                             error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+                             raise
+ 
+-                    self.file.flush()
++                    try:
++                        self.file.flush()
++                    except BrokenPipeError:
++                        self._handle_broken_pipe()
+                     del self._buffer[:]
+ 
+     def _render_buffer(self, buffer: Iterable[Segment]) -> str:

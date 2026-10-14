@@ -1,0 +1,119 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 00000000..61ef90c9
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,28 @@
++with open("fastapi/dependencies/utils.py", "r") as f:
++    lines = f.readlines()
++
++# Fix all lines that have the incorrect message
++for i in range(len(lines)):
++    if ', f"Query param {param_name!r} must be of one of the supported types"' in lines[i]:
++        lines[i] = lines[i].split(', f"Query param')[0] + '\n'
++
++# Now apply the correct fix
++for i in range(len(lines)):
++    if "elif isinstance(field_info, (params.Query, temp_pydantic_v1_params.Query)):" in lines[i]:
++        # Find the two closing parentheses that follow
++        closing_parens = []
++        for j in range(i + 1, len(lines)):
++            if lines[j].strip() == ')':
++                closing_parens.append(j)
++            if len(closing_parens) == 2:
++                break
++        
++        if len(closing_parens) == 2:
++            # Inner paren: 16 spaces
++            lines[closing_parens[0]] = '                )\n'
++            # Outer paren: 12 spaces + message
++            lines[closing_parens[1]] = '            ), f"Query param {param_name!r} must be of one of the supported types"\n'
++        break
++
++with open("fastapi/dependencies/utils.py", "w") as f:
++    f.writelines(lines)
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 39d0bd89..c3b251c8 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -552,7 +552,7 @@ def analyze_param(
+                     # For Pydantic v1
+                     and getattr(field, "shape", 1) == 1
+                 )
+-            )
++            ), f"Query param {param_name!r} must be of one of the supported types"
+ 
+     return ParamDetails(type_annotation=type_annotation, depends=depends, field=field)
+ 
+@@ -569,7 +569,7 @@ def add_param_to_fields(*, field: ModelField, dependant: Dependant) -> None:
+     else:
+         assert field_info_in == params.ParamTypes.cookie, (
+             f"non-body parameters must be in path, query, header or cookie: {field.name}"
+-        )
++            )
+         dependant.cookie_params.append(field)
+ 
+ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..14f2f9ca
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,31 @@
++from typing import Annotated, Any
++from fastapi import FastAPI, Query
++from pydantic import BeforeValidator, WithJsonSchema
++
++app = FastAPI()
++
++FilterableStr = Annotated[
++    str | dict,
++    BeforeValidator(lambda x: x),
++    WithJsonSchema({"type": "string"}, mode="serialization"),
++]
++
++@app.get("/hello")
++async def get_hello(data: FilterableStr | None = Query(default=None)) -> Any:
++    return data
++
++if __name__ == "__main__":
++    import pytest
++    # The error happens during app startup/routing setup
++    # FastAPI's router initializes dependants when routes are added
++    # In this case, the issue is triggered when creating the app or adding the route.
++    # Actually, in the example provided, just defining the route should trigger it.
++    print("Running reproduction script...")
++    try:
++        # Trigger route analysis
++        for route in app.routes:
++            print(f"Route: {route.path}")
++    except AssertionError as e:
++        print(f"Caught expected AssertionError: {e}")
++    except Exception as e:
++        print(f"Caught unexpected exception: {type(e).__name__}: {e}")
+diff --git a/tests/test_invalid_query_param.py b/tests/test_invalid_query_param.py
+new file mode 100644
+index 00000000..406c50df
+--- /dev/null
++++ b/tests/test_invalid_query_param.py
+@@ -0,0 +1,20 @@
++import pytest
++from fastapi import FastAPI, Query
++from pydantic import BeforeValidator, WithJsonSchema
++from typing import Annotated, Any
++
++def test_invalid_query_param_error_message():
++    app = FastAPI()
++
++    FilterableStr = Annotated[
++        str | dict,
++        BeforeValidator(lambda x: x),
++        WithJsonSchema({"type": "string"}, mode="serialization"),
++    ]
++
++    with pytest.raises(AssertionError) as excinfo:
++        @app.get("/hello")
++        async def get_hello(data: FilterableStr | None = Query(default=None)) -> Any:
++            return data
++
++    assert "Query param 'data' must be of one of the supported types" in str(excinfo.value)

@@ -1,0 +1,177 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 0b4d2887..d67fcfa1 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -955,12 +955,6 @@ class APIRouter(routing.Router):
+         # Handle on_startup/on_shutdown locally since Starlette removed support
+         # Ref: https://github.com/Kludex/starlette/pull/3117
+         # TODO: deprecate this once the lifespan (or alternative) interface is improved
+-        self.on_startup: list[Callable[[], Any]] = (
+-            [] if on_startup is None else list(on_startup)
+-        )
+-        self.on_shutdown: list[Callable[[], Any]] = (
+-            [] if on_shutdown is None else list(on_shutdown)
+-        )
+ 
+         # Determine the lifespan context to use
+         if lifespan is None:
+@@ -980,6 +974,12 @@ class APIRouter(routing.Router):
+             default=default,
+             lifespan=lifespan_context,
+         )
++        self.on_startup: list[Callable[[], Any]] = (
++            [] if on_startup is None else list(on_startup)
++        )
++        self.on_shutdown: list[Callable[[], Any]] = (
++            [] if on_shutdown is None else list(on_shutdown)
++        )
+         if prefix:
+             assert prefix.startswith("/"), "A path prefix must start with '/'"
+             assert not prefix.endswith("/"), (
+diff --git a/fix_router.py b/fix_router.py
+new file mode 100644
+index 00000000..54a6939b
+--- /dev/null
++++ b/fix_router.py
+@@ -0,0 +1,53 @@
++import sys
++
++file_path = 'fastapi/routing.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++# Lines to move: 958-963 (approx)
++# We need to find the exact lines.
++start_line = -1
++end_line = -1
++super_init_end_line = -1
++
++for i, line in enumerate(lines):
++    if 'self.on_startup: list[Callable[[], Any]] =' in line:
++        start_line = i
++    if 'self.on_shutdown: list[Callable[[], Any]] =' in line:
++        # find the end of the on_shutdown assignment
++        j = i
++        while j < len(lines) and ')' not in lines[j]:
++            j += 1
++        end_line = j
++    if 'super().__init__(' in line:
++        k = i
++        while k < len(lines) and ')' not in lines[k]:
++            k += 1
++        super_init_end_line = k
++
++if start_line != -1 and end_line != -1 and super_init_end_line != -1:
++    # Extract the lines to move
++    to_move = lines[start_line:end_line+1]
++    # Remove them from original position
++    del lines[start_line:end_line+1]
++    # Insert them after super().__init__
++    # Need to recalculate super_init_end_line because we deleted lines
++    # The number of deleted lines is end_line - start_line + 1
++    deleted_count = end_line - start_line + 1
++    new_super_init_end_line = super_init_end_line - deleted_count
++    
++    # Insert after the closing parenthesis of super().__init__
++    # The super().__init__ call ends with ')'
++    # Let's find it again to be sure
++    for i, line in enumerate(lines):
++        if 'super().__init__(' in line:
++            k = i
++            while k < len(lines) and ')' not in lines[k]:
++                k += 1
++            # Insert after k
++            for idx, move_line in enumerate(to_move):
++                lines.insert(k + 1 + idx, move_line)
++            break
++
++with open(file_path, 'w') as f:
++    f.writelines(lines)
+diff --git a/fix_router_v2.py b/fix_router_v2.py
+new file mode 100644
+index 00000000..79cef4fd
+--- /dev/null
++++ b/fix_router_v2.py
+@@ -0,0 +1,51 @@
++import sys
++
++file_path = 'fastapi/routing.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++# Find the block to move
++start_idx = -1
++end_idx = -1
++for i, line in enumerate(lines):
++    if 'self.on_startup: list[Callable[[], Any]] =' in line:
++        start_idx = i
++        # Find the end of the on_shutdown block
++        for j in range(i, len(lines)):
++            if 'self.on_shutdown: list[Callable[[], Any]] =' in lines[j]:
++                # Find the end of the on_shutdown assignment
++                for k in range(j, len(lines)):
++                    if lines[k].strip() == ')':
++                        end_idx = k
++                        break
++                break
++        break
++
++# Find the insertion point
++insert_idx = -1
++for i, line in enumerate(lines):
++    if 'super().__init__(' in line:
++        for j in range(i, len(lines)):
++            if lines[j].strip() == ')':
++                insert_idx = j + 1
++                break
++        break
++
++if start_idx != -1 and end_idx != -1 and insert_idx != -1:
++    # Extract the block
++    block = lines[start_idx:end_idx+1]
++    # Remove the block
++    del lines[start_idx:end_idx+1]
++    # Recalculate insert_idx
++    # The number of deleted lines is end_idx - start_idx + 1
++    deleted_count = end_idx - start_idx + 1
++    new_insert_idx = insert_idx - deleted_count
++    # Insert the block
++    for idx, line in enumerate(block):
++        lines.insert(new_insert_idx + idx, line)
++    
++    with open(file_path, 'w') as f:
++        f.writelines(lines)
++    print("Successfully moved the block.")
++else:
++    print(f"Error: Could not find the block or insertion point. start_idx={start_idx}, end_idx={end_idx}, insert_idx={insert_idx}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..6ce9cb14
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,25 @@
++import asyncio
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++
++def s_start():
++    print("SYNC START", flush=True)
++
++def s_shutdown():
++    print("SYNC SHUTDOWN", flush=True)
++
++app = FastAPI(on_startup=[s_start], on_shutdown=[s_shutdown])
++
++@app.get("/health")
++async def health():
++    return {"ok": True}
++
++def test_startup_shutdown():
++    print("Running test...")
++    with TestClient(app) as client:
++        response = client.get("/health")
++        assert response.status_code == 200
++        print("Request successful")
++
++if __name__ == "__main__":
++    test_startup_shutdown()

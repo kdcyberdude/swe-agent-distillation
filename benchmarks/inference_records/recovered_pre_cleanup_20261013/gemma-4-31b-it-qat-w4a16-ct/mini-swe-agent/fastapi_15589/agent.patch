@@ -1,0 +1,365 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 000000000..0628e2401
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,27 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'processed_keys.add(alias or get_validation_alias(field))' in line:
++        # Find the line and replace it with our new logic
++        # We need to make sure we are in the right loop.
++        # The loop is: for field in fields_to_extract:
++        # The line we are replacing is: processed_keys.add(alias or get_validation_alias(field))
++        # We replace it with:
++        #         processed_keys.add(get_validation_alias(field))
++        #         if alias:
++        #             processed_keys.add(alias)
++        
++        # Just to be safe, let's make sure we are in the right place.
++        # This line occurs once in the file.
++        new_lines.append('        processed_keys.add(get_validation_alias(field))\n')
++        new_lines.append('        if alias:\n')
++        new_lines.append('            processed_keys.add(alias)\n')
++    else:
++        new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/check_alias.py b/check_alias.py
+new file mode 100644
+index 000000000..09a693ca8
+--- /dev/null
++++ b/check_alias.py
+@@ -0,0 +1,22 @@
++from fastapi import Header
++from fastapi.params import Header as HeaderParams
++from fastapi.dependencies.utils import get_validation_alias
++from pydantic.fields import ModelField
++
++# Simulate a field that was created with convert_underscores=True
++# In reality this happens in create_model_field (which we are not calling here)
++# But we can simulate the result.
++class MockField:
++    def __init__(self, name, alias):
++        self.name = name
++        self.alias = alias
++        self.field_info = None # not used by get_validation_alias
++
++def get_validation_alias(field):
++    va = getattr(field, "validation_alias", None)
++    return va or field.alias
++
++field = MockField("my_header", "my-header")
++print(f"Field name: {field.name}")
++print(f"Field alias: {field.alias}")
++print(f"Validation alias: {get_validation_alias(field)}")
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..9d8dcc1f6 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -825,7 +825,9 @@ def request_params_to_args(
+         value = _get_multidict_value(field, received_params, alias=alias)
+         if value is not None:
+             params_to_process[get_validation_alias(field)] = value
+-        processed_keys.add(alias or get_validation_alias(field))
++        processed_keys.add(get_validation_alias(field))
++        if alias:
++            processed_keys.add(alias)
+ 
+     for key in received_params.keys():
+         if key not in processed_keys:
+diff --git a/fix_utils.py b/fix_utils.py
+new file mode 100644
+index 000000000..261f832fd
+--- /dev/null
++++ b/fix_utils.py
+@@ -0,0 +1,29 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++in_correct_loop = False
++for line in lines:
++    if 'for field in fields_to_extract:' in line:
++        in_correct_loop = True
++        new_lines.append(line)
++        continue
++    
++    if in_correct_loop and 'processed_keys.add(alias or get_validation_alias(field))' in line:
++        new_lines.append('        processed_keys.add(get_validation_alias(field))\n')
++        new_lines.append('        if alias:\n')
++        new_lines.append('            processed_keys.add(alias)\n')
++        # Now we must stop looking for this specific line in this loop to avoid duplicates if we run it again
++        # Actually, this line only occurs once in the file.
++        continue
++    
++    # We are still in the loop until we see the start of another loop or a decrease in indentation
++    if in_correct_loop and line.strip() and not line.startswith('        ') and not line.startswith('    '):
++        in_correct_loop = False
++    
++    new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 000000000..8f3773378
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,15 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index 7c6558c69..9d8dcc1f6 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -825,7 +825,9 @@ def request_params_to_args(
++         value = _get_multidict_value(field, received_params, alias=alias)
++         if value is not None:
++             params_to_process[get_validation_alias(field)] = value
++-        processed_keys.add(alias or get_validation_alias(field))
+++        processed_keys.add(get_validation_alias(field))
+++        if alias:
+++            processed_keys.add(alias)
++ 
++     for key in received_params.keys():
++         if key not in processed_keys:
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..ab15eeebe
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,38 @@
++from fastapi import FastAPI, Header, Request
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/underscores-true")
++async def read_underscores_true(my_header: str = Header(default=None, convert_underscores=True)):
++    return {"my_header": my_header}
++
++@app.get("/underscores-false")
++async def read_underscores_false(my_header: str = Header(default=None, convert_underscores=False)):
++    return {"my_header": my_header}
++
++client = TestClient(app)
++
++def test_underscores_true():
++    # Test with hyphenated header (should work)
++    response = client.get("/underscores-true", headers={"my-header": "value-hyphen"})
++    print(f"Underscores True, my-header: {response.json()}")
++    
++    # Test with underscore header (should it work now? The PR says it should not accept underscore headers)
++    response = client.get("/underscores-true", headers={"my_header": "value-underscore"})
++    print(f"Underscores True, my_header: {response.json()}")
++
++def test_underscores_false():
++    # Test with hyphenated header (should not work)
++    response = client.get("/underscores-false", headers={"my-header": "value-hyphen"})
++    print(f"Underscores False, my-header: {response.json()}")
++    
++    # Test with underscore header (should work)
++    response = client.get("/underscores-false", headers={"my_header": "value-underscore"})
++    print(f"Underscores False, my_header: {response.json()}")
++
++if __name__ == "__main__":
++    print("Testing Underscores True:")
++    test_underscores_true()
++    print("\nTesting Underscores False:")
++    test_underscores_false()
+diff --git a/reproduce_issue_v2.py b/reproduce_issue_v2.py
+new file mode 100644
+index 000000000..9d4d12686
+--- /dev/null
++++ b/reproduce_issue_v2.py
+@@ -0,0 +1,42 @@
++from fastapi import FastAPI, Header
++from pydantic import BaseModel
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++class CommonHeaders(BaseModel):
++    my_header: str | None = None
++
++@app.get("/underscores-true")
++async def read_underscores_true(headers: CommonHeaders = Header(convert_underscores=True)):
++    return {"headers": headers}
++
++@app.get("/underscores-false")
++async def read_underscores_false(headers: CommonHeaders = Header(convert_underscores=False)):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_underscores_true():
++    # Test with hyphenated header
++    response = client.get("/underscores-true", headers={"my-header": "value-hyphen"})
++    print(f"Underscores True, my-header: {response.json()}")
++    
++    # Test with underscore header
++    response = client.get("/underscores-true", headers={"my_header": "value-underscore"})
++    print(f"Underscores True, my_header: {response.json()}")
++
++def test_underscores_false():
++    # Test with hyphenated header
++    response = client.get("/underscores-false", headers={"my-header": "value-hyphen"})
++    print(f"Underscores False, my-header: {response.json()}")
++    
++    # Test with underscore header
++    response = client.get("/underscores-false", headers={"my_header": "value-underscore"})
++    print(f"Underscores False, my_header: {response.json()}")
++
++if __name__ == "__main__":
++    print("Testing Underscores True:")
++    test_underscores_true()
++    print("\nTesting Underscores False:")
++    test_underscores_false()
+diff --git a/reproduce_issue_v3.py b/reproduce_issue_v3.py
+new file mode 100644
+index 000000000..da3bba5f5
+--- /dev/null
++++ b/reproduce_issue_v3.py
+@@ -0,0 +1,25 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/test")
++async def read_test(my_header: str | None = Header(default=None)):
++    return {"my_header": my_header}
++
++client = TestClient(app)
++
++def test_extra_underscore_header():
++    # my_header is defined, convert_underscores=True by default.
++    # Request contains 'my-header' (should be accepted) AND 'extra_header' (should be ignored?)
++    response = client.get("/test", headers={"my-header": "value-hyphen", "extra_header": "value-underscore"})
++    print(f"Response: {response.json()}")
++    # If 'extra_header' is accepted, it will be in the result because FastAPI's current implementation
++    # adds all extra headers to params_to_process.
++    # But wait, in my previous test, the response was {'my_header': 'value-hyphen'}.
++    # Let's see if 'extra_header' is there.
++    # Actually, the return value is just {"my_header": my_header}.
++    # To see all params, I need to change the endpoint.
++
++if __name__ == "__main__":
++    test_extra_underscore_header()
+diff --git a/reproduce_issue_v4.py b/reproduce_issue_v4.py
+new file mode 100644
+index 000000000..b9d64a22a
+--- /dev/null
++++ b/reproduce_issue_v4.py
+@@ -0,0 +1,40 @@
++from fastapi import FastAPI, Header, Request
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/test")
++async def read_test(request: Request, my_header: str | None = Header(default=None)):
++    # We want to see what ended up in the dependency injection.
++    # Since we can't easily see the internal params_to_process, 
++    # let's use a Pydantic model to capture everything.
++    return {"my_header": my_header}
++
++# Actually, let's use a Pydantic model for headers.
++from pydantic import BaseModel
++
++class AllHeaders(BaseModel):
++    my_header: str | None = None
++    extra_header: str | None = None
++
++@app.get("/test_model")
++async def read_test_model(headers: AllHeaders = Header()):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_model_underscores():
++    print("Test 1: my-header (hyphen) -> should work")
++    response = client.get("/test_model", headers={"my-header": "value-hyphen"})
++    print(f"Response 1: {response.json()}")
++
++    print("\nTest 2: my_header (underscore) -> should be ignored if convert_underscores=True")
++    response = client.get("/test_model", headers={"my_header": "value-underscore"})
++    print(f"Response 2: {response.json()}")
++
++    print("\nTest 3: both -> my-header should win, my_header should be ignored")
++    response = client.get("/test_model", headers={"my-header": "value-hyphen", "my_header": "value-underscore"})
++    print(f"Response 3: {response.json()}")
++
++if __name__ == "__main__":
++    test_model_underscores()
+diff --git a/reproduce_issue_v5.py b/reproduce_issue_v5.py
+new file mode 100644
+index 000000000..c71830799
+--- /dev/null
++++ b/reproduce_issue_v5.py
+@@ -0,0 +1,26 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/test")
++async def read_test(my_header: str | None = Header(default=None)):
++    return {"my_header": my_header}
++
++client = TestClient(app)
++
++def test_underscores_true():
++    # Test with hyphenated header (should work)
++    response = client.get("/test", headers={"my-header": "value-hyphen"})
++    print(f"Hyphen: {response.json()}")
++    
++    # Test with underscore header (should be ignored)
++    response = client.get("/test", headers={"my_header": "value-underscore"})
++    print(f"Underscore: {response.json()}")
++
++    # Test with both (hyphen should win)
++    response = client.get("/test", headers={"my-header": "value-hyphen", "my_header": "value-underscore"})
++    print(f"Both: {response.json()}")
++
++if __name__ == "__main__":
++    test_underscores_true()
+diff --git a/reproduce_issue_v6.py b/reproduce_issue_v6.py
+new file mode 100644
+index 000000000..d8b966372
+--- /dev/null
++++ b/reproduce_issue_v6.py
+@@ -0,0 +1,26 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/test-false")
++async def read_test_false(my_header: str | None = Header(default=None, convert_underscores=False)):
++    return {"my_header": my_header}
++
++client = TestClient(app)
++
++def test_underscores_false():
++    # Test with hyphenated header (should be ignored)
++    response = client.get("/test-false", headers={"my-header": "value-hyphen"})
++    print(f"Hyphen: {response.json()}")
++    
++    # Test with underscore header (should work)
++    response = client.get("/test-false", headers={"my_header": "value-underscore"})
++    print(f"Underscore: {response.json()}")
++
++    # Test with both (underscore should win)
++    response = client.get("/test-false", headers={"my-header": "value-hyphen", "my_header": "value-underscore"})
++    print(f"Both: {response.json()}")
++
++if __name__ == "__main__":
++    test_underscores_false()

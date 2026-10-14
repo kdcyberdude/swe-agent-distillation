@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from run_one import ROOT, summarize_telemetry
+from retain_inference import retain_episode
 
 
 HARNESSES = ["mini-swe-agent", "live-swe-agent", "codex", "claude-code", "pi"]
@@ -59,6 +60,7 @@ def run_one(model: str, harness: str, instance: str, base_url: str,
                       finished_at=datetime.now(timezone.utc).isoformat(),
                       error=f"Episode exceeded {timeout_seconds} seconds")
         output_path.write_text(json.dumps(record, indent=2))
+        retain_episode(output_path.parent)
         return {"model": model, "harness": harness, "instance_id": instance,
                 "status": "timeout", "resolved": False, "exit_code": None,
                 "error": record["error"]}
@@ -67,6 +69,7 @@ def run_one(model: str, harness: str, instance: str, base_url: str,
     if timeout_seconds is not None:
         record["episode_timeout_seconds"] = timeout_seconds
         output_path.write_text(json.dumps(record, indent=2))
+    retain_episode(output_path.parent)
     return {
         "model": model, "harness": harness, "instance_id": instance,
         "status": record.get("status", "no_result"),

@@ -1,0 +1,148 @@
+diff --git a/fastapi/params.py b/fastapi/params.py
+index 68f98708..10319db1 100644
+--- a/fastapi/params.py
++++ b/fastapi/params.py
+@@ -476,6 +476,7 @@ class Body(FieldInfo):  # type: ignore[misc]
+         annotation: Any | None = None,
+         embed: bool | None = None,
+         media_type: str = "application/json",
++        strict_content_type: bool = False,
+         alias: str | None = None,
+         alias_priority: int | None = _Unset,
+         validation_alias: str | AliasPath | AliasChoices | None = None,
+@@ -517,6 +518,7 @@ class Body(FieldInfo):  # type: ignore[misc]
+     ):
+         self.embed = embed
+         self.media_type = media_type
++        self.strict_content_type = strict_content_type
+         if example is not _Unset:
+             warnings.warn(
+                 "`example` has been deprecated, please use `examples` instead",
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 528c9629..8a17eda1 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -369,15 +369,53 @@ def get_request_handler(
+                     if body_bytes:
+                         json_body: Any = Undefined
+                         content_type_value = request.headers.get("content-type")
+-                        if not content_type_value:
+-                            json_body = await request.json()
+-                        else:
++                        
++                        strict_content_type = False
++                        if body_field and hasattr(body_field.field_info, "strict_content_type"):
++                            strict_content_type = body_field.field_info.strict_content_type
++                        
++                        if strict_content_type:
++                            if not content_type_value:
++                                raise RequestValidationError(
++                                    [
++                                        {
++                                            "type": "content_type_invalid",
++                                            "loc": ("header", "content-type"),
++                                            "msg": "Content-Type header is required when strict_content_type=True",
++                                            "input": None,
++                                        }
++                                    ],
++                                    body=body_bytes,
++                                    endpoint_ctx=endpoint_ctx,
++                                )
+                             message = email.message.Message()
+                             message["content-type"] = content_type_value
+-                            if message.get_content_maintype() == "application":
+-                                subtype = message.get_content_subtype()
+-                                if subtype == "json" or subtype.endswith("+json"):
+-                                    json_body = await request.json()
++                            if not (message.get_content_maintype() == "application" and 
++                                    (message.get_content_subtype() == "json" or 
++                                     (message.get_content_subtype() or "").endswith("+json"))):
++                                raise RequestValidationError(
++                                    [
++                                        {
++                                            "type": "content_type_invalid",
++                                            "loc": ("header", "content-type"),
++                                            "msg": f"Invalid content-type {content_type_value}, expected application/json",
++                                            "input": content_type_value,
++                                        }
++                                    ],
++                                    body=body_bytes,
++                                    endpoint_ctx=endpoint_ctx,
++                                )
++                            json_body = await request.json()
++                        else:
++                            if not content_type_value:
++                                json_body = await request.json()
++                            else:
++                                message = email.message.Message()
++                                message["content-type"] = content_type_value
++                                if message.get_content_maintype() == "application":
++                                    subtype = message.get_content_subtype()
++                                    if subtype == "json" or subtype.endswith("+json"):
++                                        json_body = await request.json()
+                         if json_body != Undefined:
+                             body = json_body
+                         else:
+diff --git a/tests/test_strict_content_type.py b/tests/test_strict_content_type.py
+new file mode 100644
+index 00000000..a443b30d
+--- /dev/null
++++ b/tests/test_strict_content_type.py
+@@ -0,0 +1,57 @@
++import pytest
++from fastapi import FastAPI, Body
++from fastapi.testclient import TestClient
++from fastapi.exceptions import RequestValidationError
++
++app = FastAPI()
++
++@app.post("/json")
++async def read_json(data: dict = Body(..., strict_content_type=False)):
++    return data
++
++@app.post("/strict-json")
++async def read_strict_json(data: dict = Body(..., strict_content_type=True)):
++    return data
++
++client = TestClient(app)
++
++def test_json_no_content_type_lax():
++    # Should work because strict_content_type=False
++    response = client.post("/json", json={"foo": "bar"}, headers={"content-type": "text/plain"})
++    assert response.status_code == 200
++    assert response.json() == {"foo": "bar"}
++
++def test_json_no_content_type_strict():
++    # Should fail because strict_content_type=True
++    response = client.post("/strict-json", json={"foo": "bar"}, headers={"content-type": "text/plain"})
++    assert response.status_code == 422
++    assert response.json()["detail"][0]["type"] == "content_type_invalid"
++
++def test_json_missing_content_type_lax():
++    # Should work because strict_content_type=False
++    # TestClient.post(json=...) sets content-type to application/json by default, 
++    # so we use content=... to avoid it.
++    import json
++    response = client.post("/json", content=json.dumps({"foo": "bar"}), headers={})
++    assert response.status_code == 200
++    assert response.json() == {"foo": "bar"}
++
++def test_json_missing_content_type_strict():
++    # Should fail because strict_content_type=True
++    import json
++    response = client.post("/strict-json", content=json.dumps({"foo": "bar"}), headers={})
++    assert response.status_code == 422
++    assert response.json()["detail"][0]["type"] == "content_type_invalid"
++
++def test_json_correct_content_type_strict():
++    # Should work
++    response = client.post("/strict-json", json={"foo": "bar"})
++    assert response.status_code == 200
++    assert response.json() == {"foo": "bar"}
++
++def test_json_plus_json_content_type_strict():
++    # Should work (e.g., application/hal+json)
++    import json
++    response = client.post("/strict-json", content=json.dumps({"foo": "bar"}), headers={"content-type": "application/hal+json"})
++    assert response.status_code == 200
++    assert response.json() == {"foo": "bar"}

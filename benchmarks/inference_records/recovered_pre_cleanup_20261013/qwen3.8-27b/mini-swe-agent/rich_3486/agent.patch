@@ -1,0 +1,378 @@
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..51d42c9e
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,186 @@
++diff --git a/rich/default_styles.py b/rich/default_styles.py
++index 031b94a1..4723abd9 100644
++--- a/rich/default_styles.py
+++++ b/rich/default_styles.py
++@@ -120,6 +120,7 @@ DEFAULT_STYLES: Dict[str, Style] = {
++     "traceback.exc_type": Style(color="bright_red", bold=True),
++     "traceback.exc_value": Style.null(),
++     "traceback.offset": Style(color="bright_red", bold=True),
+++    "traceback.error_range": Style(underline=True, bold=True),
++     "bar.back": Style(color="grey23"),
++     "bar.complete": Style(color="rgb(249,38,114)"),
++     "bar.finished": Style(color="rgb(114,156,31)"),
++diff --git a/rich/traceback.py b/rich/traceback.py
++index fcefeb23..95775afa 100644
++--- a/rich/traceback.py
+++++ b/rich/traceback.py
++@@ -2,6 +2,7 @@ import linecache
++ import os
++ import sys
++ from dataclasses import dataclass, field
+++from itertools import islice
++ from traceback import walk_tb
++ from types import ModuleType, TracebackType
++ from typing import (
++@@ -24,7 +25,7 @@ from pygments.token import Token
++ from pygments.util import ClassNotFound
++ 
++ from . import pretty
++-from ._loop import loop_last
+++from ._loop import loop_first_last, loop_last
++ from .columns import Columns
++ from .console import Console, ConsoleOptions, ConsoleRenderable, RenderResult, group
++ from .constrain import Constrain
++@@ -32,7 +33,7 @@ from .highlighter import RegexHighlighter, ReprHighlighter
++ from .panel import Panel
++ from .scope import render_scope
++ from .style import Style
++-from .syntax import Syntax
+++from .syntax import Syntax, SyntaxPosition
++ from .text import Text
++ from .theme import Theme
++ 
++@@ -42,6 +43,34 @@ LOCALS_MAX_LENGTH = 10
++ LOCALS_MAX_STRING = 80
++ 
++ 
+++def _iter_syntax_lines(
+++    start: SyntaxPosition, end: SyntaxPosition
+++) -> Iterable[Tuple[int, int, int]]:
+++    """Yield start and end positions per line.
+++
+++    Args:
+++        start: Start position.
+++        end: End position.
+++
+++    Returns:
+++        Iterable of (LINE, COLUMN1, COLUMN2).
+++    """
+++
+++    line1, column1 = start
+++    line2, column2 = end
+++
+++    if line1 == line2:
+++        yield line1, column1, column2
+++    else:
+++        for first, last, line_no in loop_first_last(range(line1, line2 + 1)):
+++            if first:
+++                yield line_no, column1, -1
+++            elif last:
+++                yield line_no, 0, column2
+++            else:
+++                yield line_no, 0, -1
+++
+++
++ def install(
++     *,
++     console: Optional[Console] = None,
++@@ -179,6 +208,7 @@ class Frame:
++     name: str
++     line: str = ""
++     locals: Optional[Dict[str, pretty.Node]] = None
+++    last_instruction: Optional[Tuple[Tuple[int, int], Tuple[int, int]]] = None
++ 
++ 
++ @dataclass
++@@ -442,6 +472,35 @@ class Traceback:
++ 
++             for frame_summary, line_no in walk_tb(traceback):
++                 filename = frame_summary.f_code.co_filename
+++
+++                last_instruction: Optional[Tuple[Tuple[int, int], Tuple[int, int]]]
+++                last_instruction = None
+++                if sys.version_info >= (3, 11):
+++                    instruction_index = frame_summary.f_lasti // 2
+++                    instruction_position = next(
+++                        islice(
+++                            frame_summary.f_code.co_positions(),
+++                            instruction_index,
+++                            instruction_index + 1,
+++                        )
+++                    )
+++                    (
+++                        start_line,
+++                        end_line,
+++                        start_column,
+++                        end_column,
+++                    ) = instruction_position
+++                    if (
+++                        start_line is not None
+++                        and end_line is not None
+++                        and start_column is not None
+++                        and end_column is not None
+++                    ):
+++                        last_instruction = (
+++                            (start_line, start_column),
+++                            (end_line, end_column),
+++                        )
+++
++                 if filename and not filename.startswith("<"):
++                     if not os.path.isabs(filename):
++                         filename = os.path.join(_IMPORT_CWD, filename)
++@@ -462,6 +521,7 @@ class Traceback:
++                     }
++                     if show_locals
++                     else None,
+++                    last_instruction=last_instruction,
++                 )
++                 append(frame)
++                 if frame_summary.f_locals.get("_rich_traceback_guard", False):
++@@ -612,17 +672,6 @@ class Traceback:
++         path_highlighter = PathHighlighter()
++         theme = self.theme
++ 
++-        def read_code(filename: str) -> str:
++-            """Read files, and cache results on filename.
++-
++-            Args:
++-                filename (str): Filename to read
++-
++-            Returns:
++-                str: Contents of file
++-            """
++-            return "".join(linecache.getlines(filename))
++-
++         def render_locals(frame: Frame) -> Iterable[ConsoleRenderable]:
++             if frame.locals:
++                 yield render_scope(
++@@ -684,7 +733,8 @@ class Traceback:
++                 continue
++             if not suppressed:
++                 try:
++-                    code = read_code(frame.filename)
+++                    code_lines = linecache.getlines(frame.filename)
+++                    code = "".join(code_lines)
++                     if not code:
++                         # code may be an empty string if the file doesn't exist, OR
++                         # if the traceback filename is generated dynamically
++@@ -711,6 +761,28 @@ class Traceback:
++                         (f"\n{error}", "traceback.error"),
++                     )
++                 else:
+++                    if frame.last_instruction is not None:
+++                        start, end = frame.last_instruction
+++
+++                        # Stylize a line at a time
+++                        # So that indentation isn't underlined (which looks bad)
+++                        for line1, column1, column2 in _iter_syntax_lines(start, end):
+++                            try:
+++                                if column1 == 0:
+++                                    line = code_lines[line1 - 1]
+++                                    column1 = len(line) - len(line.lstrip())
+++                                if column2 == -1:
+++                                    column2 = len(code_lines[line1 - 1])
+++                            except IndexError:
+++                                # Being defensive here
+++                                # If last_instruction reports a line out-of-bounds, we don't want to crash
+++                                continue
+++
+++                            syntax.stylize_range(
+++                                style="traceback.error_range",
+++                                start=(line1, column1),
+++                                end=(line1, column2),
+++                            )
++                     yield (
++                         Columns(
++                             [
+diff --git a/rich/default_styles.py b/rich/default_styles.py
+index 031b94a1..4723abd9 100644
+--- a/rich/default_styles.py
++++ b/rich/default_styles.py
+@@ -120,6 +120,7 @@ DEFAULT_STYLES: Dict[str, Style] = {
+     "traceback.exc_type": Style(color="bright_red", bold=True),
+     "traceback.exc_value": Style.null(),
+     "traceback.offset": Style(color="bright_red", bold=True),
++    "traceback.error_range": Style(underline=True, bold=True),
+     "bar.back": Style(color="grey23"),
+     "bar.complete": Style(color="rgb(249,38,114)"),
+     "bar.finished": Style(color="rgb(114,156,31)"),
+diff --git a/rich/traceback.py b/rich/traceback.py
+index fcefeb23..95775afa 100644
+--- a/rich/traceback.py
++++ b/rich/traceback.py
+@@ -2,6 +2,7 @@ import linecache
+ import os
+ import sys
+ from dataclasses import dataclass, field
++from itertools import islice
+ from traceback import walk_tb
+ from types import ModuleType, TracebackType
+ from typing import (
+@@ -24,7 +25,7 @@ from pygments.token import Token
+ from pygments.util import ClassNotFound
+ 
+ from . import pretty
+-from ._loop import loop_last
++from ._loop import loop_first_last, loop_last
+ from .columns import Columns
+ from .console import Console, ConsoleOptions, ConsoleRenderable, RenderResult, group
+ from .constrain import Constrain
+@@ -32,7 +33,7 @@ from .highlighter import RegexHighlighter, ReprHighlighter
+ from .panel import Panel
+ from .scope import render_scope
+ from .style import Style
+-from .syntax import Syntax
++from .syntax import Syntax, SyntaxPosition
+ from .text import Text
+ from .theme import Theme
+ 
+@@ -42,6 +43,34 @@ LOCALS_MAX_LENGTH = 10
+ LOCALS_MAX_STRING = 80
+ 
+ 
++def _iter_syntax_lines(
++    start: SyntaxPosition, end: SyntaxPosition
++) -> Iterable[Tuple[int, int, int]]:
++    """Yield start and end positions per line.
++
++    Args:
++        start: Start position.
++        end: End position.
++
++    Returns:
++        Iterable of (LINE, COLUMN1, COLUMN2).
++    """
++
++    line1, column1 = start
++    line2, column2 = end
++
++    if line1 == line2:
++        yield line1, column1, column2
++    else:
++        for first, last, line_no in loop_first_last(range(line1, line2 + 1)):
++            if first:
++                yield line_no, column1, -1
++            elif last:
++                yield line_no, 0, column2
++            else:
++                yield line_no, 0, -1
++
++
+ def install(
+     *,
+     console: Optional[Console] = None,
+@@ -179,6 +208,7 @@ class Frame:
+     name: str
+     line: str = ""
+     locals: Optional[Dict[str, pretty.Node]] = None
++    last_instruction: Optional[Tuple[Tuple[int, int], Tuple[int, int]]] = None
+ 
+ 
+ @dataclass
+@@ -442,6 +472,35 @@ class Traceback:
+ 
+             for frame_summary, line_no in walk_tb(traceback):
+                 filename = frame_summary.f_code.co_filename
++
++                last_instruction: Optional[Tuple[Tuple[int, int], Tuple[int, int]]]
++                last_instruction = None
++                if sys.version_info >= (3, 11):
++                    instruction_index = frame_summary.f_lasti // 2
++                    instruction_position = next(
++                        islice(
++                            frame_summary.f_code.co_positions(),
++                            instruction_index,
++                            instruction_index + 1,
++                        )
++                    )
++                    (
++                        start_line,
++                        end_line,
++                        start_column,
++                        end_column,
++                    ) = instruction_position
++                    if (
++                        start_line is not None
++                        and end_line is not None
++                        and start_column is not None
++                        and end_column is not None
++                    ):
++                        last_instruction = (
++                            (start_line, start_column),
++                            (end_line, end_column),
++                        )
++
+                 if filename and not filename.startswith("<"):
+                     if not os.path.isabs(filename):
+                         filename = os.path.join(_IMPORT_CWD, filename)
+@@ -462,6 +521,7 @@ class Traceback:
+                     }
+                     if show_locals
+                     else None,
++                    last_instruction=last_instruction,
+                 )
+                 append(frame)
+                 if frame_summary.f_locals.get("_rich_traceback_guard", False):
+@@ -612,17 +672,6 @@ class Traceback:
+         path_highlighter = PathHighlighter()
+         theme = self.theme
+ 
+-        def read_code(filename: str) -> str:
+-            """Read files, and cache results on filename.
+-
+-            Args:
+-                filename (str): Filename to read
+-
+-            Returns:
+-                str: Contents of file
+-            """
+-            return "".join(linecache.getlines(filename))
+-
+         def render_locals(frame: Frame) -> Iterable[ConsoleRenderable]:
+             if frame.locals:
+                 yield render_scope(
+@@ -684,7 +733,8 @@ class Traceback:
+                 continue
+             if not suppressed:
+                 try:
+-                    code = read_code(frame.filename)
++                    code_lines = linecache.getlines(frame.filename)
++                    code = "".join(code_lines)
+                     if not code:
+                         # code may be an empty string if the file doesn't exist, OR
+                         # if the traceback filename is generated dynamically
+@@ -711,6 +761,28 @@ class Traceback:
+                         (f"\n{error}", "traceback.error"),
+                     )
+                 else:
++                    if frame.last_instruction is not None:
++                        start, end = frame.last_instruction
++
++                        # Stylize a line at a time
++                        # So that indentation isn't underlined (which looks bad)
++                        for line1, column1, column2 in _iter_syntax_lines(start, end):
++                            try:
++                                if column1 == 0:
++                                    line = code_lines[line1 - 1]
++                                    column1 = len(line) - len(line.lstrip())
++                                if column2 == -1:
++                                    column2 = len(code_lines[line1 - 1])
++                            except IndexError:
++                                # Being defensive here
++                                # If last_instruction reports a line out-of-bounds, we don't want to crash
++                                continue
++
++                            syntax.stylize_range(
++                                style="traceback.error_range",
++                                start=(line1, column1),
++                                end=(line1, column2),
++                            )
+                     yield (
+                         Columns(
+                             [

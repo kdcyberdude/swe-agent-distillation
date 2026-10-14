@@ -1,0 +1,187 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index dc663f54..ddc9b349 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -872,20 +872,18 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
+-    first_field = body_fields[0]
+-    first_field_info = first_field.field_info
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+         if (
+-            isinstance(first_field_info, params.File)
++            isinstance(field.field_info, params.File)
+             and is_bytes_field(field)
+             and isinstance(value, UploadFile)
+         ):
+             value = await value.read()
+         elif (
+             is_bytes_sequence_field(field)
+-            and isinstance(first_field_info, params.File)
++            and isinstance(field.field_info, params.File)
+             and value_is_sequence(value)
+         ):
+             # For types
+@@ -919,7 +917,6 @@ async def request_body_to_args(
+     errors: List[Dict[str, Any]] = []
+     assert body_fields, "request_body_to_args() should be called with fields"
+     single_not_embedded_field = len(body_fields) == 1 and not embed_body_fields
+-    first_field = body_fields[0]
+     body_to_process = received_body
+ 
+     fields_to_extract: List[ModelField] = body_fields
+diff --git a/fix_script.py b/fix_script.py
+new file mode 100644
+index 00000000..9a66fcf8
+--- /dev/null
++++ b/fix_script.py
+@@ -0,0 +1,12 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'first_field = body_fields[0]' in line and 'async def _extract_form_body' in "".join(lines[max(0, lines.index(line)-10):line.index(line)]): # This logic is flawed
++        continue
++    new_lines.append(line)
++
++# Let's just find the line numbers.
+diff --git a/fix_utils.py b/fix_utils.py
+new file mode 100644
+index 00000000..9caf5a29
+--- /dev/null
++++ b/fix_utils.py
+@@ -0,0 +1,33 @@
++import sys
++
++file_path = 'fastapi/dependencies/utils.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++in_extract_form_body = False
++for line in lines:
++    if 'async def _extract_form_body(' in line:
++        in_extract_form_body = True
++        new_lines.append(line)
++        continue
++    
++    if in_extract_form_body:
++        # Remove the initialization of first_field and first_field_info
++        if 'first_field = body_fields[0]' in line or 'first_field_info = first_field.field_info' in line:
++            continue
++        
++        # Perform the replacement of first_field_info with field.field_info
++        line = line.replace('isinstance(first_field_info, params.File)', 'isinstance(field.field_info, params.File)')
++        new_lines.append(line)
++        
++        # We stay in in_extract_form_body until we see a line that looks like the start of another function or the end of this one
++        # Actually, the best way is to detect when we leave the function.
++        # For this specific file, we can just check if the indentation is gone.
++        if line.strip() == "" and len(new_lines) > 0:
++             # This is a bit risky, let's just use a simpler condition.
++             pass
++    else:
++        new_lines.append(line)
++
++# This script is still a bit fragile. Let's just use a precise line-based replacement if we know the lines.
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..830298e2
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,35 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index dc663f54..ddc9b349 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -872,20 +872,18 @@ async def _extract_form_body(
++     received_body: FormData,
++ ) -> Dict[str, Any]:
++     values = {}
++-    first_field = body_fields[0]
++-    first_field_info = first_field.field_info
++ 
++     for field in body_fields:
++         value = _get_multidict_value(field, received_body)
++         if (
++-            isinstance(first_field_info, params.File)
+++            isinstance(field.field_info, params.File)
++             and is_bytes_field(field)
++             and isinstance(value, UploadFile)
++         ):
++             value = await value.read()
++         elif (
++             is_bytes_sequence_field(field)
++-            and isinstance(first_field_info, params.File)
+++            and isinstance(field.field_info, params.File)
++             and value_is_sequence(value)
++         ):
++             # For types
++@@ -919,7 +917,6 @@ async def request_body_to_args(
++     errors: List[Dict[str, Any]] = []
++     assert body_fields, "request_body_to_args() should be called with fields"
++     single_not_embedded_field = len(body_fields) == 1 and not embed_body_fields
++-    first_field = body_fields[0]
++     body_to_process = received_body
++ 
++     fields_to_extract: List[ModelField] = body_fields
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..6628a58f
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,48 @@
++from fastapi import FastAPI, File, Form, UploadFile
++from fastapi.testclient import TestClient
++from typing import List
++
++app = FastAPI()
++
++@app.post("/form-first-multi")
++async def form_first_multi(form_data: str = Form(...), files: List[bytes] = File(...)):
++    return {"files_len": [len(f) for f in files], "form_data": form_data}
++
++@app.post("/files-first-multi")
++async def files_first_multi(files: List[bytes] = File(...), form_data: str = Form(...)):
++    return {"files_len": [len(f) for f in files], "form_data": form_data}
++
++client = TestClient(app)
++
++def test_form_first_multi():
++    print("Testing /form-first-multi...")
++    response = client.post(
++        "/form-first-multi",
++        data={"form_data": "some data"},
++        files=[("files", ("test1.txt", b"content1")), ("files", ("test2.txt", b"content2"))]
++    )
++    print(f"Status: {response.status_code}, Body: {response.text}")
++    assert response.status_code == 200
++    assert response.json() == {"files_len": [8, 8], "form_data": "some data"}
++
++def test_files_first_multi():
++    print("Testing /files-first-multi...")
++    response = client.post(
++        "/files-first-multi",
++        data={"form_data": "some data"},
++        files=[("files", ("test1.txt", b"content1")), ("files", ("test2.txt", b"content2"))]
++    )
++    print(f"Status: {response.status_code}, Body: {response.text}")
++    assert response.status_code == 200
++    assert response.json() == {"files_len": [8, 8], "form_data": "some data"}
++
++if __name__ == "__main__":
++    try:
++        test_files_first_multi()
++        print("test_files_first_multi passed")
++        test_form_first_multi()
++        print("test_form_first_multi passed")
++    except Exception as e:
++        print(f"Error: {e}")
++        import traceback
++        traceback.print_exc()

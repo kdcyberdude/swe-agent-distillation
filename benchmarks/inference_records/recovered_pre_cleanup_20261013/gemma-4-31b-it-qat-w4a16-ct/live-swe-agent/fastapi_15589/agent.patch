@@ -1,0 +1,861 @@
+diff --git a/debug_headers.py b/debug_headers.py
+new file mode 100644
+index 000000000..b10d5810b
+--- /dev/null
++++ b/debug_headers.py
+@@ -0,0 +1,25 @@
++from fastapi import FastAPI, Header, Request
++from fastapi.testclient import TestClient
++from typing import Annotated
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_token: Annotated[str, Header(convert_underscores=True)]
++    x_secret: Annotated[str, Header(convert_underscores=False)]
++
++@app.get("/headers")
++async def read_headers(request: Request, headers: Annotated[HeaderModel, Header()]):
++    print(f"Request headers: {request.headers}")
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_complex():
++    print("Testing Case 1: x-token and x_secret")
++    response = client.get("/headers", headers={"x-token": "foo", "x_secret": "bar"})
++    print(f"Response: {response.json()}")
++
++if __name__ == "__main__":
++    test_complex()
+diff --git a/debug_utils.py b/debug_utils.py
+new file mode 100644
+index 000000000..91b993384
+--- /dev/null
++++ b/debug_utils.py
+@@ -0,0 +1,26 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from typing import Annotated
++from pydantic import BaseModel
++from fastapi.dependencies.utils import request_params_to_args
++from starlette.datastructures import Headers
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_token: Annotated[str, Header(convert_underscores=True)]
++    x_secret: Annotated[str, Header(convert_underscores=False)]
++
++@app.get("/headers")
++async def read_headers(headers: Annotated[HeaderModel, Header()]):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_complex():
++    print("Testing Case 1: x-token and x_secret")
++    response = client.get("/headers", headers={"x-token": "foo", "x_secret": "bar"})
++    print(f"Response: {response.json()}")
++
++if __name__ == "__main__":
++    test_complex()
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..5992c6592 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -829,6 +829,8 @@ def request_params_to_args(
+ 
+     for key in received_params.keys():
+         if key not in processed_keys:
++            if isinstance(received_params, Headers) and default_convert_underscores and "_" in key:
++                continue
+             if isinstance(received_params, (ImmutableMultiDict, Headers)):
+                 value = received_params.getlist(key)
+                 if isinstance(value, list) and (len(value) == 1):
+diff --git a/final_fix.py b/final_fix.py
+new file mode 100644
+index 000000000..51fb0f97e
+--- /dev/null
++++ b/final_fix.py
+@@ -0,0 +1,23 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++skip_count = 0
++for line in lines:
++    if 'default_convert_underscores = getattr(' in line:
++        new_lines.append('        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n')
++        new_lines.append('        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n')
++        skip_count = 3 # Skip the next 2 lines of the getattr call
++    elif 'convert_underscores = getattr(' in line and 'field.field_info' in lines[lines.index(line)+1 if lines.index(line)+1 < len(lines) else 0]:
++        new_lines.append('            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n')
++        new_lines.append('            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n')
++        skip_count = 3 # Skip the next 2 lines of the getattr call
++    elif skip_count > 0:
++        skip_count -= 1
++    else:
++        new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/final_fix_v2.py b/final_fix_v2.py
+new file mode 100644
+index 000000000..73b7a9482
+--- /dev/null
++++ b/final_fix_v2.py
+@@ -0,0 +1,29 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'default_convert_underscores = getattr(' in line:
++        new_lines.append('        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n')
++        new_lines.append('        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n')
++    elif '            convert_underscores = getattr(' in line:
++        new_lines.append('            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n')
++        new_lines.append('            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n')
++    elif 'first_field.field_info, "convert_underscores", True' in line or 'field.field_info, "convert_underscores", default_convert_underscores' in line or ')' in line and '    ' in line and 'getattr' in lines[lines.index(line)-1]:
++        # This is a bit risky, but we need to skip the closing parenthesis of the getattr call
++        # We only skip if the previous line was a getattr call we just replaced
++        if len(new_lines) > 0 and ('default_convert_underscores = getattr' in new_lines[-1] or 'convert_underscores = getattr' in new_lines[-1]):
++            continue
++        # If the previous line was one of our new lines, we should skip the original closing parenthesis
++        if len(new_lines) > 0 and ('param = next' in new_lines[-1] or 'default_convert_underscores = getattr' in new_lines[-1] or 'convert_underscores = getattr' in new_lines[-1]):
++            # We need to check if this line is actually the closing parenthesis of the original getattr
++            if line.strip() == ')':
++                continue
++        new_lines.append(line)
++    else:
++        new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/fix_indentation.py b/fix_indentation.py
+new file mode 100644
+index 000000000..473f37fc6
+--- /dev/null
++++ b/fix_indentation.py
+@@ -0,0 +1,45 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'for field in body_fields:' in line:
++        new_lines.append('    for field in body_fields:\n')
++    elif 'loc = ("body", get_validation_alias(field))' in line:
++        new_lines.append('        loc = ("body", get_validation_alias(field))\n')
++    elif 'value: Any | None = None' in line:
++        new_lines.append('        value: Any | None = None\n')
++    elif 'if body_to_process is not None and not isinstance(body_to_process, bytes):' in line:
++        new_lines.append('        if body_to_process is not None and not isinstance(body_to_process, bytes):\n')
++    elif 'try:' in line and '    ' in line: # This is tricky
++        # We need to know if it's the try in body_fields loop
++        new_lines.append('            try:\n')
++    elif 'value = body_to_process.get(get_validation_alias(field))' in line:
++        new_lines.append('                value = body_to_process.get(get_validation_alias(field))\n')
++    elif 'except AttributeError:' in line:
++        new_lines.append('            except AttributeError:\n')
++    elif 'errors.append(get_missing_field_error(loc))' in line:
++        new_lines.append('                errors.append(get_missing_field_error(loc))\n')
++    elif 'continue' in line and '    ' in line:
++        new_lines.append('                continue\n')
++    elif 'v_, errors_ = _validate_value_with_model_field(' in line:
++        new_lines.append('        v_, errors_ = _validate_value_with_model_field(\n')
++    elif 'field=field, value=value, values=values, loc=loc' in line:
++        new_lines.append('            field=field, value=value, values=values, loc=loc\n')
++    elif ')' in line and '    ' in line and 'v_, errors_' not in line:
++        new_lines.append('        )\n')
++    elif 'if errors_:' in line:
++        new_lines.append('        if errors_:\n')
++    elif 'errors.extend(errors_)' in line:
++        new_lines.append('            errors.extend(errors_)\n')
++    elif 'else:' in line and '    ' in line:
++        new_lines.append('        else:\n')
++    elif 'values[field.name] = v_' in line:
++        new_lines.append('            values[field.name] = v_\n')
++    else:
++        new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/fix_utils.py b/fix_utils.py
+new file mode 100644
+index 000000000..a11cbaabe
+--- /dev/null
++++ b/fix_utils.py
+@@ -0,0 +1,29 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for i, line in enumerate(lines):
++    if i == 804: # The line before default_convert_underscores = getattr(...)
++        new_lines.append('        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n')
++        new_lines.append('        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n')
++    elif i == 805:
++        continue
++    elif i == 806:
++        continue
++    elif i == 807:
++        continue
++    elif i == 817: # The line before convert_underscores = getattr(...)
++        new_lines.append('            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n')
++    elif i == 818:
++        new_lines.append('            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n')
++    elif i == 819:
++        continue
++    elif i == 820:
++        continue
++    else:
++        new_lines.append(line)
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..c131fd84d
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,41 @@
++from fastapi import FastAPI, Header, Depends
++from fastapi.testclient import TestClient
++from typing import Annotated
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_token: str
++
++@app.get("/headers")
++async def read_headers(headers: Annotated[HeaderModel, Header()]):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_convert_underscores_true():
++    # Default convert_underscores=True
++    # Should accept 'x-token'
++    response = client.get("/headers", headers={"x-token": "foo"})
++    print(f"x-token: {response.json()}")
++    assert response.json() == {"headers": {"x_token": "foo"}}
++
++    # Should NOT accept 'x_token'
++    response = client.get("/headers", headers={"x_token": "bar"})
++    print(f"x_token: {response.json()}")
++    # If the issue is correct, this should fail or not return 'bar'
++    # But currently it might be returning 'bar'
++
++def test_convert_underscores_false():
++    # We need to create a new app or a new route for this to test convert_underscores=False
++    # because Header() default is True.
++    # But wait, Header(convert_underscores=False) on the model field is what's suggested.
++    pass
++
++if __name__ == "__main__":
++    try:
++        test_convert_underscores_true()
++        print("test_convert_underscores_true passed")
++    except Exception as e:
++        print(f"test_convert_underscores_true failed: {e}")
+diff --git a/reproduce_issue_complex.py b/reproduce_issue_complex.py
+new file mode 100644
+index 000000000..d9a009b80
+--- /dev/null
++++ b/reproduce_issue_complex.py
+@@ -0,0 +1,41 @@
++from fastapi import FastAPI, Header, Depends
++from fastapi.testclient import TestClient
++from typing import Annotated
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_token: Annotated[str, Header(convert_underscores=True)]
++    x_secret: Annotated[str, Header(convert_underscores=False)]
++
++@app.get("/headers")
++async def read_headers(headers: Annotated[HeaderModel, Header()]):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_complex():
++    # 1. x-token and x_secret should work
++    response = client.get("/headers", headers={"x-token": "foo", "x_secret": "bar"})
++    print(f"Case 1: {response.json()}")
++    assert response.json() == {"headers": {"x_token": "foo", "x_secret": "bar"}}
++
++    # 2. x_token should NOT work (should be missing)
++    response = client.get("/headers", headers={"x_token": "baz", "x_secret": "bar"})
++    print(f"Case 2: {response.json()}")
++    # x_token should be missing, so it should fail validation
++    assert "detail" in response.json()
++
++    # 3. x-token and x_token both present?
++    # x-token should be used, x_token should be ignored.
++    response = client.get("/headers", headers={"x-token": "foo", "x_token": "baz", "x_secret": "bar"})
++    print(f"Case 3: {response.json()}")
++    assert response.json() == {"headers": {"x_token": "foo", "x_secret": "bar"}}
++
++if __name__ == "__main__":
++    try:
++        test_complex()
++        print("test_complex passed")
++    except Exception as e:
++        print(f"test_complex failed: {e}")
+diff --git a/reproduce_issue_pydantic_default.py b/reproduce_issue_pydantic_default.py
+new file mode 100644
+index 000000000..e577e39c9
+--- /dev/null
++++ b/reproduce_issue_pydantic_default.py
+@@ -0,0 +1,26 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_secret: str = Header(convert_underscores=False)
++
++@app.get("/headers")
++async def read_headers(headers: HeaderModel = Header()):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_pydantic_default():
++    response = client.get("/headers", headers={"x_secret": "bar"})
++    print(f"x_secret: {response.json()}")
++    assert response.json() == {"headers": {"x_secret": "bar"}}
++
++if __name__ == "__main__":
++    try:
++        test_pydantic_default()
++        print("test_pydantic_default passed")
++    except Exception as e:
++        print(f"test_pydantic_default failed: {e}")
+diff --git a/reproduce_issue_simple.py b/reproduce_issue_simple.py
+new file mode 100644
+index 000000000..5423d3812
+--- /dev/null
++++ b/reproduce_issue_simple.py
+@@ -0,0 +1,33 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from typing import Annotated
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class HeaderModel(BaseModel):
++    x_token: str
++
++@app.get("/headers")
++async def read_headers(headers: Annotated[HeaderModel, Header()]):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_simple():
++    # Should accept x-token
++    response = client.get("/headers", headers={"x-token": "foo"})
++    print(f"x-token: {response.json()}")
++    assert response.json() == {"headers": {"x_token": "foo"}}
++
++    # Should NOT accept x_token
++    response = client.get("/headers", headers={"x_token": "bar"})
++    print(f"x_token: {response.json()}")
++    assert "detail" in response.json()
++
++if __name__ == "__main__":
++    try:
++        test_simple()
++        print("test_simple passed")
++    except Exception as e:
++        print(f"test_simple failed: {e}")
+diff --git a/rewrite_utils.py b/rewrite_utils.py
+new file mode 100644
+index 000000000..ccd96e572
+--- /dev/null
++++ b/rewrite_utils.py
+@@ -0,0 +1,85 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the start and end of request_params_to_args
++start_line = -1
++end_line = -1
++for i, line in enumerate(lines):
++    if 'def request_params_to_args(' in line:
++        start_line = i
++    elif 'return {first_field.name: v_}, errors_' in line:
++        end_line = i
++
++# The new implementation of the function
++new_func_body = [
++    '    values: dict[str, Any] = {}\n',
++    '    errors: list[dict[str, Any]] = []\n',
++    '\n',
++    '    if not fields:\n',
++    '        return values, errors\n',
++    '\n',
++    '    first_field = fields[0]\n',
++    '    fields_to_extract = fields\n',
++    '    single_not_embedded_field = False\n',
++    '    default_convert_underscores = True\n',
++    '    if len(fields) == 1 and lenient_issubclass(\n',
++    '        first_field.field_info.annotation, BaseModel\n',
++    '    ):\n',
++    '        fields_to_extract = get_cached_model_fields(first_field.field_info.annotation)\n',
++    '        single_not_embedded_field = True\n',
++    '        # If headers are in a Pydantic model, the way to disable convert_underscores\n',
++    '        # would be with Header(convert_underscores=False) at the Pydantic model level\n',
++    '        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n',
++    '        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n',
++    '    \n',
++    '    params_to_process: dict[str, Any] = {}\n',
++    '    processed_keys = set()\n',
++    '    \n',
++    '    for field in fields_to_extract:\n',
++    '        alias = None\n',
++    '        if isinstance(received_params, Headers):\n',
++    '            # Handle fields extracted from a Pydantic Model for a header, each field\n',
++    '            # doesn\'t have a FieldInfo of type Header with the default convert_underscores=True\n',
++    '            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n',
++    '            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n',
++    '            if convert_underscores:\n',
++    '                alias = get_validation_alias(field)\n',
++    '                if alias == field.name:\n',
++    '                    alias = alias.replace("_", "-")\n',
++    '        value = _get_multidict_value(field, received_params, alias=alias)\n',
++    '        if value is not None:\n',
++    '            params_to_process[get_validation_alias(field)] = value\n',
++    '        processed_keys.add(alias or get_validation_alias(field))\n',
++    '    \n',
++    '    for key in received_params.keys():\n',
++    '        if key not in processed_keys:\n',
++    '            if isinstance(received_params, Headers) and default_convert_underscores and "_" in key:\n',
++    '                continue\n',
++    '            if isinstance(received_params, (ImmutableMultiDict, Headers)):\n',
++    '                value = received_params.getlist(key)\n',
++    '                if isinstance(value, list) and (len(value) == 1):\n',
++    '                    params_to_process[key] = value[0]\n',
++    '                else:\n',
++    '                    params_to_process[key] = value\n',
++    '            else:\n',
++    '                params_to_process[key] = received_params.get(key)\n',
++    '    \n',
++    '    if single_not_embedded_field:\n',
++    '        field_info = first_field.field_info\n',
++    '        assert isinstance(field_info, params.Param), (\n',
++    '            "Params must be subclasses of Param"\n',
++    '        )\n',
++    '        loc: tuple[str, ...] = (field_info.in_.value,)\n',
++    '        v_, errors_ = _validate_value_with_model_field(\n',
++    '            field=first_field, value=params_to_process, values=values, loc=loc\n',
++    '        )\n',
++    '        return {first_field.name: v_}, errors_\n',
++]
++
++# Replace the function in the lines list
++lines[start_line+1 : end_line+1] = new_func_body
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/rewrite_utils_v2.py b/rewrite_utils_v2.py
+new file mode 100644
+index 000000000..7f0aa811a
+--- /dev/null
++++ b/rewrite_utils_v2.py
+@@ -0,0 +1,87 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++start_line = -1
++end_line = -1
++for i, line in enumerate(lines):
++    if 'def request_params_to_args(' in line:
++        start_line = i
++    elif 'return {first_field.name: v_}, errors_' in line:
++        end_line = i
++
++# The entire function including signature
++new_func = [
++    'def request_params_to_args(\n',
++    '    fields: Sequence[ModelField],\n',
++    '    received_params: Mapping[str, Any] | QueryParams | Headers,\n',
++    ') -> tuple[dict[str, Any], list[Any]]:\n',
++    '    values: dict[str, Any] = {}\n',
++    '    errors: list[dict[str, Any]] = []\n',
++    '\n',
++    '    if not fields:\n',
++    '        return values, errors\n',
++    '\n',
++    '    first_field = fields[0]\n',
++    '    fields_to_extract = fields\n',
++    '    single_not_embedded_field = False\n',
++    '    default_convert_underscores = True\n',
++    '    if len(fields) == 1 and lenient_issubclass(\n',
++    '        first_field.field_info.annotation, BaseModel\n',
++    '    ):\n',
++    '        fields_to_extract = get_cached_model_fields(first_field.field_info.annotation)\n',
++    '        single_not_embedded_field = True\n',
++    '        # If headers are in a Pydantic model, the way to disable convert_underscores\n',
++    '        # would be with Header(convert_underscores=False) at the Pydantic model level\n',
++    '        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n',
++    '        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n',
++    '    \n',
++    '    params_to_process: dict[str, Any] = {}\n',
++    '    processed_keys = set()\n',
++    '    \n',
++    '    for field in fields_to_extract:\n',
++    '        alias = None\n',
++    '        if isinstance(received_params, Headers):\n',
++    '            # Handle fields extracted from a Pydantic Model for a header, each field\n',
++    '            # doesn\'t have a FieldInfo of type Header with the default convert_underscores=True\n',
++    '            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n',
++    '            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n',
++    '            if convert_underscores:\n',
++    '                alias = get_validation_alias(field)\n',
++    '                if alias == field.name:\n',
++    '                    alias = alias.replace("_", "-")\n',
++    '        value = _get_multidict_value(field, received_params, alias=alias)\n',
++    '        if value is not None:\n',
++    '            params_to_process[get_validation_alias(field)] = value\n',
++    '        processed_keys.add(alias or get_validation_alias(field))\n',
++    '    \n',
++    '    for key in received_params.keys():\n',
++    '        if key not in processed_keys:\n',
++    '            if isinstance(received_params, Headers) and default_convert_underscores and "_" in key:\n',
++    '                continue\n',
++    '            if isinstance(received_params, (ImmutableMultiDict, Headers)):\n',
++    '                value = received_params.getlist(key)\n',
++    '                if isinstance(value, list) and (len(value) == 1):\n',
++    '                    params_to_process[key] = value[0]\n',
++    '                else:\n',
++    '                    params_to_process[key] = value\n',
++    '            else:\n',
++    '                params_to_process[key] = received_params.get(key)\n',
++    '    \n',
++    '    if single_not_embedded_field:\n',
++    '        field_info = first_field.field_info\n',
++    '        assert isinstance(field_info, params.Param), (\n',
++    '            "Params must be subclasses of Param"\n',
++    '        )\n',
++    '        loc: tuple[str, ...] = (field_info.in_.value,)\n',
++    '        v_, errors_ = _validate_value_with_model_field(\n',
++    '            field=first_field, value=params_to_process, values=values, loc=loc\n',
++    '        )\n',
++    '        return {first_field.name: v_}, errors_\n',
++]
++
++lines[start_line : end_line+1] = new_func
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/rewrite_utils_v3.py b/rewrite_utils_v3.py
+new file mode 100644
+index 000000000..c47eaed32
+--- /dev/null
++++ b/rewrite_utils_v3.py
+@@ -0,0 +1,111 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++start_line = -1
++end_line = -1
++for i, line in enumerate(lines):
++    if 'def request_params_to_args(' in line:
++        start_line = i
++    elif i > start_line and '    return values, errors' in line:
++        end_line = i
++
++# The entire function
++new_func = [
++    'def request_params_to_args(\n',
++    '    fields: Sequence[ModelField],\n',
++    '    received_params: Mapping[str, Any] | QueryParams | Headers,\n',
++    ') -> tuple[dict[str, Any], list[Any]]:\n',
++    '    values: dict[str, Any] = {}\n',
++    '    errors: list[dict[str, Any]] = []\n',
++    '\n',
++    '    if not fields:\n',
++    '        return values, errors\n',
++    '\n',
++    '    first_field = fields[0]\n',
++    '    fields_to_extract = fields\n',
++    '    single_not_embedded_field = False\n',
++    '    default_convert_underscores = True\n',
++    '    if len(fields) == 1 and lenient_issubclass(\n',
++    '        first_field.field_info.annotation, BaseModel\n',
++    '    ):\n',
++    '        fields_to_extract = get_cached_model_fields(first_field.field_info.annotation)\n',
++    '        single_not_embedded_field = True\n',
++    '        # If headers are in a Pydantic model, the way to disable convert_underscores\n',
++    '        # would be with Header(convert_underscores=False) at the Pydantic model level\n',
++    '        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n',
++    '        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n',
++    '    \n',
++    '    params_to_process: dict[str, Any] = {}\n',
++    '    processed_keys = set()\n',
++    '    \n',
++    '    for field in fields_to_extract:\n',
++    '        alias = None\n',
++    '        if isinstance(received_params, Headers):\n',
++    '            # Handle fields extracted from a Pydantic Model for a header, each field\n',
++    '            # doesn\'t have a FieldInfo of type Header with the default convert_underscores=True\n',
++    '            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n',
++    '            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n',
++    '            if convert_underscores:\n',
++    '                alias = get_validation_alias(field)\n',
++    '                if alias == field.name:\n',
++    '                    alias = alias.replace("_", "-")\n',
++    '        value = _get_multidict_value(field, received_params, alias=alias)\n',
++    '        if value is not None:\n',
++    '            params_to_process[get_validation_alias(field)] = value\n',
++    '        processed_keys.add(alias or get_validation_alias(field))\n',
++    '    \n',
++    '    for key in received_params.keys():\n',
++    '        if key not in processed_keys:\n',
++    '            if isinstance(received_params, Headers) and default_convert_underscores and "_" in key:\n',
++    '                continue\n',
++    '            if isinstance(received_params, (ImmutableMultiDict, Headers)):\n',
++    '                value = received_params.getlist(key)\n',
++    '                if isinstance(value, list) and (len(value) == 1):\n',
++    '                    params_to_process[key] = value[0]\n',
++    '                else:\n',
++    '                    params_to_process[key] = value\n',
++    '            else:\n',
++    '                params_to_process[key] = received_params.get(key)\n',
++    '    \n',
++    '    if single_not_embedded_field:\n',
++    '        field_info = first_field.field_info\n',
++    '        assert isinstance(field_info, params.Param), (\n',
++    '            "Params must be subclasses of Param"\n',
++    '        )\n',
++    '        loc: tuple[str, ...] = (field_info.in_.value,)\n',
++    '        v_, errors_ = _validate_value_with_model_field(\n',
++    '            field=first_field, value=params_to_process, values=values, loc=loc\n',
++    '        )\n',
++    '        return {first_field.name: v_}, errors_\n',
++    '    \n',
++    '    # The rest of the function was missing in my previous attempt\n',
++    '    # I need to recover it from the original file\n',
++]
++
++# I'll just use the original lines for the rest of the function
++original_lines = []
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    original_lines = f.readlines()
++
++# Find the end of the function again
++start_line = -1
++end_line = -1
++for i, line in enumerate(original_lines):
++    if 'def request_params_to_args(' in line:
++        start_line = i
++    elif i > start_line and '    return values, errors' in line:
++        end_line = i
++
++# The part of the function after the if single_not_embedded_field block
++rest_of_func = original_lines[850 : end_line+1]
++
++# Combine everything
++final_func = new_func + rest_of_func
++
++# Replace in the original lines
++original_lines[start_line : end_line+1] = final_func
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(original_lines)
+diff --git a/rewrite_utils_v4.py b/rewrite_utils_v4.py
+new file mode 100644
+index 000000000..97318428f
+--- /dev/null
++++ b/rewrite_utils_v4.py
+@@ -0,0 +1,142 @@
++import sys
++
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    lines = f.readlines()
++
++# We need to find the original function. Since we've messed it up, 
++# we can't rely on the current file. 
++# But we can use the original file if we had a backup.
++# Since we don't, I'll just write the whole function from scratch.
++
++new_func = [
++    'def request_params_to_args(\n',
++    '    fields: Sequence[ModelField],\n',
++    '    received_params: Mapping[str, Any] | QueryParams | Headers,\n',
++    ') -> tuple[dict[str, Any], list[Any]]:\n',
++    '    values: dict[str, Any] = {}\n',
++    '    errors: list[dict[str, Any]] = []\n',
++    '\n',
++    '    if not fields:\n',
++    '        return values, errors\n',
++    '\n',
++    '    first_field = fields[0]\n',
++    '    fields_to_extract = fields\n',
++    '    single_not_embedded_field = False\n',
++    '    default_convert_underscores = True\n',
++    '    if len(fields) == 1 and lenient_issubclass(\n',
++    '        first_field.field_info.annotation, BaseModel\n',
++    '    ):\n',
++    '        fields_to_extract = get_cached_model_fields(first_field.field_info.annotation)\n',
++    '        single_not_embedded_field = True\n',
++    '        # If headers are in a Pydantic model, the way to disable convert_underscores\n',
++    '        # would be with Header(convert_underscores=False) at the Pydantic model level\n',
++    '        param = next((item for item in first_field.field_info.metadata if isinstance(item, params.Param)), None) or (first_field.field_info.default if isinstance(first_field.field_info.default, params.Param) else None)\n',
++    '        default_convert_underscores = getattr(param, "convert_underscores", True) if param else True\n',
++    '    \n',
++    '    params_to_process: dict[str, Any] = {}\n',
++    '    processed_keys = set()\n',
++    '    \n',
++    '    for field in fields_to_extract:\n',
++    '        alias = None\n',
++    '        if isinstance(received_params, Headers):\n',
++    '            # Handle fields extracted from a Pydantic Model for a header, each field\n',
++    '            # doesn\'t have a FieldInfo of type Header with the default convert_underscores=True\n',
++    '            param = next((item for item in field.field_info.metadata if isinstance(item, params.Param)), None) or (field.field_info.default if isinstance(field.field_info.default, params.Param) else None)\n',
++    '            convert_underscores = getattr(param, "convert_underscores", default_convert_underscores) if param else default_convert_underscores\n',
++    '            if convert_underscores:\n',
++    '                alias = get_validation_alias(field)\n',
++    '                if alias == field.name:\n',
++    '                    alias = alias.replace("_", "-")\n',
++    '        value = _get_multidict_value(field, received_params, alias=alias)\n',
++    '        if value is not None:\n',
++    '            params_to_process[get_validation_alias(field)] = value\n',
++    '        processed_keys.add(alias or get_validation_alias(field))\n',
++    '    \n',
++    '    for key in received_params.keys():\n',
++    '        if key not in processed_keys:\n',
++    '            if isinstance(received_params, Headers) and default_convert_underscores and "_" in key:\n',
++    '                continue\n',
++    '            if isinstance(received_params, (ImmutableMultiDict, Headers)):\n',
++    '                value = received_params.getlist(key)\n',
++    '                if isinstance(value, list) and (len(value) == 1):\n',
++    '                    params_to_process[key] = value[0]\n',
++    '                else:\n',
++    '                    params_to_process[key] = value\n',
++    '            else:\n',
++    '                params_to_process[key] = received_params.get(key)\n',
++    '    \n',
++    '    if single_not_embedded_field:\n',
++    '        field_info = first_field.field_info\n',
++    '        assert isinstance(field_info, params.Param), (\n',
++    '            "Params must be subclasses of Param"\n',
++    '        )\n',
++    '        loc: tuple[str, ...] = (field_info.in_.value,)\n',
++    '        v_, errors_ = _validate_value_with_model_field(\n',
++    '            field=first_field, value=params_to_process, values=values, loc=loc\n',
++    '        )\n',
++    '        return {first_field.name: v_}, errors_\n',
++    '    \n',
++    '    # Now I need to recover the body_fields part. I will use the original file lines if I can find them.\n',
++    '    # But since I messed up the file, I will just use the original code from the repository if I can.\n',
++    '    # Actually, I can just use the original lines from the very beginning of the task.\n',
++]
++
++# I'll just use the original lines for the rest of the function
++with open('fastapi/dependencies/utils.py', 'r') as f:
++    original_lines = f.readlines()
++
++# Find the start of the body_fields loop
++body_fields_start = -1
++for i, line in enumerate(original_lines):
++    if 'for field in body_fields:' in line:
++        body_fields_start = i
++        break
++
++# If I can't find it, I'll have to manually write it.
++if body_fields_start != -1:
++    rest_of_func = original_lines[body_fields_start : ]
++    # But wait, the function ends at 'return values, errors'
++    # I need to find the end of the function.
++    end_line = -1
++    for i in range(body_fields_start, len(original_lines)):
++        if '    return values, errors' in original_lines[i]:
++            end_line = i
++            break
++    rest_of_func = original_lines[body_fields_start : end_line+1]
++else:
++    # Manually write the body_fields part
++    rest_of_func = [
++        '    for field in body_fields:\n',
++        '        loc = ("body", get_validation_alias(field))\n',
++        '        value: Any | None = None\n',
++        '        if body_to_process is not None and not isinstance(body_to_process, bytes):\n',
++        '            try, la\n',
++        '                value = body_to_process.get(get_validation_alias(field))\n',
++        '            except AttributeError:\n',
++        '                errors.append(get_missing_field_error(loc))\n',
++        '                continue\n',
++        '        v_, errors_ = _validate_value_with_model_field(\n',
++        '            field=field, value=value, values=values, loc=loc\n',
++        '        )\n',
++        '        if errors_:\n',
++        '            errors.extend(errors_)\n',
++        '        else:\n',
++        '            values[field.name] = v_\n',
++        '    return values, errors\n',
++    ]
++
++# Combine everything
++final_func = new_func + rest_of_func
++
++# Replace in the original lines
++# I'll just replace from the start of the function to the end of the function.
++start_line = -1
++for i, line in enumerate(original_lines):
++    if 'def request_params_to_args(' in line:
++        start_line = i
++        break
++
++original_lines[start_line : end_line+1 if end_line != -1 else -1] = final_func
++
++with open('fastapi/dependencies/utils.py', 'w') as f:
++    f.writelines(original_lines)
+diff --git a/test_headers.py b/test_headers.py
+new file mode 100644
+index 000000000..daaa61688
+--- /dev/null
++++ b/test_headers.py
+@@ -0,0 +1,5 @@
++from starlette.datastructures import Headers
++h = Headers({"x-token": "foo", "x_secret": "bar"})
++print(f"Keys: {list(h.keys())}")
++print(f"Get x-token: {h.get('x-token')}")
++print(f"Get x_token: {h.get('x_token')}")
+diff --git a/test_headers_get.py b/test_headers_get.py
+new file mode 100644
+index 000000000..869266543
+--- /dev/null
++++ b/test_headers_get.py
+@@ -0,0 +1,4 @@
++from starlette.datastructures import Headers
++h = Headers({"x-token": "foo", "x_secret": "bar"})
++print(f"Get x-token: {h.get('x-token')}")
++print(f"Get x_secret: {h.get('x_secret')}")

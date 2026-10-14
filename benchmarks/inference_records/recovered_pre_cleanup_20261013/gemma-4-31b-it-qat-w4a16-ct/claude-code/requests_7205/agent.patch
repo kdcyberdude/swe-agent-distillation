@@ -1,0 +1,162 @@
+diff --git a/debug_netrc.py b/debug_netrc.py
+new file mode 100644
+index 00000000..987c3109
+--- /dev/null
++++ b/debug_netrc.py
+@@ -0,0 +1,13 @@
++from netrc import netrc
++import tempfile
++import os
++
++with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
++    f.write("machine example.com login myuser password mypass account myaccount\n")
++    path = f.name
++
++try:
++    result = netrc(path).authenticators("example.com")
++    print(f"Result: {result}")
++finally:
++    os.unlink(path)
+diff --git a/debug_netrc_v2.py b/debug_netrc_v2.py
+new file mode 100644
+index 00000000..754c5179
+--- /dev/null
++++ b/debug_netrc_v2.py
+@@ -0,0 +1,26 @@
++from netrc import netrc
++import tempfile
++import os
++
++def test_it(content, host):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
++        f.write(content)
++        path = f.name
++    try:
++        print(f"Content: {repr(content)} -> {netrc(path).authenticators(host)}")
++    finally:
++        os.unlink(path)
++
++# Standard: machine host login user password pass
++test_it("machine example.com login user1 password pass1\n", "example.com")
++# Only login/pass: machine host login user password pass
++# Wait, the format is 'machine host login user password pass'
++# If I write 'machine example.com user1 pass1', it's invalid.
++# It MUST have the words 'login' and 'password'.
++
++# Case: missing password, but has login
++test_it("machine example.com login user1\n", "example.com")
++# Case: missing login, but has password
++test_it("machine example.com password pass1\n", "example.com")
++# Case: nothing but machine
++test_it("machine example.com\n", "example.com")
+diff --git a/debug_netrc_v3.py b/debug_netrc_v3.py
+new file mode 100644
+index 00000000..cf742a37
+--- /dev/null
++++ b/debug_netrc_v3.py
+@@ -0,0 +1,13 @@
++from netrc import netrc
++import tempfile
++import os
++
++with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
++    f.write("machine example.com login user password pass\n")
++    path = f.name
++
++try:
++    print(f"Found: {netrc(path).authenticators('example.com')}")
++    print(f"Not Found: {netrc(path).authenticators('other.com')}")
++finally:
++    os.unlink(path)
+diff --git a/reproduce_fix.py b/reproduce_fix.py
+new file mode 100644
+index 00000000..4fb11855
+--- /dev/null
++++ b/reproduce_fix.py
+@@ -0,0 +1,31 @@
++from netrc import netrc
++import os
++import tempfile
++
++def get_netrc_auth_fixed(url, netrc_path):
++    # Simplified version of get_netrc_auth for testing
++    host = "example.com" # Simplified urlparse
++    try:
++        _netrc = netrc(netrc_path).authenticators(host)
++        if _netrc and any(_netrc): # The proposed fix
++            login_i = 0 if _netrc[0] else 1
++            return (_netrc[login_i], _netrc[2])
++    except Exception:
++        pass
++    return None
++
++def test_it(content, expected):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
++        f.write(content)
++        path = f.name
++    try:
++        result = get_netrc_auth_fixed("http://example.com", path)
++        print(f"Content: {repr(content)} -> Result: {repr(result)} (Expected: {repr(expected)})")
++        assert result == expected
++    finally:
++        os.unlink(path)
++
++test_it("machine example.com login user password pass\n", ("user", "pass"))
++test_it("machine example.com login user\n", ("user", ""))
++test_it("machine example.com password pass\n", ("", "pass"))
++test_it("machine example.com\n", None)
+diff --git a/reproduce_netrc.py b/reproduce_netrc.py
+new file mode 100644
+index 00000000..fc2fef15
+--- /dev/null
++++ b/reproduce_netrc.py
+@@ -0,0 +1,36 @@
++import os
++import tempfile
++from requests.utils import get_netrc_auth
++
++def test_netrc_behavior(content, expected_auth):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as f:
++        f.write(content)
++        netrc_path = f.name
++    
++    old_netrc = os.environ.get("NETRC")
++    try:
++        os.environ["NETRC"] = netrc_path
++        auth = get_netrc_auth("http://example.com")
++        print(f"Content: {repr(content)} -> Auth: {repr(auth)} (Expected: {repr(expected_auth)})")
++        assert auth == expected_auth
++    finally:
++        if old_netrc is None:
++            if "NETRC" in os.environ:
++                del os.environ["NETRC"]
++        else:
++            os.environ["NETRC"] = old_netrc
++        os.unlink(netrc_path)
++
++# Case 1: Valid entry (login and password)
++test_netrc_behavior("machine example.com login user1 password pass1\n", ("user1", "pass1"))
++
++# Case 2: Empty entry (should be ignored now)
++test_netrc_behavior("machine example.com\n", None)
++
++# Case 3: Only login
++test_netrc_behavior("machine example.com login user1\n", ("user1", ""))
++
++# Case 4: Only password
++test_netrc_behavior("machine example.com password pass1\n", ("", "pass1"))
++
++print("All tests passed!")
+diff --git a/src/requests/utils.py b/src/requests/utils.py
+index 4d3039b2..d113a6ff 100644
+--- a/src/requests/utils.py
++++ b/src/requests/utils.py
+@@ -231,7 +231,7 @@ def get_netrc_auth(url, raise_errors=False):
+ 
+         try:
+             _netrc = netrc(netrc_path).authenticators(host)
+-            if _netrc:
++            if _netrc and any(_netrc):
+                 # Return with login / password
+                 login_i = 0 if _netrc[0] else 1
+                 return (_netrc[login_i], _netrc[2])

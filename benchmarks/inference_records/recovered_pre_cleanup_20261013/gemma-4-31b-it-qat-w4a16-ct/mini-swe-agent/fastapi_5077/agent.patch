@@ -1,0 +1,282 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index ef3f5641..1a98d2c3 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -192,7 +192,10 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+ 
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    globalns = getattr(call, "__globals__", {})
++    curr_call = call
++    while hasattr(curr_call, "__wrapped__"):
++        curr_call = curr_call.__wrapped__
++    globalns = getattr(curr_call, "__globals__", {})
+     typed_params = [
+         inspect.Parameter(
+             name=param.name,
+@@ -222,7 +225,10 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     if annotation is inspect.Signature.empty:
+         return None
+ 
+-    globalns = getattr(call, "__globals__", {})
++    curr_call = call
++    while hasattr(curr_call, "__wrapped__"):
++        curr_call = curr_call.__wrapped__
++    globalns = getattr(curr_call, "__globals__", {})
+     return get_typed_annotation(annotation, globalns)
+ 
+ 
+diff --git a/module_a.py b/module_a.py
+new file mode 100644
+index 00000000..23726f2d
+--- /dev/null
++++ b/module_a.py
+@@ -0,0 +1,11 @@
++class A:
++    pass
++
++def func(x: 'A'):
++    return x
++
++def func_with_ret(x: 'A') -> 'A':
++    return x
++
++def func_with_ret(x: 'A') -> 'A':
++    return x
+diff --git a/module_b.py b/module_b.py
+new file mode 100644
+index 00000000..b0ea91c1
+--- /dev/null
++++ b/module_b.py
+@@ -0,0 +1,19 @@
++import functools
++from module_a import func
++from typing import get_type_hints
++from fastapi.dependencies.utils import get_typed_signature
++
++@functools.wraps(func)
++def wrapper(x):
++    return func(x)
++
++if __name__ == "__main__":
++    print(f"get_type_hints(wrapper): {get_type_hints(wrapper)}")
++    try:
++        sig = get_typed_signature(wrapper)
++        print(f"get_typed_signature(wrapper): {sig}")
++        print(f"Annotation for x: {sig.parameters['x'].annotation}")
++    except Exception as e:
++        print(f"Failed: {e}")
++        import traceback
++        traceback.print_exc()
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..e0169212
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,28 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index ef3f5641..1a98d2c3 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -192,7 +192,10 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
++ 
++ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
++     signature = inspect.signature(call)
++-    globalns = getattr(call, "__globals__", {})
+++    curr_call = call
+++    while hasattr(curr_call, "__wrapped__"):
+++        curr_call = curr_call.__wrapped__
+++    globalns = getattr(curr_call, "__globals__", {})
++     typed_params = [
++         inspect.Parameter(
++             name=param.name,
++@@ -222,7 +225,10 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
++     if annotation is inspect.Signature.empty:
++         return None
++ 
++-    globalns = getattr(call, "__globals__", {})
+++    curr_call = call
+++    while hasattr(curr_call, "__wrapped__"):
+++        curr_call = curr_call.__wrapped__
+++    globalns = getattr(curr_call, "__globals__", {})
++     return get_typed_annotation(annotation, globalns)
++ 
++ 
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..d8636a64
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,53 @@
++import functools
++import inspect
++from typing import ForwardRef, Any
++from fastapi.dependencies.utils import get_typed_signature
++
++class A:
++    pass
++
++def wrapped_func(x: 'A'):
++    return x
++
++@functools.wraps(wrapped_func)
++def wrapper(x: 'A'):
++    return wrapped_func(x)
++
++# In a normal case, get_typed_signature should resolve 'A'
++try:
++    sig = get_typed_signature(wrapper)
++    print("Success!")
++    print(sig)
++except Exception as e:
++    print(f"Failed: {e}")
++    import traceback
++    traceback.print_exc()
++
++# Now let's try to reproduce the specific case where __globals__ might be wrong.
++# If the wrapped function is defined in a different module, its __globals__ will be different.
++
++def create_module_sim():
++    import types
++    mod = types.ModuleType('dummy_mod')
++    mod.A = A
++    
++    def func(x: 'A'):
++        return x
++    func.__module__ = 'dummy_mod'
++    func.__globals__ = mod.__dict__
++    
++    @functools.wraps(func)
++    def wrap(x: 'A'):
++        return func(x)
++    
++    return wrap
++
++wrap_func = create_module_sim()
++try:
++    sig = get_typed_signature(wrap_func)
++    print("Success with module sim!")
++    print(sig)
++except Exception as e:
++    print(f"Failed with module sim: {e}")
++    import traceback
++    traceback.print_exc()
+diff --git a/test_fastapi_sig.py b/test_fastapi_sig.py
+new file mode 100644
+index 00000000..1985574a
+--- /dev/null
++++ b/test_fastapi_sig.py
+@@ -0,0 +1,16 @@
++import functools
++from typing import ForwardRef
++from fastapi.dependencies.utils import get_typed_signature
++
++class A:
++    pass
++
++def func(x: 'A'):
++    return x
++
++@functools.wraps(func)
++def wrapper(x):
++    return func(x)
++
++print(f"get_typed_signature(func): {get_typed_signature(func)}")
++print(f"get_typed_signature(wrapper): {get_typed_signature(wrapper)}")
+diff --git a/test_get_type_hints.py b/test_get_type_hints.py
+new file mode 100644
+index 00000000..5671aa18
+--- /dev/null
++++ b/test_get_type_hints.py
+@@ -0,0 +1,15 @@
++import functools
++from typing import get_type_hints
++
++class A:
++    pass
++
++def func(x: 'A'):
++    return x
++
++@functools.wraps(func)
++def wrapper(x):
++    return func(x)
++
++print(f"Type hints for func: {get_type_hints(func)}")
++print(f"Type hints for wrapper: {get_type_hints(wrapper)}")
+diff --git a/test_return_annotation.py b/test_return_annotation.py
+new file mode 100644
+index 00000000..53d2788b
+--- /dev/null
++++ b/test_return_annotation.py
+@@ -0,0 +1,22 @@
++import functools
++from module_a import func
++from fastapi.dependencies.utils import get_typed_return_annotation
++
++@functools.wraps(func)
++def wrapper(x):
++    return func(x)
++
++# Update module_a to have a return annotation
++with open('module_a.py', 'a') as f:
++    f.write("\ndef func_with_ret(x: 'A') -> 'A':\n    return x\n")
++
++# Re-import to get the new function
++import importlib
++import module_a
++importlib.reload(module_a)
++
++def wrapper_with_ret(x):
++    return module_a.func_with_ret(x)
++functools.wraps(module_a.func_with_ret)(wrapper_with_ret)
++
++print(f"Return annotation for wrapper_with_ret: {get_typed_return_annotation(wrapper_with_ret)}")
+diff --git a/update_utils.py b/update_utils.py
+new file mode 100644
+index 00000000..9b3b6c74
+--- /dev/null
++++ b/update_utils.py
+@@ -0,0 +1,42 @@
++import sys
++
++file_path = 'fastapi/dependencies/utils.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    if 'def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:' in line:
++        new_lines.append(line)
++        i += 1
++        while i < len(lines) and not lines[i].startswith('def '):
++            if 'globalns = getattr(call, "__globals__", {})' in lines[i]:
++                new_lines.append('    curr_call = call\n')
++                new_lines.append('    while hasattr(curr_call, "__wrapped__"):\n')
++                new_lines.append('        curr_call = curr_call.__wrapped__\n')
++                new_lines.append('    globalns = getattr(curr_call, "__globals__", {})\n')
++            else:
++                new_lines.append(lines[i])
++            i += 1
++        continue
++    elif 'def get_typed_return_annotation(call: Callable[..., Any]) -> Any:' in line:
++        new_lines.append(line)
++        i += 1
++        while i < len(lines) and not lines[i].startswith('def '):
++            if 'globalns = getattr(call, "__globals__", {})' in lines[i]:
++                new_lines.append('    curr_call = call\n')
++                new_lines.append('    while hasattr(curr_call, "__wrapped__"):\n')
++                new_lines.append('        curr_call = curr_call.__wrapped__\n')
++                new_lines.append('    globalns = getattr(curr_call, "__globals__", {})\n')
++            else:
++                new_lines.append(lines[i])
++            i += 1
++        continue
++    else:
++        new_lines.append(line)
++        i += 1
++
++with open(file_path, 'w') as f:
++    f.writelines(new_lines)

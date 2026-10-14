@@ -1,0 +1,455 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 00000000..380acaed
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,113 @@
++import sys
++
++file_path = 'fastapi/dependencies/utils.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++start_idx = -1
++for i, line in enumerate(lines):
++    if 'if get_origin(use_annotation) is Annotated:' in line:
++        start_idx = i
++        break
++
++if start_idx == -1:
++    print("Could not find the start of the block")
++    sys.exit(1)
++
++end_idx_final = -1
++for i in range(start_idx + 1, len(lines)):
++    if 'if isinstance(value, params.Depends):' in lines[i]:
++        end_idx_final = i
++        break
++
++if end_idx_final == -1:
++    print("Could not find the end of the block")
++    sys.exit(1)
++
++replacement = [
++    "    if get_origin(use_annotation) is Annotated:\n",
++    "        annotated_args = get_args(annotation)\n",
++    "        type_annotation = annotated_args[0]\n",
++    "        fastapi_annotations = [\n",
++    "            arg\n",
++    "            for arg in annotated_args[1:]\n",
++    "            if isinstance(arg, (FieldInfo, may_v1.FieldInfo, params.Depends))\n",
++    "        ]\n",
++    "        \n",
++    "        # First, identify the primary FastAPI annotation (last one in the list)\n",
++    "        fastapi_specific_annotations = [\n",
++    "            arg\n",
++    "            for arg in fastapi_annotations\n",
++    "            if isinstance(\n",
++    "                arg,\n",
++    "                (\n",
++    "                    params.Param,\n",
++    "                    temp_pydantic_v1_params.Param,\n",
++    "                    params.Body,\n",
++    "                    temp_pydantic_v1_params.Body,\n",
++    "                    params.Depends,\n",
++    "                ),\n",
++    "            )\n",
++    "        ]\n",
++    "        \n",
++    "        primary_annotation = fastapi_specific_annotations[-1] if fastapi_specific_annotations else None\n",
++    "        \n",
++    "        # Initialize field_info from the primary annotation if it's a FieldInfo\n",
++    "        if isinstance(primary_annotation, (FieldInfo, may_v1.FieldInfo)):\n",
++    "            field_info = copy_field_info(field_info=primary_annotation, annotation=use_annotation)\n",
++    "        else:\n",
++    "            field_info = None\n",
++    "        \n",
++    "        # Now merge in all other FieldInfo annotations to preserve Pydantic metadata\n",
++    "        for arg in fastapi_annotations:\n",
++    "            if isinstance(arg, (FieldInfo, may_v1.FieldInfo)) and arg is not primary_annotation:\n",
++    "                if field_info is None:\n",
++    "                    field_info = copy_field_info(field_info=arg, annotation=use_annotation)\n",
++    "                else:\n",
++    "                    # Merge attributes from arg into field_info, skipping Undefined/_Unset\n",
++    "                    try:\n",
++    "                        import dataclasses\n",
++    "                        arg_dict = dataclasses.asdict(arg)\n",
++    "                        for name, val in arg_dict.items():\n",
++    "                            if val is not Undefined and val is not params._Unset:\n",
++    "                                try:\n",
++    "                                    setattr(field_info, name, val)\n",
++    "                                except AttributeError:\n",
++    "                                    pass\n",
++    "                    except TypeError:\n",
++    "                        # If not a dataclass, try __dict__ as fallback\n",
++    "                        for name, val in getattr(arg, '__dict__', {}).items():\n",
++    "                            if val is not Undefined and val is not params._Unset:\n",
++    "                                try:\n",
++    "                                    setattr(field_info, name, val)\n",
++    "                                except AttributeError:\n",
++    "                                    pass\n",
++    "                    if isinstance(arg, (params.Param, temp_pydantic_v1_params.Param)):\n",
++    "                        field_info.in_ = arg.in_\n",
++    "        \n",
++    "        # Handle Depends\n",
++    "        if isinstance(primary_annotation, params.Depends):\n",
++    "            depends = primary_annotation\n",
++    "        \n",
++    "        # Apply default value logic to the merged field_info\n",
++    "        if field_info is not None:\n",
++    "            assert field_info.default in {\n",
++    "                Undefined,\n",
++    "                may_v1.Undefined,\n",
++    "            } or field_info.default in {RequiredParam, may_v1.RequiredParam}, (\n",
++    "                f\"`{field_info.__class__.__name__}` default value cannot be set in\"\n",
++    "                f\"  for {param_name!r}. Set the default value with `=` instead.\"\n",
++    "            )\n",
++    "            if value is not inspect.Signature.empty:\n",
++    "                assert not is_path_param, \"Path parameters cannot have default values\"\n",
++    "                field_info.default = value\n",
++    "            else:\n",
++    "                field_info.default = RequiredParam\n",
++]
++
++new_lines = lines[:start_idx] + replacement + lines[end_idx_final:]
++
++with open(file_path, 'w') as f:
++    f.writelines(new_lines)
++
++print("Successfully applied fix")
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 262dba6f..e46f9ada 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -391,6 +391,8 @@ def analyze_param(
+             for arg in annotated_args[1:]
+             if isinstance(arg, (FieldInfo, may_v1.FieldInfo, params.Depends))
+         ]
++        
++        # First, identify the primary FastAPI annotation (last one in the list)
+         fastapi_specific_annotations = [
+             arg
+             for arg in fastapi_annotations
+@@ -405,34 +407,60 @@ def analyze_param(
+                 ),
+             )
+         ]
+-        if fastapi_specific_annotations:
+-            fastapi_annotation: Union[
+-                FieldInfo, may_v1.FieldInfo, params.Depends, None
+-            ] = fastapi_specific_annotations[-1]
++        
++        primary_annotation = fastapi_specific_annotations[-1] if fastapi_specific_annotations else None
++        
++        # Initialize field_info from the primary annotation if it's a FieldInfo
++        if isinstance(primary_annotation, (FieldInfo, may_v1.FieldInfo)):
++            field_info = copy_field_info(field_info=primary_annotation, annotation=use_annotation)
+         else:
+-            fastapi_annotation = None
+-        # Set default for Annotated FieldInfo
+-        if isinstance(fastapi_annotation, (FieldInfo, may_v1.FieldInfo)):
+-            # Copy `field_info` because we mutate `field_info.default` below.
+-            field_info = copy_field_info(
+-                field_info=fastapi_annotation, annotation=use_annotation
+-            )
++            field_info = None
++        
++        # Now merge in all other FieldInfo annotations to preserve Pydantic metadata
++        for arg in fastapi_annotations:
++            if isinstance(arg, (FieldInfo, may_v1.FieldInfo)) and arg is not primary_annotation:
++                if field_info is None:
++                    field_info = copy_field_info(field_info=arg, annotation=use_annotation)
++                else:
++                    # Merge attributes from arg into field_info, skipping Undefined/_Unset
++                    try:
++                        import dataclasses
++                        arg_dict = dataclasses.asdict(arg)
++                        for name, val in arg_dict.items():
++                            if val is not Undefined and val is not params._Unset:
++                                try:
++                                    setattr(field_info, name, val)
++                                except AttributeError:
++                                    pass
++                    except TypeError:
++                        # If not a dataclass, try __dict__ as fallback
++                        for name, val in getattr(arg, '__dict__', {}).items():
++                            if val is not Undefined and val is not params._Unset:
++                                try:
++                                    setattr(field_info, name, val)
++                                except AttributeError:
++                                    pass
++                    if isinstance(arg, (params.Param, temp_pydantic_v1_params.Param)):
++                        field_info.in_ = arg.in_
++        
++        # Handle Depends
++        if isinstance(primary_annotation, params.Depends):
++            depends = primary_annotation
++        
++        # Apply default value logic to the merged field_info
++        if field_info is not None:
+             assert field_info.default in {
+                 Undefined,
+                 may_v1.Undefined,
+             } or field_info.default in {RequiredParam, may_v1.RequiredParam}, (
+                 f"`{field_info.__class__.__name__}` default value cannot be set in"
+-                f" `Annotated` for {param_name!r}. Set the default value with `=` instead."
++                f"  for {param_name!r}. Set the default value with `=` instead."
+             )
+             if value is not inspect.Signature.empty:
+                 assert not is_path_param, "Path parameters cannot have default values"
+                 field_info.default = value
+             else:
+                 field_info.default = RequiredParam
+-        # Get Annotated Depends
+-        elif isinstance(fastapi_annotation, params.Depends):
+-            depends = fastapi_annotation
+-    # Get Depends from default value
+     if isinstance(value, params.Depends):
+         assert depends is None, (
+             "Cannot specify `Depends` in `Annotated` and default value"
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..c7198b93
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,90 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index 262dba6f..e46f9ada 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -391,6 +391,8 @@ def analyze_param(
++             for arg in annotated_args[1:]
++             if isinstance(arg, (FieldInfo, may_v1.FieldInfo, params.Depends))
++         ]
+++        
+++        # First, identify the primary FastAPI annotation (last one in the list)
++         fastapi_specific_annotations = [
++             arg
++             for arg in fastapi_annotations
++@@ -405,34 +407,60 @@ def analyze_param(
++                 ),
++             )
++         ]
++-        if fastapi_specific_annotations:
++-            fastapi_annotation: Union[
++-                FieldInfo, may_v1.FieldInfo, params.Depends, None
++-            ] = fastapi_specific_annotations[-1]
+++        
+++        primary_annotation = fastapi_specific_annotations[-1] if fastapi_specific_annotations else None
+++        
+++        # Initialize field_info from the primary annotation if it's a FieldInfo
+++        if isinstance(primary_annotation, (FieldInfo, may_v1.FieldInfo)):
+++            field_info = copy_field_info(field_info=primary_annotation, annotation=use_annotation)
++         else:
++-            fastapi_annotation = None
++-        # Set default for Annotated FieldInfo
++-        if isinstance(fastapi_annotation, (FieldInfo, may_v1.FieldInfo)):
++-            # Copy `field_info` because we mutate `field_info.default` below.
++-            field_info = copy_field_info(
++-                field_info=fastapi_annotation, annotation=use_annotation
++-            )
+++            field_info = None
+++        
+++        # Now merge in all other FieldInfo annotations to preserve Pydantic metadata
+++        for arg in fastapi_annotations:
+++            if isinstance(arg, (FieldInfo, may_v1.FieldInfo)) and arg is not primary_annotation:
+++                if field_info is None:
+++                    field_info = copy_field_info(field_info=arg, annotation=use_annotation)
+++                else:
+++                    # Merge attributes from arg into field_info, skipping Undefined/_Unset
+++                    try:
+++                        import dataclasses
+++                        arg_dict = dataclasses.asdict(arg)
+++                        for name, val in arg_dict.items():
+++                            if val is not Undefined and val is not params._Unset:
+++                                try:
+++                                    setattr(field_info, name, val)
+++                                except AttributeError:
+++                                    pass
+++                    except TypeError:
+++                        # If not a dataclass, try __dict__ as fallback
+++                        for name, val in getattr(arg, '__dict__', {}).items():
+++                            if val is not Undefined and val is not params._Unset:
+++                                try:
+++                                    setattr(field_info, name, val)
+++                                except AttributeError:
+++                                    pass
+++                    if isinstance(arg, (params.Param, temp_pydantic_v1_params.Param)):
+++                        field_info.in_ = arg.in_
+++        
+++        # Handle Depends
+++        if isinstance(primary_annotation, params.Depends):
+++            depends = primary_annotation
+++        
+++        # Apply default value logic to the merged field_info
+++        if field_info is not None:
++             assert field_info.default in {
++                 Undefined,
++                 may_v1.Undefined,
++             } or field_info.default in {RequiredParam, may_v1.RequiredParam}, (
++                 f"`{field_info.__class__.__name__}` default value cannot be set in"
++-                f" `Annotated` for {param_name!r}. Set the default value with `=` instead."
+++                f"  for {param_name!r}. Set the default value with `=` instead."
++             )
++             if value is not inspect.Signature.empty:
++                 assert not is_path_param, "Path parameters cannot have default values"
++                 field_info.default = value
++             else:
++                 field_info.default = RequiredParam
++-        # Get Annotated Depends
++-        elif isinstance(fastapi_annotation, params.Depends):
++-            depends = fastapi_annotation
++-    # Get Depends from default value
++     if isinstance(value, params.Depends):
++         assert depends is None, (
++             "Cannot specify `Depends` in `Annotated` and default value"
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..b54d1a6d
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,34 @@
++from typing import Literal, Union, Annotated
++from fastapi import FastAPI, Body
++from pydantic import BaseModel, Field
++from fastapi.testclient import TestClient
++
++class Cat(BaseModel):
++    type: Literal["cat"]
++    meows: bool
++
++class Dog(BaseModel):
++    type: Literal["dog"]
++    barks: bool
++
++Pet = Annotated[Union[Cat, Dog], Field(discriminator="type")]
++
++app = FastAPI()
++
++@app.post("/pet")
++async def create_pet(pet: Annotated[Pet, Body()]):
++    return pet
++
++client = TestClient(app)
++
++def test_discriminator():
++    invalid_data = {"type": "bird", "wings": True}
++    response = client.post("/pet", json=invalid_data)
++    print(f"FastAPI response: {response.text}")
++    if "union_tag_invalid" in response.text:
++        print("Discriminator is WORKING")
++    else:
++        print("Discriminator is NOT working")
++
++if __name__ == "__main__":
++    test_discriminator()
+diff --git a/reproduce_issue_2.py b/reproduce_issue_2.py
+new file mode 100644
+index 00000000..163dbe41
+--- /dev/null
++++ b/reproduce_issue_2.py
+@@ -0,0 +1,52 @@
++from typing import Literal, Union, Annotated
++from fastapi import FastAPI, Body
++from pydantic import BaseModel, Field
++from fastapi.testclient import TestClient
++
++class Cat(BaseModel):
++    type: Literal["cat"]
++    meows: bool
++
++class Dog(BaseModel):
++    type: Literal["dog"]
++    barks: bool
++
++app = FastAPI()
++
++@app.post("/pet")
++async def create_pet(pet: Annotated[Union[Cat, Dog], Field(discriminator="type"), Body()]):
++    return pet
++
++client = TestClient(app)
++
++def test_cat():
++    response = client.post("/pet", json={"type": "cat", "meows": True})
++    print(f"cat response: {response.status_code}, {response.text}")
++    assert response.status_code == 200
++    assert response.json() == {"type": "cat", "meows": True}
++
++def test_dog():
++    response = client.post("/pet", json={"type": "dog", "barks": True})
++    print(f"dog response: {response.status_code}, {response.text}")
++    assert response.status_code == 200
++    assert response.json() == {"type": "dog", "barks": True}
++
++def test_invalid():
++    response = client.post("/pet", json={"type": "bird", "wings": True})
++    print(f"invalid response: {response.status_code}, {response.text}")
++    assert response.status_code == 422
++
++if __name__ == "__main__":
++    try:
++        test_cat()
++        print("test_cat passed")
++        test_dog()
++        print("test_dog passed")
++        test_invalid()
++        print("test_invalid passed")
++        print("All tests passed!")
++    except Exception as e:
++        print(f"Test failed: {e}")
++        import traceback
++        traceback.print_exc()
++        exit(1)
+diff --git a/reproduce_issue_3.py b/reproduce_issue_3.py
+new file mode 100644
+index 00000000..0194ff4d
+--- /dev/null
++++ b/reproduce_issue_3.py
+@@ -0,0 +1,21 @@
++from typing import Literal, Union, Annotated
++from fastapi import FastAPI, Body
++from pydantic import BaseModel, Field
++from fastapi.testclient import TestClient
++import json
++
++class Cat(BaseModel):
++    type: Literal["cat"]
++    meows: bool
++
++class Dog(BaseModel):
++    type: Literal["dog"]
++    barks: bool
++
++app = FastAPI()
++
++@app.post("/pet")
++async def create_pet(pet: Annotated[Union[Cat, Dog], Field(discriminator="type"), Body()]):
++    return pet
++
++print(json.dumps(app.openapi(), indent=2))
+diff --git a/test_discriminator.py b/test_discriminator.py
+new file mode 100644
+index 00000000..3244d2eb
+--- /dev/null
++++ b/test_discriminator.py
+@@ -0,0 +1,19 @@
++from typing import Literal, Union, Annotated
++from pydantic import BaseModel, Field, TypeAdapter
++from pydantic import ValidationError
++
++class Cat(BaseModel):
++    type: Literal["cat"]
++    meows: bool
++
++class Dog(BaseModel):
++    type: Literal["dog"]
++    barks: bool
++
++Pet = Annotated[Union[Cat, Dog], Field(discriminator="type")]
++ta = TypeAdapter(Pet)
++
++try:
++    ta.validate_python({"type": "bird", "wings": True})
++except ValidationError as e:
++    print(e)

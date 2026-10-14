@@ -1,0 +1,303 @@
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..084df78e 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -155,16 +155,40 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(
++        self,
++        errors: Sequence[Any],
++        *,
++        endpoint_context: Optional[Dict[str, Any]] = None,
++    ) -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        message = f"{len(self._errors)} validation errors:\n"
++        for err in self._errors:
++            message += f"  {err}\n"
++        if self.endpoint_context:
++            ctx = self.endpoint_context
++            message += (
++                f"\n  File \"{ctx['file']}\", line {ctx['line']}, in {ctx['name']}\n"
++                f"    {ctx['method']} {ctx['path']}"
++            )
++        return message
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(
++        self,
++        errors: Sequence[Any],
++        *,
++        body: Any = None,
++        endpoint_context: Optional[Dict[str, Any]] = None
++    ) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+@@ -173,12 +197,15 @@ class WebSocketRequestValidationError(ValidationException):
+ 
+ 
+ class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(
++        self,
++        errors: Sequence[Any],
++        *,
++        body: Any = None,
++        endpoint_context: Optional[Dict[str, Any]] = None
++    ) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+     def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
++        return super().__str__()
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..dab3863e 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -58,6 +58,7 @@ from fastapi.utils import (
+     generate_unique_id,
+     get_value_or_default,
+     is_body_allowed_for_status_code,
++    get_endpoint_context,
+ )
+ from pydantic import BaseModel
+ from starlette import routing
+@@ -223,6 +224,7 @@ async def serialize_response(
+     exclude_defaults: bool = False,
+     exclude_none: bool = False,
+     is_coroutine: bool = True,
++    endpoint_context: Optional[Dict[str, Any]] = None,
+ ) -> Any:
+     if field:
+         errors = []
+@@ -246,7 +248,9 @@ async def serialize_response(
+             errors.append(errors_)
+         if errors:
+             raise ResponseValidationError(
+-                errors=_normalize_errors(errors), body=response_content
++                errors=_normalize_errors(errors),
++                body=response_content,
++                endpoint_context=endpoint_context,
+             )
+ 
+         if hasattr(field, "serialize"):
+@@ -355,6 +359,9 @@ def get_request_handler(
+                     }
+                 ],
+                 body=e.doc,
++                endpoint_context=get_endpoint_context(
++                    dependant.call, request.method, request.url.path
++                ),
+             )
+             raise validation_error from e
+         except HTTPException:
+@@ -414,6 +421,9 @@ def get_request_handler(
+                     exclude_defaults=response_model_exclude_defaults,
+                     exclude_none=response_model_exclude_none,
+                     is_coroutine=is_coroutine,
++                    endpoint_context=get_endpoint_context(
++                        dependant.call, request.method, request.url.path
++                    ),
+                 )
+                 response = actual_response_class(content, **response_args)
+                 if not is_body_allowed_for_status_code(response.status_code):
+@@ -421,7 +431,11 @@ def get_request_handler(
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+         if errors:
+             validation_error = RequestValidationError(
+-                _normalize_errors(errors), body=body
++                _normalize_errors(errors),
++                body=body,
++                endpoint_context=get_endpoint_context(
++                    dependant.call, request.method, request.url.path
++                ),
+             )
+             raise validation_error
+ 
+@@ -451,7 +465,10 @@ def get_websocket_app(
+         )
+         if solved_result.errors:
+             raise WebSocketRequestValidationError(
+-                _normalize_errors(solved_result.errors)
++                _normalize_errors(solved_result.errors),
++                endpoint_context=get_endpoint_context(
++                    dependant.call, "WS", websocket.url.path
++                ),
+             )
+         assert dependant.call is not None, "dependant.call must be a function"
+         await dependant.call(**solved_result.values)
+diff --git a/fastapi/utils.py b/fastapi/utils.py
+index b3b89ed2..e73ec322 100644
+--- a/fastapi/utils.py
++++ b/fastapi/utils.py
+@@ -12,6 +12,7 @@ from typing import (
+     Union,
+     cast,
+ )
++import inspect
+ from weakref import WeakKeyDictionary
+ 
+ import fastapi
+@@ -201,6 +202,21 @@ def create_cloned_field(
+     return new_field
+ 
+ 
++def get_endpoint_context(endpoint: Any, method: str, path: str) -> Optional[Dict[str, Any]]:
++    try:
++        file = inspect.getfile(endpoint)
++        lines, start_line = inspect.getsourcelines(endpoint)
++        return {
++            "file": file,
++            "line": start_line,
++            "name": getattr(endpoint, "__name__", "unknown"),
++            "method": method,
++            "path": path
++        }
++    except Exception:
++        return None
++
++
+ def generate_operation_id_for_path(
+     *, name: str, path: str, method: str
+ ) -> str:  # pragma: nocover
+diff --git a/fastapi/utils.py_extension.py b/fastapi/utils.py_extension.py
+new file mode 100644
+index 00000000..0acdc7b9
+--- /dev/null
++++ b/fastapi/utils.py_extension.py
+@@ -0,0 +1,16 @@
++import inspect
++from typing import Any, Dict, Optional
++
++def get_endpoint_context(endpoint: Any, method: str, path: str) -> Optional[Dict[str, Any]]:
++    try:
++        file = inspect.getfile(endpoint)
++        lines, start_line = inspect.getsourcelines(endpoint)
++        return {
++            "file": file,
++            "line": start_line,
++            "name": getattr(endpoint, "__name__", "unknown"),
++            "method": method,
++            "path": path
++        }
++    except Exception:
++        return None
+diff --git a/prototype_context.py b/prototype_context.py
+new file mode 100644
+index 00000000..bc752bb1
+--- /dev/null
++++ b/prototype_context.py
+@@ -0,0 +1,37 @@
++import inspect
++import os
++
++def get_route_context(endpoint, method, path):
++    try:
++        file = inspect.getfile(endpoint)
++        lines = inspect.getsourcelines(endpoint)
++        line = lines[1]
++        name = endpoint.__name__
++        return {
++            "file": file,
++            "line": line,
++            "name": name,
++            "method": method,
++            "path": path
++        }
++    except Exception as e:
++        print(f"Error getting context: {e}")
++        return None
++
++def format_context(ctx):
++    if not ctx:
++        return ""
++    return (
++        f"\n\n  File \"{ctx['file']}\", line {ctx['line']}, in {ctx['name']}\n"
++        f"    {ctx['method']} {ctx['path']}"
++    )
++
++def test():
++    def my_endpoint():
++        pass
++    
++    ctx = get_route_context(my_endpoint, "GET", "/items/")
++    print(format_context(ctx))
++
++if __name__ == "__main__":
++    test()
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..775935fe
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,52 @@
++from fastapi import FastAPI, Request, WebSocket, Response
++from fastapi.exceptions import RequestValidationError, ResponseValidationError, WebSocketRequestValidationError
++from pydantic import BaseModel
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    id: int
++
++@app.get("/items/{item_id}", response_model=Item)
++async def get_item(item_id: str):
++    return {"name": "Widget", "id": "not-an-int"}
++
++@app.post("/items/")
++async def create_item(item: Item):
++    return item
++
++@app.websocket("/ws/{item_id}")
++async def websocket_endpoint(websocket: WebSocket, item_id: int):
++    await websocket.accept()
++    await websocket.send_text(f"Item {item_id}")
++
++@app.exception_handler(RequestValidationError)
++async def request_validation_exception_handler(request: Request, exc: RequestValidationError):
++    print(f"\n--- RequestValidationError ---\n{str(exc)}")
++    return Response(status_code=422)
++
++@app.exception_handler(ResponseValidationError)
++async def response_validation_exception_handler(request: Request, exc: ResponseValidationError):
++    print(f"\n--- ResponseValidationError ---\n{str(exc)}")
++    return Response(status_code=422)
++
++@app.exception_handler(WebSocketRequestValidationError)
++async def websocket_validation_exception_handler(websocket: WebSocket, exc: WebSocketRequestValidationError):
++    print(f"\n--- WebSocketRequestValidationError ---\n{str(exc)}")
++    return Response(status_code=422)
++
++if __name__ == "__main__":
++    client = TestClient(app)
++    
++    print("Triggering RequestValidationError...")
++    client.post("/items/", json={"name": "Widget"}) # Missing 'id'
++    
++    print("\nTriggering ResponseValidationError...")
++    client.get("/items/1")
++    
++    print("\nTriggering WebSocketRequestValidationError...")
++    # For WebSocket, we need to use the WebSocketTestClient
++    with client.websocket_connect("/ws/not-an-int") as ws:
++        pass

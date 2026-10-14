@@ -1,0 +1,153 @@
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..f9376910
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,16 @@
++from rich.ansi import AnsiDecoder
++from rich.text import Text
++
++decoder = AnsiDecoder()
++# Style the text blue, then insert \x1b0, then more text.
++input_text = "\x1b[34mHello \x1b0World"
++result = decoder.decode_line(input_text)
++
++print(f"Input: {repr(input_text)}")
++print(f"Result: {repr(result)}")
++
++# Text objects have a __str__ that returns the plain text.
++# print(f"Plain text: {result}")
++# We can check the 스타일 a bit more carefully.
++# The problem is that \x1b0 is NOT being stripped.
++# Instead, it is being treated as plain text because it's not matched by the regex.
+diff --git a/repro_final.py b/repro_final.py
+new file mode 100644
+index 00000000..1599156f
+--- /dev/null
++++ b/repro_final.py
+@@ -0,0 +1,16 @@
++from rich.ansi import AnsiDecoder
++
++decoder = AnsiDecoder()
++# Test \x1b0 through \x1b?
++test_cases = [
++    ("\x1b0", ""),
++    ("\x1b5", ""),
++    ("\x1b?", ""),
++    ("\x1b[34mHello\x1b0 World", "Hello World"),
++    ("\x1b[34mHello\x1b? World", "Hello World"),
++]
++
++for input_text, expected_plain in test_cases:
++    result = decoder.decode_line(input_text)
++    actual_plain = str(result)
++    print(f"Input: {repr(input_text)} | Result: {repr(actual_plain)} | Expected: {repr(expected_plain)}")
+diff --git a/rich/ansi.py b/rich/ansi.py
+index 66365e65..d90c1a45 100644
+--- a/rich/ansi.py
++++ b/rich/ansi.py
+@@ -10,7 +10,7 @@ from .text import Text
+ re_ansi = re.compile(
+     r"""
+ (?:\x1b\](.*?)\x1b\\)|
+-(?:\x1b([(@-Z\\-_]|\[[0-?]*[ -/]*[@-~]))
++(?:\x1b([0-?@-Z\\-_]|\[[0-?]*[ -/]*[@-~]))
+ """,
+     re.VERBOSE,
+ )
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 00000000..2d64ff32
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,69 @@
++import re
++from typing import Iterable, NamedTuple, Optional
++
++class _AnsiToken(NamedTuple):
++    plain: str = ""
++    sgr: Optional[str] = ""
++    osc: Optional[str] = ""
++
++def _ansi_tokenize(ansi_text: str, use_fix=False) -> Iterable[_AnsiToken]:
++    if use_fix:
++        re_ansi = re.compile(
++            r"""
++    (?:\x1b\](.*?)\x1b\)|
++    (?:\x1b([(0-?@-Z\-_]|\[[0-?]*[ -/]*[@-~]))
++    """,
++            re.VERBOSE,
++        )
++    else:
++        re_ansi = re.compile(
++            r"""
++    (?:\x1b\](.*?)\x1b\)|
++    (?:\x1b([(@-Z\-_]|\[[0-?]*[ -/]*[@-~]))
++    """,
++            re.VERBOSE,
++        )
++    
++    position = 0
++    for match in re_ansi.finditer(ansi_text):
++        start, end = match.span(0)
++        osc, sgr = match.groups()
++        if start > position:
++            yield _AnsiToken(ansi_text[position:start])
++        if sgr:
++            if sgr == "(":
++                position = end + 1
++                continue
++            if use_fix and len(sgr) == 1 and "0" <= sgr <= "?":
++                position = end
++                continue
++            if sgr.endswith("m"):
++                yield _AnsiToken("", sgr[1:-1], osc)
++        else:
++            yield _AnsiToken("", sgr, osc)
++        position = end
++    if position < len(ansi_text):
++        yield _AnsiToken(ansi_text[position:])
++
++def test_ansi(text, use_fix):
++    tokens = list(_ansi_tokenize(text, use_fix))
++    return tokens
++
++# Case 1: \x1b0 without fix
++text = "Hello \x1b0World"
++print(f"Without fix: {test_ansi(text, False)}")
++# Expected: [AnsiToken(plain='Hello \x1b0World')]
++
++# Case 2: \x1b0 with fix
++print(f"With fix: {test_ansi(text, True)}")
++# Expected: [AnsiToken(plain='Hello '), AnsiToken(plain='World')]
++
++# Case 3: \x1b[34m (CSI) with fix
++text_sgr = "\x1b[34mBlue"
++print(f"SGR with fix: {test_ansi(text_sgr, True)}")
++# Expected: [AnsiToken(sgr='34'), AnsiToken(plain='Blue')]
++
++# Case 4: \x1b( (Char set) with fix
++text_char = "\x1b(Blue"
++print(f"Char set with fix: {test_ansi(text_char, True)}")
++# Expected: [AnsiToken(plain='lue')]  # because \x1b( and 'B' are skipped
+diff --git a/test_regex.py b/test_regex.py
+new file mode 100644
+index 00000000..a2e1540f
+--- /dev/null
++++ b/test_regex.py
+@@ -0,0 +1,15 @@
++import re
++
++# Original regex part
++pattern1 = r"[(@-Z\-_]"
++# Proposed regex a (adding 0-? to the start)
++pattern2 = r"[(0-?@-Z\-_]"
++# Proposed regex b (adding 0-? at the end)
++pattern3 = r"([@-Z\-_0-?])"
++
++test_chars = ["(", "0", "1", "9", "?", "@", "Z", "\", "-", "_"]
++for char in test_chars:
++    m1 = bool(re.match(pattern1, char))
++    m2 = bool(re.match(pattern2, char))
++    # For pattern 3, I used parentheses which might change the group. 
++    # Let's use a character class.

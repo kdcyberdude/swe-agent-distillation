@@ -1,0 +1,467 @@
+diff --git a/fastapi/security/api_key.py b/fastapi/security/api_key.py
+index 496c815a..8cad75e9 100644
+--- a/fastapi/security/api_key.py
++++ b/fastapi/security/api_key.py
+@@ -5,17 +5,24 @@ from fastapi.openapi.models import APIKey, APIKeyIn
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+ class APIKeyBase(SecurityBase):
+-    @staticmethod
+-    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
++    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in=\"{self.model.in_}\", name=\"{self.model.name}\"'
++
++    def check_api_key(self, api_key: Optional[str], auto_error: bool) -> Optional[str]:
+         if not api_key:
+             if auto_error:
++                headers = {}
++                if self.not_authenticated_status_code != 403:
++                    headers["WWW-Authenticate"] = self.format_www_authenticate_header_value()
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             return None
+         return api_key
+@@ -99,6 +106,10 @@ class APIKeyQuery(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.query},
+@@ -107,6 +118,7 @@ class APIKeyQuery(APIKeyBase):
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.query_params.get(self.model.name)
+@@ -187,6 +199,10 @@ class APIKeyHeader(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.header},
+@@ -195,6 +211,7 @@ class APIKeyHeader(APIKeyBase):
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.headers.get(self.model.name)
+@@ -275,6 +292,10 @@ class APIKeyCookie(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.cookie},
+@@ -283,6 +304,7 @@ class APIKeyCookie(APIKeyBase):
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.cookies.get(self.model.name)
+diff --git a/fastapi/security/http.py b/fastapi/security/http.py
+index 3a598565..3d56a8a5 100644
+--- a/fastapi/security/http.py
++++ b/fastapi/security/http.py
+@@ -45,8 +45,8 @@ class HTTPAuthorizationCredentials(BaseModel):
+ 
+     In this case:
+ 
+-    * `scheme` will have the value `"Bearer"`
+-    * `credentials` will have the value `"deadbeef12346"`
++    * `scheme` will have the value \"Bearer\"
++    * `credentials` will have the value \"deadbeef12346\"
+     """
+ 
+     scheme: Annotated[
+@@ -75,10 +75,15 @@ class HTTPBase(SecurityBase):
+         scheme_name: Optional[str] = None,
+         description: Optional[str] = None,
+         auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme=scheme, description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def format_www_authenticate_header_value(self) -> str:
++        return self.model.scheme.capitalize()
+ 
+     async def __call__(
+         self, request: Request
+@@ -87,8 +92,13 @@ class HTTPBase(SecurityBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code != 403:
++                    headers["WWW-Authenticate"] = self.format_www_authenticate_header_value()
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+@@ -179,48 +189,66 @@ class HTTPBasic(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme="basic", description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.realm = realm
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(  # type: ignore
+         self, request: Request
+     ) -> Optional[HTTPBasicCredentials]:
+         authorization = request.headers.get("Authorization")
+         scheme, param = get_authorization_scheme_param(authorization)
+-        if self.realm:
+-            unauthorized_headers = {"WWW-Authenticate": f'Basic realm="{self.realm}"'}
+-        else:
+-            unauthorized_headers = {"WWW-Authenticate": "Basic"}
++        
++        unauthorized_headers = {}
++        if self.not_authenticated_status_code != 403:
++            if self.realm:
++                unauthorized_headers = {"WWW-Authenticate": f'Basic realm="{self.realm}"'}
++            else:
++                unauthorized_headers = {"WWW-Authenticate": "Basic"}
++
+         if not authorization or scheme.lower() != "basic":
+             if self.auto_error:
+                 raise HTTPException(
+-                    status_code=HTTP_401_UNAUTHORIZED,
++                    status_code=self.not_authenticated_status_code,
+                     detail="Not authenticated",
+                     headers=unauthorized_headers,
+                 )
+             else:
+                 return None
+-        invalid_user_credentials_exc = HTTPException(
+-            status_code=HTTP_401_UNAUTHORIZED,
+-            detail="Invalid authentication credentials",
+-            headers=unauthorized_headers,
+-        )
++        
++        if not param:
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Invalid authentication credentials",
++                )
++            else:
++                return None
++
+         try:
+-            data = b64decode(param).decode("ascii")
++            decoded = b64decode(param).decode("utf-8")
++            username, password = decoded.split(":", 1)
++            return HTTPBasicCredentials(username=username, password=password)
+         except (ValueError, UnicodeDecodeError, binascii.Error):
+-            raise invalid_user_credentials_exc  # noqa: B904
+-        username, separator, password = data.partition(":")
+-        if not separator:
+-            raise invalid_user_credentials_exc
+-        return HTTPBasicCredentials(username=username, password=password)
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Invalid authentication credentials",
++                )
++            else:
++                return None
+ 
+ 
+ class HTTPBearer(HTTPBase):
+     """
+-    HTTP Bearer token authentication.
++    HTTP Bearer authentication.
+ 
+     ## Usage
+ 
+@@ -235,7 +263,7 @@ class HTTPBearer(HTTPBase):
+     from typing import Annotated
+ 
+     from fastapi import Depends, FastAPI
+-    from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
++    from fastapi.security import HTTPBearer, HTTPAuthorizationCredentials
+ 
+     app = FastAPI()
+ 
+@@ -243,9 +271,7 @@ class HTTPBearer(HTTPBase):
+ 
+ 
+     @app.get("/users/me")
+-    def read_current_user(
+-        credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)]
+-    ):
++    def read_current_user(credentials: Annotated[HTTPAuthorizationCredentials, Depends(security)]):
+         return {"scheme": credentials.scheme, "credentials": credentials.credentials}
+     ```
+     """
+@@ -253,7 +279,6 @@ class HTTPBearer(HTTPBase):
+     def __init__(
+         self,
+         *,
+-        bearerFormat: Annotated[Optional[str], Doc("Bearer token format.")] = None,
+         scheme_name: Annotated[
+             Optional[str],
+             Doc(
+@@ -294,10 +319,15 @@ class HTTPBearer(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+-        self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
++        self.model = HTTPBearerModel(bearerFormat=None, description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -306,15 +336,22 @@ class HTTPBearer(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                # Inherits from HTTPBase, so it uses HTTPBase.__call__'s logic?
++                # No, it overrides __call__.
++                headers = {}
++                if self.not_authenticated_status_code != 403:
++                    headers["WWW-Authenticate"] = self.format_www_authenticate_header_value()
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+         if scheme.lower() != "bearer":
+             if self.auto_error:
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN,
++                    status_code=self.not_authenticated_status_code,
+                     detail="Invalid authentication credentials",
+                 )
+             else:
+@@ -396,10 +433,15 @@ class HTTPDigest(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme="digest", description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -408,15 +450,20 @@ class HTTPDigest(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code != 403:
++                    headers["WWW-Authenticate"] = self.format_www_authenticate_header_value()
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+         if scheme.lower() != "digest":
+             if self.auto_error:
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN,
++                    status_code=self.not_authenticated_status_code,
+                     detail="Invalid authentication credentials",
+                 )
+             else:
+diff --git a/fastapi/security/open_id_connect_url.py b/fastapi/security/open_id_connect_url.py
+index 5e99798e..08dac4a7 100644
+--- a/fastapi/security/open_id_connect_url.py
++++ b/fastapi/security/open_id_connect_url.py
+@@ -5,7 +5,7 @@ from fastapi.openapi.models import OpenIdConnect as OpenIdConnectModel
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+@@ -66,19 +66,29 @@ class OpenIdConnect(SecurityBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc("Status code to use when not authenticated."),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = OpenIdConnectModel(
+             openIdConnectUrl=openIdConnectUrl, description=description
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         authorization = request.headers.get("Authorization")
+         if not authorization:
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code != 403:
++                    headers["WWW-Authenticate"] = "Bearer"
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+diff --git a/tests/test_security_api_key_cookie.py b/tests/test_security_api_key_cookie.py
+index 4ddb8e2e..419332a1 100644
+--- a/tests/test_security_api_key_cookie.py
++++ b/tests/test_security_api_key_cookie.py
+@@ -32,7 +32,7 @@ def test_security_api_key():
+ def test_security_api_key_no_key():
+     client = TestClient(app)
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_header.py b/tests/test_security_api_key_header.py
+index 1ff88370..08232622 100644
+--- a/tests/test_security_api_key_header.py
++++ b/tests/test_security_api_key_header.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_query.py b/tests/test_security_api_key_query.py
+index dc7a0a62..f07a38c7 100644
+--- a/tests/test_security_api_key_query.py
++++ b/tests/test_security_api_key_query.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_http_bearer.py b/tests/test_security_http_bearer.py
+index 5b9e2d69..044fe8d7 100644
+--- a/tests/test_security_http_bearer.py
++++ b/tests/test_security_http_bearer.py
+@@ -23,13 +23,13 @@ def test_security_http_bearer():
+ 
+ def test_security_http_bearer_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+ def test_security_http_bearer_incorrect_scheme_credentials():
+     response = client.get("/users/me", headers={"Authorization": "Basic notreally"})
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_http_digest.py b/tests/test_security_http_digest.py
+index 133d3576..11b69d67 100644
+--- a/tests/test_security_http_digest.py
++++ b/tests/test_security_http_digest.py
+@@ -23,7 +23,7 @@ def test_security_http_digest():
+ 
+ def test_security_http_digest_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+@@ -31,7 +31,7 @@ def test_security_http_digest_incorrect_scheme_credentials():
+     response = client.get(
+         "/users/me", headers={"Authorization": "Other invalidauthorization"}
+     )
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_openid_connect.py b/tests/test_security_openid_connect.py
+index 1e322e64..8a548e5c 100644
+--- a/tests/test_security_openid_connect.py
++++ b/tests/test_security_openid_connect.py
+@@ -39,7 +39,7 @@ def test_security_oauth2_password_other_header():
+ 
+ def test_security_oauth2_password_bearer_no_header():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 

@@ -1,0 +1,202 @@
+diff --git a/docs/en/docs/tutorial/server-sent-events.md b/docs/en/docs/tutorial/server-sent-events.md
+index bbac05bd6..7f06a674d 100644
+--- a/docs/en/docs/tutorial/server-sent-events.md
++++ b/docs/en/docs/tutorial/server-sent-events.md
+@@ -79,6 +79,14 @@ Import `ServerSentEvent` from `fastapi.sse`:
+ 
+ The `data` field is always encoded as JSON. You can pass any value that can be serialized as JSON, including Pydantic models.
+ 
++/// note | Validating `ServerSentEvent` fields
++
++The `event` and `id` fields **must not contain newlines** (`\n` or `\r`), and `id` also **must not contain null** (`\0`) characters. The SSE wire format is line-based, so a multi-line value would break the event stream. If you set an invalid value, FastAPI raises a validation error (a server error) instead of sending broken data to the client.
++
++This is mostly relevant when the value comes from unfiltered external input, like a request parameter: validate or sanitize it before passing it to a `ServerSentEvent`.
++
++///
++
+ ## Raw Data { #raw-data }
+ 
+ If you need to send data **without** JSON encoding, use `raw_data` instead of `data`.
+diff --git a/fastapi/sse.py b/fastapi/sse.py
+index 901d82496..83ba6c68a 100644
+--- a/fastapi/sse.py
++++ b/fastapi/sse.py
+@@ -1,4 +1,4 @@
+-from typing import Annotated, Any
++from typing import Annotated, Any, Callable
+ 
+ from annotated_doc import Doc
+ from pydantic import AfterValidator, BaseModel, Field, model_validator
+@@ -39,6 +39,23 @@ def _check_id_no_null(v: str | None) -> str | None:
+     return v
+ 
+ 
++def _check_no_newlines(field: str) -> Callable[[str | None], str | None]:
++    """Build a validator rejecting multi-line values for a single-line SSE field.
++
++    The SSE wire format is line-based: `event:` and `id:` values are written
++    as a single line, so a value with newlines would produce a broken event
++    stream. Raising here turns what would be silent data corruption into an
++    explicit server-side error.
++    """
++
++    def validator(value: str | None) -> str | None:
++        if value is not None and ("\n" in value or "\r" in value):
++            raise ValueError(f"SSE '{field}' must not contain newlines")
++        return value
++
++    return validator
++
++
+ class ServerSentEvent(BaseModel):
+     """Represents a single Server-Sent Event.
+ 
+@@ -86,24 +103,31 @@ class ServerSentEvent(BaseModel):
+     ] = None
+     event: Annotated[
+         str | None,
++        AfterValidator(_check_no_newlines("event")),
+         Doc(
+             """
+             Optional event type name.
+ 
+             Maps to `addEventListener(event, ...)` on the browser. When omitted,
+             the browser dispatches on the generic `message` event.
++
++            **Must not contain newlines** (`\n` or `\r`): the SSE wire format
++            is line-based, so a multi-line value would break the event stream.
+             """
+         ),
+     ] = None
+     id: Annotated[
+         str | None,
+         AfterValidator(_check_id_no_null),
++        AfterValidator(_check_no_newlines("id")),
+         Doc(
+             """
+             Optional event ID.
+ 
+             The browser sends this value back as the `Last-Event-ID` header on
+-            automatic reconnection. **Must not contain null (`\\0`) characters.**
++            automatic reconnection. **Must not contain null (`\\0`) characters
++            or newlines** (`\\n` or `\\r`): the SSE wire format is line-based,
++            so a multi-line value would break the event stream.
+             """
+         ),
+     ] = None
+diff --git a/tests/test_sse.py b/tests/test_sse.py
+index 6dfec6183..673ef4764 100644
+--- a/tests/test_sse.py
++++ b/tests/test_sse.py
+@@ -87,6 +87,24 @@ async def sse_items_raw():
+     yield ServerSentEvent(raw_data="cpu,87.3,1709145600", event="csv")
+ 
+ 
++@app.get("/items/stream-multiline-ok", response_class=EventSourceResponse)
++async def sse_items_multiline_ok():
++    yield ServerSentEvent(raw_data="line1\nline2")
++    yield ServerSentEvent(comment="keep\nalive")
++
++
++@app.get("/items/stream-bad-event", response_class=EventSourceResponse)
++async def sse_items_bad_event():
++    yield ServerSentEvent(data="ok")
++    yield ServerSentEvent(data="bad", event="broken\nevent")
++
++
++@app.get("/items/stream-bad-id", response_class=EventSourceResponse)
++async def sse_items_bad_id():
++    yield ServerSentEvent(data="ok")
++    yield ServerSentEvent(data="bad", id="broken\nid")
++
++
+ router = APIRouter()
+ 
+ 
+@@ -216,11 +234,86 @@ def test_string_data_json_encoded(client: TestClient):
+     assert 'data: "plain text data"\n' in response.text
+ 
+ 
++def test_multiline_raw_data_and_comment(client: TestClient):
++    """Multi-line raw_data and comment are valid and encoded line by line."""
++    response = client.get("/items/stream-multiline-ok")
++    assert response.status_code == 200
++    text = response.text
++    assert "data: line1\n" in text
++    assert "data: line2\n" in text
++    assert ": keep\n" in text
++    assert ": alive\n" in text
++
++
++def test_multiline_event_triggers_server_error():
++    """A multi-line event is a server error, not broken data on the wire."""
++    with TestClient(app) as c:
++        with pytest.raises(ExceptionGroup) as exc_info:
++            c.get("/items/stream-bad-event")
++    assert len(exc_info.value.exceptions) == 1
++    assert "newlines" in str(exc_info.value.exceptions[0])
++
++
++def test_multiline_id_triggers_server_error():
++    """A multi-line id is a server error, not broken data on the wire."""
++    with TestClient(app) as c:
++        with pytest.raises(ExceptionGroup) as exc_info:
++            c.get("/items/stream-bad-id")
++    assert len(exc_info.value.exceptions) == 1
++    assert "newlines" in str(exc_info.value.exceptions[0])
++
++
++def test_multiline_event_aborts_stream():
++    """The stream is aborted with an error instead of sending broken data."""
++    with TestClient(app, raise_server_exceptions=False) as c:
++        response = c.get("/items/stream-bad-event")
++    assert response.status_code == 200
++    assert response.text == ""
++
++
+ def test_server_sent_event_null_id_rejected():
+     with pytest.raises(ValueError, match="null"):
+         ServerSentEvent(data="test", id="has\0null")
+ 
+ 
++def test_server_sent_event_multiline_event_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", event="line1\nline2")
++
++
++def test_server_sent_event_multiline_event_rejected_cr():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", event="line1\rline2")
++
++
++def test_server_sent_event_multiline_event_rejected_crlf():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", event="line1\r\nline2")
++
++
++def test_server_sent_event_multiline_id_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", id="line1\nline2")
++
++
++def test_server_sent_event_multiline_id_rejected_cr():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", id="line1\rline2")
++
++
++def test_server_sent_event_multiline_event_rejected_model_validate():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent.model_validate({"data": "test", "id": "line1\nline2"})
++
++
++def test_server_sent_event_multiline_raw_data_and_comment_allowed():
++    event = ServerSentEvent(raw_data="line1\nline2", comment="keep\nalive")
++    assert event.raw_data == "line1\nline2"
++    assert event.comment == "keep\nalive"
++    assert event.event is None
++    assert event.id is None
++
++
+ def test_server_sent_event_negative_retry_rejected():
+     with pytest.raises(ValueError):
+         ServerSentEvent(data="test", retry=-1)

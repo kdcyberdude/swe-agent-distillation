@@ -1,0 +1,180 @@
+diff --git a/fix_sessions.py b/fix_sessions.py
+new file mode 100644
+index 00000000..4269a0a7
+--- /dev/null
++++ b/fix_sessions.py
+@@ -0,0 +1,16 @@
++import sys
++
++with open('src/requests/sessions.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if 'resp.history = hist[1:]' in line:
++        continue
++    if 'if len(resp.history) >= self.max_redirects:' in line:
++        new_lines.append('            if len(hist) - 1 >= self.max_redirects:\n')
++        continue
++    new_lines.append(line)
++
++with open('src/requests/sessions.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..a22c08d6
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,20 @@
++diff --git a/src/requests/sessions.py b/src/requests/sessions.py
++index 578cc44d..2d6a6c6f 100644
++--- a/src/requests/sessions.py
+++++ b/src/requests/sessions.py
++@@ -181,14 +181,13 @@ class SessionRedirectMixin:
++             # Update history and keep track of redirects.
++             # resp.history must ignore the original request in this loop
++             hist.append(resp)
++-            resp.history = hist[1:]
++ 
++             try:
++                 resp.content  # Consume socket so it can be released
++             except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
++                 resp.raw.read(decode_content=False)
++ 
++-            if len(resp.history) >= self.max_redirects:
+++            if len(hist) - 1 >= self.max_redirects:
++                 raise TooManyRedirects(
++                     f"Exceeded {self.max_redirects} redirects.", response=resp
++                 )
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..a7cda8fe
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,71 @@
++import requests
++from requests import Session
++from requests.models import Response
++from requests.adapters import HTTPAdapter
++
++class MockAdapter(HTTPAdapter):
++    def send(self, request, **kwargs):
++        # Mocking redirects
++        if request.url == "http://example.com/1":
++            resp = Response()
++            resp.status_code = 302
++            resp.headers["location"] = "http://example.com/2"
++            resp.url = "http://example.com/1"
++            resp.request = request
++            return resp
++        elif request.url == "http://example.com/2":
++            resp = Response()
++            resp.status_code = 302
++            resp.headers["location"] = "http://example.com/3"
++            resp.url = "http://example.com/2"
++            resp.request = request
++            return resp
++        elif request.url == "http://example.com/3":
++            resp = Response()
++            resp.status_code = 200
++            resp.url = "http://example.com/3"
++            resp.request = request
++            return resp
++        return Response()
++
++def test_redirect_history():
++    session = Session()
++    adapter = MockAdapter()
++    session.mount("http://", adapter)
++
++    # We want to check the history of the intermediate responses.
++    # Since Session.send() only returns the final response, we can't easily
++    # get the intermediate ones unless we mock something or check how 
++    # resolve_redirects behaves.
++    
++    # Let's use a custom session to capture intermediate responses.
++    class CapturingSession(Session):
++        def resolve_redirects(self, resp, req, **kwargs):
++            intermediate_responses = []
++            gen = super().resolve_redirects(resp, req, **kwargs)
++            for r in gen:
++                intermediate_responses.append(r)
++                yield r
++            self.captured_intermediates = intermediate_responses
++
++    session = CapturingSession()
++    session.mount("http://", adapter)
++    
++    r = session.get("http://example.com/1")
++    
++    print(f"Final response URL: {r.url}")
++    print(f"Final response history length: {len(r.history)}")
++    for i, resp in enumerate(r.history):
++        print(f"History[{i}] URL: {resp.url}, history length: {len(resp.history)}")
++        if resp in resp.history:
++            print(f"History[{i}] has self-reference!")
++
++    if hasattr(session, 'captured_intermediates'):
++        print("\nCaptured intermediate responses:")
++        for i, resp in enumerate(session.captured_intermediates):
++            print(f"Intermediate[{i}] URL: {resp.url}, history length: {len(resp.history)}")
++            if resp in resp.history:
++                print(f"Intermediate[{i}] has self-reference!")
++
++if __name__ == "__main__":
++    test_redirect_history()
+diff --git a/src/requests/sessions.py b/src/requests/sessions.py
+index 578cc44d..2d6a6c6f 100644
+--- a/src/requests/sessions.py
++++ b/src/requests/sessions.py
+@@ -181,14 +181,13 @@ class SessionRedirectMixin:
+             # Update history and keep track of redirects.
+             # resp.history must ignore the original request in this loop
+             hist.append(resp)
+-            resp.history = hist[1:]
+ 
+             try:
+                 resp.content  # Consume socket so it can be released
+             except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                 resp.raw.read(decode_content=False)
+ 
+-            if len(resp.history) >= self.max_redirects:
++            if len(hist) - 1 >= self.max_redirects:
+                 raise TooManyRedirects(
+                     f"Exceeded {self.max_redirects} redirects.", response=resp
+                 )
+diff --git a/test_too_many_redirects.py b/test_too_many_redirects.py
+new file mode 100644
+index 00000000..2ec75236
+--- /dev/null
++++ b/test_too_many_redirects.py
+@@ -0,0 +1,29 @@
++import requests
++from requests import Session
++from requests.adapters import HTTPAdapter
++from requests.exceptions import TooManyRedirects
++from requests.models import Response
++
++class InfiniteRedirectAdapter(HTTPAdapter):
++    def send(self, request, **kwargs):
++        resp = Response()
++        resp.status_code = 302
++        resp.headers["location"] = request.url
++        resp.url = request.url
++        resp.request = request
++        return resp
++
++def test_too_many_redirects():
++    session = Session()
++    session.max_redirects = 5
++    adapter = InfiniteRedirectAdapter()
++    session.mount("http://", adapter)
++    
++    try:
++        session.get("http://example.com/infinite")
++        print("Failed: TooManyRedirects not raised")
++    except TooManyRedirects as e:
++        print(f"Success: TooManyRedirects raised as expected. Response: {e.response.url}")
++
++if __name__ == "__main__":
++    test_too_many_redirects()

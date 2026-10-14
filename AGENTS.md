@@ -2,6 +2,7 @@
 
 - `benchmarks/task_ids.json` is the canonical, one-based task index: #21 is `fastapi_5077`. Use these numbers in reports and show instance IDs when useful. Never renumber or reuse an ID. `benchmarks/task_atlas/build.py` appends new IDs; experiment selections only filter visibility.
 - Use `git ls-files` to inventory maintained files. Data, models, results, and historical experiments remain local and ignored; avoid broad searches through them.
+- Benchmark inference evidence is preserved in Git under `benchmarks/inference_records/`: include trajectories, CLI events/sessions, model-call records, generated patches, and grading summaries in commits and requested pushes. Preserve partial attempts and failures; never delete these records as disposable experiment output. Runtime workspaces, caches, credentials, weights, and reference/verifier patches remain excluded.
 - Historical directories use source allowlists in `.gitignore`. When promoting a maintained module, update its directory's allowlist and retain its runtime dependencies and relevant regression tests.
 - Read the relevant README and nested `AGENTS.md` for the files you change. Historical PLAN/STATUS files are receipts, not current instructions.
 - Keep changes focused. Give parallel agents explicit file ownership; coordinate shared edits and integrate their checks before committing. Use separate worktrees or indexes for independent concurrent commits, while coordinating shared GPU leases.

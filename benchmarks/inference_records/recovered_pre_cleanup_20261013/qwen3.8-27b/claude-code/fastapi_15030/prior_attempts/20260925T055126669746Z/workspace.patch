@@ -1,0 +1,374 @@
+diff --git a/fastapi/__init__.py b/fastapi/__init__.py
+index aac0176b..b6a85ec8 100644
+--- a/fastapi/__init__.py
++++ b/fastapi/__init__.py
+@@ -6,6 +6,7 @@ from starlette import status as status
+ 
+ from .applications import FastAPI as FastAPI
+ from .background import BackgroundTasks as BackgroundTasks
++from .datastructures import ServerSentEvent as ServerSentEvent
+ from .datastructures import UploadFile as UploadFile
+ from .exceptions import HTTPException as HTTPException
+ from .exceptions import WebSocketException as WebSocketException
+diff --git a/fastapi/datastructures.py b/fastapi/datastructures.py
+index 479e1a7c..d10b3a2f 100644
+--- a/fastapi/datastructures.py
++++ b/fastapi/datastructures.py
+@@ -1,8 +1,10 @@
+ from collections.abc import Callable, Mapping
++from dataclasses import dataclass, field
+ from typing import (
+     Annotated,
+     Any,
+     BinaryIO,
++    Generic,
+     TypeVar,
+     cast,
+ )
+@@ -150,6 +152,57 @@ class UploadFile(StarletteUploadFile):
+         return with_info_plain_validator_function(cls._validate)
+ 
+ 
++SSEItemType = TypeVar("SSEItemType")
++
++
++@dataclass
++class ServerSentEvent(Generic[SSEItemType]):
++    """
++    A single Server Sent Event (SSE) to be streamed to a client.
++
++    Define it as the item type of the return type of a *path operation
++    function* that uses `yield`, e.g. `AsyncIterable[ServerSentEvent[Item]]`,
++    to send the response as [Server Sent
++    Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events).
++
++    Read more about it in the
++    [FastAPI docs for Stream Data](https://fastapi.tiangolo.com/advanced/stream-data/#server-sent-events-sse).
++    """
++
++    data: SSEItemType
++    event: str | None = None
++    id: str | None = None
++    retry: int | None = None
++    comment: str | None = None
++
++    def to_sse(self) -> str:
++        lines: list[str] = []
++        if self.comment is not None:
++            for line in str(self.comment).splitlines() or [""]:
++                lines.append(f": {line}")
++        if self.event is not None:
++            lines.append(f"event: {self.event}")
++        if self.id is not None:
++            lines.append(f"id: {self.id}")
++        if self.data is not None:
++            if isinstance(self.data, str):
++                data = self.data
++            elif isinstance(self.data, bytes):
++                data = self.data.decode("utf-8")
++            else:
++                # Import lazily to avoid a circular import
++                import json
++
++                from fastapi.encoders import jsonable_encoder
++
++                data = json.dumps(jsonable_encoder(self.data), ensure_ascii=False)
++            for line in data.splitlines() or [""]:
++                lines.append(f"data: {line}")
++        if self.retry is not None:
++            lines.append(f"retry: {int(self.retry)}")
++        return "\n".join(lines)
++
++
+ class DefaultPlaceholder:
+     """
+     You shouldn't use this class directly.
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 8fcf1a5b..ed3f63b6 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -281,6 +281,34 @@ def get_stream_item_type(annotation: Any) -> Any | None:
+     return None
+ 
+ 
++def get_sse_item_type(annotation: Any) -> Any | None:
++    """Return the item type of a `ServerSentEvent` stream annotation, if any.
++
++    A Server Sent Events endpoint declares its return type as a stream of
++    `ServerSentEvent`s, e.g. `AsyncIterable[ServerSentEvent[Item]]` or
++    `Iterator[ServerSentEvent[str]]`. This returns the type of the SSE
++    `data` items, e.g. `Item` or `str`.
++    """
++    from fastapi.datastructures import ServerSentEvent
++
++    origin = get_origin(annotation)
++    if origin is not None and origin in _STREAM_ORIGINS:
++        type_args = get_args(annotation)
++        if type_args:
++            return get_sse_item_type(type_args[0])
++        return None
++    if origin is ServerSentEvent:
++        # ServerSentEvent[Item]
++        args = get_args(annotation)
++        if args:
++            return args[0]
++        return Any
++    if lenient_issubclass(annotation, ServerSentEvent):
++        # Plain ServerSentEvent or a subclass of it
++        return Any
++    return None
++
++
+ def get_dependant(
+     *,
+     path: str,
+diff --git a/fastapi/openapi/utils.py b/fastapi/openapi/utils.py
+index 3ddc0c14..c954a9b7 100644
+--- a/fastapi/openapi/utils.py
++++ b/fastapi/openapi/utils.py
+@@ -372,6 +372,21 @@ def get_openapi_path(
+                     operation.setdefault("responses", {}).setdefault(
+                         status_code, {}
+                     ).setdefault("content", {})["application/jsonl"] = jsonl_content
++                elif route.is_sse_stream:
++                    sse_content: dict[str, Any] = {}
++                    if route.sse_item_field:
++                        item_schema = get_schema_from_model_field(
++                            field=route.sse_item_field,
++                            model_name_map=model_name_map,
++                            field_mapping=field_mapping,
++                            separate_input_output_schemas=separate_input_output_schemas,
++                        )
++                        sse_content["itemSchema"] = item_schema
++                    else:
++                        sse_content["itemSchema"] = {}
++                    operation.setdefault("responses", {}).setdefault(
++                        status_code, {}
++                    ).setdefault("content", {})["text/event-stream"] = sse_content
+                 elif route_response_media_type:
+                     response_schema = {"type": "string"}
+                     if lenient_issubclass(current_response_class, JSONResponse):
+@@ -482,6 +497,8 @@ def get_fields_from_routes(
+                 responses_from_routes.extend(route.response_fields.values())
+             if route.stream_item_field:
+                 responses_from_routes.append(route.stream_item_field)
++            if route.sse_item_field:
++                responses_from_routes.append(route.sse_item_field)
+             if route.callbacks:
+                 callback_flat_models.extend(get_fields_from_routes(route.callbacks))
+             params = get_flat_params(route.dependant)
+diff --git a/fastapi/responses.py b/fastapi/responses.py
+index 5b1154c0..495f581d 100644
+--- a/fastapi/responses.py
++++ b/fastapi/responses.py
+@@ -10,6 +10,22 @@ from starlette.responses import Response as Response  # noqa
+ from starlette.responses import StreamingResponse as StreamingResponse  # noqa
+ from typing_extensions import deprecated
+ 
++
++class SSEStreamingResponse(StreamingResponse):
++    """
++    A `StreamingResponse` that sets the `text/event-stream` media type.
++
++    It's used by FastAPI to stream [Server Sent
++    Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events/Using_server-sent_events)
++    when a *path operation function* yields `ServerSentEvent` items.
++
++    Read more about it in the
++    [FastAPI docs for Stream Data](https://fastapi.tiangolo.com/advanced/stream-data/#server-sent-events-sse).
++    """
++
++    media_type = "text/event-stream"
++
++
+ try:
+     import ujson
+ except ImportError:  # pragma: nocover
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index f00cd2ca..96d2e30a 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -36,7 +36,7 @@ from fastapi._compat import (
+     Undefined,
+     lenient_issubclass,
+ )
+-from fastapi.datastructures import Default, DefaultPlaceholder
++from fastapi.datastructures import Default, DefaultPlaceholder, ServerSentEvent
+ from fastapi.dependencies.models import Dependant
+ from fastapi.dependencies.utils import (
+     _should_embed_body_fields,
+@@ -44,11 +44,13 @@ from fastapi.dependencies.utils import (
+     get_dependant,
+     get_flat_dependant,
+     get_parameterless_sub_dependant,
++    get_sse_item_type,
+     get_stream_item_type,
+     get_typed_return_annotation,
+     solve_dependencies,
+ )
+ from fastapi.encoders import jsonable_encoder
++from fastapi.responses import SSEStreamingResponse
+ from fastapi.exceptions import (
+     EndpointContext,
+     FastAPIError,
+@@ -352,7 +354,9 @@ def get_request_handler(
+     embed_body_fields: bool = False,
+     strict_content_type: bool | DefaultPlaceholder = Default(True),
+     stream_item_field: ModelField | None = None,
++    sse_item_field: ModelField | None = None,
+     is_json_stream: bool = False,
++    is_sse_stream: bool = False,
+ ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+     assert dependant.call is not None, "dependant.call must be a function"
+     is_coroutine = dependant.is_coroutine_callable
+@@ -508,6 +512,61 @@ def get_request_handler(
+                     background=solved_result.background_tasks,
+                 )
+                 response.headers.raw.extend(solved_result.response.headers.raw)
++            elif is_sse_stream:
++                # Generator endpoint: stream as Server Sent Events (SSE)
++                gen = dependant.call(**solved_result.values)
++
++                def _serialize_sse_event(event: Any) -> bytes:
++                    if not isinstance(event, ServerSentEvent):
++                        # A non-ServerSentEvent item is treated as plain data
++                        return (ServerSentEvent(data=event).to_sse() + "\n\n").encode(
++                            "utf-8"
++                        )
++                    if sse_item_field:
++                        validated, errors = sse_item_field.validate(
++                            event.data, {}, loc=("data",)
++                        )
++                        if errors:
++                            ctx = endpoint_ctx or EndpointContext()
++                            raise ResponseValidationError(
++                                errors=errors,
++                                body=event.data,
++                                endpoint_ctx=ctx,
++                            )
++                        event = ServerSentEvent(
++                            data=validated,
++                            event=event.event,
++                            id=event.id,
++                            retry=event.retry,
++                            comment=event.comment,
++                        )
++                    return (event.to_sse() + "\n\n").encode("utf-8")
++
++                if dependant.is_async_gen_callable:
++
++                    async def _async_stream_sse() -> AsyncIterator[bytes]:
++                        async for event in gen:
++                            yield _serialize_sse_event(event)
++                            # To allow for cancellation to trigger
++                            # Ref: https://github.com/fastapi/fastapi/issues/14680
++                            await anyio.sleep(0)
++
++                    sse_stream_content: AsyncIterator[bytes] | Iterator[bytes] = (
++                        _async_stream_sse()
++                    )
++                else:
++
++                    def _sync_stream_sse() -> Iterator[bytes]:
++                        for event in gen:
++                            yield _serialize_sse_event(event)
++
++                    sse_stream_content = _sync_stream_sse()
++
++                response = SSEStreamingResponse(
++                    sse_stream_content,
++                    background=solved_result.background_tasks,
++                )
++                response.headers.raw.extend(solved_result.response.headers.raw)
+             elif dependant.is_async_gen_callable or dependant.is_gen_callable:
+                 # Raw streaming with explicit response_class (e.g. StreamingResponse)
+                 gen = dependant.call(**solved_result.values)
+@@ -702,20 +761,32 @@ class APIRoute(routing.Route):
+         self.path = path
+         self.endpoint = endpoint
+         self.stream_item_type: Any | None = None
++        self.sse_item_type: Any | None = None
+         if isinstance(response_model, DefaultPlaceholder):
+             return_annotation = get_typed_return_annotation(endpoint)
+             if lenient_issubclass(return_annotation, Response):
+                 response_model = None
+             else:
+-                stream_item = get_stream_item_type(return_annotation)
+-                if stream_item is not None:
+-                    # Only extract item type for JSONL streaming when no
+-                    # explicit response_class (e.g. StreamingResponse) was set
++                # Detect Server Sent Events (SSE) streaming, which streams
++                # ServerSentEvent items instead of JSON Lines
++                sse_item = get_sse_item_type(return_annotation)
++                if sse_item is not None:
++                    # Only extract item type when no explicit response_class
++                    # (e.g. StreamingResponse) was set
+                     if isinstance(response_class, DefaultPlaceholder):
+-                        self.stream_item_type = stream_item
++                        self.sse_item_type = sse_item
+                     response_model = None
+                 else:
+-                    response_model = return_annotation
++                    stream_item = get_stream_item_type(return_annotation)
++                    if stream_item is not None:
++                        # Only extract item type for JSONL streaming when no
++                        # explicit response_class (e.g. StreamingResponse)
++                        # was set
++                        if isinstance(response_class, DefaultPlaceholder):
++                            self.stream_item_type = stream_item
++                        response_model = None
++                    else:
++                        response_model = return_annotation
+         self.response_model = response_model
+         self.summary = summary
+         self.response_description = response_description
+@@ -773,6 +844,15 @@ class APIRoute(routing.Route):
+             )
+         else:
+             self.stream_item_field = None
++        if self.sse_item_type:
++            sse_item_name = "SSEItem_" + self.unique_id
++            self.sse_item_field: ModelField | None = create_model_field(
++                name=sse_item_name,
++                type_=self.sse_item_type,
++                mode="serialization",
++            )
++        else:
++            self.sse_item_field = None
+         self.dependencies = list(dependencies or [])
+         self.description = description or inspect.cleandoc(self.endpoint.__doc__ or "")
+         # if a "form feed" character (page break) is found in the description text,
+@@ -814,11 +894,21 @@ class APIRoute(routing.Route):
+             name=self.unique_id,
+             embed_body_fields=self._embed_body_fields,
+         )
+-        # Detect generator endpoints that should stream as JSONL
++        # Detect generator endpoints that should stream as Server Sent Events
+         # (only when no explicit response_class like StreamingResponse is set)
+-        self.is_json_stream = isinstance(response_class, DefaultPlaceholder) and (
++        self.is_sse_stream = self.sse_item_type is not None and (
+             self.dependant.is_async_gen_callable or self.dependant.is_gen_callable
+         )
++        # Detect generator endpoints that should stream as JSONL
++        # (only when no explicit response_class like StreamingResponse is set
++        # and it's not an SSE stream)
++        self.is_json_stream = (
++            not self.is_sse_stream
++            and isinstance(response_class, DefaultPlaceholder)
++            and (
++                self.dependant.is_async_gen_callable or self.dependant.is_gen_callable
++            )
++        )
+         self.app = request_response(self.get_route_handler())
+ 
+     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+@@ -838,7 +928,9 @@ class APIRoute(routing.Route):
+             embed_body_fields=self._embed_body_fields,
+             strict_content_type=self.strict_content_type,
+             stream_item_field=self.stream_item_field,
++            sse_item_field=self.sse_item_field,
+             is_json_stream=self.is_json_stream,
++            is_sse_stream=self.is_sse_stream,
+         )
+ 
+     def matches(self, scope: Scope) -> tuple[Match, Scope]:

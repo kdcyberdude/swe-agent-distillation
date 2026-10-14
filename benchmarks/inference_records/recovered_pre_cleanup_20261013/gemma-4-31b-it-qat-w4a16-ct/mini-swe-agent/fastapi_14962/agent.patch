@@ -1,0 +1,412 @@
+diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
+index 0535c806..031e27c3 100644
+--- a/fastapi/_compat/v2.py
++++ b/fastapi/_compat/v2.py
+@@ -188,6 +188,16 @@ class ModelField:
+     ) -> Any:
+         # What calls this code passes a value that already called
+         # self._type_adapter.validate_python(value)
++        if mode == "json":
++            return self._type_adapter.dump_json(
++                value,
++                include=include,
++                exclude=exclude,
++                by_alias=by_alias,
++                exclude_unset=exclude_unset,
++                exclude_defaults=exclude_defaults,
++                exclude_none=exclude_none,
++            )
+         return self._type_adapter.dump_python(
+             value,
+             mode=mode,
+@@ -198,7 +208,6 @@ class ModelField:
+             exclude_defaults=exclude_defaults,
+             exclude_none=exclude_none,
+         )
+-
+     def __hash__(self) -> int:
+         # Each ModelField is unique for our purposes, to allow making a dict from
+         # ModelField to its JSON Schema.
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index ea82ab14..2ec4cea9 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -455,7 +455,11 @@ def get_request_handler(
+                     is_coroutine=is_coroutine,
+                     endpoint_ctx=endpoint_ctx,
+                 )
+-                response = actual_response_class(content, **response_args)
++                if isinstance(content, bytes):
++                    response = actual_response_class(None, **response_args)
++                    response.body = content
++                else:
++                    response = actual_response_class(content, **response_args)
+                 if not is_body_allowed_for_status_code(response.status_code):
+                     response.body = b""
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+diff --git a/fix_v2.py b/fix_v2.py
+new file mode 100644
+index 00000000..aa583138
+--- /dev/null
++++ b/fix_v2.py
+@@ -0,0 +1,14 @@
++import sys
++
++with open("fastapi/_compat/v2.py", "r") as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    new_lines.append(line)
++    if "def serialize(" in line:
++        # we need to find where the function ends and replace the body
++        pass
++
++# This is too hard with a script if I don't know exactly where.
++# I will use a simple replacement strategy.
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..2d456929
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,46 @@
++diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
++index 0535c806..031e27c3 100644
++--- a/fastapi/_compat/v2.py
+++++ b/fastapi/_compat/v2.py
++@@ -188,6 +188,16 @@ class ModelField:
++     ) -> Any:
++         # What calls this code passes a value that already called
++         # self._type_adapter.validate_python(value)
+++        if mode == "json":
+++            return self._type_adapter.dump_json(
+++                value,
+++                include=include,
+++                exclude=exclude,
+++                by_alias=by_alias,
+++                exclude_unset=exclude_unset,
+++                exclude_defaults=exclude_defaults,
+++                exclude_none=exclude_none,
+++            )
++         return self._type_adapter.dump_python(
++             value,
++             mode=mode,
++@@ -198,7 +208,6 @@ class ModelField:
++             exclude_defaults=exclude_defaults,
++             exclude_none=exclude_none,
++         )
++-
++     def __hash__(self) -> int:
++         # Each ModelField is unique for our purposes, to allow making a dict from
++         # ModelField to its JSON Schema.
++diff --git a/fastapi/routing.py b/fastapi/routing.py
++index ea82ab14..2ec4cea9 100644
++--- a/fastapi/routing.py
+++++ b/fastapi/routing.py
++@@ -455,7 +455,11 @@ def get_request_handler(
++                     is_coroutine=is_coroutine,
++                     endpoint_ctx=endpoint_ctx,
++                 )
++-                response = actual_response_class(content, **response_args)
+++                if isinstance(content, bytes):
+++                    response = actual_response_class(None, **response_args)
+++                    response.body = content
+++                else:
+++                    response = actual_response_class(content, **response_args)
++                 if not is_body_allowed_for_status_code(response.status_code):
++                     response.body = b""
++                 response.headers.raw.extend(solved_result.response.headers.raw)
+diff --git a/reproduction.py b/reproduction.py
+new file mode 100644
+index 00000000..d6d140a6
+--- /dev/null
++++ b/reproduction.py
+@@ -0,0 +1,25 @@
++from fastapi import FastAPI, Response
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++import json
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.get("/item", response_model=Item)
++def get_item():
++    return {"name": "test", "price": 10.0}
++
++client = TestClient(app)
++
++def test_current_behavior():
++    response = client.get("/item")
++    print(f"Status: {response.status_code}")
++    print(f"Content: {response.content}")
++    print(f"JSON: {response.json()}")
++
++if __name__ == "__main__":
++    test_current_behavior()
+diff --git a/rewrite_routing.py b/rewrite_routing.py
+new file mode 100644
+index 00000000..cc5c31cd
+--- /dev/null
++++ b/rewrite_routing.py
+@@ -0,0 +1,47 @@
++with open("fastapi/routing.py", "r") as f:
++    content = f.read()
++
++# I'll just use a very simple replace on the problematic block.
++# I'll search for the block that contains the indentation error.
++
++# I'll replace everything from "                if solved_result.response.status_code:"
++# to "                response.headers.raw.extend(solved_result.response.headers.raw)"
++# with the correctly indented block.
++
++start_marker = "                if solved_result.response.status_code:"
++end_marker = "                response.headers.raw.extend(solved_result.response.headers.raw)"
++
++start_idx = content.find(start_marker)
++end_idx = content.find(end_marker)
++
++if start_idx != -1 and end_idx != -1:
++    replacement = r"""                if solved_result.response.status_code:
++                    response_args["status_code"] = solved_result.response.status_code
++                content = await serialize_response(
++                    field=response_field,
++                    response_content=raw_response,
++                    include=response_model_include,
++                    exclude=response_model_exclude,
++                    by_alias=response_model_by_alias,
++                    exclude_unset=response_model_exclude_unset,
++                    exclude_defaults=response_model_exclude_defaults,
++                    exclude_none=response_model_exclude_none,
++                    is_coroutine=is_coroutine,
++                    endpoint_ctx=endpoint_ctx,
++                )
++                if isinstance(content, bytes):
++                    response = actual_response_class(None, **response_args)
++                    response.body = content
++                else:
++                    response = actual_response_class(content, **response_args)
++                if not is_body_allowed_for_status_code(response.status_code):
++                    response.body = b""
++                response.headers.raw.extend(solved_result.response.headers.raw)"""
++    
++    end_pos = end_idx + len(end_marker)
++    new_content = content[:start_idx] + replacement + content[end_pos:]
++    with open("fastapi/routing.py", "w") as f:
++        f.write(new_content)
++    print("Fixed routing.py!")
++else:
++    print("Could not find markers")
+diff --git a/rewrite_v2.py b/rewrite_v2.py
+new file mode 100644
+index 00000000..048fca92
+--- /dev/null
++++ b/rewrite_v2.py
+@@ -0,0 +1,102 @@
++import re
++
++with open("fastapi/_compat/v2.py", "r") as f:
++    content = f.read()
++
++# The file is currently corrupted around the serialize method.
++# Let's try to find where the serialize method starts and ends and fix it.
++
++# Find the start of the serialize method
++# It starts with "    def serialize("
++# The signature ends with "    ) -> Any:"
++# Then it has some body.
++
++# Since I'm in a bad state, let's use a safer approach.
++# I'll search for the start of "def serialize(" and the start of "def __hash__("
++# and replace everything in between.
++
++start_pattern = r"    def serialize\("
++end_pattern = r"    def __hash__\(self\) -> int:"
++
++start_match = re.search(start_pattern, content)
++end_match = re.search(end_pattern, content)
++
++if start_match and end_match:
++    print("Found both markers")
++    # We want to keep the signature of serialize, but replace the body.
++    # Actually, let's just replace the whole thing from "def serialize(" to the line before "def __hash__".
++    
++    # First, find where the signature ends
++    sig_start = start_match.start()
++    # The signature ends at the first "):" after sig_start that is at the same indentation level? 
++    # No, just the first "):" after sig_start.
++    sig_end = content.find("):", sig_start) + 2
++    
++    new_body = r"""    ) -> Any:
++        # What calls this code passes a value that already called
++        # self._type_adapter.validate_python(value)
++        if mode == "json":
++            return self._type_adapter.dump_json(
++                value,
++                include=include,
++                exclude=exclude,
++                by_alias=by_alias,
++                exclude_unset=exclude_unset,
++                exclude_defaults=exclude_defaults,
++                exclude_none=exclude_none,
++            )
++        return self._type_adapter.dump_python(
++            value,
++            mode=mode,
++            include=include,
++            exclude=exclude,
++            by_alias=by_alias,
++            exclude_unset=exclude_unset,
++            exclude_defaults=exclude_defaults,
++            exclude_none=exclude_none,
++        )
++"""
++    # This is tricky because I don't know the exact signature. 
++    # I'll just reconstruct the whole function.
++    
++    full_func = r"""    def serialize(
++        self,
++        value: Any,
++        *,
++        mode: Literal["json", "python"] = "json",
++        include: IncEx | None = None,
++        exclude: IncEx | None = None,
++        by_alias: bool = True,
++        exclude_unset: bool = False,
++        exclude_defaults: bool = False,
++        exclude_none: bool = False,
++    ) -> Any:
++        # What calls this code passes a value that already called
++        # self._type_adapter.validate_python(value)
++        if mode == "json":
++            return self._type_adapter.dump_json(
++                value,
++                include=include,
++                exclude=exclude,
++                by_alias=by_alias,
++                exclude_unset=exclude_unset,
++                exclude_defaults=exclude_defaults,
++                exclude_none=exclude_none,
++            )
++        return self._type_adapter.dump_python(
++            value,
++            mode=mode,
++            include=include,
++            exclude=exclude,
++            by_alias=by_alias,
++            exclude_unset=exclude_unset,
++            exclude_defaults=exclude_defaults,
++            exclude_none=exclude_none,
++        )
++"""
++    new_content = content[:sig_start] + full_func + content[end_match.start():]
++    with open("fastapi/_compat/v2.py", "w") as f:
++        f.write(new_content)
++    print("Fixed!")
++else:
++    print("Could not find markers")
+diff --git a/test_json_response.py b/test_json_response.py
+new file mode 100644
+index 00000000..d36387f9
+--- /dev/null
++++ b/test_json_response.py
+@@ -0,0 +1,9 @@
++from starlette.responses import JSONResponse
++import json
++
++content = b'{"name": "test"}'
++try:
++    response = JSONResponse(content)
++    print("Success!")
++except Exception as e:
++    print(f"Error: {e}")
+diff --git a/test_pydantic_rust.py b/test_pydantic_rust.py
+new file mode 100644
+index 00000000..9c58ea81
+--- /dev/null
++++ b/test_pydantic_rust.py
+@@ -0,0 +1,23 @@
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++import json
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.get("/item", response_model=Item)
++def get_item():
++    return {"name": "test", "price": 10.0}
++
++client = TestClient(app)
++
++def test_behavior():
++    response = client.get("/item")
++    print(f"Response body: {response.content}")
++
++if __name__ == "__main__":
++    test_behavior()
+diff --git a/test_return_type.py b/test_return_type.py
+new file mode 100644
+index 00000000..7fdc355d
+--- /dev/null
++++ b/test_return_type.py
+@@ -0,0 +1,22 @@
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.get("/item")
++def get_item() -> Item:
++    return {"name": "test", "price": 10.0}
++
++client = TestClient(app)
++
++def test_return_type():
++    response = client.get("/item")
++    print(f"Response: {response.json()}")
++
++if __name__ == "__main__":
++    test_return_type()
+diff --git a/test_serialize_response.py b/test_serialize_response.py
+new file mode 100644
+index 00000000..ce1d37e0
+--- /dev/null
++++ b/test_serialize_response.py
+@@ -0,0 +1,24 @@
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++import json
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.get("/item")
++def get_item() -> Item:
++    return Item(name="test", price=10.0)
++
++client = TestClient(app)
++
++def test_behavior():
++    response = client.get("/item")
++    print(f"Response body: {response.content}")
++    print(f"Response json: {response.json()}")
++
++if __name__ == "__main__":
++    test_behavior()

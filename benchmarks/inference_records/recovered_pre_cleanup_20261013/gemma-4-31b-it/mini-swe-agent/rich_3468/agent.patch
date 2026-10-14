@@ -1,0 +1,291 @@
+diff --git a/fix_broken_pipe.py b/fix_broken_pipe.py
+new file mode 100644
+index 00000000..24cad652
+--- /dev/null
++++ b/fix_broken_pipe.py
+@@ -0,0 +1,28 @@
++import sys
++
++file_path = 'rich/console.py'
++with open(file_path, 'r') as f:
++    lines = f.readlines()
++
++# Original line numbers (1-indexed)
++try_start = 2013
++flush_end = 2068
++
++# Convert to 0-indexed
++try_start -= 1
++flush_end -= 1
++
++new_lines = lines[:try_start]
++new_lines.append("                    try:\n")
++
++# Indent the block from try_start to flush_end
++for i in range(try_start, flush_end + 1):
++    new_lines.append("    " + lines[i])
++
++new_lines.append("                    except BrokenPipeError:\n")
++new_lines.append("                        pass\n")
++
++new_lines.extend(lines[flush_end + 1:])
++
++with open(file_path, 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..b14cbf76
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,120 @@
++diff --git a/rich/console.py b/rich/console.py
++index ee543553..fbf9c540 100644
++--- a/rich/console.py
+++++ b/rich/console.py
++@@ -2010,62 +2010,65 @@ class Console:
++                     display(self._buffer, self._render_buffer(self._buffer[:]))
++                     del self._buffer[:]
++                 else:
++-                    if WINDOWS:
++-                        use_legacy_windows_render = False
++-                        if self.legacy_windows:
++-                            fileno = get_fileno(self.file)
++-                            if fileno is not None:
++-                                use_legacy_windows_render = (
++-                                    fileno in _STD_STREAMS_OUTPUT
++-                                )
++-
++-                        if use_legacy_windows_render:
++-                            from rich._win32_console import LegacyWindowsTerm
++-                            from rich._windows_renderer import legacy_windows_render
++-
++-                            buffer = self._buffer[:]
++-                            if self.no_color and self._color_system:
++-                                buffer = list(Segment.remove_color(buffer))
++-
++-                            legacy_windows_render(buffer, LegacyWindowsTerm(self.file))
+++                    try:
+++                        if WINDOWS:
+++                            use_legacy_windows_render = False
+++                            if self.legacy_windows:
+++                                fileno = get_fileno(self.file)
+++                                if fileno is not None:
+++                                    use_legacy_windows_render = (
+++                                        fileno in _STD_STREAMS_OUTPUT
+++                                    )
+++    
+++                            if use_legacy_windows_render:
+++                                from rich._win32_console import LegacyWindowsTerm
+++                                from rich._windows_renderer import legacy_windows_render
+++    
+++                                buffer = self._buffer[:]
+++                                if self.no_color and self._color_system:
+++                                    buffer = list(Segment.remove_color(buffer))
+++    
+++                                legacy_windows_render(buffer, LegacyWindowsTerm(self.file))
+++                            else:
+++                                # Either a non-std stream on legacy Windows, or modern Windows.
+++                                text = self._render_buffer(self._buffer[:])
+++                                # https://bugs.python.org/issue37871
+++                                # https://github.com/python/cpython/issues/82052
+++                                # We need to avoid writing more than 32Kb in a single write, due to the above bug
+++                                write = self.file.write
+++                                # Worse case scenario, every character is 4 bytes of utf-8
+++                                MAX_WRITE = 32 * 1024 // 4
+++                                try:
+++                                    if len(text) <= MAX_WRITE:
+++                                        write(text)
+++                                    else:
+++                                        batch: List[str] = []
+++                                        batch_append = batch.append
+++                                        size = 0
+++                                        for line in text.splitlines(True):
+++                                            if size + len(line) > MAX_WRITE and batch:
+++                                                write("".join(batch))
+++                                                batch.clear()
+++                                                size = 0
+++                                            batch_append(line)
+++                                            size += len(line)
+++                                        if batch:
+++                                            write("".join(batch))
+++                                            batch.clear()
+++                                except UnicodeEncodeError as error:
+++                                    error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+++                                    raise
++                         else:
++-                            # Either a non-std stream on legacy Windows, or modern Windows.
++                             text = self._render_buffer(self._buffer[:])
++-                            # https://bugs.python.org/issue37871
++-                            # https://github.com/python/cpython/issues/82052
++-                            # We need to avoid writing more than 32Kb in a single write, due to the above bug
++-                            write = self.file.write
++-                            # Worse case scenario, every character is 4 bytes of utf-8
++-                            MAX_WRITE = 32 * 1024 // 4
++                             try:
++-                                if len(text) <= MAX_WRITE:
++-                                    write(text)
++-                                else:
++-                                    batch: List[str] = []
++-                                    batch_append = batch.append
++-                                    size = 0
++-                                    for line in text.splitlines(True):
++-                                        if size + len(line) > MAX_WRITE and batch:
++-                                            write("".join(batch))
++-                                            batch.clear()
++-                                            size = 0
++-                                        batch_append(line)
++-                                        size += len(line)
++-                                    if batch:
++-                                        write("".join(batch))
++-                                        batch.clear()
+++                                self.file.write(text)
++                             except UnicodeEncodeError as error:
++                                 error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
++                                 raise
++-                    else:
++-                        text = self._render_buffer(self._buffer[:])
++-                        try:
++-                            self.file.write(text)
++-                        except UnicodeEncodeError as error:
++-                            error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
++-                            raise
++-
++-                    self.file.flush()
+++    
+++                        self.file.flush()
+++                    except BrokenPipeError:
+++                        pass
++                     del self._buffer[:]
++ 
++     def _render_buffer(self, buffer: Iterable[Segment]) -> str:
+diff --git a/reproduce_broken_pipe.py b/reproduce_broken_pipe.py
+new file mode 100644
+index 00000000..533c0db1
+--- /dev/null
++++ b/reproduce_broken_pipe.py
+@@ -0,0 +1,5 @@
++from rich.console import Console
++
++console = Console()
++for i in range(10000):
++    console.print(f"Line {i}")
+diff --git a/rich/console.py b/rich/console.py
+index ee543553..fbf9c540 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -2010,62 +2010,65 @@ class Console:
+                     display(self._buffer, self._render_buffer(self._buffer[:]))
+                     del self._buffer[:]
+                 else:
+-                    if WINDOWS:
+-                        use_legacy_windows_render = False
+-                        if self.legacy_windows:
+-                            fileno = get_fileno(self.file)
+-                            if fileno is not None:
+-                                use_legacy_windows_render = (
+-                                    fileno in _STD_STREAMS_OUTPUT
+-                                )
+-
+-                        if use_legacy_windows_render:
+-                            from rich._win32_console import LegacyWindowsTerm
+-                            from rich._windows_renderer import legacy_windows_render
+-
+-                            buffer = self._buffer[:]
+-                            if self.no_color and self._color_system:
+-                                buffer = list(Segment.remove_color(buffer))
+-
+-                            legacy_windows_render(buffer, LegacyWindowsTerm(self.file))
++                    try:
++                        if WINDOWS:
++                            use_legacy_windows_render = False
++                            if self.legacy_windows:
++                                fileno = get_fileno(self.file)
++                                if fileno is not None:
++                                    use_legacy_windows_render = (
++                                        fileno in _STD_STREAMS_OUTPUT
++                                    )
++    
++                            if use_legacy_windows_render:
++                                from rich._win32_console import LegacyWindowsTerm
++                                from rich._windows_renderer import legacy_windows_render
++    
++                                buffer = self._buffer[:]
++                                if self.no_color and self._color_system:
++                                    buffer = list(Segment.remove_color(buffer))
++    
++                                legacy_windows_render(buffer, LegacyWindowsTerm(self.file))
++                            else:
++                                # Either a non-std stream on legacy Windows, or modern Windows.
++                                text = self._render_buffer(self._buffer[:])
++                                # https://bugs.python.org/issue37871
++                                # https://github.com/python/cpython/issues/82052
++                                # We need to avoid writing more than 32Kb in a single write, due to the above bug
++                                write = self.file.write
++                                # Worse case scenario, every character is 4 bytes of utf-8
++                                MAX_WRITE = 32 * 1024 // 4
++                                try:
++                                    if len(text) <= MAX_WRITE:
++                                        write(text)
++                                    else:
++                                        batch: List[str] = []
++                                        batch_append = batch.append
++                                        size = 0
++                                        for line in text.splitlines(True):
++                                            if size + len(line) > MAX_WRITE and batch:
++                                                write("".join(batch))
++                                                batch.clear()
++                                                size = 0
++                                            batch_append(line)
++                                            size += len(line)
++                                        if batch:
++                                            write("".join(batch))
++                                            batch.clear()
++                                except UnicodeEncodeError as error:
++                                    error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
++                                    raise
+                         else:
+-                            # Either a non-std stream on legacy Windows, or modern Windows.
+                             text = self._render_buffer(self._buffer[:])
+-                            # https://bugs.python.org/issue37871
+-                            # https://github.com/python/cpython/issues/82052
+-                            # We need to avoid writing more than 32Kb in a single write, due to the above bug
+-                            write = self.file.write
+-                            # Worse case scenario, every character is 4 bytes of utf-8
+-                            MAX_WRITE = 32 * 1024 // 4
+                             try:
+-                                if len(text) <= MAX_WRITE:
+-                                    write(text)
+-                                else:
+-                                    batch: List[str] = []
+-                                    batch_append = batch.append
+-                                    size = 0
+-                                    for line in text.splitlines(True):
+-                                        if size + len(line) > MAX_WRITE and batch:
+-                                            write("".join(batch))
+-                                            batch.clear()
+-                                            size = 0
+-                                        batch_append(line)
+-                                        size += len(line)
+-                                    if batch:
+-                                        write("".join(batch))
+-                                        batch.clear()
++                                self.file.write(text)
+                             except UnicodeEncodeError as error:
+                                 error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+                                 raise
+-                    else:
+-                        text = self._render_buffer(self._buffer[:])
+-                        try:
+-                            self.file.write(text)
+-                        except UnicodeEncodeError as error:
+-                            error.reason = f"{error.reason}\n*** You may need to add PYTHONIOENCODING=utf-8 to your environment ***"
+-                            raise
+-
+-                    self.file.flush()
++    
++                        self.file.flush()
++                    except BrokenPipeError:
++                        pass
+                     del self._buffer[:]
+ 
+     def _render_buffer(self, buffer: Iterable[Segment]) -> str:

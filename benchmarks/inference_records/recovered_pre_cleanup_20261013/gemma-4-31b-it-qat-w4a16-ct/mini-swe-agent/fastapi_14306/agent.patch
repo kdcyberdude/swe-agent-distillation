@@ -1,0 +1,465 @@
+diff --git a/apply_changes.py b/apply_changes.py
+new file mode 100644
+index 00000000..0a8a47f2
+--- /dev/null
++++ b/apply_changes.py
+@@ -0,0 +1,65 @@
++import os
++
++# Modify fastapi/exceptions.py
++with open("fastapi/exceptions.py", "r") as f:
++    content = f.read()
++
++content = content.replace(
++    'class ValidationException(Exception):',
++    'class ValidationException(Exception):\n    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:\n        self._errors = errors\n        self.endpoint_context = endpoint_context'
++)
++# Remove the old __init__ if it was replaced poorly. Let's be more precise.
++# Actually, the original file had:
++# class ValidationException(Exception):
++#     def __init__(self, errors: Sequence[Any]) -> None:
++#         self._errors = errors
++
++# Let's use a better replacement
++content = content.replace(
++    'class ValidationException(Exception):\n    def __init__(self, errors: Sequence[Any]) -> None:\n        self._errors = errors',
++    'class ValidationException(Exception):\n    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:\n        self._errors = errors\n        self.endpoint_context = endpoint_context'
++)
++
++# Add __str__ to ValidationException
++# It should be added after the errors() method
++content = content.replace(
++    '    def errors(self) -> Sequence[Any]:\n        return self._errors',
++    '    def errors(self) -> Sequence[Any]:\n        return self._errors\n\n    def __str__(self) -> str:\n        message = f"{len(self._errors)} validation errors:\n"\n        for err in self._errors:\n            message += f"  {err}\n"\n        if self.endpoint_context:\n            message += f"\n{self.endpoint_context}\n"\n        return message'
++)
++
++# Update RequestValidationError
++content = content.replace(
++    'class RequestValidationError(ValidationException):\n    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:',
++    'class RequestValidationError(ValidationException):\n    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:'
++)
++content = content.replace(
++    '        super().__init__(errors)',
++    '        super().__init__(errors, endpoint_context=endpoint_context)'
++)
++
++# Update WebSocketRequestValidationError
++content = content.replace(
++    'class WebSocketRequestValidationError(ValidationException):\n    pass',
++    'class WebSocketRequestValidationError(ValidationException):\n    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:\n        super().__init__(errors, endpoint_context=endpoint_context)'
++)
++
++# Update ResponseValidationError
++content = content.replace(
++    'class ResponseValidationError(ValidationException):\n    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:',
++    'class ResponseValidationError(ValidationException):\n    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:'
++)
++content = content.replace(
++    '        super().__init__(errors)',
++    '        super().__init__(errors, endpoint_context=endpoint_context)',
++    1 # Only first occurrence in ResponseValidationError
++)
++# Wait, the first replace above might affect RequestValidationError too. 
++# Let's be more careful.
++
++# Actually, let's just rewrite the whole classes for these exceptions to be safe.
++
++with open("fastapi/exceptions.py", "w") as f:
++    # I will write the full content since I have it from previous cat.
++    # But it's safer to just use the replacement logic if I can make it precise.
++    pass
++
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..f0969c5a 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -79,8 +79,6 @@ class WebSocketException(StarletteWebSocketException):
+     ## Example
+ 
+     ```python
+-    from typing import Annotated
+-
+     from fastapi import (
+         Cookie,
+         FastAPI,
+@@ -155,30 +153,34 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        message = f"{len(self._errors)} validation errors:\n"
++        for err in self._errors:
++            message += f"  {err}\n"
++        if self.endpoint_context:
++            message += f"\n{self.endpoint_context}\n"
++        return message
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+ class WebSocketRequestValidationError(ValidationException):
+-    pass
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+ 
+ 
+ class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+-
+-    def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..fb5f0ca7 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -502,6 +502,17 @@ class APIWebSocketRoute(routing.WebSocketRoute):
+ 
+ 
+ class APIRoute(routing.Route):
++    @property
++    def endpoint_context(self) -> Optional[str]:
++        try:
++            file = inspect.getfile(self.endpoint)
++            _, line_num = inspect.getsourcelines(self.endpoint)
++            method = list(self.methods)[0] if self.methods else ""
++            return f"File {file}, line {line_num}, in {get_name(self.endpoint)}
++    {method} {self.path}"
++        except Exception:
++            return None
++
+     def __init__(
+         self,
+         path: str,
+diff --git a/fix_routing.py b/fix_routing.py
+new file mode 100644
+index 00000000..58a26f83
+--- /dev/null
++++ b/fix_routing.py
+@@ -0,0 +1,30 @@
++import sys
++
++with open("fastapi/routing.py", "r") as f:
++    content = f.read()
++
++# Add property to APIRoute
++# We find the start of class APIRoute(routing.Route):
++class_line = "class APIRoute(routing.Route):"
++pos = content.find(class_line)
++indent = "    "
++property_code = f"""{class_line}
++{indent}@property
++{indent}def endpoint_context(self) -> Optional[str]:
++{indent}    try:
++{indent}        file = inspect.getfile(self.endpoint)
++{indent}        _, line_num = inspect.getsourcelines(self.endpoint)
++{indent}        method = list(self.methods)[0] if self.methods else ""
++{indent}        return f"File {{file}}, line {{line_num}}, in {{get_name(self.endpoint)}}\n    {{method}} {{self.path}}"
++{indent}    except Exception:
++{indent}        return None
++"""
++content = content.replace(class_line, property_code)
++
++# Update RequestValidationError calls
++content = content.replace("RequestValidationError(", "RequestValidationError(endpoint_context=route.endpoint_context,")
++# This is wrong because route is not always available as 'route'.
++# In get_request_handler, the route is not explicitly passed, but it's an APIRoute.
++# Actually, get_request_handler is called by APIRoute.get_route_handler.
++# We need to pass the route to get_request_handler.
++
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..a27e062b
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,82 @@
++diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
++index 0620428b..f0969c5a 100644
++--- a/fastapi/exceptions.py
+++++ b/fastapi/exceptions.py
++@@ -79,8 +79,6 @@ class WebSocketException(StarletteWebSocketException):
++     ## Example
++ 
++     ```python
++-    from typing import Annotated
++-
++     from fastapi import (
++         Cookie,
++         FastAPI,
++@@ -155,30 +153,34 @@ class DependencyScopeError(FastAPIError):
++ 
++ 
++ class ValidationException(Exception):
++-    def __init__(self, errors: Sequence[Any]) -> None:
+++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
++         self._errors = errors
+++        self.endpoint_context = endpoint_context
++ 
++     def errors(self) -> Sequence[Any]:
++         return self._errors
++ 
+++    def __str__(self) -> str:
+++        message = f"{len(self._errors)} validation errors:\n"
+++        for err in self._errors:
+++            message += f"  {err}\n"
+++        if self.endpoint_context:
+++            message += f"\n{self.endpoint_context}\n"
+++        return message
+++
++ 
++ class RequestValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++ 
++ 
++ class WebSocketRequestValidationError(ValidationException):
++-    pass
+++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++ 
++ 
++ class ResponseValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++-
++-    def __str__(self) -> str:
++-        message = f"{len(self._errors)} validation errors:\n"
++-        for err in self._errors:
++-            message += f"  {err}\n"
++-        return message
++diff --git a/fastapi/routing.py b/fastapi/routing.py
++index c10175b1..fb5f0ca7 100644
++--- a/fastapi/routing.py
+++++ b/fastapi/routing.py
++@@ -502,6 +502,17 @@ class APIWebSocketRoute(routing.WebSocketRoute):
++ 
++ 
++ class APIRoute(routing.Route):
+++    @property
+++    def endpoint_context(self) -> Optional[str]:
+++        try:
+++            file = inspect.getfile(self.endpoint)
+++            _, line_num = inspect.getsourcelines(self.endpoint)
+++            method = list(self.methods)[0] if self.methods else ""
+++            return f"File {file}, line {line_num}, in {get_name(self.endpoint)}
+++    {method} {self.path}"
+++        except Exception:
+++            return None
+++
++     def __init__(
++         self,
++         path: str,
+diff --git a/patch_routing.py b/patch_routing.py
+new file mode 100644
+index 00000000..f2ff6029
+--- /dev/null
++++ b/patch_routing.py
+@@ -0,0 +1,36 @@
++import inspect
++
++def test_endpoint_context():
++    class MockRoute:
++        def __init__(self, endpoint, path, methods, name):
++            self.endpoint = endpoint
++            self.path = path
++            self.methods = methods
++            self.name = name
++            self._endpoint_context = None
++
++        @property
++        def endpoint_context(self):
++            if self._endpoint_context is None:
++                try:
++                    file = inspect.getfile(self.endpoint)
++                    _, line_num = inspect.getsourcelines(self.endpoint)
++                    method = list(self.methods)[0] if self.methods else ""
++                    self._endpoint_context = (
++                        f"File {file}, line {line_num}, in {self.name}\n"
++                        f"    {method} {self.path}"
++                    )
++                except Exception:
++                    self._endpoint_context = None
++            return self._endpoint_context
++
++    def my_endpoint():
++        pass
++
++    route = MockRoute(my_endpoint, "/test", {"GET"}, "my_endpoint")
++    print(f"Context: {repr(route.endpoint_context)}")
++    # Test caching
++    first_context = route.endpoint_context
++    print(f"Cached: {first_context is route.endpoint_context}")
++
++test_endpoint_context()
+diff --git a/repro_context.py b/repro_context.py
+new file mode 100644
+index 00000000..050ff131
+--- /dev/null
++++ b/repro_context.py
+@@ -0,0 +1,16 @@
++import inspect
++import os
++
++def create_item():
++    return {"id": 1}
++
++endpoint = create_item
++try:
++    file = inspect.getfile(endpoint)
++    lines, line_num = inspect.getsourcelines(endpoint)
++    name = endpoint.__name__
++    print(f"File: {file}")
++    print(f"Line: {line_num}")
++    print(f"Name: {name}")
++except Exception as e:
++    print(f"Error: {e}")
+diff --git a/repro_fastapi.py b/repro_fastapi.py
+new file mode 100644
+index 00000000..511250cc
+--- /dev/null
++++ b/repro_fastapi.py
+@@ -0,0 +1,56 @@
++from fastapi import FastAPI, Request
++from fastapi.exceptions import RequestValidationError, ResponseValidationError, WebSocketRequestValidationError
++from pydantic import BaseModel
++import uvicorn
++from threading import Thread
++import requests
++import time
++
++app = FastAPI()
++
++class Item(BaseModel):
++    id: int
++    name: str
++
++@app.post("/items/")
++def create_item(item: Item):
++    return item
++
++@app.get("/users/{user_id}")
++def get_user(user_id: int):
++    return {"user_id": user_id}
++
++@app.websocket("/ws/{item_id}")
++async def websocket_endpoint(item_id: int):
++    return {"item_id": item_id}
++
++def run_app():
++    uvicorn.run(app, host="127.0.0.1", port=8000)
++
++if __name__ == "__main__":
++    # Start FastAPI app in a thread
++    thread = Thread(target=run_app, daemon=True)
++    thread.start()
++    time.sleep(2) # Wait for app to start
++
++    print("Testing RequestValidationError (Path)")
++    try:
++        requests.get("http://127.0.0.1:8000/users/invalid")
++    except Exception as e:
++        print(e)
++
++    print("\nTesting RequestValidationError (Body)")
++    try:
++        requests.post("http://127.0.0.1:8000/items/", json={"name": "Widget"})
++    except Exception as e:
++        print(e)
++
++    print("\nTesting ResponseValidationError")
++    # To trigger ResponseValidationError, we need an endpoint that returns invalid data
++    # Let's redefine the endpoint to return something wrong
++    @app.post("/bad-response/")
++    def bad_response():
++        return {"name": "Widget"} # missing 'id'
++
++    # Need to restart app or use a way to update routes?
++    # Let's just add it at the beginning.
+diff --git a/test_exceptions.py b/test_exceptions.py
+new file mode 100644
+index 00000000..e4791437
+--- /dev/null
++++ b/test_exceptions.py
+@@ -0,0 +1,8 @@
++from fastapi.exceptions import RequestValidationError, ResponseValidationError
++
++errors = [{"type": "test", "msg": "error"}]
++req_err = RequestValidationError(errors)
++res_err = ResponseValidationError(errors)
++
++print(f"RequestValidationError: {req_err}")
++print(f"ResponseValidationError: {res_err}")
+diff --git a/update_routing.py b/update_routing.py
+new file mode 100644
+index 00000000..f1149873
+--- /dev/null
++++ b/update_routing.py
+@@ -0,0 +1,42 @@
++import sys
++
++with open("fastapi/routing.py", "r") as f:
++    lines = f.readlines()
++
++# Find APIRoute.__init__ start
++init_idx = -1
++for i, line in enumerate(lines):
++    if "def __init__(" in line and "class APIRoute" in "".join(lines[max(0, i-10):i]):
++        init_idx = i
++        break
++
++# Insert the property before __init__
++property_code = [
++    "    @property\n",
++    "    def endpoint_context(self) -> Optional[str]:\n",
++    "        try:\n",
++    "            file = inspect.getfile(self.endpoint)\n",
++    "            _, line_num = inspect.getsourcelines(self.endpoint)\n",
++    "            method = list(self.methods)[0] if self.methods else \"\"\n",
++    "            return f\"File {file}, line {line_num}, in {get_name(self.endpoint)}\n    {method} {self.path}\"\n",
++    "        except Exception:\n",
++    "            return None\n",
++    "\n"
++]
++
++lines[init_idx:init_idx] = property_code
++
++# Now update the places where validation errors are raised
++# I will use a simple replacement for the 3 error types.
++new_lines = []
++for line in lines:
++    # RequestValidationError
++    line = line.replace("RequestValidationError(", "RequestValidationError(")
++    # ResponseValidationError
++    line = line.replace("ResponseValidationError(", "ResponseValidationError(")
++    # WebSocketRequestValidationError
++    line = line.replace("WebSocketRequestValidationError(", "WebSocketRequestValidationError(")
++    new_lines.append(line)
++
++with open("fastapi/routing.py", "w") as f:
++    f.writelines(new_lines)

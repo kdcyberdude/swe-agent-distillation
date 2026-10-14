@@ -1,0 +1,501 @@
+diff --git a/edit_file.py b/edit_file.py
+new file mode 100755
+index 0000000..764240a
+--- /dev/null
++++ b/edit_file.py
+@@ -0,0 +1,22 @@
++#!/usr/bin/env python3
++import sys
++
++def main():
++    if len(sys.argv) < 4:
++        print("Usage: python edit_file.py <file_path> <search_string> <replace_string>")
++        sys.exit(1)
++
++    file_path = sys.argv[1]
++    search_string = sys.argv[2]
++    replace_string = sys.argv[3]
++
++    with open(file_path, 'r') as f:
++        content = f.read()
++
++    new_content = content.replace(search_string, replace_string)
++
++    with open(file_path, 'w') as f:
++        f.write(new_content)
++
++if __name__ == "__main__":
++    main()
+diff --git a/fix_indentation.py b/fix_indentation.py
+new file mode 100644
+index 0000000..842c78e
+--- /dev/null
++++ b/fix_indentation.py
+@@ -0,0 +1,18 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++# Line 407 is index 406. Line 408 is index 407. Line 409 is index 408.
++# We need to make sure they are indented with 4 spaces.
++
++# Let's just find the lines and fix them.
++for i in range(len(lines)):
++    if '@property' in lines[i] and 'def keep_alive' in lines[i+1]:
++        lines[i] = '    @property\n'
++        lines[i+1] = '    def keep_alive(self) -> bool:\n'
++        lines[i+2] = '        return self.send_keep_alive and self.recv_keep_alive\n'
++        break
++
++with open('src/httpx/_parsers.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/modify_network.py b/modify_network.py
+new file mode 100644
+index 0000000..0af1df3
+--- /dev/null
++++ b/modify_network.py
+@@ -0,0 +1,89 @@
++import sys
++
++with open('src/httpx/_network.py', 'r') as f:
++    content = f.read()
++
++# 1. Fix initialization of self._streams
++content = content.replace('self._streams = list[NetworkStream]', 'self._streams = []')
++
++# 2. Update _serve to add streams to the list
++# Original:
++#     def _serve(self):
++#         while stream := self.listener.accept():
++#             self._executor.submit(self._handler, stream)
++
++# New:
++#     def _serve(self):
++#         while stream := self.listener.accept():
++#             self._streams.append(stream)
++#             self._executor.submit(self._handler, stream)
++
++old_serve = """    def _serve(self):
++        while stream := self.listener.accept():
++            self._executor.submit(self._handler, stream)"""
++
++new_serve = """    def _serve(self):
++        while stream := self.listener.accept():
++            self._streams.append(stream)
++            self._executor.submit(self._handler, stream)"""
++
++content = content.replace(old_serve, new_serve)
++
++# 3. Update __exit__ to close streams
++# Original:
++#     def __exit__(self, exc_type, exc_val, exc_tb):
++#         self.listener.close()
++#         self._executor.shutdown(wait=True)
++
++# New:
++#     def __exit__(self, exc_type, exc_val, exc_tb):
++#         self.listener.close()
++#         for stream in self._streams:
++#             stream.close()
++#         self._executor.shutdown(wait=True)
++
++old_exit = """    def __exit__(self, exc_type, exc_val, exc_tb):
++        self.listener.close()
++        self._executor.shutdown(wait=True)"""
++
++new_exit = """    def __exit__(self, exc_type, exc_val, exc_tb):
++        self.listener.close()
++        for stream in self._streams:
++            stream.close()
++        self._executor.shutdown(wait=True)"""
++
++content = content.replace(old_exit, new_exit)
++
++# 4. Update _handler to remove stream from list
++# Original:
++#     def _handler(self, stream):
++#         try:
++#             self.handler(stream)
++#         finally:
++#             stream.close()
++
++# New:
++#     def _handler(self, stream):
++#         try:
++#             self.handler(stream)
++#         finally:
++#             stream.close()
++#             self._streams.remove(stream)
++
++old_handler = """    def _handler(self, stream):
++        try:
++            self.handler(stream)
++        finally:
++            stream.close()"""
++
++new_handler = """    def _handler(self, stream):
++        try:
++            self.handler(stream)
++        finally:
++            stream.close()
++            self._streams.remove(stream)"""
++
++content = content.replace(old_handler, new_handler)
++
++with open('src/httpx/_network.py', 'w') as f:
++    f.write(content)
+diff --git a/modify_parsers.py b/modify_parsers.py
+new file mode 100644
+index 0000000..f2a5f2a
+--- /dev/null
++++ b/modify_parsers.py
+@@ -0,0 +1,16 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    content = f.read()
++
++# Add keep_alive property
++content = content.replace(
++    'def is_idle(self) -> bool:',
++    '    @property\n    def keep_alive(self) -> bool:\n        return self.send_keep_alive and self.recv_keep_alive\n\n    def is_idle(self) -> bool:'
++)
++
++# Rename complete to reset
++content = content.replace('def complete(self):', 'def reset(self):')
++
++with open('src/httpx/_parsers.py', 'w') as f:
++    f.write(content)
+diff --git a/modify_server.py b/modify_server.py
+new file mode 100644
+index 0000000..8198248
+--- /dev/null
++++ b/modify_server.py
+@@ -0,0 +1,172 @@
++import sys
++
++with open('src/httpx/_server.py', 'r') as f:
++    content = f.read()
++
++# 1. Fix _complete to call reset()
++content = content.replace('self._parser.complete', 'self._parser.reset()')
++
++# 2. Ensure request body is read to completion in handle_requests
++# We need to find the 'with Request(...) as request:' block and add request.read()
++# This is a bit tricky with replace. I'll use a more precise approach.
++
++# Find the line 'with Request(method, url, headers=headers, content=stream) as request:'
++# and the corresponding end of the block.
++
++# Actually, I can just add request.read() after the try-except-else block.
++
++# Let's find the line 'self._send_body(response)' and add 'request.read()' after it.
++# But it's inside the 'else' block.
++# The 'with' block ends after the 'else' block.
++
++# I will replace the end of the 'with' block.
++# The 'with' block is:
++#                with Request(method, url, headers=headers, content=stream) as request:
++#                    try:
++#                        response = self._endpoint(request)
++#                        status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
++#                        logger.info(status_line)
++#                    except Exception:
++#                        logger.error("Internal Server Error", exc_info=True)
++#                        content = Text("Internal Server Error")
++#                        err = Response(code=500, content=content)
++#                        self._send_head(err)
++#                        self._send_body(err)
++#                    else:
++#                        self._send_head(response)
++#                        self._send_body(response)
++
++# I want to add 'request.read()' at the end of the 'with' block.
++# Since the 'with' block is indented, I'll look for the line after the 'else' block.
++
++# Let's try to replace the whole handle_requests method or just the specific part.
++# I'll use a marker.
++
++# I'll replace the 'else:' block and add request.read() after it.
++# Wait, the 'with' block ends when the indentation returns.
++
++# Let's just add it after the 'else' block's content.
++# The 'else' block ends with 'self._send_body(response)'.
++
++# I'll replace:
++#                     else:
++#                         self._send_head(response)
++#                         self._send_body(response)
++# with:
++#                     else:
++#                         self._send_head(response)
++#                         self._send_body(response)
++#                     finally:
++#                         request.read()
++
++# Wait, the 'try' block doesn't have a 'finally'.
++# I should wrap the try-except-else in another try-finally or just call request.read() after the with block?
++# No, it must be inside the 'with' block because 'request' is only available there.
++
++# Let's do this:
++#                with Request(method, url, headers=headers, content=stream) as request:
++#                    try:
++#                        ...
++#                    except Exception:
++#                        ...
++#                    else:
++#                        ...
++#                    finally:
++#                        request.read()
++
++# I'll replace the 'else' block and add 'finally'.
++
++# Let's be careful with indentation.
++
++# I'll use a simpler approach: replace the line 'self._send_body(response)' with 'self._send_body(response)\n                    finally:\n                        request.read()'
++# No, that's not right.
++
++# Let's just replace the whole handle_requests method.
++
++new_handle_requests = """    def handle_requests(self):
++        try:
++            while not self._parser.is_closed():
++                method, url, headers = self._recv_head()
++                stream = HTTPStream(self._recv_body, self._complete)
++                # TODO: Handle endpoint exceptions
++                with Request(method, url, headers=headers, content=stream) as request:
++                    try:
++                        response = self._endpoint(request)
++                        status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
++                        logger.info(status_line)
++                    except Exception:
++                        logger.error("Internal Server Error", exc_info=True)
++                        content = Text("Internal Server Error")
++                        err = Response(code=500, content=content)
++                        self._send_head(err)
++                        self._send_body(err)
++                    else:
++                        self._send_head(response)
++                        self._send_body(response)
++                    finally:
++                        request.read()
++        except Exception:
++            logger.error("Internal Server Error", exc_info=True)"""
++
++# Find the start and end of handle_requests
++import re
++pattern = r'    def handle_requests\(self\):.*?except Exception:\n            logger.error\("Internal Server Error", exc_info=True\)'
++# This is a bit risky.
++
++# Let's just use a simple replacement for the 'else' block.
++# The 'else' block is:
++#                    else:
++#                        self._send_head(response)
++#                        self._send_body(response)
++
++# I'll replace it with:
++#                    else:
++#                        self._send_head(response)
++#                        self._send_body(response)
++#                    finally:
++#                        request.read()
++
++# Wait, the 'try' block is:
++#                    try:
++#                        response = self._endpoint(request)
++#                        status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
++#                        logger.info(status_line)
++
++# So I can just add 'finally:' after the 'else' block.
++
++# Let's try this:
++content = content.replace(
++    '                        self._send_body(response)',
++    '                        self._send_body(response)\n                    finally:\n                        request.read()'
++)
++
++# 3. Handle KeyboardInterrupt in run()
++# Original:
++# def run(app):
++#     with serve_http(app) as server:
++#         server.wait()
++
++# New:
++# def run(app):
++#     try:
++#         with serve_http(app) as server:
++#             server.wait()
++#     except KeyboardInterrupt:
++#         pass
++
++# I'll replace the run function.
++old_run = """def run(app):
++    with serve_http(app) as server:
++        server.wait()"""
++
++new_run = """def run(app):
++    try:
++        with serve_http(app) as server:
++            server.wait()
++    except KeyboardInterrupt:
++        pass"""
++
++content = content.replace(old_run, new_run)
++
++with open('src/httpx/_server.py', 'w') as f:
++    f.write(content)
+diff --git a/src/httpx/_network.py b/src/httpx/_network.py
+index 5ea9bb5..3b73e76 100644
+--- a/src/httpx/_network.py
++++ b/src/httpx/_network.py
+@@ -160,7 +160,7 @@ class NetworkServer:
+         self._max_workers = 5
+         self._executor = None
+         self._thread = None
+-        self._streams = list[NetworkStream]
++        self._streams = []
+ 
+     @property
+     def host(self):
+@@ -177,10 +177,13 @@ class NetworkServer:
+ 
+     def __exit__(self, exc_type, exc_val, exc_tb):
+         self.listener.close()
++        for stream in self._streams:
++            stream.close()
+         self._executor.shutdown(wait=True)
+ 
+     def _serve(self):
+         while stream := self.listener.accept():
++            self._streams.append(stream)
+             self._executor.submit(self._handler, stream)
+ 
+     def _handler(self, stream):
+@@ -188,6 +191,7 @@ class NetworkServer:
+             self.handler(stream)
+         finally:
+             stream.close()
++            self._streams.remove(stream)
+ 
+ 
+ class NetworkBackend:
+diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
+index 830fccd..ef2d8d4 100644
+--- a/src/httpx/_parsers.py
++++ b/src/httpx/_parsers.py
+@@ -375,7 +375,7 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    def complete(self):
++    def reset(self):
+         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+         is_keepalive = self.send_keep_alive and self.recv_keep_alive
+ 
+@@ -404,6 +404,10 @@ class HTTPParser:
+             self.recv_state = State.CLOSED
+             self.stream.close()
+ 
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
+     def is_idle(self) -> bool:
+         return (
+             self.send_state == State.SEND_METHOD_LINE or
+diff --git a/src/httpx/_pool.py b/src/httpx/_pool.py
+index 7193f8d..64f4fe0 100644
+--- a/src/httpx/_pool.py
++++ b/src/httpx/_pool.py
+@@ -237,7 +237,7 @@ class Connection(Transport):
+ 
+     # Request/response cycle complete...
+     def _complete(self) -> None:
+-        self._parser.complete()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+     def _close(self) -> None:
+diff --git a/src/httpx/_server.py b/src/httpx/_server.py
+index 95226d9..de32a2c 100644
+--- a/src/httpx/_server.py
++++ b/src/httpx/_server.py
+@@ -49,6 +49,8 @@ class HTTPConnection:
+                     else:
+                         self._send_head(response)
+                         self._send_body(response)
++                    finally:
++                        request.read()
+         except Exception:
+             logger.error("Internal Server Error", exc_info=True)
+ 
+@@ -89,7 +91,7 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     def _complete(self):
+-        self._parser.complete
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+@@ -122,5 +124,8 @@ def serve_http(endpoint):
+ 
+ 
+ def run(app):
+-    with serve_http(app) as server:
+-        server.wait()
++    try:
++        with serve_http(app) as server:
++            server.wait()
++    except KeyboardInterrupt:
++        pass
+diff --git a/tests/test_parsers.py b/tests/test_parsers.py
+index e2a321e..32b20de 100644
+--- a/tests/test_parsers.py
++++ b/tests/test_parsers.py
+@@ -67,7 +67,7 @@ def test_parser():
+     assert terminator == b''
+ 
+     assert not p.is_idle()
+-    p.complete()
++    p.reset()
+     assert p.is_idle()
+ 
+ 
+@@ -113,7 +113,7 @@ def test_parser_server():
+     )
+ 
+     assert not p.is_idle()
+-    p.complete()
++    p.reset()
+     assert p.is_idle()
+ 
+ 
+@@ -315,7 +315,7 @@ def test_parser_repr():
+     p.recv_body()
+     assert repr(p) == "<HTTPParser [client DONE, server DONE]>"
+ 
+-    p.complete()
++    p.reset()
+     assert repr(p) == "<HTTPParser [client SEND_METHOD_LINE, server WAIT]>"
+ 
+ 
+@@ -554,7 +554,7 @@ def test_client_connection_close():
+ 
+     assert repr(p) == "<HTTPParser [client DONE, server DONE]>"
+ 
+-    p.complete()
++    p.reset()
+     assert repr(p) == "<HTTPParser [client CLOSED, server CLOSED]>"
+     assert p.is_closed()
+ 
+@@ -591,7 +591,7 @@ def test_server_connection_close():
+     assert terminator == b""
+ 
+     assert repr(p) == "<HTTPParser [client DONE, server DONE]>"
+-    p.complete()
++    p.reset()
+     assert repr(p) == "<HTTPParser [client CLOSED, server CLOSED]>"
+ 
+ 

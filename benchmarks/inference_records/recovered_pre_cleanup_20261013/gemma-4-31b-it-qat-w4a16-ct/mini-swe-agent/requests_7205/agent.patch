@@ -1,0 +1,202 @@
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..7907d18b
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,13 @@
++diff --git a/src/requests/utils.py b/src/requests/utils.py
++index 4d3039b2..d113a6ff 100644
++--- a/src/requests/utils.py
+++++ b/src/requests/utils.py
++@@ -231,7 +231,7 @@ def get_netrc_auth(url, raise_errors=False):
++ 
++         try:
++             _netrc = netrc(netrc_path).authenticators(host)
++-            if _netrc:
+++            if _netrc and any(_netrc):
++                 # Return with login / password
++                 login_i = 0 if _netrc[0] else 1
++                 return (_netrc[login_i], _netrc[2])
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..cd186711
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,27 @@
++import os
++import tempfile
++from requests.utils import get_netrc_auth
++
++def test_empty_netrc_entry():
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
++        # Entry without username, account, or password
++        tmp.write("machine example.com\n")
++        tmp_path = tmp.name
++
++    try:
++        os.environ["NETRC"] = tmp_path
++        auth = get_netrc_auth("http://example.com")
++        print(f"Auth result: {auth!r}")
++        if auth == ('', ''):
++            print("Issue reproduced: returned ('', '') instead of None")
++        elif auth is None:
++            print("Issue not reproduced: returned None")
++        else:
++            print(f"Unexpected result: {auth!r}")
++    finally:
++        os.remove(tmp_path)
++        if "NETRC" in os.environ:
++            del os.environ["NETRC"]
++
++if __name__ == "__main__":
++    test_empty_netrc_entry()
+diff --git a/src/requests/utils.py b/src/requests/utils.py
+index 4d3039b2..d113a6ff 100644
+--- a/src/requests/utils.py
++++ b/src/requests/utils.py
+@@ -231,7 +231,7 @@ def get_netrc_auth(url, raise_errors=False):
+ 
+         try:
+             _netrc = netrc(netrc_path).authenticators(host)
+-            if _netrc:
++            if _netrc and any(_netrc):
+                 # Return with login / password
+                 login_i = 0 if _netrc[0] else 1
+                 return (_netrc[login_i], _netrc[2])
+diff --git a/test_logic.py b/test_logic.py
+new file mode 100644
+index 00000000..58f66730
+--- /dev/null
++++ b/test_logic.py
+@@ -0,0 +1,30 @@
++def get_netrc_auth_logic(_netrc):
++    if _netrc:
++        # Return with login / password
++        login_i = 0 if _netrc[0] else 1
++        return (_netrc[login_i], _netrc[2])
++    return None
++
++def get_netrc_auth_fixed_logic(_netrc):
++    if _netrc and any(_netrc):
++        # Return with login / password
++        login_i = 0 if _netrc[0] else 1
++        return (_netrc[login_i], _netrc[2])
++    return None
++
++cases = [
++    ("Empty", ('', '', '')),
++    ("Only login", ('user', '', '')),
++    ("Only account", ('', 'acc', '')),
++    ("Only password", ('', '', 'pass')),
++    ("Login and password", ('user', '', 'pass')),
++    ("Login and account", ('user', 'acc', '')),
++    ("Account and password", ('', 'acc', 'pass')),
++    ("All", ('user', 'acc', 'pass')),
++    ("None", None),
++]
++
++print(f"{'Case':<20} | {'Original':<15} | {'Fixed':<15}")
++print("-" * 55)
++for name, val in cases:
++    print(f"{name:<20} | {str(get_netrc_auth_logic(val)):<15} | {str(get_netrc_auth_fixed_logic(val)):<15}")
+diff --git a/test_netrc_debug.py b/test_netrc_debug.py
+new file mode 100644
+index 00000000..a45d5f68
+--- /dev/null
++++ b/test_netrc_debug.py
+@@ -0,0 +1,23 @@
++from netrc import netrc
++import tempfile
++import os
++
++def test_netrc_content(content, host):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
++        tmp.write(content)
++        tmp_path = tmp.name
++    try:
++        nr = netrc(tmp_path)
++        result = nr.authenticators(host)
++        print(f"Content: {repr(content)} -> Result: {result!r}")
++    finally:
++        os.remove(tmp_path)
++
++# Standard case: machine host login password
++test_netrc_content("machine example.com login password\n", "example.com")
++# Case with account: machine host login account password
++test_netrc_content("machine example.com login account password\n", "example.com")
++# Empty entry
++test_netrc_content("machine example.com\n", "example.com")
++# Only login
++test_netrc_content("machine example.com login\n", "example.com")
+diff --git a/test_netrc_exhaustive.py b/test_netrc_exhaustive.py
+new file mode 100644
+index 00000000..7238c3e8
+--- /dev/null
++++ b/test_netrc_exhaustive.py
+@@ -0,0 +1,21 @@
++import os
++import tempfile
++from requests.utils import get_netrc_auth
++
++def test_case(name, content, expected):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
++        tmp.write(content)
++        tmp_path = tmp.name
++
++    try:
++        os.environ["NETRC"] = tmp_path
++        auth = get_netrc_auth("http://example.com")
++        print(f"{name}: expected {expected!r}, got {auth!r} - {'PASS' if auth == expected else 'FAIL'}")
++    finally:
++        os.remove(tmp_path)
++        if "NETRC" in os.environ:
++            del os.environ["NETRC"]
++
++test_case("Empty entry", "machine example.com\n", None)
++test_case("Only login", "machine example.com login\n", ('', '')) # Wait, if netrc.authenticators returns ('', '', '') for "machine example.com login", then get_netrc_auth returns None.
++# Let me re-verify what netrc.authenticators returns for "machine example.com login"
+diff --git a/test_netrc_module.py b/test_netrc_module.py
+new file mode 100644
+index 00000000..53672ba7
+--- /dev/null
++++ b/test_netrc_module.py
+@@ -0,0 +1,18 @@
++from netrc import netrc
++import tempfile
++import os
++
++def test_netrc_content(content, host):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
++        tmp.write(content)
++        tmp_path = tmp.name
++    try:
++        nr = netrc(tmp_path)
++        print(f"Content: {repr(content)} -> Host: {host} -> Result: {nr.authenticators(host)!r}")
++    finally:
++        os.remove(tmp_path)
++
++test_netrc_content("machine example.com login password\n", "example.com")
++test_netrc_content("machine example.com login account password\n", "example.com")
++test_netrc_content("machine example.com\n", "example.com")
++test_netrc_content("machine example.com login\n", "example.com")
+diff --git a/test_netrc_real.py b/test_netrc_real.py
+new file mode 100644
+index 00000000..e2ff0af7
+--- /dev/null
++++ b/test_netrc_real.py
+@@ -0,0 +1,15 @@
++from netrc import netrc
++import tempfile
++import os
++
++def test_netrc_content(content, host):
++    with tempfile.NamedTemporaryFile(mode='w', delete=False) as tmp:
++        tmp.write(content)
++        tmp_path = tmp.name
++    try:
++        nr = netrc(tmp_path)
++        print(f"Content: {repr(content)} -> Result: {nr.authenticators(host)!r}")
++    finally:
++        os.remove(tmp_path)
++
++test_netrc_content("machine example.com login password\n", "example.com")

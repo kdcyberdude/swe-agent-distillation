@@ -1,0 +1,460 @@
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..346dbd4e 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -155,16 +155,34 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: str = "") -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        message = f"{len(self._errors)} validation errors:\n"
++        for err in self._errors:
++            message += f"  {err}\n"
++        if self.endpoint_context:
++            message += "\n"
++            for i, line in enumerate(self.endpoint_context.splitlines()):
++                indent = "  " if i == 0 else "    "
++                message += f"{indent}{line}\n"
++        return message
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(
++        self,
++        errors: Sequence[Any],
++        *,
++        body: Any = None,
++        endpoint_context: str = "",
++    ) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+@@ -173,12 +191,12 @@ class WebSocketRequestValidationError(ValidationException):
+ 
+ 
+ class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(
++        self,
++        errors: Sequence[Any],
++        *,
++        body: Any = None,
++        endpoint_context: str = "",
++    ) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+-
+-    def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..ce6a8fc3 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -212,6 +212,57 @@ def _merge_lifespan_context(
+     return merged_lifespan  # type: ignore[return-value]
+ 
+ 
++def get_endpoint_context(
++    endpoint: Callable[..., Any],
++    method: Optional[str] = None,
++    path: Optional[str] = None,
++) -> str:
++    """
++    Build a human-readable context string for an endpoint, for use in validation
++    error messages (in server logs).
++
++    It includes the filepath (clickable in IDEs) and line number of the endpoint
++    function, the function name, and, when available, the HTTP method and route path
++    (or, for websockets, the `WS` method and route path).
++
++    The endpoint-specific part is computed once and cached on the endpoint, so that
++    subsequent requests for the same endpoint don't pay any additional cost.
++    """
++    cache: Dict[Tuple[Optional[str], Optional[str]], str] = getattr(
++        endpoint, "_endpoint_context_cache", {}
++    )
++    cache_key = (method, path)
++    if cache_key in cache:
++        return cache[cache_key]
++
++    endpoint_name = get_name(endpoint)
++    # `inspect.unwrap` lets us find the original source location even if the
++    # endpoint is wrapped (for example, with `functools.wraps`).
++    try:
++        unwrapped = inspect.unwrap(endpoint)
++    except (ValueError, RecursionError):
++        unwrapped = endpoint
++    code = getattr(unwrapped, "__code__", None)
++    if code is not None:
++        location = f'File "{code.co_filename}", line {code.co_firstlineno}'
++    else:
++        location = "<unknown>"
++    context_lines = [f"{location}, in {endpoint_name}"]
++    if method and path:
++        context_lines.append(f"{method} {path}")
++    context = "\n".join(context_lines)
++
++    cache[cache_key] = context
++    try:
++        endpoint._endpoint_context_cache = cache
++    except (AttributeError, TypeError):  # pragma: no cover
++        # Some endpoints (for example objects with __slots__ or builtins) don't
++        # allow setting arbitrary attributes; that only disables caching, which
++        # is fine, so we ignore it.
++        pass
++    return context
++
++
+ async def serialize_response(
+     *,
+     field: Optional[ModelField] = None,
+@@ -223,6 +274,7 @@ async def serialize_response(
+     exclude_defaults: bool = False,
+     exclude_none: bool = False,
+     is_coroutine: bool = True,
++    endpoint_context: str = "",
+ ) -> Any:
+     if field:
+         errors = []
+@@ -246,7 +298,9 @@ async def serialize_response(
+             errors.append(errors_)
+         if errors:
+             raise ResponseValidationError(
+-                errors=_normalize_errors(errors), body=response_content
++                errors=_normalize_errors(errors),
++                body=response_content,
++                endpoint_context=endpoint_context,
+             )
+ 
+         if hasattr(field, "serialize"):
+@@ -300,6 +354,7 @@ def get_request_handler(
+     response_model_exclude_none: bool = False,
+     dependency_overrides_provider: Optional[Any] = None,
+     embed_body_fields: bool = False,
++    endpoint_context: str = "",
+ ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+     assert dependant.call is not None, "dependant.call must be a function"
+     is_coroutine = dependant.is_coroutine_callable
+@@ -355,6 +410,7 @@ def get_request_handler(
+                     }
+                 ],
+                 body=e.doc,
++                endpoint_context=endpoint_context,
+             )
+             raise validation_error from e
+         except HTTPException:
+@@ -414,6 +470,7 @@ def get_request_handler(
+                     exclude_defaults=response_model_exclude_defaults,
+                     exclude_none=response_model_exclude_none,
+                     is_coroutine=is_coroutine,
++                    endpoint_context=endpoint_context,
+                 )
+                 response = actual_response_class(content, **response_args)
+                 if not is_body_allowed_for_status_code(response.status_code):
+@@ -421,7 +478,9 @@ def get_request_handler(
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+         if errors:
+             validation_error = RequestValidationError(
+-                _normalize_errors(errors), body=body
++                _normalize_errors(errors),
++                body=body,
++                endpoint_context=endpoint_context,
+             )
+             raise validation_error
+ 
+@@ -436,6 +495,7 @@ def get_websocket_app(
+     dependant: Dependant,
+     dependency_overrides_provider: Optional[Any] = None,
+     embed_body_fields: bool = False,
++    endpoint_context: str = "",
+ ) -> Callable[[WebSocket], Coroutine[Any, Any, Any]]:
+     async def app(websocket: WebSocket) -> None:
+         async_exit_stack = websocket.scope.get("fastapi_inner_astack")
+@@ -451,7 +511,8 @@ def get_websocket_app(
+         )
+         if solved_result.errors:
+             raise WebSocketRequestValidationError(
+-                _normalize_errors(solved_result.errors)
++                _normalize_errors(solved_result.errors),
++                endpoint_context=endpoint_context,
+             )
+         assert dependant.call is not None, "dependant.call must be a function"
+         await dependant.call(**solved_result.values)
+@@ -491,6 +552,9 @@ class APIWebSocketRoute(routing.WebSocketRoute):
+                 dependant=self.dependant,
+                 dependency_overrides_provider=dependency_overrides_provider,
+                 embed_body_fields=self._embed_body_fields,
++                endpoint_context=get_endpoint_context(
++                    self.endpoint, method="WS", path=self.path_format
++                ),
+             )
+         )
+ 
+@@ -647,6 +711,11 @@ class APIRoute(routing.Route):
+         self.app = request_response(self.get_route_handler())
+ 
+     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
++        endpoint_context = get_endpoint_context(
++            self.endpoint,
++            method=sorted(self.methods)[0],
++            path=self.path_format,
++        )
+         return get_request_handler(
+             dependant=self.dependant,
+             body_field=self.body_field,
+@@ -661,6 +730,7 @@ class APIRoute(routing.Route):
+             response_model_exclude_none=self.response_model_exclude_none,
+             dependency_overrides_provider=self.dependency_overrides_provider,
+             embed_body_fields=self._embed_body_fields,
++            endpoint_context=endpoint_context,
+         )
+ 
+     def matches(self, scope: Scope) -> Tuple[Match, Scope]:
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..20c98d4a
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,227 @@
++diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
++index 0620428b..346dbd4e 100644
++--- a/fastapi/exceptions.py
+++++ b/fastapi/exceptions.py
++@@ -155,16 +155,34 @@ class DependencyScopeError(FastAPIError):
++ 
++ 
++ class ValidationException(Exception):
++-    def __init__(self, errors: Sequence[Any]) -> None:
+++    def __init__(self, errors: Sequence[Any], *, endpoint_context: str = "") -> None:
++         self._errors = errors
+++        self.endpoint_context = endpoint_context
++ 
++     def errors(self) -> Sequence[Any]:
++         return self._errors
++ 
+++    def __str__(self) -> str:
+++        message = f"{len(self._errors)} validation errors:\n"
+++        for err in self._errors:
+++            message += f"  {err}\n"
+++        if self.endpoint_context:
+++            message += "\n"
+++            for i, line in enumerate(self.endpoint_context.splitlines()):
+++                indent = "  " if i == 0 else "    "
+++                message += f"{indent}{line}\n"
+++        return message
+++
++ 
++ class RequestValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(
+++        self,
+++        errors: Sequence[Any],
+++        *,
+++        body: Any = None,
+++        endpoint_context: str = "",
+++    ) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++ 
++ 
++@@ -173,12 +191,12 @@ class WebSocketRequestValidationError(ValidationException):
++ 
++ 
++ class ResponseValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(
+++        self,
+++        errors: Sequence[Any],
+++        *,
+++        body: Any = None,
+++        endpoint_context: str = "",
+++    ) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++-
++-    def __str__(self) -> str:
++-        message = f"{len(self._errors)} validation errors:\n"
++-        for err in self._errors:
++-            message += f"  {err}\n"
++-        return message
++diff --git a/fastapi/routing.py b/fastapi/routing.py
++index c10175b1..ce6a8fc3 100644
++--- a/fastapi/routing.py
+++++ b/fastapi/routing.py
++@@ -212,6 +212,57 @@ def _merge_lifespan_context(
++     return merged_lifespan  # type: ignore[return-value]
++ 
++ 
+++def get_endpoint_context(
+++    endpoint: Callable[..., Any],
+++    method: Optional[str] = None,
+++    path: Optional[str] = None,
+++) -> str:
+++    """
+++    Build a human-readable context string for an endpoint, for use in validation
+++    error messages (in server logs).
+++
+++    It includes the filepath (clickable in IDEs) and line number of the endpoint
+++    function, the function name, and, when available, the HTTP method and route path
+++    (or, for websockets, the `WS` method and route path).
+++
+++    The endpoint-specific part is computed once and cached on the endpoint, so that
+++    subsequent requests for the same endpoint don't pay any additional cost.
+++    """
+++    cache: Dict[Tuple[Optional[str], Optional[str]], str] = getattr(
+++        endpoint, "_endpoint_context_cache", {}
+++    )
+++    cache_key = (method, path)
+++    if cache_key in cache:
+++        return cache[cache_key]
+++
+++    endpoint_name = get_name(endpoint)
+++    # `inspect.unwrap` lets us find the original source location even if the
+++    # endpoint is wrapped (for example, with `functools.wraps`).
+++    try:
+++        unwrapped = inspect.unwrap(endpoint)
+++    except (ValueError, RecursionError):
+++        unwrapped = endpoint
+++    code = getattr(unwrapped, "__code__", None)
+++    if code is not None:
+++        location = f'File "{code.co_filename}", line {code.co_firstlineno}'
+++    else:
+++        location = "<unknown>"
+++    context_lines = [f"{location}, in {endpoint_name}"]
+++    if method and path:
+++        context_lines.append(f"{method} {path}")
+++    context = "\n".join(context_lines)
+++
+++    cache[cache_key] = context
+++    try:
+++        endpoint._endpoint_context_cache = cache
+++    except (AttributeError, TypeError):  # pragma: no cover
+++        # Some endpoints (for example objects with __slots__ or builtins) don't
+++        # allow setting arbitrary attributes; that only disables caching, which
+++        # is fine, so we ignore it.
+++        pass
+++    return context
+++
+++
++ async def serialize_response(
++     *,
++     field: Optional[ModelField] = None,
++@@ -223,6 +274,7 @@ async def serialize_response(
++     exclude_defaults: bool = False,
++     exclude_none: bool = False,
++     is_coroutine: bool = True,
+++    endpoint_context: str = "",
++ ) -> Any:
++     if field:
++         errors = []
++@@ -246,7 +298,9 @@ async def serialize_response(
++             errors.append(errors_)
++         if errors:
++             raise ResponseValidationError(
++-                errors=_normalize_errors(errors), body=response_content
+++                errors=_normalize_errors(errors),
+++                body=response_content,
+++                endpoint_context=endpoint_context,
++             )
++ 
++         if hasattr(field, "serialize"):
++@@ -300,6 +354,7 @@ def get_request_handler(
++     response_model_exclude_none: bool = False,
++     dependency_overrides_provider: Optional[Any] = None,
++     embed_body_fields: bool = False,
+++    endpoint_context: str = "",
++ ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
++     assert dependant.call is not None, "dependant.call must be a function"
++     is_coroutine = dependant.is_coroutine_callable
++@@ -355,6 +410,7 @@ def get_request_handler(
++                     }
++                 ],
++                 body=e.doc,
+++                endpoint_context=endpoint_context,
++             )
++             raise validation_error from e
++         except HTTPException:
++@@ -414,6 +470,7 @@ def get_request_handler(
++                     exclude_defaults=response_model_exclude_defaults,
++                     exclude_none=response_model_exclude_none,
++                     is_coroutine=is_coroutine,
+++                    endpoint_context=endpoint_context,
++                 )
++                 response = actual_response_class(content, **response_args)
++                 if not is_body_allowed_for_status_code(response.status_code):
++@@ -421,7 +478,9 @@ def get_request_handler(
++                 response.headers.raw.extend(solved_result.response.headers.raw)
++         if errors:
++             validation_error = RequestValidationError(
++-                _normalize_errors(errors), body=body
+++                _normalize_errors(errors),
+++                body=body,
+++                endpoint_context=endpoint_context,
++             )
++             raise validation_error
++ 
++@@ -436,6 +495,7 @@ def get_websocket_app(
++     dependant: Dependant,
++     dependency_overrides_provider: Optional[Any] = None,
++     embed_body_fields: bool = False,
+++    endpoint_context: str = "",
++ ) -> Callable[[WebSocket], Coroutine[Any, Any, Any]]:
++     async def app(websocket: WebSocket) -> None:
++         async_exit_stack = websocket.scope.get("fastapi_inner_astack")
++@@ -451,7 +511,8 @@ def get_websocket_app(
++         )
++         if solved_result.errors:
++             raise WebSocketRequestValidationError(
++-                _normalize_errors(solved_result.errors)
+++                _normalize_errors(solved_result.errors),
+++                endpoint_context=endpoint_context,
++             )
++         assert dependant.call is not None, "dependant.call must be a function"
++         await dependant.call(**solved_result.values)
++@@ -491,6 +552,9 @@ class APIWebSocketRoute(routing.WebSocketRoute):
++                 dependant=self.dependant,
++                 dependency_overrides_provider=dependency_overrides_provider,
++                 embed_body_fields=self._embed_body_fields,
+++                endpoint_context=get_endpoint_context(
+++                    self.endpoint, method="WS", path=self.path_format
+++                ),
++             )
++         )
++ 
++@@ -647,6 +711,11 @@ class APIRoute(routing.Route):
++         self.app = request_response(self.get_route_handler())
++ 
++     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+++        endpoint_context = get_endpoint_context(
+++            self.endpoint,
+++            method=sorted(self.methods)[0],
+++            path=self.path_format,
+++        )
++         return get_request_handler(
++             dependant=self.dependant,
++             body_field=self.body_field,
++@@ -661,6 +730,7 @@ class APIRoute(routing.Route):
++             response_model_exclude_none=self.response_model_exclude_none,
++             dependency_overrides_provider=self.dependency_overrides_provider,
++             embed_body_fields=self._embed_body_fields,
+++            endpoint_context=endpoint_context,
++         )
++ 
++     def matches(self, scope: Scope) -> Tuple[Match, Scope]:

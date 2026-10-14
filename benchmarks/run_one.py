@@ -17,6 +17,8 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from retain_inference import retain_episode
+
 
 ROOT = Path(__file__).resolve().parents[1]
 IMAGE = "gemma-swe-sandbox:public"
@@ -826,6 +828,7 @@ def preserve_prior_attempt(run_dir: Path) -> Path | None:
         patch = command(["git", "diff", "--binary", "HEAD"], cwd=workspace)
         if patch.returncode == 0:
             (archive / "workspace.patch").write_text(patch.stdout)
+    retain_episode(archive)
     return archive
 
 
@@ -961,6 +964,7 @@ def main() -> None:
     run_dir.mkdir(parents=True, exist_ok=True)
     output = run_dir / "result.json"
     if output.exists() and not (args.force or args.force_resume):
+        cached_complete = False
         try:
             cached = json.loads(output.read_text())
             if cached.get("status") == "complete":
@@ -970,10 +974,13 @@ def main() -> None:
                     cached["grader_version"] = GRADER_VERSION
                     cached["grader_image_id"] = image_id
                     output.write_text(json.dumps(cached, indent=2))
-                print(output)
-                return
+                cached_complete = True
         except (OSError, json.JSONDecodeError):
             pass
+        if cached_complete:
+            retain_episode(run_dir)
+            print(output)
+            return
     prior_attempt = preserve_prior_attempt(run_dir)
     for name in ("context_requests.jsonl", "context_events.jsonl", "context_stats.json",
                  "training_calls.jsonl"):
@@ -1137,6 +1144,7 @@ def main() -> None:
         record["finished_at"] = datetime.now(timezone.utc).isoformat()
         record["elapsed_seconds"] = time.time() - started
         output.write_text(json.dumps(record, indent=2))
+        retain_episode(run_dir)
         if record.get("status") == "complete" and workspace and workspace.exists():
             shutil.rmtree(workspace, ignore_errors=True)
         print(output)

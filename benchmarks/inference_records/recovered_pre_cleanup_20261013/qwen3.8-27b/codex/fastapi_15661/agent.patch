@@ -1,0 +1,277 @@
+diff --git a/.github/workflows/release.yml b/.github/workflows/release.yml
+new file mode 100644
+index 000000000..3eb7477b9
+--- /dev/null
++++ b/.github/workflows/release.yml
+@@ -0,0 +1,51 @@
++name: Release
++
++on:
++  workflow_dispatch:
++    inputs:
++      version:
++        description: New release version, e.g. 0.137.0
++        required: true
++      debug_enabled:
++        description: 'Run the build with tmate debugging enabled (https://github.com/marketplace/actions/debugging-with-tmate)'
++        required: false
++        default: 'false'
++
++permissions: {}
++
++jobs:
++  release:
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    timeout-minutes: 5
++    steps:
++      - name: Dump GitHub context
++        env:
++          GITHUB_CONTEXT: ${{ toJson(github) }}
++        run: echo "$GITHUB_CONTEXT"
++      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
++        with:
++          # To allow the release script to push to the main branch
++          persist-credentials: true
++      - name: Set up Python
++        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
++        with:
++          python-version-file: ".python-version"
++      - name: Install uv
++        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
++        with:
++          # Before upgrading uv version, make sure astral-sh/setup-uv knows its checksum.
++          # See: https://github.com/astral-sh/setup-uv/issues/851#issuecomment-4282017837
++          version: "0.11.4"
++          enable-cache: "false"
++      # Allow debugging with tmate
++      - name: Setup tmate session
++        uses: mxschmitt/action-tmate@c0afd6f790e3a5564914980036ebf83216678101 # v3.23
++        if: ${{ github.event.inputs.debug_enabled == 'true' }}
++        with:
++          limit-access-to-actor: true
++      - name: Prepare release
++        env:
++          RELEASE_VERSION: ${{ inputs.version }}
++        run: uv run python scripts/release.py "$RELEASE_VERSION" --push
+diff --git a/docs/en/docs/management.md b/docs/en/docs/management.md
+index 740494768..3abe8749a 100644
+--- a/docs/en/docs/management.md
++++ b/docs/en/docs/management.md
+@@ -20,6 +20,20 @@ The people that help others the most in GitHub Discussions can become [**FastAPI
+ 
+ This is normally the best way to contribute to the project.
+ 
++## Releases
++
++Releases are prepared automatically. 👷
++
++When a new release is ready, run the release preparation script (or use the "Release" GitHub Action workflow):
++
++```bash
++uv run python scripts/release.py 0.137.0 --push
++```
++
++It updates the version in `fastapi/__init__.py`, adds the new release header with the date to `docs/en/docs/release-notes.md`, commits the changes, creates the release tag, and pushes them to the remote.
++
++Then GitHub creates the release and the "Publish" workflow builds and publishes the new version to PyPI. 🚀
++
+ ## External Help
+ 
+ External help is very much appreciated. There are many ways to [help](./help-fastapi.md). ☕️
+diff --git a/scripts/release.py b/scripts/release.py
+new file mode 100644
+index 000000000..fbb381c45
+--- /dev/null
++++ b/scripts/release.py
+@@ -0,0 +1,189 @@
++"""Prepare a new FastAPI release.
++
++Updates the version in `fastapi/__init__.py`, adds the new release header to
++`docs/en/docs/release-notes.md`, commits the changes, and creates the release
++tag. With `--push` it also pushes the commit and tag to the remote, so GitHub
++creates the release and `publish.yml` publishes the package to PyPI.
++
++Usage:
++    uv run python scripts/release.py 0.137.0
++    uv run python scripts/release.py 0.137.0 --push
++"""
++
++import argparse
++import re
++import subprocess
++import sys
++from datetime import date
++from pathlib import Path
++
++REPO_ROOT = Path(__file__).parent.parent.resolve()
++RELEASE_NOTES_FILE = REPO_ROOT / "docs" / "en" / "docs" / "release-notes.md"
++INIT_FILE = REPO_ROOT / "fastapi" / "__init__.py"
++
++LATEST_CHANGES_HEADER = "## Latest Changes"
++VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
++RELEASE_HEADER_PATTERN = re.compile(r"^## (\d+\.\d+\.\d+)\s*(\(.*\))?\s*$")
++INIT_VERSION_PATTERN = re.compile(r'__version__ = "(\d+\.\d+\.\d+)"')
++
++
++class ReleaseError(Exception):
++    """Raised when release preparation cannot be completed."""
++
++
++def version_tuple(version: str) -> tuple[int, ...]:
++    """Convert a version like `0.137.0` to a comparable tuple."""
++    return tuple(int(part) for part in version.split("."))
++
++
++def get_current_version(init_file: Path = INIT_FILE) -> str:
++    """Return the current version from `fastapi/__init__.py`."""
++    content = init_file.read_text(encoding="utf-8")
++    match = INIT_VERSION_PATTERN.search(content)
++    if not match:
++        raise ReleaseError(f"Could not find __version__ in {init_file}")
++    return match.group(1)
++
++
++def set_version(version: str, init_file: Path = INIT_FILE) -> None:
++    """Update the `__version__` value in `fastapi/__init__.py`."""
++    content = init_file.read_text(encoding="utf-8")
++    updated, replaced = INIT_VERSION_PATTERN.subn(
++        f'__version__ = "{version}"', content, count=1
++    )
++    if replaced == 0:
++        raise ReleaseError(f"Could not find __version__ in {init_file}")
++    init_file.write_text(updated, encoding="utf-8")
++    print(f"Updated version in {init_file}: {version}")
++
++
++def check_release_exists(
++    version: str, release_notes_file: Path = RELEASE_NOTES_FILE
++) -> None:
++    """Raise if the release header for the version already exists."""
++    for line in release_notes_file.read_text(encoding="utf-8").splitlines():
++        match = RELEASE_HEADER_PATTERN.match(line)
++        if match and match.group(1) == version:
++            raise ReleaseError(
++                f"Release {version} already exists in {release_notes_file}"
++            )
++
++
++def add_release_header(
++    version: str,
++    release_date: str,
++    release_notes_file: Path = RELEASE_NOTES_FILE,
++) -> None:
++    """Add the new release header below `## Latest Changes` in the release notes."""
++    check_release_exists(version, release_notes_file)
++    lines = release_notes_file.read_text(encoding="utf-8").splitlines(keepends=True)
++    try:
++        header_index = next(
++            index
++            for index, line in enumerate(lines)
++            if line.rstrip("\n") == LATEST_CHANGES_HEADER
++        )
++    except StopIteration:
++        raise ReleaseError(
++            f"Could not find {LATEST_CHANGES_HEADER!r} in {release_notes_file}"
++        ) from None
++    insert_index = header_index + 1
++    if insert_index < len(lines) and lines[insert_index].strip():
++        lines.insert(insert_index, "\n")
++    else:
++        insert_index += 1
++    lines.insert(insert_index, f"## {version} ({release_date})\n")
++    lines.insert(insert_index + 1, "\n")
++    release_notes_file.write_text("".join(lines), encoding="utf-8")
++    print(f"Added release header: ## {version} ({release_date})")
++
++
++def git(*args: str) -> str:
++    """Run a git command and return its stdout, raising on error."""
++    result = subprocess.run(
++        ["git", *args],
++        cwd=REPO_ROOT,
++        capture_output=True,
++        text=True,
++    )
++    if result.returncode != 0:
++        raise ReleaseError(
++            f"Command failed: git {' '.join(args)}\n{result.stderr.strip()}"
++        )
++    return result.stdout.strip()
++
++
++def commit_release(version: str) -> None:
++    """Commit the release version and notes changes."""
++    git("add", "docs/en/docs/release-notes.md", "fastapi/__init__.py")
++    git("commit", "-m", f"🔖 Release version {version}")
++    print(f"Committed: 🔖 Release version {version}")
++
++
++def create_tag(version: str) -> None:
++    """Create the release tag."""
++    git("tag", version)
++    print(f"Created tag: {version}")
++
++
++def push_release(version: str) -> None:
++    """Push the release commit and tag to the remote."""
++    branch = git("rev-parse", "--abbrev-ref", "HEAD")
++    git("push", "origin", f"{branch} {version}")
++    print(f"Pushed {branch} and tag {version} to origin")
++
++
++def prepare_release(
++    version: str,
++    release_date: str | None = None,
++    push: bool = False,
++) -> None:
++    """Prepare a new release: update version and notes, commit, tag, and push."""
++    if not VERSION_PATTERN.fullmatch(version):
++        raise ReleaseError(f"Invalid version: {version!r}, expected X.Y.Z")
++    current_version = get_current_version()
++    if version_tuple(version) < version_tuple(current_version):
++        raise ReleaseError(
++            f"New version {version} is not newer than the current version "
++            f"{current_version}"
++        )
++    check_release_exists(version)
++    date_str = release_date or date.today().isoformat()
++    set_version(version)
++    add_release_header(version, date_str)
++    commit_release(version)
++    create_tag(version)
++    if push:
++        push_release(version)
++    else:
++        print(
++            f"Run `git push origin <branch> {version}` to create the release "
++            "and publish to PyPI"
++        )
++
++
++def main() -> None:
++    parser = argparse.ArgumentParser(
++        description=(
++            "Prepare a new FastAPI release: update the version in "
++            "fastapi/__init__.py, add the release header to the release notes, "
++            "commit the changes, and create the release tag."
++        ),
++    )
++    parser.add_argument("version", help="New release version, e.g. 0.137.0")
++    parser.add_argument(
++        "--push",
++        action="store_true",
++        help="Push the commit and tag to origin",
++    )
++    args = parser.parse_args()
++    version = args.version.strip().removeprefix("v")
++    try:
++        prepare_release(version, push=args.push)
++    except ReleaseError as error:
++        print(f"Error: {error}", file=sys.stderr)
++        sys.exit(1)
++
++
++if __name__ == "__main__":
++    main()

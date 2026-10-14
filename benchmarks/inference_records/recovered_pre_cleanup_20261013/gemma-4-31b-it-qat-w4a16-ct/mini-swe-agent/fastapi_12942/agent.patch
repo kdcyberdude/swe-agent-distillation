@@ -1,0 +1,331 @@
+diff --git a/fastapi/_compat.py b/fastapi/_compat.py
+index 8ea5bf25..21ea1a23 100644
+--- a/fastapi/_compat.py
++++ b/fastapi/_compat.py
+@@ -590,6 +590,9 @@ def field_annotation_is_complex(annotation: Union[Type[Any], None]) -> bool:
+     if origin is Union or origin is UnionType:
+         return any(field_annotation_is_complex(arg) for arg in get_args(annotation))
+ 
++    if origin is Annotated:
++        return field_annotation_is_complex(get_args(annotation)[0])
++
+     return (
+         _annotation_is_complex(annotation)
+         or _annotation_is_complex(origin)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..4fd7e8c4
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,14 @@
++diff --git a/fastapi/_compat.py b/fastapi/_compat.py
++index 8ea5bf25..21ea1a23 100644
++--- a/fastapi/_compat.py
+++++ b/fastapi/_compat.py
++@@ -590,6 +590,9 @@ def field_annotation_is_complex(annotation: Union[Type[Any], None]) -> bool:
++     if origin is Union or origin is UnionType:
++         return any(field_annotation_is_complex(arg) for arg in get_args(annotation))
++ 
+++    if origin is Annotated:
+++        return field_annotation_is_complex(get_args(annotation)[0])
+++
++     return (
++         _annotation_is_complex(annotation)
++         or _annotation_is_complex(origin)
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..9d97f929
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,61 @@
++from typing import Any, Literal, Annotated
++from pydantic import BaseModel
++from fastapi import FastAPI, Body
++from fastapi.testclient import TestClient
++import pytest
++
++class Pie(BaseModel):
++    time_to_cook: int
++    num_ingredients: int
++
++class ApplePie(Pie):
++    fruit: Literal["apple"] = "apple"
++
++class PumpkinPie(Pie):
++    filling: Literal["pumpkin"] = "pumpkin"
++
++def get_discriminator_value(v: Any) -> str:
++    if isinstance(v, dict):
++        return v.get("fruit", v.get("filling"))
++    return getattr(v, "fruit", getattr(v, "filling", None))
++
++class Tag:
++    def __init__(self, value): self.value = value
++    def __repr__(self): return f"Tag({self.value})"
++
++class Discriminator:
++    def __init__(self, value): self.value = value
++    def __repr__(self): return f"Discriminator({self.value})"
++
++# The problematic type: Annotated nested inside Annotated
++Dessert = Annotated[
++    Annotated[ApplePie, Tag("apple")] | Annotated[PumpkinPie, Tag("pumpkin")],
++    Discriminator(get_discriminator_value),
++]
++
++app = FastAPI()
++@app.post("/dessert")
++async def dinner(dessert: Dessert) -> dict[str, Any]:
++    # Use a more generic way to dump the model
++    if hasattr(dessert, 'model_dump'):
++        return dessert.model_dump()
++    return dessert
++
++client = TestClient(app)
++
++def test_reproduce():
++    # FastAPI should recognize 'dessert' as Dessert (a union of Pydantic models),
++    # so it should be a Body parameter by default.
++    # If it's incorrectly recognized as a query parameter, the request will fail.
++    response = client.post("/dessert", json={"fruit": "apple", "time_to_cook": 10, "num_ingredients": 5})
++    print(f"Status code: {response.status_code}")
++    if response.status_code != 200:
++        print(f"Response JSON: {response.json()}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_reproduce()
++        print("Test passed!")
++    except Exception as e:
++        print(f"Test failed: {e}")
+diff --git a/test_complex.py b/test_complex.py
+new file mode 100644
+index 00000000..40d7e81e
+--- /dev/null
++++ b/test_complex.py
+@@ -0,0 +1,18 @@
++from typing import Annotated, Union, Literal
++from pydantic import BaseModel
++from fastapi._compat import field_annotation_is_complex
++
++class Pie(BaseModel):
++    time_to_cook: int
++    num_ingredients: int
++
++class ApplePie(Pie):
++    fruit: Literal["apple"] = "apple"
++
++class PumpkinPie(Pie):
++    filling: Literal["pumpkin"] = "pumpkin"
++
++# This is the type that should be complex
++type_annotation = Annotated[ApplePie, "tag"] | Annotated[PumpkinPie, "tag"]
++
++print(f"Is complex: {field_annotation_is_complex(type_annotation)}")
+diff --git a/test_complex_annotated.py b/test_complex_annotated.py
+new file mode 100644
+index 00000000..d8d73c3d
+--- /dev/null
++++ b/test_complex_annotated.py
+@@ -0,0 +1,22 @@
++from typing import Annotated, Union, Literal, get_origin, get_args
++from pydantic import BaseModel
++from fastapi._compat import field_annotation_is_complex
++
++class Pie(BaseModel):
++    time_to_cook: int
++    num_ingredients: int
++
++class ApplePie(Pie):
++    fruit: Literal["apple"] = "apple"
++
++class PumpkinPie(Pie):
++    filling: Literal["pumpkin"] = "pumpkin"
++
++def check(t):
++    print(f"Type: {t}, Complex: {field_annotation_is_complex(t)}")
++
++check(ApplePie)
++check(ApplePie | PumpkinPie)
++check(Annotated[ApplePie, "tag"])
++check(Annotated[ApplePie, "tag"] | Annotated[PumpkinPie, "tag"])
++check(Annotated[ApplePie | PumpkinPie, "tag"])
+diff --git a/test_complex_fixed.py b/test_complex_fixed.py
+new file mode 100644
+index 00000000..3a14d593
+--- /dev/null
++++ b/test_complex_fixed.py
+@@ -0,0 +1,11 @@
++from typing import Annotated, Union, Literal, get_origin, get_args
++from pydantic import BaseModel
++
++def field_annotation_is_complex_fixed(annotation):
++    origin = get_origin(annotation)
++    if origin is Union or (hasattr(dict, "__contains__") and origin is getattr(Union, "__origin__", None)) or (hasattr(int, "__class__") and origin is getattr(int, "__class__", None)): # This is a bit messy, let's use the actual types
++        pass
++    # Let's just use the logic from fastapi/_compat.py but add Annotated handling
++    return False
++
++# Wait, let me just rewrite the function logic and see if it works.
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 00000000..c3a0b57f
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,68 @@
++from typing import Annotated, Literal, List, Dict
++from pydantic import BaseModel
++from fastapi import FastAPI, Body
++from fastapi.testclient import TestClient
++
++class Pie(BaseModel):
++    time_to_cook: int
++    num_ingredients: int
++
++class ApplePie(Pie):
++    fruit: Literal["apple"] = "apple"
++
++class PumpkinPie(Pie):
++    filling: Literal["pumpkin"] = "pumpkin"
++
++app = FastAPI()
++
++@app.post("/apple")
++async def apple(dessert: Annotated[ApplePie, "tag"]):
++    return dessert.model_dump()
++
++@app.post("/union")
++async def union(dessert: Annotated[ApplePie, "tag"] | Annotated[PumpkinPie, "tag"]):
++    return dessert.model_dump()
++
++@app.post("/nested")
++async def nested(dessert: Annotated[Annotated[ApplePie | PumpkinPie, "inner"], "outer"]):
++    return dessert.model_dump()
++
++@app.post("/scalar")
++async def scalar(dessert: int):
++    return {"dessert": dessert}
++
++client = TestClient(app)
++
++def test_apple():
++    response = client.post("/apple", json={"fruit": "apple", "time_to_cook": 10, "num_ingredients": 5})
++    assert response.status_code == 200
++
++def test_union():
++    response = client.post("/union", json={"fruit": "apple", "time_to_cook": 10, "num_ingredients": 5})
++    assert response.status_code == 200
++    response = client.post("/union", json={"filling": "pumpkin", "time_to_cook": 10, "num_ingredients": 5})
++    assert response.status_code == 200
++
++def test_nested():
++    response = client.post("/nested", json={"fruit": "apple", "time_to_cook": 10, "num_ingredients": 5})
++    assert response.status_code == 200
++
++def test_scalar():
++    # This should still be a query param by default
++    response = client.post("/scalar", params={"dessert": 123})
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    import pytest
++    try:
++        test_apple()
++        print("test_apple passed")
++        test_union()
++        print("test_union passed")
++        test_nested()
++        print("test_nested passed")
++        test_scalar()
++        print("test_scalar passed")
++        print("All edge cases passed!")
++    except Exception as e:
++        print(f"Edge case failed: {e}")
+diff --git a/test_fix.py b/test_fix.py
+new file mode 100644
+index 00000000..4102a0b0
+--- /dev/null
++++ b/test_fix.py
+@@ -0,0 +1,81 @@
++from typing import Annotated, Union, Literal, get_origin, get_args
++from pydantic import BaseModel
++from collections.abc import Mapping
++from dataclasses import is_dataclass
++import typing_extensions
++
++# Mocking what's in fastapi/_compat.py
++def lenient_issubclass(cls, classes):
++    try:
++        return issubclass(cls, classes)
++    except TypeError:
++        return False
++
++def _annotation_is_sequence(annotation):
++    origin = get_origin(annotation)
++    if origin is list or origin is tuple or origin is set:
++        return True
++    return False
++
++def _annotation_is_complex(annotation):
++    return (
++        lenient_issubclass(annotation, (BaseModel, Mapping,)) # simplified
++        or _annotation_is_sequence(annotation)
++        or is_dataclass(annotation)
++    )
++
++def field_annotation_is_complex(annotation):
++    origin = get_origin(annotation)
++    if origin is Union or (hasattr(typing, "UnionType") and origin is types.UnionType):
++        return any(field_annotation_is_complex(arg) for arg in get_args(annotation))
++    
++    # Handle Annotated: unwrap it and check the inner type
++    if origin is Annotated:
++        return field_annotation_is_complex(get_args(annotation)[0])
++
++    return (
++        _annotation_is_complex(annotation)
++        or _annotation_is_complex(origin)
++        or hasattr(origin, "__pydantic_core_schema__")
++        or hasattr(origin, "__get_pydantic_core_schema__")
++    )
++
++import typing
++# Actually UnionType is in types module for Python 3.10+
++import types
++UnionType = getattr(types, "UnionType", None)
++
++def field_annotation_is_complex_v2(annotation):
++    origin = get_origin(annotation)
++    if origin is Union or (UnionType and origin is UnionType):
++        return any(field_annotation_is_complex_v2(arg) for arg in get_args(annotation))
++    
++    if origin is Annotated:
++        return field_annotation_is_complex_v2(get_args(annotation)[0])
++
++    return (
++        _annotation_is_complex(annotation)
++        or _annotation_is_complex(origin)
++        or hasattr(origin, "__pydantic_core_schema__")
++        or hasattr(origin, "__get_pydantic_core_schema__")
++    )
++
++class Pie(BaseModel):
++    time_to_cook: int
++    num_ingredients: int
++
++class ApplePie(Pie):
++    fruit: Literal["apple"] = "apple"
++
++class PumpkinPie(Pie):
++    filling: Literal["pumpkin"] = "pumpkin"
++
++def check(t):
++    print(f"Type: {t}, Complex: {field_annotation_is_complex_v2(t)}")
++
++print("Expecting True:")
++check(ApplePie)
++check(ApplePie | PumpkinPie)
++check(Annotated[ApplePie, "tag"])
++check(Annotated[ApplePie, "tag"] | Annotated[PumpkinPie, "tag"])
++check(Annotated[ApplePie | PumpkinPie, "tag"])

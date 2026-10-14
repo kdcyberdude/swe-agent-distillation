@@ -1,0 +1,205 @@
+diff --git a/edit_file.py b/edit_file.py
+new file mode 100644
+index 00000000..ea35fc83
+--- /dev/null
++++ b/edit_file.py
+@@ -0,0 +1,16 @@
++import sys
++
++def edit_file(filename, search_text, replace_text):
++    with open(filename, 'r') as f:
++        content = f.read()
++    
++    new_content = content.replace(search_text, replace_text)
++    
++    with open(filename, 'w') as f:
++        f.write(new_content)
++
++if __name__ == "__main__":
++    if len(sys.argv) != 4:
++        print("Usage: python edit_file.py <filename> <search_text> <replace_text>")
++        sys.exit(1)
++    edit_file(sys.argv[1], sys.argv[2], sys.argv[3])
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..3091dcf3 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -79,8 +79,6 @@ class WebSocketException(StarletteWebSocketException):
+     ## Example
+ 
+     ```python
+-    from typing import Annotated
+-
+     from fastapi import (
+         Cookie,
+         FastAPI,
+@@ -102,8 +100,7 @@ class WebSocketException(StarletteWebSocketException):
+             raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
+         await websocket.accept()
+         while True:
+-            data = await websocket.receive_text()
+-            await websocket.send_text(f"Session cookie is: {session}")
++            data = await websocket.receive_text(f"Session cookie is: {session}")
+             await websocket.send_text(f"Message text was: {data}, for item ID: {item_id}")
+     ```
+     """
+@@ -125,10 +122,10 @@ class WebSocketException(StarletteWebSocketException):
+                 """
+                 The reason to close the WebSocket connection.
+ 
+-                It is UTF-8-encoded data. The interpretation of the reason is up to the
+-                application, it is not specified by the WebSocket specification.
++                It is UTF-8-encoded data. The interpretation of the reason is up to
++                the application, and it is not specified by the WebSocket specification.
+ 
+-                It could contain text that could be human-readable or interpretable
++                It could contain human-readable or interpretable
+                 by the client code, etc.
+                 """
+             ),
+@@ -155,30 +152,34 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        message = f"{len(self._errors)} validation errors:\n"
++        for err in self._errors:
++            message += f"  {err}\n"
++        if self.endpoint_context:
++            message += f"\n  {self.endpoint_context}\n"
++        return message
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+ class WebSocketRequestValidationError(ValidationException):
+-    pass
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+ 
+ 
+ class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+-
+-    def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
+diff --git a/fastapi/utils.py b/fastapi/utils.py
+index b3b89ed2..89375bba 100644
+--- a/fastapi/utils.py
++++ b/fastapi/utils.py
+@@ -258,3 +258,30 @@ def get_value_or_default(
+         if not isinstance(item, DefaultPlaceholder):
+             return item
+     return first_item
++import inspect
++
++_ENDPOINT_CONTEXT_CACHE: Dict[Any, str] = {}
++
++def get_endpoint_context(route: "APIRoute") -> Optional[str]:
++    endpoint = route.endpoint
++    if endpoint in _ENDPOINT_CONTEXT_CACHE:
++        return _ENDPOINT_CONTEXT_CACHE[endpoint]
++    
++    try:
++        source_file = inspect.getfile(endpoint)
++        line_number = inspect.getsourcelines(endpoint)[1]
++        function_name = endpoint.__name__
++        
++        # We want to show the method and path
++        # route.methods is a set of methods
++        method = list(route.methods)[0] if route.methods else "UNKNOWN"
++        path = route.path_format
++        
++        context = (
++            f"File {source_file}, line {line_number}, in {function_name}\n"
++            f"    {method} {path}"
++        )
++        _ENDPOINT_CONTEXT_CACHE[endpoint] = context
++        return context
++    except Exception:
++        return None
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..28990473
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,58 @@
++from fastapi import FastAPI
++from fastapi.exceptions import RequestValidationError, ResponseValidationError, WebSocketRequestValidationError
++from pydantic import BaseModel
++import asyncio
++from httpx import AsyncClient, ASGITransport
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    id: int
++
++@app.post("/items/")
++async def create_item(item: Item):
++    return item
++
++@app.get("/items/{item_id}")
++async def get_item(item_id: int):
++    return {"item_id": item_id}
++
++@app.post("/response-error/", response_model=Item)
++async def response_error():
++    return {"name": "Widget"}
++
++async def test_request_validation_error():
++    async with AsyncClient(transport=ASGITransport(app=app), base_url="http://test") as ac:
++        # We want to see the exception, but FastAPI handles it.
++        # To see it, we can try to trigger it in a way that it's not caught by the exception handler.
++        # Or we can just manually raise it to see the __str__ output.
++        print("\n--- RequestValidationError ---")
++        try:
++            # This is a bit hacky, but we can trigger it by calling the route handler directly
++            # Find the route
++            route = app.routes[1] # /items/
++            # We can't easily call the route handler directly because it's a complex ASGI app
++            # But we can just manually raise the exception with some data
++            raise RequestValidationError([{"type": "missing", "loc": ("body", "name"), "msg": "Field required", "input": {}}])
++        except RequestValidationError as exc:
++            print(str(exc))
++
++async def test_response_validation_error():
++    print("\n--- ResponseValidationError ---")
++    try:
++        raise ResponseValidationError([{"type": "missing", "loc": ("response", "id"), "msg": "Field required", "input": {"name": "Widget"}}], body={"name": "Widget"})
++    except ResponseValidationError as exc:
++        print(str(exc))
++
++async def test_websocket_validation_error():
++    print("\n--- WebSocketRequestValidationError ---")
++    try:
++        raise WebSocketRequestValidationError([{"type": "missing", "loc": ("body", "name"), "msg": "Field required", "input": {}}])
++    except WebSocketRequestValidationError as exc:
++        print(str(exc))
++
++if __name__ == "__main__":
++    asyncio.run(test_request_validation_error())
++    asyncio.run(test_response_validation_error())
++    asyncio.run(test_websocket_validation_error())

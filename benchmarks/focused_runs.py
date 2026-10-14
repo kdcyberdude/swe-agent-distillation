@@ -27,6 +27,7 @@ QWEN_PP_LAYER_PARTITION = "15,15,9,9,8,8"
 GEMMA_PP_LAYER_PARTITION = "12,12,9,9,9,9"
 HARNESSES = ("mini-swe-agent", "live-swe-agent", "codex", "claude-code", "pi")
 MANIFEST = ROOT / "benchmarks/focused_tasks.json"
+CAMPAIGN = ROOT / "benchmarks/focused_campaign_48.json"
 WINNER = RESULTS / "focused_winner_48.json"
 TASK_COUNT = 48
 TIMEOUT_SECONDS = 240 * 60
@@ -399,6 +400,17 @@ def serve_and_run(group: str, config: tuple, harnesses: tuple[str, ...],
 
 
 def run(group: str) -> None:
+    state = read_json(CAMPAIGN)
+    if (not isinstance(state, dict)
+            or state.get("status") not in {"active", "complete"}
+            or state.get("manifest_sha256") != hashlib.sha256(MANIFEST.read_bytes()).hexdigest()
+            or (state.get("status") == "complete" and state.get("harness") not in HARNESSES)):
+        raise RuntimeError(f"Missing or invalid durable campaign state in {CAMPAIGN}; "
+                           "refusing to start the legacy comparison")
+    if state["status"] == "complete":
+        print(f"Focused campaign already complete ({state['harness']}); nothing to run.",
+              flush=True)
+        return
     instances = tasks()
     wait_prerequisites(group)
     selected = winner()
@@ -453,6 +465,12 @@ def run(group: str) -> None:
             note(group, "retrying_stage1_timeouts", model=QAT, jobs=len(timeout_retries))
             serve_and_run(group, config_for(group, QAT), HARNESSES, instances,
                           wait_for_all=True, jobs_override=timeout_retries)
+    if group == "5090":
+        state.update(status="complete", harness=selected,
+                     finished_at=datetime.now(timezone.utc).isoformat())
+        temporary = CAMPAIGN.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(state, indent=2) + "\n")
+        temporary.replace(CAMPAIGN)
     note(group, "finished", harness=selected)
 
 

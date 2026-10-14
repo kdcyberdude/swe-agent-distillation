@@ -1,0 +1,159 @@
+diff --git a/patch_comments.py b/patch_comments.py
+new file mode 100644
+index 00000000..55e110eb
+--- /dev/null
++++ b/patch_comments.py
+@@ -0,0 +1,47 @@
++with open("rich/console.py", "r") as f:
++    lines = f.readlines()
++
++start = -1
++for i, line in enumerate(lines):
++    if 'isatty: Optional[Callable[[], bool]] = getattr(self.file, "isatty", None)' in line:
++        start = i
++        break
++
++if start != -1:
++    end = -1
++    for i in range(start, len(lines)):
++        if "        return False" in lines[i] and i > start + 5:
++            if i + 1 < len(lines) and "@property" in lines[i+1]:
++                end = i + 1
++                break
++    
++    if start != -1 and end != -1:
++        replacement = [
++            lines[start],
++            "        if isatty is not None:\n",
++            "            try:\n",
++            "                return isatty()\n",
++            "            except ValueError:\n",
++            "                # in some situation (at the end of a pytest run for example) isatty() can raise\n",
++            "                # ValueError: I/O operation on closed file\n",
++            "                # return False because we aren't in a terminal anymore\n",
++            "                return False\n",
++            "\n",
++            "        # Try to use os.isatty(fileno) as a fallback\n",
++            "        fileno = get_fileno(self.file)\n",
++            "        if fileno is not None:\n",
++            "            try:\n",
++            "                return os.isatty(fileno)\n",
++            "            except Exception:\n",
++            "                return False\n",
++            "\n",
++            "        return False\n",
++        ]
++        lines[start:end] = replacement
++        with open("rich/console.py", "w") as f:
++            f.writelines(lines)
++        print("Patch applied successfully with comments")
++    else:
++        print("Could not find the block to replace")
++else:
++    print("Start line not found")
+diff --git a/patch_is_terminal.py b/patch_is_terminal.py
+new file mode 100644
+index 00000000..305bbbcf
+--- /dev/null
++++ b/patch_is_terminal.py
+@@ -0,0 +1,37 @@
++import os
++from rich.console import Console
++from unittest.mock import MagicMock, patch
++
++def test_is_terminal_with_isatty():
++    mock_file = MagicMock()
++    mock_file.isatty.return_value = True
++    console = Console(file=mock_file)
++    assert console.is_terminal is True
++
++def test_is_terminal_without_isatty_but_with_fileno():
++    mock_file = MagicMock()
++    del mock_file.isatty
++    mock_file.fileno.return_value = 1
++    
++    console = Console(file=mock_file)
++    with patch("os.isatty", return_value=True):
++        assert console.is_terminal is True
++
++def test_is_terminal_without_both():
++    mock_file = MagicMock()
++    del mock_file.isatty
++    del mock_file.fileno
++    
++    console = Console(file=mock_file)
++    assert console.is_terminal is False
++
++if __name__ == "__main__":
++    try:
++        test_is_terminal_with_isatty()
++        print("test_is_terminal_with_isatty passed")
++        test_is_terminal_without_isatty_but_with_fileno()
++        print("test_is_terminal_without_isatty_but_with_fileno passed")
++        test_is_terminal_without_both()
++        print("test_is_terminal_without_both passed")
++    except AssertionError as e:
++        print(f"Assertion failed: {e}")
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..1e152c31
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,21 @@
++import os
++from rich.console import Console
++from unittest.mock import patch
++
++class MockFile:
++    def __init__(self, fileno):
++        self._fileno = fileno
++    def fileno(self):
++        return self._fileno
++
++def test_is_terminal_with_fileno_only():
++    mock_file = MockFile(1)
++    console = Console(file=mock_file)
++    
++    with patch("os.isatty", return_value=True):
++        print(f"Is terminal: {console.is_terminal}")
++        # Expected: True
++        # Actual: False (currently)
++
++if __name__ == "__main__":
++    test_is_terminal_with_fileno_only()
+diff --git a/rich/console.py b/rich/console.py
+index 0bdce769..fbc20b83 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -967,14 +967,24 @@ class Console:
+ 
+         # Any other value defaults to auto detect
+         isatty: Optional[Callable[[], bool]] = getattr(self.file, "isatty", None)
+-        try:
+-            return False if isatty is None else isatty()
+-        except ValueError:
+-            # in some situation (at the end of a pytest run for example) isatty() can raise
+-            # ValueError: I/O operation on closed file
+-            # return False because we aren't in a terminal anymore
+-            return False
++        if isatty is not None:
++            try:
++                return isatty()
++            except ValueError:
++                # in some situation (at the end of a pytest run for example) isatty() can raise
++                # ValueError: I/O operation on closed file
++                # return False because we aren't in a terminal anymore
++                return False
++
++        # Try to use os.isatty(fileno) as a fallback
++        fileno = get_fileno(self.file)
++        if fileno is not None:
++            try:
++                return os.isatty(fileno)
++            except Exception:
++                return False
+ 
++        return False
+     @property
+     def is_dumb_terminal(self) -> bool:
+         """Detect dumb terminal.

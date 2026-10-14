@@ -1,0 +1,116 @@
+diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
+index 0535c806..952d263e 100644
+--- a/fastapi/_compat/v2.py
++++ b/fastapi/_compat/v2.py
+@@ -185,9 +185,18 @@ class ModelField:
+         exclude_unset: bool = False,
+         exclude_defaults: bool = False,
+         exclude_none: bool = False,
++        json_bytes: bool = False,
+     ) -> Any:
+-        # What calls this code passes a value that already called
+-        # self._type_adapter.validate_python(value)
++        if json_bytes:
++            return self._type_adapter.dump_json(
++                value,
++                include=include,
++                exclude=exclude,
++                by_alias=by_alias,
++                exclude_unset=exclude_unset,
++                exclude_defaults=exclude_defaults,
++                exclude_none=exclude_none,
++            )
+         return self._type_adapter.dump_python(
+             value,
+             mode=mode,
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index ea82ab14..b95ab427 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -271,6 +271,7 @@ async def serialize_response(
+     exclude_none: bool = False,
+     is_coroutine: bool = True,
+     endpoint_ctx: EndpointContext | None = None,
++    json_bytes: bool = False,
+ ) -> Any:
+     if field:
+         if is_coroutine:
+@@ -295,6 +296,7 @@ async def serialize_response(
+             exclude_unset=exclude_unset,
+             exclude_defaults=exclude_defaults,
+             exclude_none=exclude_none,
++            json_bytes=json_bytes,
+         )
+ 
+     else:
+@@ -454,8 +456,12 @@ def get_request_handler(
+                     exclude_none=response_model_exclude_none,
+                     is_coroutine=is_coroutine,
+                     endpoint_ctx=endpoint_ctx,
++                    json_bytes=(actual_response_class is JSONResponse),
+                 )
+-                response = actual_response_class(content, **response_args)
++                if isinstance(content, bytes) and actual_response_class is JSONResponse:
++                    response = Response(content, **response_args, media_type="application/json")
++                else:
++                    response = actual_response_class(content, **response_args)
+                 if not is_body_allowed_for_status_code(response.status_code):
+                     response.body = b""
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+diff --git a/tests/test_rust_serialization.py b/tests/test_rust_serialization.py
+new file mode 100644
+index 00000000..2d57ec11
+--- /dev/null
++++ b/tests/test_rust_serialization.py
+@@ -0,0 +1,51 @@
++import pytest
++from fastapi import FastAPI, Response
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++from fastapi.responses import JSONResponse
++
++class CustomJSONResponse(JSONResponse):
++    def render(self, content):
++        return super().render(content) + b"custom"
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.get("/item", response_model=Item)
++async def get_item():
++    return Item(name="Foo", price=12.5)
++
++@app.get("/item-custom", response_class=CustomJSONResponse, response_model=Item)
++async def get_item_custom():
++    return Item(name="Foo", price=12.5)
++
++@app.get("/item-no-model")
++async def get_item_no_model():
++    return {"name": "Foo", "price": 12.5}
++
++client = TestClient(app)
++
++def test_rust_serialization_with_model():
++    response = client.get("/item")
++    assert response.status_code == 200
++    assert response.json() == {"name": "Foo", "price": 12.5}
++    # For /item, it should use the optimized path (Response(bytes))
++    # We can't easily see that from the client, but if it didn't work, 
++    # it would fail or have "custom" appended.
++
++def test_custom_response_class():
++    response = client.get("/item-custom")
++    assert response.status_code == 200
++    # This should use CustomJSONResponse.render, so it should have "custom" appended.
++    # Since it's not valid JSON anymore, response.json() will fail.
++    with pytest.raises(Exception):
++        response.json()
++    assert response.content.endswith(b"custom")
++
++def test_no_model():
++    response = client.get("/item-no-model")
++    assert response.status_code == 200
++    assert response.json() == {"name": "Foo", "price": 12.5}

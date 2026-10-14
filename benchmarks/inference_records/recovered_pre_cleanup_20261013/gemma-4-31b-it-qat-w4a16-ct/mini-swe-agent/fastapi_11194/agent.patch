@@ -1,0 +1,206 @@
+diff --git a/cleanup_utils.py b/cleanup_utils.py
+new file mode 100644
+index 00000000..14b03772
+--- /dev/null
++++ b/cleanup_utils.py
+@@ -0,0 +1,23 @@
++import sys
++
++with open("fastapi/dependencies/utils.py", "r") as f:
++    lines = f.readlines()
++
++new_lines = []
++inside_extract_form_body = False
++for line in lines:
++    if "async def _extract_form_body(" in line:
++        inside_extract_form_body = True
++    
++    if inside_extract_form_body:
++        if "first_field = body_fields[0]" in line:
++            continue
++        if "first_field_info = first_field.field_info" in line:
++            continue
++        if "async def request_body_to_args(" in line:
++            inside_extract_form_body = False
++            
++    new_lines.append(line)
++
++with open("fastapi/dependencies/utils.py", "w") as f:
++    f.writelines(new_lines)
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index dc663f54..9be37c3f 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -872,20 +872,18 @@ async def _extract_form_body(
+     received_body: FormData,
+ ) -> Dict[str, Any]:
+     values = {}
+-    first_field = body_fields[0]
+-    first_field_info = first_field.field_info
+ 
+     for field in body_fields:
+         value = _get_multidict_value(field, received_body)
+         if (
+-            isinstance(first_field_info, params.File)
++            isinstance(field.field_info, params.File)
+             and is_bytes_field(field)
+             and isinstance(value, UploadFile)
+         ):
+             value = await value.read()
+         elif (
+             is_bytes_sequence_field(field)
+-            and isinstance(first_field_info, params.File)
++            and isinstance(field.field_info, params.File)
+             and value_is_sequence(value)
+         ):
+             # For types
+diff --git a/fix_utils.py b/fix_utils.py
+new file mode 100644
+index 00000000..0a925a00
+--- /dev/null
++++ b/fix_utils.py
+@@ -0,0 +1,19 @@
++import sys
++
++with open("fastapi/dependencies/utils.py", "r") as f:
++    lines = f.readlines()
++
++new_lines = []
++skip_lines = False
++for line in lines:
++    if "first_field = body_fields[0]" in line:
++        skip_lines = True
++        continue
++    if "first_field_info = first_field.field_info" in line:
++        skip_lines = True
++        continue
++    # However, if we are inside _extract_form_body, we might want to skip just those two lines.
++    # But the current loop is too simple.
++    new_lines.append(line)
++
++# Better way: use a proper replacement or just edit the file.
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..83e3db03
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,27 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index dc663f54..9be37c3f 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -872,20 +872,18 @@ async def _extract_form_body(
++     received_body: FormData,
++ ) -> Dict[str, Any]:
++     values = {}
++-    first_field = body_fields[0]
++-    first_field_info = first_field.field_info
++ 
++     for field in body_fields:
++         value = _get_multidict_value(field, received_body)
++         if (
++-            isinstance(first_field_info, params.File)
+++            isinstance(field.field_info, params.File)
++             and is_bytes_field(field)
++             and isinstance(value, UploadFile)
++         ):
++             value = await value.read()
++         elif (
++             is_bytes_sequence_field(field)
++-            and isinstance(first_field_info, params.File)
+++            and isinstance(field.field_info, params.File)
++             and value_is_sequence(value)
++         ):
++             # For types
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..f3083118
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,55 @@
++from fastapi import FastAPI, File, Form, UploadFile
++from fastapi.testclient import TestClient
++import pytest
++
++app = FastAPI()
++
++@app.post("/test_order")
++async def test_order(form_data: str = Form(...), file: UploadFile = File(...)):
++    return {"form_data": form_data, "file": file.filename}
++
++@app.post("/test_multiple_files")
++async def test_multiple_files(form_data: str = Form(...), file1: UploadFile = File(...), file2: UploadFile = File(...)):
++    return {"form_data": form_data, "file1": file1.filename, "file2": file2.filename}
++
++@app.post("/test_mixed_order")
++async def test_mixed_order(file1: UploadFile = File(...), form_data: str = Form(...), file2: UploadFile = File(...)):
++    return {"form_data": form_data, "file1": file1.filename, "file2": file2.filename}
++
++client = TestClient(app)
++
++def test_order():
++    files = {"file": ("filename", b"content")}
++    data = {"form_data": "some data"}
++    response = client.post("/test_order", data=data, files=files)
++    print(f"test_order: {response.status_code} - {response.text}")
++    assert response.status_code == 200
++
++def test_multiple_files():
++    files = {
++        "file1": ("filename1", b"content1"),
++        "file2": ("filename2", b"content2"),
++    }
++    data = {"form_data": "some data"}
++    response = client.post("/test_multiple_files", data=data, files=files)
++    print(f"test_multiple_files: {response.status_code} - {response.text}")
++    assert response.status_code == 200
++
++def test_mixed_order():
++    files = {
++        "file1": ("filename1", b"content1"),
++        "file2": ("filename2", b"content2"),
++    }
++    data = {"form_data": "some data"}
++    response = client.post("/test_mixed_order", data=data, files=files)
++    print(f"test_mixed_order: {response.status_code} - {response.text}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_order()
++        test_multiple_files()
++        test_mixed_order()
++        print("All tests passed!")
++    except Exception as e:
++        print(f"Failed: {e}")
+diff --git a/repro_fail.py b/repro_fail.py
+new file mode 100644
+index 00000000..c7405e2a
+--- /dev/null
++++ b/repro_fail.py
+@@ -0,0 +1,25 @@
++from fastapi import FastAPI, File, Form
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.post("/test")
++async def test_endpoint(form_data: str = Form(...), file_data: bytes = File(...)):
++    return {"form_data": form_data, "file_data": file_data}
++
++client = TestClient(app)
++
++def test_reproduce():
++    files = {"file_data": ("filename", b"content")}
++    data = {"form_data": "some data"}
++    response = client.post("/test", data=data, files=files)
++    print(f"Response status code: {response.status_code}")
++    print(f"Response body: {response.text}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_reproduce()
++        print("Success!")
++    except Exception as e:
++        print(f"Failed: {e}")

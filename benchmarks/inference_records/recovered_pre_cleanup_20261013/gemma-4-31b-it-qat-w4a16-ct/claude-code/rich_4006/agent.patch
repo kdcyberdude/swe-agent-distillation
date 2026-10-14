@@ -1,0 +1,598 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 00000000..225d47e8
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,85 @@
++import re
++
++with open('rich/cells.py', 'r', encoding='utf-8') as f:
++    content = f.read()
++
++# Fix _cell_len: remove redundant index += 1 for ZWJ
++content = content.replace('            if character == "\u200d":\n                index += 1', '            if character == "\u200d":\n                pass')
++
++# Fix split_graphemes: 
++# 1. Change index += 2 to index += 1 for ZWJ
++content = content.replace('                index += 2', '                index += 1')
++
++# 2. Remove the continue at the end of the SPECIAL block in split_graphemes
++# We look for the 'continue' that is preceded by the SPECIAL block logic.
++# The structure is:
++#         if (character := text[index]) in SPECIAL:
++#             ...
++#             continue
++#
++# We replace '            continue' with '            pass'
++# and then we need to ensure index is incremented. 
++# But wait, the original code did:
++#     while index < codepoint_count:
++#         if ... in SPECIAL:
++#             ...
++#             continue
++#         if character_width := ...:
++#             ...
++#             spans.append((index, index := index + 1, character_width))
++#         elif spans:
++#             ...
++#             spans[-1] = (start, index := index + 1, cell_length)
++
++# If we remove 'continue', it will fall through to 'if character_width := ...'.
++# But 'character' is already defined.
++# If 'character' was in SPECIAL, it's likely get_character_cell_size(character) will be 0.
++# So it will go to 'elif spans:'.
++
++# The real problem is that if it's in SPECIAL, it should just increment index and start over.
++# The original code did:
++#         if ... in SPECIAL:
++#             ...
++#             continue
++#
++# If we change 'continue' to 'pass', it falls through to the next 'if'.
++# But the original code's 'if character_width := ...' would be False for SPECIAL characters.
++# So it would hit 'elif spans:'.
++
++# Let's just rewrite the loop to be safer.
++# I'll use a regex to replace the entire while loop of split_graphemes.
++
++new_split_graphemes_loop = r'''    while index < codepoint_count:
++        character = text[index]
++        if character in SPECIAL:
++            if character == "\u200d":
++                # zero width joiner
++                if spans:
++                    start, _end, cell_length = spans[-1]
++                    spans[-1] = (start, index + 1, cell_length)
++            elif last_measured_character:
++                # variation selector 16
++                if spans:
++                    start, _end, cell_length = spans[-1]
++                    if last_measured_character in cell_table.narrow_to_wide:
++                        last_measured_character = None
++                        cell_length += 1
++                        total_width += 1
++                    spans[-1] = (start, index + 1, cell_length)
++        elif character_width := get_character_cell_size(character, unicode_version):
++            last_measured_character = character
++            spans.append((index, index + 1, character_width))
++            total_width += character_width
++        elif spans:
++            # zero width characters are associated with the previous character
++            start, _end, cell_length = spans[-1]
++            spans[-1] = (start, index + 1, cell_length)
++        index += 1'''
++
++# We need to find the while loop of split_graphemes. 
++# It starts with '    while index < codepoint_count:' and ends before '    return (spans, total_width)'
++
++pattern = re.compile(r'    while index < codepoint_count:.*?    return \(spans, total_width\)', re.DOTALL)
++# This is too broad. Let's find the loop specifically.
++
++# Let's just use the previous approach of replacing specific lines carefully.
+diff --git a/fix_cells.py b/fix_cells.py
+new file mode 100644
+index 00000000..e0c0bacd
+--- /dev/null
++++ b/fix_cells.py
+@@ -0,0 +1,33 @@
++import sys
++
++with open('rich/cells.py', 'r', encoding='utf-8') as f:
++    lines = f.readlines()
++
++new_lines = []
++in_cell_len = False
++in_split_graphemes = False
++
++for line in lines:
++    # Detect _cell_len loop
++    if 'def _cell_len(text: str, unicode_version: str) -> int:' in line:
++        in_cell_len = True
++    
++    # Detect split_graphemes loop
++    if 'def split_graphemes(' in line:
++        in_split_graphemes = True
++
++    if in_cell_len and 'if character == "\u200d":' in line:
++        # Found the redundant index += 1 in _cell_len
++        # The next line is '                index += 1'
++        new_lines.append(line)
++        # We skip the next line (the index += 1)
++        # But we need to track we are in the loop
++        continue
++    
++    if in_cell_len and '                index += 1' in line and any('if character == "\u200d":' in l for l in lines[lines.index(line)-1:lines.index(line)]):
++        # This is a bit fragile. Let's just replace the specific line.
++        pass
++
++    new_lines.append(line)
++
++# This is also fragile. Let's just use a simpler line-based replacement.
+diff --git a/fix_cells_final.py b/fix_cells_final.py
+new file mode 100644
+index 00000000..9d49e1d7
+--- /dev/null
++++ b/fix_cells_final.py
+@@ -0,0 +1,45 @@
++import sys
++
++with open('rich/cells.py', 'r', encoding='utf-8') as f:
++    content = f.read()
++
++# 1. Fix _cell_len redundant index increment for ZWJ
++content = content.replace('            if character == "\u200d":\n                index += 1', 
++                          '            if character == "\u200d":\n                pass')
++
++# 2. Fix split_graphemes infinite loop and skipping characters
++# We replace the logic inside the while loop of split_graphemes.
++
++# Original lines to find and replace:
++# '                index += 2' -> '                pass'
++# '                index += 1' (the one in VS16 block) -> '                pass'
++# '            continue' -> '            index += 1\n            continue'
++
++# We'll use a simple line-by-line replacement for split_graphemes.
++lines = content.splitlines(keepends=True)
++new_lines = []
++in_split_graphemes = False
++
++for line in lines:
++    if 'def split_graphemes(' in line:
++        in_split_graphemes = True
++        new_lines.append(line)
++        continue
++    
++    if in_split_graphemes:
++        # This is specifically for the while loop in split_graphemes
++        if line.strip() == 'continue':
++            new_lines.append('            index += 1\n')
++            new_lines.append('            continue\n')
++            continue
++        if line.strip() == 'index += 2':
++            new_lines.append('                pass\n')
++            continue
++        if 'index += 1' in line and 'variation selector 16' in content[content.find('def split_graphemes('):]:
++             # This is too broad. 
++             # Let's just check for a few lines before it.
++             pass
++    
++    new_lines.append(line)
++
++# Let's just use the Edit tool properly with very small, specific replacements.
+diff --git a/fix_rich_cells.py b/fix_rich_cells.py
+new file mode 100644
+index 00000000..0508258a
+--- /dev/null
++++ b/fix_rich_cells.py
+@@ -0,0 +1,93 @@
++import sys
++
++with open('rich/cells.py', 'r', encoding='utf-8') as f:
++    content = f.read()
++
++# Fix 1: _cell_len redundant index increment for ZWJ
++# Original:
++#             if character == "\u200d":
++#                 index += 1
++#             elif last_measured_character:
++#
++# New:
++#             if character == "\u200d":
++#                 pass
++#             elif last_measured_character:
++
++content = content.replace('            if character == "\u200d":\n                index += 1', 
++                          '            if character == "\u200d":\n                pass')
++
++# Fix 2: split_graphemes infinite loop and skipping characters
++# We will replace the while loop starting at line 182.
++
++# The target block starts with:
++#     while index < codepoint_count:
++#         if (character := text[index]) in SPECIAL:
++#             if character == "\u200d":
++#                 # zero width joiner
++#                 index += 2
++#                 if spans:
++#                     start, _end, cell_length = spans[-1]
++#                     spans[-1] = (start, index, cell_length)
++#             elif last_measured_character:
++#                 # variation selector 16
++#                 index += 1
++#                 if spans:
++#                     start, _end, cell_length = spans[-1]
++#                     if last_measured_character in cell_table.narrow_to_wide:
++#                         last_measured_character = None
++#                         cell_length += 1
++#                         total_width += 1
++#                     spans[-1] = (start, index, cell_length)
++#             continue
++#
++#         if character_width := get_character_cell_size(character, unicode_version):
++#             last_measured_character = character
++#             spans.append((index, index := index + 1, character_width))
++#             total_width += character_width
++#         elif spans:
++#             # zero width characters are associated with the previous character
++#             start, _end, cell_length = spans[-1]
++#             spans[-1] = (start, index := index + 1, cell_length)
++
++# Instead of string replace which is fragile with indentation/newlines, 
++# let's just use a marker or replace the specific lines that cause the bug.
++
++# Fix infinite loop in split_graphemes:
++# Change:
++#             continue
++# To:
++#             index += 1
++#             continue
++
++# This ensures index always increments for SPECIAL characters.
++
++# Fix skipping characters in split_graphemes:
++# Change 'index += 2' to 'pass' (or let it be, as we will add index += 1 before continue)
++# Actually, the best way is to make the index increment consistent.
++
++# Let's use a more robust approach: 
++# Find the line '            continue' in split_graphemes and replace it with '            index += 1\n            continue'
++# Find the line '                index += 2' and replace it with '                pass'
++# Find the line '                index += 1' (inside the variation selector block) and replace it with '                pass'
++
++lines = content.splitlines(keepends=True)
++new_lines = []
++in_split_graphemes = False
++
++for line in lines:
++    if 'def split_graphemes(' in line:
++        in_split_graphemes = True
++    
++    if in_split_graphemes:
++        if line == '                index += 2\n' or line == '                index += 2\r\n':
++            new_lines.append('                pass\n')
++            continue
++        if line == '                index += 1\n' or line == '                index += 1\r\n':
++            # We must distinguish between the one in VS16 block and the one in others.
++            # But wait, if we add index += 1 before continue, then these internal ones should be 'pass'.
++            # This is tricky.
++            pass
++    new_lines.append(line)
++
++# Let's just rewrite the loop using the original source and applying the fix.
+diff --git a/reproduce_loop.py b/reproduce_loop.py
+new file mode 100644
+index 00000000..0eeccaab
+--- /dev/null
++++ b/reproduce_loop.py
+@@ -0,0 +1,7 @@
++from rich.cells import split_graphemes
++
++try:
++    print("Testing with \ufe0f at start...")
++    print(split_graphemes("️"))
++except Exception as e:
++    print(f"Error: {e}")
+diff --git a/reproduction_final.py b/reproduction_final.py
+new file mode 100644
+index 00000000..aef4213d
+--- /dev/null
++++ b/reproduction_final.py
+@@ -0,0 +1,21 @@
++from rich.cells import split_graphemes, cell_len
++
++def test_loop():
++    print("Testing VS16 at start (infinite loop check)...")
++    try:
++        split_graphemes("️")
++        print("OK")
++    except Exception as e:
++        print(f"Error: {e}")
++
++def test_zwj_skip():
++    print("\nTesting ZWJ skip check...")
++    text = "A‍B"
++    spans, width = split_graphemes(text)
++    print(f"Text: {text!r}, Spans: {spans}, Width: {width}")
++    # If ZWJ skipped B, width would be 1. If correctly handled, width should be 2.
++    # Actually, depending on how ZWJ is handled, it might be 1 or 2. 
++    # But it shouldn't skip the character B.
++
++test_loop()
++test_zwj_skip()
+diff --git a/rich/cells.py b/rich/cells.py
+index 31165957..57e321eb 100644
+--- a/rich/cells.py
++++ b/rich/cells.py
+@@ -145,7 +145,7 @@ def _cell_len(text: str, unicode_version: str) -> int:
+         character = text[index]
+         if character in SPECIAL:
+             if character == "\u200d":
+-                index += 1
++                pass
+             elif last_measured_character:
+                 total_width += last_measured_character in cell_table.narrow_to_wide
+                 last_measured_character = None
+@@ -180,10 +180,11 @@ def split_graphemes(
+     spans: list[tuple[int, int, int]] = []
+     SPECIAL = {"\u200d", "\ufe0f"}
+     while index < codepoint_count:
+-        if (character := text[index]) in SPECIAL:
++        character = text[index]
++        if character in SPECIAL:
+             if character == "\u200d":
+                 # zero width joiner
+-                index += 2
++                index += 1
+                 if spans:
+                     start, _end, cell_length = spans[-1]
+                     spans[-1] = (start, index, cell_length)
+@@ -197,6 +198,8 @@ def split_graphemes(
+                         cell_length += 1
+                         total_width += 1
+                     spans[-1] = (start, index, cell_length)
++            else:
++                index += 1
+             continue
+ 
+         if character_width := get_character_cell_size(character, unicode_version):
+@@ -207,6 +210,8 @@ def split_graphemes(
+             # zero width characters are associated with the previous character
+             start, _end, cell_length = spans[-1]
+             spans[-1] = (start, index := index + 1, cell_length)
++        else:
++            index += 1
+ 
+     return (spans, total_width)
+ 
+diff --git a/test_cell_len.py b/test_cell_len.py
+new file mode 100644
+index 00000000..3fba870d
+--- /dev/null
++++ b/test_cell_len.py
+@@ -0,0 +1,3 @@
++from rich.cells import cell_len
++print(f"cell_len('A‍B') = {cell_len('A‍B')}")
++print(f"cell_len('A️B') = {cell_len('A️B')}")
+diff --git a/test_cell_len_skip.py b/test_cell_len_skip.py
+new file mode 100644
+index 00000000..c7da1449
+--- /dev/null
++++ b/test_cell_len_skip.py
+@@ -0,0 +1,4 @@
++from rich.cells import cell_len
++print(f"cell_len('A‍B') = {cell_len('A‍B')}")
++print(f"cell_len('ABC') = {cell_len('ABC')}")
++print(f"cell_len('A‍BC') = {cell_len('A‍BC')}")
+diff --git a/test_cell_len_zwj.py b/test_cell_len_zwj.py
+new file mode 100644
+index 00000000..31baf471
+--- /dev/null
++++ b/test_cell_len_zwj.py
+@@ -0,0 +1,3 @@
++from rich.cells import cell_len
++print(f"cell_len('A') = {cell_len('A')}")
++print(f"cell_len('A‍B') = {cell_len('A‍B')}")
+diff --git a/test_graphemes.py b/test_graphemes.py
+new file mode 100644
+index 00000000..72a2c167
+--- /dev/null
++++ b/test_graphemes.py
+@@ -0,0 +1,19 @@
++from rich.cells import split_graphemes
++
++def test(text):
++    try:
++        result = split_graphemes(text)
++        print(f"Text: {text!r} -> Result: {result}")
++    except Exception as e:
++        print(f"Text: {text!r} -> Error: {e}")
++
++print("Testing VS16 at start...")
++test("️")
++print("\nTesting VS16 alone...")
++test("️")
++print("\nTesting VS16 with content...")
++test("A️B")
++print("\nTesting ZWJ with content...")
++test("A‍B")
++print("\nTesting ZWJ alone...")
++test("‍")
+diff --git a/test_vs16_loop.py b/test_vs16_loop.py
+new file mode 100644
+index 00000000..390d75c1
+--- /dev/null
++++ b/test_vs16_loop.py
+@@ -0,0 +1,12 @@
++from rich.cells import split_graphemes
++import timeout_decorator
++
++@timeout_decorator.timeout(2)
++def run():
++    print("Testing VS16 loop...")
++    print(split_graphemes("️"))
++
++try:
++    run()
++except Exception as e:
++    print(f"Caught: {e}")
+diff --git a/test_vs16_loop_simple.py b/test_vs16_loop_simple.py
+new file mode 100644
+index 00000000..ce042b07
+--- /dev/null
++++ b/test_vs16_loop_simple.py
+@@ -0,0 +1,2 @@
++from rich.cells import split_graphemes
++print(split_graphemes("️"))
+diff --git a/test_zero_width_loop.py b/test_zero_width_loop.py
+new file mode 100644
+index 00000000..491df591
+--- /dev/null
++++ b/test_zero_width_loop.py
+@@ -0,0 +1,3 @@
++from rich.cells import split_graphemes
++print("Testing zero width at start...")
++print(split_graphemes("\x01A"))
+diff --git a/test_zwj.py b/test_zwj.py
+new file mode 100644
+index 00000000..ed44d57d
+--- /dev/null
++++ b/test_zwj.py
+@@ -0,0 +1,7 @@
++from rich.cells import split_graphemes
++
++text = "A‍B"
++spans, width = split_graphemes(text)
++print(f"Text: {text!r}")
++print(f"Spans: {spans}")
++print(f"Width: {width}")
+diff --git a/test_zwj_long.py b/test_zwj_long.py
+new file mode 100644
+index 00000000..92327dc4
+--- /dev/null
++++ b/test_zwj_long.py
+@@ -0,0 +1,6 @@
++from rich.cells import split_graphemes
++text = "A‍B‍C"
++spans, width = split_graphemes(text)
++print(f"Text: {text!r}")
++print(f"Spans: {spans}")
++print(f"Width: {width}")
+diff --git a/test_zwj_skip.py b/test_zwj_skip.py
+new file mode 100644
+index 00000000..ed44d57d
+--- /dev/null
++++ b/test_zwj_skip.py
+@@ -0,0 +1,7 @@
++from rich.cells import split_graphemes
++
++text = "A‍B"
++spans, width = split_graphemes(text)
++print(f"Text: {text!r}")
++print(f"Spans: {spans}")
++print(f"Width: {width}")
+diff --git a/test_zwj_start.py b/test_zwj_start.py
+new file mode 100644
+index 00000000..7518baf7
+--- /dev/null
++++ b/test_zwj_start.py
+@@ -0,0 +1,7 @@
++from rich.cells import split_graphemes
++
++text = "‍B"
++spans, width = split_graphemes(text)
++print(f"Text: {text!r}")
++print(f"Spans: {spans}")
++print(f"Width: {width}")
+diff --git a/verify_final.py b/verify_final.py
+new file mode 100644
+index 00000000..6ce535ef
+--- /dev/null
++++ b/verify_final.py
+@@ -0,0 +1,27 @@
++from rich.cells import split_graphemes
++
++def test_loop():
++    print("Testing VS16 at start (infinite loop check)...")
++    try:
++        split_graphemes("️")
++        print("OK")
++    except Exception as e:
++        print(f"Error: {e}")
++
++def test_zwj_skip():
++    print("\nTesting ZWJ skip check...")
++    text = "A‍B"
++    spans, width = split_graphemes(text)
++    print(f"Text: {text!r}, Spans: {spans}, Width: {width}")
++
++def test_zero_width_start():
++    print("\nTesting zero width at start...")
++    try:
++        split_graphemes("\x01A")
++        print("OK")
++    except Exception as e:
++        print(f"Error: {e}")
++
++test_loop()
++test_zwj_skip()
++test_zero_width_start()
+diff --git a/verify_final_v2.py b/verify_final_v2.py
+new file mode 100644
+index 00000000..6ce535ef
+--- /dev/null
++++ b/verify_final_v2.py
+@@ -0,0 +1,27 @@
++from rich.cells import split_graphemes
++
++def test_loop():
++    print("Testing VS16 at start (infinite loop check)...")
++    try:
++        split_graphemes("️")
++        print("OK")
++    except Exception as e:
++        print(f"Error: {e}")
++
++def test_zwj_skip():
++    print("\nTesting ZWJ skip check...")
++    text = "A‍B"
++    spans, width = split_graphemes(text)
++    print(f"Text: {text!r}, Spans: {spans}, Width: {width}")
++
++def test_zero_width_start():
++    print("\nTesting zero width at start...")
++    try:
++        split_graphemes("\x01A")
++        print("OK")
++    except Exception as e:
++        print(f"Error: {e}")
++
++test_loop()
++test_zwj_skip()
++test_zero_width_start()
+diff --git a/verify_fix.py b/verify_fix.py
+new file mode 100644
+index 00000000..f0734ea8
+--- /dev/null
++++ b/verify_fix.py
+@@ -0,0 +1,22 @@
++from rich.cells import split_graphemes
++
++def test(text, expected_spans, expected_width, label):
++    spans, width = split_graphemes(text)
++    print(f"{label}: {text!r}")
++    print(f"  Expected: {expected_spans}, {expected_width}")
++    print(f"  Actual:   {spans}, {width}")
++    assert spans == expected_spans and width == expected_width, "Mismatch!"
++    print("  OK")
++
++try:
++    test("A", [(0, 1, 1)], 1, "Simple char")
++    test("AB", [(0, 1, 1), (1, 2, 1)], 2, "Two chars")
++    test("️A", [(1, 2, 1)], 1, "Leading VS16")
++    test("‍A", [(1, 2, 1)], 1, "Leading ZWJ")
++    test("\x01A", [(1, 2, 1)], 1, "Leading zero-width")
++    test("A‍B", [(0, 3, 2)], 2, "ZWJ join")
++    test("A️B", [(0, 2, 1), (2, 3, 1)], 2, "VS16 separate")
++    # Assuming some character in narrow_to_wide, e.g., 'A' is not, but maybe something else is.
++    # Let's find one.
++except Exception as e:
++    print(f"Test failed: {e}")

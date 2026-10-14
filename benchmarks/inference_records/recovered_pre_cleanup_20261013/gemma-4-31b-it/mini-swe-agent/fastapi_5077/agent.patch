@@ -1,0 +1,210 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index ef3f5641..c4bcb898 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -192,7 +192,10 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+ 
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    globalns = getattr(call, "__globals__", {})
++    actual_call = call
++    while hasattr(actual_call, "__wrapped__"):
++        actual_call = actual_call.__wrapped__
++    globalns = getattr(actual_call, "__globals__", {})
+     typed_params = [
+         inspect.Parameter(
+             name=param.name,
+@@ -222,7 +225,10 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     if annotation is inspect.Signature.empty:
+         return None
+ 
+-    globalns = getattr(call, "__globals__", {})
++    actual_call = call
++    while hasattr(actual_call, "__wrapped__"):
++        actual_call = actual_call.__wrapped__
++    globalns = getattr(actual_call, "__globals__", {})
+     return get_typed_annotation(annotation, globalns)
+ 
+ 
+diff --git a/module_a.py b/module_a.py
+new file mode 100644
+index 00000000..80572ab1
+--- /dev/null
++++ b/module_a.py
+@@ -0,0 +1,5 @@
++class MyModel:
++    pass
++
++def original_func(x: "MyModel") -> "MyModel":
++    return x
+diff --git a/module_b.py b/module_b.py
+new file mode 100644
+index 00000000..500f047a
+--- /dev/null
++++ b/module_b.py
+@@ -0,0 +1,7 @@
++import functools
++
++def decorator(func):
++    @functools.wraps(func)
++    def wrapper(*args, **kwargs):
++        return func(*args, **kwargs)
++    return wrapper
+diff --git a/module_c.py b/module_c.py
+new file mode 100644
+index 00000000..03f48547
+--- /dev/null
++++ b/module_c.py
+@@ -0,0 +1,4 @@
++from module_a import original_func
++from module_b import decorator
++
++wrapped_func = decorator(original_func)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..2e43402f
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,28 @@
++diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
++index ef3f5641..c4bcb898 100644
++--- a/fastapi/dependencies/utils.py
+++++ b/fastapi/dependencies/utils.py
++@@ -192,7 +192,10 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
++ 
++ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
++     signature = inspect.signature(call)
++-    globalns = getattr(call, "__globals__", {})
+++    actual_call = call
+++    while hasattr(actual_call, "__wrapped__"):
+++        actual_call = actual_call.__wrapped__
+++    globalns = getattr(actual_call, "__globals__", {})
++     typed_params = [
++         inspect.Parameter(
++             name=param.name,
++@@ -222,7 +225,10 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
++     if annotation is inspect.Signature.empty:
++         return None
++ 
++-    globalns = getattr(call, "__globals__", {})
+++    actual_call = call
+++    while hasattr(actual_call, "__wrapped__"):
+++        actual_call = actual_call.__wrapped__
+++    globalns = getattr(actual_call, "__globals__", {})
++     return get_typed_annotation(annotation, globalns)
++ 
++ 
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..562977d2
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,32 @@
++from module_c import wrapped_func
++from fastapi.dependencies.utils import get_typed_signature
++from typing import ForwardRef
++import module_a
++
++def test_repro():
++    try:
++        sig = get_typed_signature(wrapped_func)
++        print(f"Signature: {sig}")
++        for param in sig.parameters.values():
++            print(f"Parameter {param.name} annotation: {param.annotation}")
++            if isinstance(param.annotation, ForwardRef):
++                print("FAILURE: Annotation is still a ForwardRef")
++                return False
++            if param.annotation is module_a.MyModel:
++                print("SUCCESS: Annotation was correctly evaluated to MyModel")
++                return True
++        return False
++    except NameError as e:
++        print(f"Caught NameError: {e}")
++        return False
++    except Exception as e:
++        print(f"Caught unexpected exception: {type(e).__name__}: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++if __name__ == "__main__":
++    if test_repro():
++        print("Overall SUCCESS")
++    else:
++        print("Overall FAILURE")
+diff --git a/repro_return.py b/repro_return.py
+new file mode 100644
+index 00000000..bb100fd7
+--- /dev/null
++++ b/repro_return.py
+@@ -0,0 +1,30 @@
++from module_c import wrapped_func
++from fastapi.dependencies.utils import get_typed_return_annotation
++from typing import ForwardRef
++import module_a
++
++def test_repro_return():
++    try:
++        annotation = get_typed_return_annotation(wrapped_func)
++        print(f"Return annotation: {annotation}")
++        if annotation is module_a.MyModel:
++            print("SUCCESS: Return annotation was correctly evaluated to MyModel")
++            return True
++        if isinstance(annotation, ForwardRef):
++            print("FAILURE: Return annotation is still a ForwardRef")
++            return False
++        return False
++    except NameError as e:
++        print(f"Caught NameError: {e}")
++        return False
++    except Exception as e:
++        print(f"Caught unexpected exception: {type(e).__name__}: {e}")
++        import traceback
++        traceback.print_exc()
++        return False
++
++if __name__ == "__main__":
++    if test_repro_return():
++        print("Overall SUCCESS")
++    else:
++        print("Overall FAILURE")
+diff --git a/test_wrapped_globals.py b/test_wrapped_globals.py
+new file mode 100644
+index 00000000..0efc4ba2
+--- /dev/null
++++ b/test_wrapped_globals.py
+@@ -0,0 +1,34 @@
++import functools
++
++def original_func(x: "MyModel"):
++    return x
++
++class MyModel:
++    pass
++
++def decorator(func):
++    @functools.wraps(func)
++    def wrapper(*args, **kwargs):
++        return func(*args, **kwargs)
++    return wrapper
++
++wrapped = decorator(original_func)
++
++def get_original_globals(call):
++    while hasattr(call, "__wrapped__"):
++        call = call.__wrapped__
++    return getattr(call, "__globals__", {})
++
++def get_wrapper_globals(call):
++    return getattr(call, "__globals__", {})
++
++orig_globals = get_original_globals(wrapped)
++wrap_globals = get_wrapper_globals(wrapped)
++
++print(f"Original globals has MyModel: {'MyModel' in orig_globals}")
++print(f"Wrapper globals has MyModel: {'MyModel' in wrap_globals}")
++
++if "MyModel" in orig_globals and "MyModel" not in wrap_globals:
++    print("SUCCESS: Original globals differ from wrapper globals")
++else:
++    print("FAILURE: Globals are the same or MyModel not found")

@@ -1,0 +1,451 @@
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..d0058b58
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,54 @@
++diff --git a/rich/traceback.py b/rich/traceback.py
++index fcefeb23..0e82a233 100644
++--- a/rich/traceback.py
+++++ b/rich/traceback.py
++@@ -2,7 +2,7 @@ import linecache
++ import os
++ import sys
++ from dataclasses import dataclass, field
++-from traceback import walk_tb
+++from traceback import extract_tb, walk_tb
++ from types import ModuleType, TracebackType
++ from typing import (
++     Any,
++@@ -179,6 +179,8 @@ class Frame:
++     name: str
++     line: str = ""
++     locals: Optional[Dict[str, pretty.Node]] = None
+++    colno: Optional[int] = None
+++    end_colno: Optional[int] = None
++ 
++ 
++ @dataclass
++@@ -440,7 +442,8 @@ class Traceback:
++                         continue
++                     yield key, value
++ 
++-            for frame_summary, line_no in walk_tb(traceback):
+++            summaries = extract_tb(traceback)
+++            for (frame_summary, line_no), summary in zip(walk_tb(traceback), summaries):
++                 filename = frame_summary.f_code.co_filename
++                 if filename and not filename.startswith("<"):
++                     if not os.path.isabs(filename):
++@@ -462,6 +465,8 @@ class Traceback:
++                     }
++                     if show_locals
++                     else None,
+++                    colno=getattr(summary, "colno", None),
+++                    end_colno=getattr(summary, "end_colno", None),
++                 )
++                 append(frame)
++                 if frame_summary.f_locals.get("_rich_traceback_guard", False):
++@@ -705,6 +710,12 @@ class Traceback:
++                         indent_guides=self.indent_guides,
++                         dedent=False,
++                     )
+++                    if frame.colno is not None and frame.end_colno is not None:
+++                        syntax.stylize_range(
+++                            "bold underline",
+++                            (frame.lineno, frame.colno),
+++                            (frame.lineno, frame.end_colno),
+++                        )
++                     yield ""
++                 except Exception as error:
++                     yield Text.assemble(
+diff --git a/patch_script.py b/patch_script.py
+new file mode 100644
+index 00000000..265624d0
+--- /dev/null
++++ b/patch_script.py
+@@ -0,0 +1,66 @@
++import re
++
++with open('rich/traceback.py', 'r') as f:
++    content = f.read()
++
++# 1. Modify extract method to use extract_tb for column info
++# Find the loop: for frame_summary, line_no in walk_tb(traceback):
++# We want to change it to:
++# summaries = traceback.extract_tb(traceback)
++# for (frame_summary, line_no), summary in zip(walk_tb(traceback), summaries):
++
++pattern = r'for frame_summary, line_no in walk_tb\(traceback\):'
++replacement = 'summaries = traceback.extract_tb(traceback)\n            for (frame_summary, line_no), summary in zip(walk_tb(traceback), summaries):'
++content = re.sub(pattern, replacement, content)
++
++# 2. Update Frame instantiation to include colno and end_colno
++# Find the Frame(...) call and add colno and end_colno
++# The Frame call is inside the loop we just modified.
++
++# Use a more precise regex to find the Frame instantiation
++frame_inst_pattern = r'frame = Frame\(\s+filename=filename or "\?",\s+lineno=line_no,\s+name=frame_summary\.f_code\.co_name,\s+locals=\{.*?\}\s+if show_locals\s+else None,\s+\)'
++# Note: the locals part is multi-line, so we need DOTALL or a more flexible pattern.
++
++# Let's try to find the line "locals=..." and then add colno and end_colno before the closing parenthesis.
++# The current Frame call looks like:
++#                 frame = Frame(
++#                     filename=filename or "?",
++#                     lineno=line_no,
++#                     name=frame_summary.f_code.co_name,
++#                     locals={
++#                         key: pretty.traverse(
++#                             value,
++#                             max_length=locals_max_length,
++#                             max_string=locals_max_string,
++#                         )
++#                         for key, value in get_locals(frame_summary.f_locals.items())
++#                     }
++#                     if show_locals
++#                     else None,
++#                 )
++
++# We can search for "else None," followed by optional whitespace and ")"
++# and replace it with "else None,\n                    colno=getattr(summary, \"colno\", None),\n                    end_colno=getattr(summary, \"end_colno\", None),\n                )"
++
++frame_close_pattern = r'else None,\s+\)'
++frame_close_replacement = 'else None,\n                    colno=getattr(summary, "colno", None),\n                    end_colno=getattr(summary, "end_colno", None),\n                )'
++content = re.sub(frame_close_pattern, frame_close_replacement, content)
++
++# 3. Update _render_stack to use stylize_range
++# Find "highlight_lines={frame.lineno}," and add stylize_range call after syntax instantiation.
++
++# Find where syntax = Syntax(...) is
++# We want to insert the stylize_range call after the Syntax(...) block.
++
++syntax_inst_pattern = r'(\s+syntax = Syntax\(\s+.*?,\s+dedent=False,\s+\))'
++# This is tricky because it's multi-line.
++
++# Let's look for "dedent=False,\n                    )"
++# and replace it with "dedent=False,\n                    )\n                    if frame.colno is not None and frame.end_colno is not None:\n                        syntax.stylize_range(\n                            \"bold underline\",\n                            (frame.lineno, frame.colno),\n                            (frame.lineno, frame.end_colno),\n                        )"
++
++syntax_close_pattern = r'dedent=False,\s+\)'
++syntax_close_replacement = 'dedent=False,\n                    )\n                    if frame.colno is not None and frame.end_colno is not None:\n                        syntax.stylize_range(\n                            "bold underline",\n                            (frame.lineno, frame.colno),\n                            (frame.lineno, frame.end_colno),\n                        )'
++content = re.sub(syntax_close_pattern, syntax_close_replacement, content)
++
++with open('rich/traceback.py', 'w') as f:
++    f.write(content)
+diff --git a/reproduce_pep657.py b/reproduce_pep657.py
+new file mode 100644
+index 00000000..cabefadc
+--- /dev/null
++++ b/reproduce_pep657.py
+@@ -0,0 +1,20 @@
++import sys
++from rich.console import Console
++from rich.traceback import install
++
++# Install rich traceback handler
++install()
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++def bar():
++    foo()
++
++try:
++    bar()
++except Exception:
++    # This will use the rich excepthook we just installed
++    sys.excepthook(*sys.exc_info())
+diff --git a/rich/traceback.py b/rich/traceback.py
+index fcefeb23..0e82a233 100644
+--- a/rich/traceback.py
++++ b/rich/traceback.py
+@@ -2,7 +2,7 @@ import linecache
+ import os
+ import sys
+ from dataclasses import dataclass, field
+-from traceback import walk_tb
++from traceback import extract_tb, walk_tb
+ from types import ModuleType, TracebackType
+ from typing import (
+     Any,
+@@ -179,6 +179,8 @@ class Frame:
+     name: str
+     line: str = ""
+     locals: Optional[Dict[str, pretty.Node]] = None
++    colno: Optional[int] = None
++    end_colno: Optional[int] = None
+ 
+ 
+ @dataclass
+@@ -440,7 +442,8 @@ class Traceback:
+                         continue
+                     yield key, value
+ 
+-            for frame_summary, line_no in walk_tb(traceback):
++            summaries = extract_tb(traceback)
++            for (frame_summary, line_no), summary in zip(walk_tb(traceback), summaries):
+                 filename = frame_summary.f_code.co_filename
+                 if filename and not filename.startswith("<"):
+                     if not os.path.isabs(filename):
+@@ -462,6 +465,8 @@ class Traceback:
+                     }
+                     if show_locals
+                     else None,
++                    colno=getattr(summary, "colno", None),
++                    end_colno=getattr(summary, "end_colno", None),
+                 )
+                 append(frame)
+                 if frame_summary.f_locals.get("_rich_traceback_guard", False):
+@@ -705,6 +710,12 @@ class Traceback:
+                         indent_guides=self.indent_guides,
+                         dedent=False,
+                     )
++                    if frame.colno is not None and frame.end_colno is not None:
++                        syntax.stylize_range(
++                            "bold underline",
++                            (frame.lineno, frame.colno),
++                            (frame.lineno, frame.end_colno),
++                        )
+                     yield ""
+                 except Exception as error:
+                     yield Text.assemble(
+diff --git a/test_all_columns.py b/test_all_columns.py
+new file mode 100644
+index 00000000..2f3b507c
+--- /dev/null
++++ b/test_all_columns.py
+@@ -0,0 +1,17 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++def bar():
++    foo()
++
++try:
++    bar()
++except Exception as e:
++    summary = traceback.extract_tb(e.__traceback__)
++    for i, fs in enumerate(summary):
++        print(f"Frame {i}: {fs.name}, Line: {fs.lineno}, Col: {getattr(fs, 'colno', 'N/A')}, EndCol: {getattr(fs, 'end_colno', 'N/A')}")
+diff --git a/test_columns.py b/test_columns.py
+new file mode 100644
+index 00000000..2f3b507c
+--- /dev/null
++++ b/test_columns.py
+@@ -0,0 +1,17 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++def bar():
++    foo()
++
++try:
++    bar()
++except Exception as e:
++    summary = traceback.extract_tb(e.__traceback__)
++    for i, fs in enumerate(summary):
++        print(f"Frame {i}: {fs.name}, Line: {fs.lineno}, Col: {getattr(fs, 'colno', 'N/A')}, EndCol: {getattr(fs, 'end_colno', 'N/A')}")
+diff --git a/test_frames.py b/test_frames.py
+new file mode 100644
+index 00000000..4fda295f
+--- /dev/null
++++ b/test_frames.py
+@@ -0,0 +1,13 @@
++import traceback
++import sys
++
++try:
++    1/0
++except Exception as e:
++    frames = traceback.extract_tb(e.__traceback__)
++    last_frame = frames[-1]
++    print(f"Filename: {last_frame.filename}")
++    print(f"Line: {last_frame.lineno}")
++    print(f"Col: {getattr(last_frame, 'colno', 'N/A')}")
++    print(f"End Col: {getattr(last_frame, 'end_colno', 'N/A')}")
++    print(f"Line text: {last_frame.line}")
+diff --git a/test_fs_locals.py b/test_fs_locals.py
+new file mode 100644
+index 00000000..c9d16b72
+--- /dev/null
++++ b/test_fs_locals.py
+@@ -0,0 +1,14 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++try:
++    foo()
++except Exception as e:
++    summary = traceback.extract_tb(e.__traceback__)
++    for fs in summary:
++        print(f"Frame: {fs.name}, Locals: {fs.locals}")
+diff --git a/test_pep657_info.py b/test_pep657_info.py
+new file mode 100644
+index 00000000..9c2f1ef5
+--- /dev/null
++++ b/test_pep657_info.py
+@@ -0,0 +1,23 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++try:
++    foo()
++except Exception as e:
++    tb = e.__traceback__
++    
++    print("--- Using walk_tb ---")
++    for frame, lineno in traceback.walk_tb(tb):
++        print(f"Frame: {frame.f_code.co_name}, Line: {lineno}")
++        print(f"Frame attributes: {dir(frame)}")
++        
++    print("\n--- Using extract_tb ---")
++    summary = traceback.extract_tb(tb)
++    for fs in summary:
++        print(f"FrameSummary: {fs.name}, Line: {fs.lineno}, Col: {getattr(fs, 'colno', 'N/A')}, EndCol: {getattr(fs, 'end_colno', 'N/A')}")
++        print(f"FrameSummary attributes: {dir(fs)}")
+diff --git a/test_te.py b/test_te.py
+new file mode 100644
+index 00000000..69c8c03b
+--- /dev/null
++++ b/test_te.py
+@@ -0,0 +1,14 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++try:
++    foo()
++except Exception as e:
++    te = traceback.TracebackException.from_exception(e)
++    for frame in te.stack:
++        print(f"Frame: {frame.name}, Line: {frame.lineno}, Col: {getattr(frame, 'colno', 'N/A')}, EndCol: {getattr(frame, 'end_colno', 'N/A')}")
+diff --git a/verify_order.py b/verify_order.py
+new file mode 100644
+index 00000000..4bb6b1c0
+--- /dev/null
++++ b/verify_order.py
+@@ -0,0 +1,25 @@
++import traceback
++import sys
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++def bar():
++    foo()
++
++try:
++    bar()
++except Exception as e:
++    tb = e.__traceback__
++    
++    summaries = traceback.extract_tb(tb)
++    walk_frames = list(traceback.walk_tb(tb))
++    
++    print(f"Number of summaries: {len(summaries)}")
++    print(f"Number of walk frames: {len(walk_frames)}")
++    
++    for i, (fs, (frame, lineno)) in enumerate(zip(summaries, walk_frames)):
++        print(f"Index {i}: Summary Name={fs.name}, Frame Name={frame.f_code.co_name}")
++        assert fs.name == frame.f_code.co_name
+diff --git a/verify_pep657.py b/verify_pep657.py
+new file mode 100644
+index 00000000..cabefadc
+--- /dev/null
++++ b/verify_pep657.py
+@@ -0,0 +1,20 @@
++import sys
++from rich.console import Console
++from rich.traceback import install
++
++# Install rich traceback handler
++install()
++
++def foo():
++    a = 1
++    b = 2
++    c = a / 0
++
++def bar():
++    foo()
++
++try:
++    bar()
++except Exception:
++    # This will use the rich excepthook we just installed
++    sys.excepthook(*sys.exc_info())
+diff --git a/verify_traceback.py b/verify_traceback.py
+new file mode 100644
+index 00000000..9a696327
+--- /dev/null
++++ b/verify_traceback.py
+@@ -0,0 +1,20 @@
++import traceback
++import sys
++
++def foo():
++    1/0
++
++try:
++    foo()
++except Exception as e:
++    tb = e.__traceback__
++    walk_frames = list(traceback.walk_tb(tb))
++    extract_summaries = traceback.extract_tb(tb)
++    print(f"Walk count: {len(walk_frames)}")
++    print(f"Extract count: {len(extract_summaries)}")
++    for i in range(len(walk_frames)):
++        frame, lineno = walk_frames[i]
++        summary = extract_summaries[i]
++        print(f"Frame {i}: {frame.f_code.co_name} at {lineno}, Summary: {summary.name} at {summary.lineno}")
++        assert frame.f_code.co_name == summary.name
++        assert lineno == summary.lineno
+diff --git a/verify_walk_extract.py b/verify_walk_extract.py
+new file mode 100644
+index 00000000..a0dfcb02
+--- /dev/null
++++ b/verify_walk_extract.py
+@@ -0,0 +1,16 @@
++import traceback
++import sys
++
++def foo():
++    1/0
++
++try:
++    foo()
++except Exception as e:
++    tb = e.__traceback__
++    walk_results = list(traceback.walk_tb(tb))
++    extract_results = traceback.extract_tb(tb)
++    print(f"Walk: {len(walk_results)}")
++    print(f"Extract: {len(extract_results)}")
++    for (f, l), s in zip(walk_results, extract_results):
++        print(f"f: {f.f_code.co_name}, l: {l}, s: {s.name}, sl: {s.lineno}")

@@ -1,0 +1,569 @@
+diff --git a/fix_parsers.py b/fix_parsers.py
+new file mode 100644
+index 0000000..b18682c
+--- /dev/null
++++ b/fix_parsers.py
+@@ -0,0 +1,21 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++# Filter out any existing keep_alive property definitions
++new_lines = []
++skip = False
++for line in lines:
++    if '@property' in line and 'def keep_alive' in lines[lines.index(line)+1 if lines.index(line)+1 < len(lines) else 0]:
++        skip = True
++        continue
++    if skip and 'def keep_alive' in line:
++        continue
++    if skip and ('return self.send_keep_alive' in line or 'self.send_keep_alive = value' in line):
++        continue
++    if skip and line.strip() == '':
++        # Stop skipping when we hit an empty line or something that isn't part of the property
++        # This is tricky. Let's just use a better way to remove the properties.
++        pass
++    new_lines.append(line)
+diff --git a/fix_parsers_clean.py b/fix_parsers_clean.py
+new file mode 100644
+index 0000000..c4fbff2
+--- /dev/null
++++ b/fix_parsers_clean.py
+@@ -0,0 +1,27 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    content = f.read()
++
++# Remove all keep_alive properties first
++import re
++content = re.sub(r'@property\s+def keep_alive\(self\) -> bool:.*?def keep_alive\(self, value: bool\) -> None:.*?self.recv_keep_alive = value', r'', content, flags=re.DOTALL)
++
++# Now read and reconstruct
++lines = content.splitlines()
++new_lines = []
++for line in lines:
++    new_lines.append(line)
++    if 'self.processing_1xx = False' in line:
++        new_lines.append('')
++        new_lines.append('    @property')
++        new_lines.append('    def keep_alive(self) -> bool:')
++        new_lines.append('        return self.send_keep_alive and self.recv_keep_alive')
++        new_lines.append('')
++        new_lines.append('    @keep_alive.setter')
++        new_lines.append('    def keep_alive(self, value: bool) -> None:')
++        new_lines.append('        self.send_keep_alive = value')
++        new_lines.append('        self.recv_keep_alive = value')
++
++with open('src/httpx/_parsers.py', 'w') as f:
++    f.write('\n'.join(new_lines) + '\n')
+diff --git a/fix_parsers_final.py b/fix_parsers_final.py
+new file mode 100644
+index 0000000..a8c6a25
+--- /dev/null
++++ b/fix_parsers_final.py
+@@ -0,0 +1,28 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    if '@property' in line and i + 1 < len(lines) and 'def keep_alive(self) -> bool:' in lines[i+1]:
++        # Skip the property and its setter
++        i += 2 # skip @property and def keep_alive
++        while i < len(lines) and (lines[i].startswith('        ') or lines[i].strip() == ''):
++            if '@keep_alive.setter' in lines[i]:
++                i += 1
++                while i < len(lines) and (lines[i].startswith('        ') or lines[i].strip() == ''):
++                    i += 1
++                    if i < len(lines) and 'def close' in lines[i]:
++                        i -= 1
++                        break
++                break
++            i += 1
++            if i < len(lines) and 'def ' in lines[i] and 'keep_alive' not in lines[i]:
++                i -= 1
++                break
++    else:
++        new_lines.append(line)
++    i += 1
+diff --git a/fix_server_clean.py b/fix_server_clean.py
+new file mode 100644
+index 0000000..dc8723c
+--- /dev/null
++++ b/fix_server_clean.py
+@@ -0,0 +1,28 @@
++import sys
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    if '    def handle_requests(self):' in line:
++        new_lines.append(line)
++        new_lines.append('        self._streams = []\n')
++    elif '                stream = HTTPStream(self._recv_body, self._complete)' in line:
++        new_lines.append(line)
++        new_lines.append('                self._streams.append(stream)\n')
++    elif '    def close(self):' in line:
++        new_lines.append(line)
++        new_lines.append('        for s in getattr(self, "_streams", []):\n')
++        new_lines.append('            s.close()\n')
++        new_lines.append('        self._parser.close()\n')
++        i += 1 # skip the existing self._parser.close() if it was already there (wait, it's not)
++    elif '        except (Exception, KeyboardInterrupt):' in line:
++        # Just keep the line, but we need to fix indentation of the following lines.
++        # Actually, I'll just rewrite the whole handle_requests method in the next step.
++        new_lines.append(line)
++    else:
++        new_lines.append(line)
++    i += 1
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 0000000..e0cca48
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,146 @@
++diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
++index 830fccd..a0f1fd2 100644
++--- a/src/httpx/_parsers.py
+++++ b/src/httpx/_parsers.py
++@@ -80,7 +80,7 @@ class HTTPParser:
++     client.recv_status_line()
++     client.recv_headers()
++     client.recv_body()
++-    client.complete()
+++    client.reset()
++     client.close()
++     """
++     def __init__(self, stream: Stream, mode: str) -> None:
++@@ -109,6 +109,19 @@ class HTTPParser:
++         # Special states...
++         self.processing_1xx = False
++ 
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
+++    @keep_alive.setter
+++    def keep_alive(self, value: bool) -> None:
+++        self.send_keep_alive = value
+++        self.recv_keep_alive = value
+++
+++
+++
+++
+++
++     def send_method_line(self, method: bytes, target: bytes, protocol: bytes) -> None:
++         """
++         Send the initial request line:
++@@ -323,6 +336,19 @@ class HTTPParser:
++         if self.processing_1xx:
++             # 1xx status codes preceed the final response status code
++             self.processing_1xx = False
+++
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
+++    @keep_alive.setter
+++    def keep_alive(self, value: bool) -> None:
+++        self.send_keep_alive = value
+++        self.recv_keep_alive = value
+++
+++
+++
+++
++             self.recv_state = State.RECV_STATUS_LINE
++         else:
++             self.recv_state = State.RECV_BODY
++@@ -375,7 +401,7 @@ class HTTPParser:
++             self.recv_state = State.DONE
++         return body
++ 
++-    def complete(self):
+++    def reset(self):
++         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++         is_keepalive = self.send_keep_alive and self.recv_keep_alive
++ 
++@@ -398,6 +424,19 @@ class HTTPParser:
++         self.recv_keep_alive = True
++         self.processing_1xx = False
++ 
+++    @property
+++    def keep_alive(self) -> bool:
+++        return self.send_keep_alive and self.recv_keep_alive
+++
+++    @keep_alive.setter
+++    def keep_alive(self, value: bool) -> None:
+++        self.send_keep_alive = value
+++        self.recv_keep_alive = value
+++
+++
+++
+++
+++
++     def close(self):
++         if self.send_state != State.CLOSED:
++             self.send_state = State.CLOSED
++diff --git a/src/httpx/_pool.py b/src/httpx/_pool.py
++index 7193f8d..64f4fe0 100644
++--- a/src/httpx/_pool.py
+++++ b/src/httpx/_pool.py
++@@ -237,7 +237,7 @@ class Connection(Transport):
++ 
++     # Request/response cycle complete...
++     def _complete(self) -> None:
++-        self._parser.complete()
+++        self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++ 
++     def _close(self) -> None:
++diff --git a/src/httpx/_server.py b/src/httpx/_server.py
++index 95226d9..ba7589d 100644
++--- a/src/httpx/_server.py
+++++ b/src/httpx/_server.py
++@@ -3,7 +3,7 @@ import logging
++ import time
++ 
++ from ._content import Text
++-from ._parsers import HTTPParser
+++from ._parsers import HTTPParser, State
++ from ._request import Request
++ from ._response import Response
++ from ._network import NetworkBackend, sleep
++@@ -30,10 +30,12 @@ class HTTPConnection:
++ 
++     # API entry points...
++     def handle_requests(self):
+++        self._streams = []
++         try:
++             while not self._parser.is_closed():
++                 method, url, headers = self._recv_head()
++                 stream = HTTPStream(self._recv_body, self._complete)
+++                self._streams.append(stream)
++                 # TODO: Handle endpoint exceptions
++                 with Request(method, url, headers=headers, content=stream) as request:
++                     try:
++@@ -49,10 +51,12 @@ class HTTPConnection:
++                     else:
++                         self._send_head(response)
++                         self._send_body(response)
++-        except Exception:
+++        except (Exception, KeyboardInterrupt):
++             logger.error("Internal Server Error", exc_info=True)
++ 
++     def close(self):
+++        for s in getattr(self, "_streams", []):
+++            s.close()
++         self._parser.close()
++ 
++     # Receive the request...
++@@ -89,7 +93,9 @@ class HTTPConnection:
++ 
++     # Start it all over again...
++     def _complete(self):
++-        self._parser.complete
+++        while self._parser.recv_state == State.RECV_BODY:
+++            self._parser.recv_body()
+++        self._parser.reset()
++         self._idle_expiry = time.monotonic() + self._keepalive_duration
++ 
++ 
+diff --git a/patch_complete.py b/patch_complete.py
+new file mode 100644
+index 0000000..583d4f3
+--- /dev/null
++++ b/patch_complete.py
+@@ -0,0 +1,27 @@
++import sys
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    if '    def _complete(self):' in line:
++        new_lines.append(line)
++        new_lines.append('        while self._parser.recv_state == State.RECV_BODY:\n')
++        new_lines.append('            self._parser.recv_body()\n')
++        # Now we need to find the original lines to keep them or replace them
++        # The original lines were:
++        #         self._parser.reset()
++        #         self._idle_expiry = time.monotonic() + self._keepalive_duration
++        # Let's just skip the old self._parser.reset() and add it.
++        i += 1 # skip self._parser.reset()
++        new_lines.append('        self._parser.reset()\n')
++        # The next line should be self._idle_expiry...
++    else:
++        new_lines.append(line)
++    i += 1
++
++with open('src/httpx/_server.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch_parsers.py b/patch_parsers.py
+new file mode 100644
+index 0000000..eeb0da2
+--- /dev/null
++++ b/patch_parsers.py
+@@ -0,0 +1,13 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    new_lines.append(line)
++    if '        self.processing_1xx = False' in line:
++        new_lines.append('\n    @property\n    def keep_alive(self) -> bool:\n        return self.send_keep_alive and self.recv_keep_alive\n\n    @keep_alive.setter\n    def keep_alive(self, value: bool) -> None:\n        self.send_keep_alive = value\n        self.recv_keep_alive = value\n')
++
++with open('src/httpx/_parsers.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch_recv_body.py b/patch_recv_body.py
+new file mode 100644
+index 0000000..fa33848
+--- /dev/null
++++ b/patch_recv_body.py
+@@ -0,0 +1,21 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    new_lines.append(line)
++    if '            # Handle body close' in line:
++        # replace the following line '            self.recv_state = State.DONE'
++        # with the logic to read to completion
++        i += 1 # skip the next line
++        new_lines.append('            while True:\n')
++        new_lines.append('                if self.recv_state == State.RECV_BODY:\n')
++        new_lines.append('                    body = self.recv_body()\n')
++        # Wait, this will cause infinite recursion if I call self.recv_body() inside recv_body()
++        # I should probably implement the reading logic separately or just loop the body reading part.
++        pass
++    i += 1
+diff --git a/patch_server_exit.py b/patch_server_exit.py
+new file mode 100644
+index 0000000..46bc39b
+--- /dev/null
++++ b/patch_server_exit.py
+@@ -0,0 +1,14 @@
++import sys
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if '        except Exception:' in line:
++        new_lines.append('        except (Exception, KeyboardInterrupt):')
++    else:
++        new_lines.append(line)
++
++with open('src/httpx/_server.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch_server_streams.py b/patch_server_streams.py
+new file mode 100644
+index 0000000..9ab57a3
+--- /dev/null
++++ b/patch_server_streams.py
+@@ -0,0 +1,16 @@
++import sys
++
++with open('src/httpx/_server.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++i = 0
++while i < len(lines):
++    line = lines[i]
++    if '    def handle_requests(self):' in line:
++        new_lines.append(line)
++        # Remove the extra self._streams = [] I added before if I want to be clean.
++        # But wait, I already ran this script.
++        pass
++    new_lines.append(line)
++    i += 1
+diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
+index 830fccd..a0f1fd2 100644
+--- a/src/httpx/_parsers.py
++++ b/src/httpx/_parsers.py
+@@ -80,7 +80,7 @@ class HTTPParser:
+     client.recv_status_line()
+     client.recv_headers()
+     client.recv_body()
+-    client.complete()
++    client.reset()
+     client.close()
+     """
+     def __init__(self, stream: Stream, mode: str) -> None:
+@@ -109,6 +109,19 @@ class HTTPParser:
+         # Special states...
+         self.processing_1xx = False
+ 
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
++    @keep_alive.setter
++    def keep_alive(self, value: bool) -> None:
++        self.send_keep_alive = value
++        self.recv_keep_alive = value
++
++
++
++
++
+     def send_method_line(self, method: bytes, target: bytes, protocol: bytes) -> None:
+         """
+         Send the initial request line:
+@@ -323,6 +336,19 @@ class HTTPParser:
+         if self.processing_1xx:
+             # 1xx status codes preceed the final response status code
+             self.processing_1xx = False
++
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
++    @keep_alive.setter
++    def keep_alive(self, value: bool) -> None:
++        self.send_keep_alive = value
++        self.recv_keep_alive = value
++
++
++
++
+             self.recv_state = State.RECV_STATUS_LINE
+         else:
+             self.recv_state = State.RECV_BODY
+@@ -375,7 +401,7 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    def complete(self):
++    def reset(self):
+         is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+         is_keepalive = self.send_keep_alive and self.recv_keep_alive
+ 
+@@ -398,6 +424,19 @@ class HTTPParser:
+         self.recv_keep_alive = True
+         self.processing_1xx = False
+ 
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
++
++    @keep_alive.setter
++    def keep_alive(self, value: bool) -> None:
++        self.send_keep_alive = value
++        self.recv_keep_alive = value
++
++
++
++
++
+     def close(self):
+         if self.send_state != State.CLOSED:
+             self.send_state = State.CLOSED
+diff --git a/src/httpx/_pool.py b/src/httpx/_pool.py
+index 7193f8d..64f4fe0 100644
+--- a/src/httpx/_pool.py
++++ b/src/httpx/_pool.py
+@@ -237,7 +237,7 @@ class Connection(Transport):
+ 
+     # Request/response cycle complete...
+     def _complete(self) -> None:
+-        self._parser.complete()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+     def _close(self) -> None:
+diff --git a/src/httpx/_server.py b/src/httpx/_server.py
+index 95226d9..ba7589d 100644
+--- a/src/httpx/_server.py
++++ b/src/httpx/_server.py
+@@ -3,7 +3,7 @@ import logging
+ import time
+ 
+ from ._content import Text
+-from ._parsers import HTTPParser
++from ._parsers import HTTPParser, State
+ from ._request import Request
+ from ._response import Response
+ from ._network import NetworkBackend, sleep
+@@ -30,10 +30,12 @@ class HTTPConnection:
+ 
+     # API entry points...
+     def handle_requests(self):
++        self._streams = []
+         try:
+             while not self._parser.is_closed():
+                 method, url, headers = self._recv_head()
+                 stream = HTTPStream(self._recv_body, self._complete)
++                self._streams.append(stream)
+                 # TODO: Handle endpoint exceptions
+                 with Request(method, url, headers=headers, content=stream) as request:
+                     try:
+@@ -49,10 +51,12 @@ class HTTPConnection:
+                     else:
+                         self._send_head(response)
+                         self._send_body(response)
+-        except Exception:
++        except (Exception, KeyboardInterrupt):
+             logger.error("Internal Server Error", exc_info=True)
+ 
+     def close(self):
++        for s in getattr(self, "_streams", []):
++            s.close()
+         self._parser.close()
+ 
+     # Receive the request...
+@@ -89,7 +93,9 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     def _complete(self):
+-        self._parser.complete
++        while self._parser.recv_state == State.RECV_BODY:
++            self._parser.recv_body()
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+diff --git a/update_parsers.py b/update_parsers.py
+new file mode 100644
+index 0000000..6f8cd9d
+--- /dev/null
++++ b/update_parsers.py
+@@ -0,0 +1,16 @@
++import sys
++
++with open('src/httpx/_parsers.py', 'r') as f:
++    lines = f.readlines()
++
++new_lines = []
++insert_keep_alive = False
++for line in lines:
++    new_lines.append(line)
++    if 'def __init__(self, stream: Stream, mode: str) -> None:' in line:
++        insert_keep_alive = True
++    # We want to insert it after __init__ ends.
++    # __init__ ends when we see another 'def' at the same indentation level.
++    # But we are just adding a property.
++
++# I will just use sed to add the property.

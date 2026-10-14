@@ -1,0 +1,115 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index ef3f5641..1a965477 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -1,5 +1,12 @@
+ import dataclasses
+ import inspect
++import sys
++
++if sys.version_info >= (3, 13):  # pragma: no cover
++    from inspect import iscoroutinefunction
++else:  # pragma: no cover
++    from asyncio import iscoroutinefunction
++
+ from contextlib import AsyncExitStack, contextmanager
+ from copy import copy, deepcopy
+ from dataclasses import dataclass
+@@ -550,6 +557,18 @@ async def _solve_generator(
+         cm = contextmanager_in_threadpool(contextmanager(dependant.call)(**sub_values))
+     elif dependant.is_async_gen_callable:
+         cm = asynccontextmanager(dependant.call)(**sub_values)
++    else:
++        # The call may be wrapped (e.g. via `functools.wraps`/`functools.cache`),
++        # in which case `dependant.call` is the wrapper and the underlying
++        # (async) generator is only reachable through the `__wrapped__`
++        # attribute, so we build the context manager from the unwrapped call.
++        unwrapped_call = inspect.unwrap(dependant.call)
++        if is_gen_callable(unwrapped_call):
++            cm = contextmanager_in_threadpool(
++                contextmanager(unwrapped_call)(**sub_values)
++            )
++        else:
++            cm = asynccontextmanager(unwrapped_call)(**sub_values)
+     return await stack.enter_async_context(cm)
+ 
+ 
+@@ -562,6 +581,29 @@ class SolvedDependency:
+     dependency_cache: Dict[DependencyCacheKey, Any]
+ 
+ 
++def is_gen_callable(call: Any) -> bool:
++    if inspect.isgeneratorfunction(call):
++        return True
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return inspect.isgeneratorfunction(dunder_call)
++
++
++def is_async_gen_callable(call: Any) -> bool:
++    if inspect.isasyncgenfunction(call):
++        return True
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return inspect.isasyncgenfunction(dunder_call)
++
++
++def is_coroutine_callable(call: Any) -> bool:
++    if inspect.isroutine(call):
++        return iscoroutinefunction(call)
++    if inspect.isclass(call):
++        return False
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return iscoroutinefunction(dunder_call)
++
++
+ async def solve_dependencies(
+     *,
+     request: Union[Request, WebSocket],
+@@ -630,21 +672,34 @@ async def solve_dependencies(
+             continue
+         if sub_dependant.use_cache and sub_dependant.cache_key in dependency_cache:
+             solved = dependency_cache[sub_dependant.cache_key]
+-        elif (
+-            use_sub_dependant.is_gen_callable or use_sub_dependant.is_async_gen_callable
+-        ):
+-            use_astack = request_astack
+-            if sub_dependant.scope == "function":
+-                use_astack = function_astack
+-            solved = await _solve_generator(
+-                dependant=use_sub_dependant,
+-                stack=use_astack,
+-                sub_values=solved_result.values,
+-            )
+-        elif use_sub_dependant.is_coroutine_callable:
+-            solved = await call(**solved_result.values)
+         else:
+-            solved = await run_in_threadpool(call, **solved_result.values)
++            # Use the unwrapped call to determine the type, in case it was
++            # wrapped by a decorator (e.g. `functools.wraps`/`functools.cache`)
++            # that set the `__wrapped__` attribute. The call itself is always
++            # invoked (the wrapper) but the unwrapped one is used to decide how
++            # to handle it (coroutine, (async) generator or regular function).
++            unwrapped_call = inspect.unwrap(call)
++            if (
++                use_sub_dependant.is_gen_callable
++                or use_sub_dependant.is_async_gen_callable
++                or is_gen_callable(unwrapped_call)
++                or is_async_gen_callable(unwrapped_call)
++            ):
++                use_astack = request_astack
++                if sub_dependant.scope == "function":
++                    use_astack = function_astack
++                solved = await _solve_generator(
++                    dependant=use_sub_dependant,
++                    stack=use_astack,
++                    sub_values=solved_result.values,
++                )
++            elif (
++                use_sub_dependant.is_coroutine_callable
++                or is_coroutine_callable(unwrapped_call)
++            ):
++                solved = await call(**solved_result.values)
++            else:
++                solved = await run_in_threadpool(call, **solved_result.values)
+         if sub_dependant.name is not None:
+             values[sub_dependant.name] = solved
+         if sub_dependant.cache_key not in dependency_cache:

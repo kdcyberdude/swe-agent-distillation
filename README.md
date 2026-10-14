@@ -47,6 +47,6 @@ Root `pytest.ini` selects the maintained training-performance and SFT-data CPU s
 
 ## Repository and artifact policy
 
-Git contains maintained entrypoints, their runtime dependencies, durable contracts, and focused regressions. Generated results, source snapshots, versioned experiment proposals, and dispatch histories stay local and ignored. Inspect receipts and live owners for current state; old Markdown status entries do not establish an active job.
+Git contains maintained entrypoints, their runtime dependencies, durable contracts, focused regressions, and benchmark inference evidence under `benchmarks/inference_records/`. Runtime results, source snapshots, versioned experiment proposals, and dispatch histories stay local and ignored. Inference records are durable copies and must be included in commits and requested pushes. Inspect receipts and live owners for current state; old Markdown status entries do not establish an active job.
 
 The pre-cleanup tracked tree is preserved at `0bb4a909127`. Recover a historical file with `git show 0bb4a909127:relative/path`. Cleanup preserves local artifact bytes; a fresh clone does not include those artifacts.

@@ -1,0 +1,218 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 490857b3..85ac11d3 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Added env var `TTY_INTERACTIVE` to override auto-detection of interactive mode (animations such as progress bars and status spinners). https://github.com/Textualize/rich/pull/3798
++
+ ### Changed
+ 
+ - Removed `typing_extensions` from runtime dependencies https://github.com/Textualize/rich/pull/3763
+diff --git a/docs/source/console.rst b/docs/source/console.rst
+index c0d50ca1..210a31c7 100644
+--- a/docs/source/console.rst
++++ b/docs/source/console.rst
+@@ -413,6 +413,11 @@ Rich will remove animations such as progress bars and status indicators when not
+ .. note::
+     Some CI systems support ANSI color and style but not anything that moves the cursor or selectively refreshes parts of the terminal. For these you might want to set ``force_terminal`` to ``True`` and ``force_interactive`` to ``False``.
+ 
++The environment variable ``TTY_INTERACTIVE`` can be used to override Rich's auto-detection of interactive mode. If ``TTY_INTERACTIVE`` is set to ``1`` then Rich will assume that the output should be interactive (animations such as progress bars and status spinners will be shown). If ``TTY_INTERACTIVE`` is set to ``"0"``, then Rich will assume that the output should not be interactive and will remove such animations. If the variable is not set, or set to a value other than "0" or "1", then Rich will attempt to auto-detect interactive mode. The ``force_interactive`` constructor argument takes precedence over this environment variable.
++
++.. note::
++    If you are running Rich in CI or Github Actions and want colors/styles but not animations, then you can set ``TTY_COMPATIBLE=1`` and ``TTY_INTERACTIVE=0``.
++
+ Environment variables
+ ---------------------
+ 
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..a977f989
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,106 @@
++diff --git a/CHANGELOG.md b/CHANGELOG.md
++index 490857b3..85ac11d3 100644
++--- a/CHANGELOG.md
+++++ b/CHANGELOG.md
++@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
++ 
++ ## [Unreleased]
++ 
+++### Added
+++
+++- Added env var `TTY_INTERACTIVE` to override auto-detection of interactive mode (animations such as progress bars and status spinners). https://github.com/Textualize/rich/pull/3798
+++
++ ### Changed
++ 
++ - Removed `typing_extensions` from runtime dependencies https://github.com/Textualize/rich/pull/3763
++diff --git a/docs/source/console.rst b/docs/source/console.rst
++index c0d50ca1..210a31c7 100644
++--- a/docs/source/console.rst
+++++ b/docs/source/console.rst
++@@ -413,6 +413,11 @@ Rich will remove animations such as progress bars and status indicators when not
++ .. note::
++     Some CI systems support ANSI color and style but not anything that moves the cursor or selectively refreshes parts of the terminal. For these you might want to set ``force_terminal`` to ``True`` and ``force_interactive`` to ``False``.
++ 
+++The environment variable ``TTY_INTERACTIVE`` can be used to override Rich's auto-detection of interactive mode. If ``TTY_INTERACTIVE`` is set to ``1`` then Rich will assume that the output should be interactive (animations such as progress bars and status spinners will be shown). If ``TTY_INTERACTIVE`` is set to ``"0"``, then Rich will assume that the output should not be interactive and will remove such animations. If the variable is not set, or set to a value other than "0" or "1", then Rich will attempt to auto-detect interactive mode. The ``force_interactive`` constructor argument takes precedence over this environment variable.
+++
+++.. note::
+++    If you are running Rich in CI or Github Actions and want colors/styles but not animations, then you can set ``TTY_COMPATIBLE=1`` and ``TTY_INTERACTIVE=0``.
+++
++ Environment variables
++ ---------------------
++ 
++diff --git a/rich/console.py b/rich/console.py
++index 5929fb1c..d8cbff62 100644
++--- a/rich/console.py
+++++ b/rich/console.py
++@@ -704,6 +704,8 @@ class Console:
++         if force_terminal is not None:
++             self._force_terminal = force_terminal
++ 
+++        self._force_interactive = force_interactive
+++
++         self._file = file
++         self.quiet = quiet
++         self.stderr = stderr
++@@ -731,12 +733,6 @@ class Console:
++             if no_color is not None
++             else self._environ.get("NO_COLOR", "") != ""
++         )
++-        self.is_interactive = (
++-            (self.is_terminal and not self.is_dumb_terminal)
++-            if force_interactive is None
++-            else force_interactive
++-        )
++-
++         self._record_buffer_lock = threading.RLock()
++         self._thread_locals = ConsoleThreadLocals(
++             theme_stack=ThemeStack(themes.DEFAULT if theme is None else theme)
++@@ -983,6 +979,36 @@ class Console:
++         is_dumb = _term.lower() in ("dumb", "unknown")
++         return self.is_terminal and is_dumb
++ 
+++    @property
+++    def is_interactive(self) -> bool:
+++        """Check if the console is interactive.
+++
+++        A console is considered interactive when it is writing to a terminal
+++        which is not a dumb terminal. Animations such as progress bars and
+++        status spinners are only shown on interactive consoles.
+++
+++        The ``force_interactive`` constructor argument takes precedence.
+++        Otherwise the ``TTY_INTERACTIVE`` environment variable is used:
+++        ``0`` forces the console to be non-interactive, ``1`` forces it to
+++        be interactive, and any other value (or unset) auto-detects.
+++
+++        Returns:
+++            bool: True if the console is interactive, otherwise False.
+++        """
+++        if self._force_interactive is not None:
+++            return self._force_interactive
+++
+++        tty_interactive = self._environ.get("TTY_INTERACTIVE", "")
+++        # 0 indicates the console is not interactive
+++        if tty_interactive == "0":
+++            return False
+++        # 1 indicates the console is interactive
+++        if tty_interactive == "1":
+++            return True
+++
+++        # Any other value defaults to auto detect
+++        return self.is_terminal and not self.is_dumb_terminal
+++
++     @property
++     def options(self) -> ConsoleOptions:
++         """Get default console options."""
++diff --git a/rich/diagnose.py b/rich/diagnose.py
++index 5d163877..9d5ff3ec 100644
++--- a/rich/diagnose.py
+++++ b/rich/diagnose.py
++@@ -26,6 +26,7 @@ def report() -> None:  # pragma: no cover
++         "TERM_PROGRAM",
++         "TERM",
++         "TTY_COMPATIBLE",
+++        "TTY_INTERACTIVE",
++         "VSCODE_VERBOSE_LOGGING",
++     )
++     env = {name: os.getenv(name) for name in env_names}
+diff --git a/rich/console.py b/rich/console.py
+index 5929fb1c..d8cbff62 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -704,6 +704,8 @@ class Console:
+         if force_terminal is not None:
+             self._force_terminal = force_terminal
+ 
++        self._force_interactive = force_interactive
++
+         self._file = file
+         self.quiet = quiet
+         self.stderr = stderr
+@@ -731,12 +733,6 @@ class Console:
+             if no_color is not None
+             else self._environ.get("NO_COLOR", "") != ""
+         )
+-        self.is_interactive = (
+-            (self.is_terminal and not self.is_dumb_terminal)
+-            if force_interactive is None
+-            else force_interactive
+-        )
+-
+         self._record_buffer_lock = threading.RLock()
+         self._thread_locals = ConsoleThreadLocals(
+             theme_stack=ThemeStack(themes.DEFAULT if theme is None else theme)
+@@ -983,6 +979,36 @@ class Console:
+         is_dumb = _term.lower() in ("dumb", "unknown")
+         return self.is_terminal and is_dumb
+ 
++    @property
++    def is_interactive(self) -> bool:
++        """Check if the console is interactive.
++
++        A console is considered interactive when it is writing to a terminal
++        which is not a dumb terminal. Animations such as progress bars and
++        status spinners are only shown on interactive consoles.
++
++        The ``force_interactive`` constructor argument takes precedence.
++        Otherwise the ``TTY_INTERACTIVE`` environment variable is used:
++        ``0`` forces the console to be non-interactive, ``1`` forces it to
++        be interactive, and any other value (or unset) auto-detects.
++
++        Returns:
++            bool: True if the console is interactive, otherwise False.
++        """
++        if self._force_interactive is not None:
++            return self._force_interactive
++
++        tty_interactive = self._environ.get("TTY_INTERACTIVE", "")
++        # 0 indicates the console is not interactive
++        if tty_interactive == "0":
++            return False
++        # 1 indicates the console is interactive
++        if tty_interactive == "1":
++            return True
++
++        # Any other value defaults to auto detect
++        return self.is_terminal and not self.is_dumb_terminal
++
+     @property
+     def options(self) -> ConsoleOptions:
+         """Get default console options."""
+diff --git a/rich/diagnose.py b/rich/diagnose.py
+index 5d163877..9d5ff3ec 100644
+--- a/rich/diagnose.py
++++ b/rich/diagnose.py
+@@ -26,6 +26,7 @@ def report() -> None:  # pragma: no cover
+         "TERM_PROGRAM",
+         "TERM",
+         "TTY_COMPATIBLE",
++        "TTY_INTERACTIVE",
+         "VSCODE_VERBOSE_LOGGING",
+     )
+     env = {name: os.getenv(name) for name in env_names}

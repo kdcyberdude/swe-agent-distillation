@@ -1,0 +1,107 @@
+diff --git a/fastapi/sse.py b/fastapi/sse.py
+index 901d82496..bea9959b3 100644
+--- a/fastapi/sse.py
++++ b/fastapi/sse.py
+@@ -33,9 +33,18 @@ class EventSourceResponse(StreamingResponse):
+     media_type = "text/event-stream"
+ 
+ 
+-def _check_id_no_null(v: str | None) -> str | None:
+-    if v is not None and "\0" in v:
+-        raise ValueError("SSE 'id' must not contain null characters")
++def _check_event_no_newlines(v: str | None) -> str | None:
++    if v is not None and ("\n" in v or "\r" in v):
++        raise ValueError("SSE 'event' must not contain newlines")
++    return v
++
++
++def _check_id_no_null_or_newlines(v: str | None) -> str | None:
++    if v is not None:
++        if "\0" in v:
++            raise ValueError("SSE 'id' must not contain null characters")
++        if "\n" in v or "\r" in v:
++            raise ValueError("SSE 'id' must not contain newlines")
+     return v
+ 
+ 
+@@ -86,6 +95,7 @@ class ServerSentEvent(BaseModel):
+     ] = None
+     event: Annotated[
+         str | None,
++        AfterValidator(_check_event_no_newlines),
+         Doc(
+             """
+             Optional event type name.
+@@ -97,7 +107,7 @@ class ServerSentEvent(BaseModel):
+     ] = None
+     id: Annotated[
+         str | None,
+-        AfterValidator(_check_id_no_null),
++        AfterValidator(_check_id_no_null_or_newlines),
+         Doc(
+             """
+             Optional event ID.
+@@ -190,6 +200,11 @@ def format_sse_event(
+ 
+     The result always ends with `\n\n` (the event terminator).
+     """
++    if event is not None and ("\n" in event or "\r" in event):
++        raise ValueError("SSE 'event' must not contain newlines")
++    if id is not None and ("\n" in id or "\r" in id):
++        raise ValueError("SSE 'id' must not contain newlines")
++
+     lines: list[str] = []
+ 
+     if comment is not None:
+diff --git a/tests/test_tutorial/test_server_sent_events/test_validation.py b/tests/test_tutorial/test_server_sent_events/test_validation.py
+new file mode 100644
+index 000000000..65865d241
+--- /dev/null
++++ b/tests/test_tutorial/test_server_sent_events/test_validation.py
+@@ -0,0 +1,46 @@
++import pytest
++from fastapi.sse import ServerSentEvent, format_sse_event
++from pydantic import ValidationError
++
++def test_server_sent_event_validation():
++    # Valid event
++    assert ServerSentEvent(event="my-event", id="my-id")
++
++    # Invalid event: multi-line
++    with pytest.raises(ValidationError) as excinfo:
++        ServerSentEvent(event="my-event\nsecond-line")
++    assert "SSE 'event' must not contain newlines" in str(excinfo.value)
++
++    # Invalid id: multi-line
++    with pytest.raises(ValidationError) as excinfo:
++        ServerSentEvent(id="my-id\nsecond-line")
++    assert "SSE 'id' must not contain newlines" in str(excinfo.value)
++
++    # Invalid id: null character
++    with pytest.raises(ValidationError) as excinfo:
++        ServerSentEvent(id="my-id\0")
++    assert "SSE 'id' must not contain null characters" in str(excinfo.value)
++
++def test_format_sse_event_validation():
++    # Valid event
++    assert format_sse_event(event="my-event", id="my-id")
++
++    # Invalid event: multi-line
++    with pytest.raises(ValueError) as excinfo:
++        format_sse_event(event="my-event\nsecond-line")
++    assert "SSE 'event' must not contain newlines" in str(excinfo.value)
++
++    # Invalid id: multi-line
++    with pytest.raises(ValueError) as excinfo:
++        format_sse_event(id="my-id\nsecond-line")
++    assert "SSE 'id' must not contain newlines" in str(excinfo.value)
++
++def test_format_sse_event_data_multiline():
++    # Data can be multi-line
++    result = format_sse_event(data_str="line1\nline2")
++    assert result == b"data: line1\ndata: line2\n\n"
++
++def test_format_sse_event_comment_multiline():
++    # Comment can be multi-line
++    result = format_sse_event(comment="line1\nline2")
++    assert result == b": line1\n: line2\n\n"

@@ -1,0 +1,267 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 00000000..bbbdfe55
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,57 @@
++import sys
++
++file_path = "fastapi/routing.py"
++with open(file_path, "r") as f:
++    lines = f.readlines()
++
++# Find the start and end of the block to replace
++start_idx = -1
++end_idx = -1
++for i, line in enumerate(lines):
++    if 'content_type_value = request.headers.get("content-type")' in line:
++        start_idx = i
++    if 'json_body = await request.json()' in line and start_idx != -1:
++        # We want the one at the end of the if/else block
++        # The block ends at the last json_body = await request.json() before the next 'if json_body != Undefined:'
++        end_idx = i
++
++# To be absolutely sure we get the right block, let's look for the 'if json_body != Undefined:' line
++# and take the block before it.
++for i, line in enumerate(lines):
++    if 'if json_body != Undefined:' in line and start_idx != -1:
++        end_idx = i - 1
++        break
++
++new_lines = [
++    '                        content_type_value = request.headers.get("content-type")\n',
++    '                        is_json = False\n',
++    '                        if not content_type_value:\n',
++    '                            is_json = True\n',
++    '                        else:\n',
++    '                            message = email.message.Message()\n',
++    '                            message["content-type"] = content_type_value\n',
++    '                            if message.get_content_maintype() == "application":\n',
++    '                                subtype = message.get_content_subtype()\n',
++    '                                if subtype == "json" or subtype.endswith("+json"):\n',
++    '                                    is_json = True\n',
++    '                        \n',
++    '                        if body_field and isinstance(body_field.field_info, params.Body):\n',
++    '                            strict_content_type = getattr(body_field.field_info, "strict_content_type", False)\n',
++    '                            if strict_content_type:\n',
++    '                                if not content_type_value:\n',
++    '                                    raise HTTPException(status_code=415, detail="Unsupported Media Type: Content-Type header is missing")\n',
++    '                                if not is_json:\n',
++    '                                    raise HTTPException(status_code=415, detail="Unsupported Media Type: Content-Type must be application/json or end with +json")\n',
++    '                        \n',
++    '                        if is_json:\n',
++    '                            json_body = await request.json()\n',
++]
++
++if start_idx != -1 and end_idx != -1:
++    lines[start_idx : end_idx + 1] = new_lines
++    with open(file_path, "w") as f:
++        f.writelines(lines)
++    print("Successfully updated fastapi/routing.py")
++else:
++    print(f"Could not find the block to replace. start_idx: {start_idx}, end_idx: {end_idx}")
++    sys.exit(1)
+diff --git a/fastapi/params.py b/fastapi/params.py
+index 68f98708..e5d0d629 100644
+--- a/fastapi/params.py
++++ b/fastapi/params.py
+@@ -476,6 +476,7 @@ class Body(FieldInfo):  # type: ignore[misc]
+         annotation: Any | None = None,
+         embed: bool | None = None,
+         media_type: str = "application/json",
++        strict_content_type: bool = False,
+         alias: str | None = None,
+         alias_priority: int | None = _Unset,
+         validation_alias: str | AliasPath | AliasChoices | None = None,
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 528c9629..86c5abea 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -47,6 +47,7 @@ from fastapi.dependencies.utils import (
+ )
+ from fastapi.encoders import jsonable_encoder
+ from fastapi.exceptions import (
++    HTTPException,
+     EndpointContext,
+     FastAPIError,
+     RequestValidationError,
+@@ -369,15 +370,27 @@ def get_request_handler(
+                     if body_bytes:
+                         json_body: Any = Undefined
+                         content_type_value = request.headers.get("content-type")
++                        is_json = False
+                         if not content_type_value:
+-                            json_body = await request.json()
++                            is_json = True
+                         else:
+                             message = email.message.Message()
+                             message["content-type"] = content_type_value
+                             if message.get_content_maintype() == "application":
+                                 subtype = message.get_content_subtype()
+                                 if subtype == "json" or subtype.endswith("+json"):
+-                                    json_body = await request.json()
++                                    is_json = True
++                        
++                        if body_field and isinstance(body_field.field_info, params.Body):
++                            strict_content_type = getattr(body_field.field_info, "strict_content_type", False)
++                            if strict_content_type:
++                                if not content_type_value:
++                                    raise HTTPException(status_code=415, detail="Unsupported Media Type: Content-Type header is missing")
++                                if not is_json:
++                                    raise HTTPException(status_code=415, detail="Unsupported Media Type: Content-Type must be application/json or end with +json")
++                        
++                        if is_json:
++                            json_body = await request.json()
+                         if json_body != Undefined:
+                             body = json_body
+                         else:
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..a69017c0
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,47 @@
++import asyncio
++from fastapi import FastAPI, Body
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.post("/items/")
++async def create_item(item: Item):
++    return item
++
++client = TestClient(app)
++
++def test_missing_content_type():
++    print("Testing missing content-type...")
++    # Sending JSON but without Content-Type header
++    response = client.post("/items/", content='{"name": "Foo", "price": 12.5}')
++    print(f"Status code: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    assert response.status_code == 200
++
++def test_wrong_content_type():
++    print("\nTesting wrong content-type (text/plain)...")
++    # Sending JSON but with text/plain Content-Type header
++    response = client.post(
++        "/items/", 
++        content='{"name": "Foo", "price": 12.5}', 
++        headers={"Content-Type": "text/plain"}
++    )
++    print(f"Status code: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    # Currently, it might still work or fail with a validation error
++    # If it's not application/json, it will use body_bytes, and Pydantic will try to parse it.
++    # Pydantic v2 can often parse bytes as JSON.
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_missing_content_type()
++        test_wrong_content_type()
++        print("\nBoth tests passed. Current behavior: FastAPI is lenient with Content-Type.")
++    except Exception as e:
++        print(f"\nTest failed: {e}")
+diff --git a/verify_fix.py b/verify_fix.py
+new file mode 100644
+index 00000000..c2d3882b
+--- /dev/null
++++ b/verify_fix.py
+@@ -0,0 +1,91 @@
++import sys
++import asyncio
++from fastapi import FastAPI, Body
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++import pytest
++
++app = FastAPI()
++
++class Item(BaseModel):
++    name: str
++    price: float
++
++@app.post("/items-lenient/")
++async def create_item_lenient(item: Item):
++    return item
++
++@app.post("/items-strict/")
++async def create_item_strict(item: Item = Body(..., strict_content_type=True)):
++    return item
++
++client = TestClient(app)
++
++def test_lenient_missing_content_type():
++    print("Testing lenient: missing content-type...")
++    response = client.post("/items-lenient/", content='{"name": "Foo", "price": 12.5}')
++    print(f"Status code: {response.status_code}")
++    assert response.status_code == 200
++
++def test_lenient_wrong_content_type():
++    print("\nTesting lenient: wrong content-type (text/plain)...")
++    response = client.post(
++        "/items-lenient/", 
++        content='{"name": "Foo", "price": 12.5}', 
++        headers={"Content-Type": "text/plain"}
++    )
++    print(f"Status code: {response.status_code}")
++    # Should still be 422 because Pydantic fails to parse the bytes
++    assert response.status_code == 422
++
++def test_strict_missing_content_type():
++    print("\nTesting strict: missing content-type...")
++    response = client.post("/items-strict/", content='{"name": "Foo", "price": 12.5}')
++    print(f"Status code: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    assert response.status_code == 415
++
++def test_strict_wrong_content_type():
++    print("\nTesting strict: wrong content-type (text/plain)...")
++    response = client.post(
++        "/items-strict/", 
++        content='{"name": "Foo", "price": 12.5}', 
++        headers={"Content-Type": "text/plain"}
++    )
++    print(f"Status code: {response.status_code}")
++    print(f"Response body: {response.json()}")
++    assert response.status_code == 415
++
++def test_strict_correct_content_type():
++    print("\nTesting strict: correct content-type (application/json)...")
++    response = client.post(
++        "/items-strict/", 
++        content='{"name": "Foo", "price": 12.5}', 
++        headers={"Content-Type": "application/json"}
++    )
++    print(f"Status code: {response.status_code}")
++    assert response.status_code == 200
++
++def test_strict_json_plus_type():
++    print("\nTesting strict: JSON-like content-type (application/hal+json)...")
++    response = client.post(
++        "/items-strict/", 
++        content='{"name": "Foo", "price": 12.5}', 
++        headers={"Content-Type": "application/hal+json"}
++    )
++    print(f"Status code: {response.status_code}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_lenient_missing_content_type()
++        test_lenient_wrong_content_type()
++        test_strict_missing_content_type()
++        test_strict_wrong_content_type()
++        test_strict_correct_content_type()
++        test_strict_json_plus_type()
++        print("\nAll tests passed!")
++    except Exception as e:
++        import traceback
++        traceback.print_exc()
++        sys.exit(1)

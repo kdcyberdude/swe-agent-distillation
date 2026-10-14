@@ -1,0 +1,234 @@
+diff --git a/src/ahttpx/_parsers.py b/src/ahttpx/_parsers.py
+index 8a52a56..e57a1e7 100644
+--- a/src/ahttpx/_parsers.py
++++ b/src/ahttpx/_parsers.py
+@@ -375,11 +375,13 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    async def complete(self):
+-        is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+-        is_keepalive = self.send_keep_alive and self.recv_keep_alive
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
+ 
+-        if not (is_fully_complete and is_keepalive):
++    async def reset(self):
++        is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++        if not (is_fully_complete and self.keep_alive):
+             await self.close()
+             return
+ 
+@@ -398,6 +400,21 @@ class HTTPParser:
+         self.recv_keep_alive = True
+         self.processing_1xx = False
+ 
++        if self.mode == Mode.CLIENT:
++            self.send_state = State.SEND_METHOD_LINE
++            self.recv_state = State.WAIT
++        else:
++            self.recv_state = State.RECV_METHOD_LINE
++            self.send_state = State.WAIT
++
++        self.send_content_length = 0
++        self.recv_content_length = 0
++        self.send_seen_length = 0
++        self.recv_seen_length = 0
++        self.send_keep_alive = True
++        self.recv_keep_alive = True
++        self.processing_1xx = False
++
+     async def close(self):
+         if self.send_state != State.CLOSED:
+             self.send_state = State.CLOSED
+diff --git a/src/ahttpx/_server.py b/src/ahttpx/_server.py
+index a9103cc..ffc6841 100644
+--- a/src/ahttpx/_server.py
++++ b/src/ahttpx/_server.py
+@@ -32,23 +32,30 @@ class HTTPConnection:
+     async def handle_requests(self):
+         try:
+             while not self._parser.is_closed():
+-                method, url, headers = await self._recv_head()
+-                stream = HTTPStream(self._recv_body, self._complete)
+-                # TODO: Handle endpoint exceptions
+-                async with Request(method, url, headers=headers, content=stream) as request:
+-                    try:
+-                        response = await self._endpoint(request)
+-                        status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
+-                        logger.info(status_line)
+-                    except Exception:
+-                        logger.error("Internal Server Error", exc_info=True)
+-                        content = Text("Internal Server Error")
+-                        err = Response(code=500, content=content)
+-                        await self._send_head(err)
+-                        await self._send_body(err)
+-                    else:
+-                        await self._send_head(response)
+-                        await self._send_body(response)
++                try:
++                    method, url, headers = await self._recv_head()
++                    stream = HTTPStream(self._recv_body, self._complete)
++                    # TODO: Handle endpoint exceptions
++                    async with Request(method, url, headers=headers, content=stream) as request:
++                        try:
++                            response = await self._endpoint(request)
++                            status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
++                            logger.info(status_line)
++                        except Exception:
++                            logger.error("Internal Server Error", exc_info=True)
++                            content = Text("Internal Server Error")
++                            err = Response(code=500, content=content)
++                            await self._send_head(err)
++                            await self._send_body(err)
++                        finally:
++                            if self._parser.keep_alive:
++                                await request.read()
++                except KeyboardInterrupt:
++                    break
++                except Exception:
++                    logger.error("Internal Server Error", exc_info=True)
++        except KeyboardInterrupt:
++            pass
+         except Exception:
+             logger.error("Internal Server Error", exc_info=True)
+ 
+@@ -89,7 +96,7 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     async def _complete(self):
+-        await self._parser.complete
++        await self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+@@ -106,7 +113,10 @@ class HTTPServer:
+ async def serve_http(endpoint):
+     async def handler(stream):
+         connection = HTTPConnection(stream, endpoint)
+-        await connection.handle_requests()
++        try:
++            await connection.handle_requests()
++        finally:
++            await connection.close()
+ 
+     logging.basicConfig(
+         format="%(levelname)s [%(asctime)s] %(name)s - %(message)s",
+diff --git a/src/httpx/_parsers.py b/src/httpx/_parsers.py
+index 830fccd..d14b347 100644
+--- a/src/httpx/_parsers.py
++++ b/src/httpx/_parsers.py
+@@ -375,11 +375,13 @@ class HTTPParser:
+             self.recv_state = State.DONE
+         return body
+ 
+-    def complete(self):
+-        is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
+-        is_keepalive = self.send_keep_alive and self.recv_keep_alive
++    @property
++    def keep_alive(self) -> bool:
++        return self.send_keep_alive and self.recv_keep_alive
+ 
+-        if not (is_fully_complete and is_keepalive):
++    def reset(self):
++        is_fully_complete = self.send_state == State.DONE and self.recv_state == State.DONE
++        if not (is_fully_complete and self.keep_alive):
+             self.close()
+             return
+ 
+@@ -398,6 +400,21 @@ class HTTPParser:
+         self.recv_keep_alive = True
+         self.processing_1xx = False
+ 
++        if self.mode == Mode.CLIENT:
++            self.send_state = State.SEND_METHOD_LINE
++            self.recv_state = State.WAIT
++        else:
++            self.recv_state = State.RECV_METHOD_LINE
++            self.send_state = State.WAIT
++
++        self.send_content_length = 0
++        self.recv_content_length = 0
++        self.send_seen_length = 0
++        self.recv_seen_length = 0
++        self.send_keep_alive = True
++        self.recv_keep_alive = True
++        self.processing_1xx = False
++
+     def close(self):
+         if self.send_state != State.CLOSED:
+             self.send_state = State.CLOSED
+diff --git a/src/httpx/_server.py b/src/httpx/_server.py
+index 95226d9..8165480 100644
+--- a/src/httpx/_server.py
++++ b/src/httpx/_server.py
+@@ -32,23 +32,30 @@ class HTTPConnection:
+     def handle_requests(self):
+         try:
+             while not self._parser.is_closed():
+-                method, url, headers = self._recv_head()
+-                stream = HTTPStream(self._recv_body, self._complete)
+-                # TODO: Handle endpoint exceptions
+-                with Request(method, url, headers=headers, content=stream) as request:
+-                    try:
+-                        response = self._endpoint(request)
+-                        status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
+-                        logger.info(status_line)
+-                    except Exception:
+-                        logger.error("Internal Server Error", exc_info=True)
+-                        content = Text("Internal Server Error")
+-                        err = Response(code=500, content=content)
+-                        self._send_head(err)
+-                        self._send_body(err)
+-                    else:
+-                        self._send_head(response)
+-                        self._send_body(response)
++                try:
++                    method, url, headers = self._recv_head()
++                    stream = HTTPStream(self._recv_body, self._complete)
++                    # TODO: Handle endpoint exceptions
++                    with Request(method, url, headers=headers, content=stream) as request:
++                        try:
++                            response = self._endpoint(request)
++                            status_line = f"{request.method} {request.url.target} [{response.status_code} {response.reason_phrase}]"
++                            logger.info(status_line)
++                        except Exception:
++                            logger.error("Internal Server Error", exc_info=True)
++                            content = Text("Internal Server Error")
++                            err = Response(code=500, content=content)
++                            self._send_head(err)
++                            self._send_body(err)
++                        finally:
++                            if self._parser.keep_alive:
++                                request.read()
++                except KeyboardInterrupt:
++                    break
++                except Exception:
++                    logger.error("Internal Server Error", exc_info=True)
++        except KeyboardInterrupt:
++            pass
+         except Exception:
+             logger.error("Internal Server Error", exc_info=True)
+ 
+@@ -89,7 +96,7 @@ class HTTPConnection:
+ 
+     # Start it all over again...
+     def _complete(self):
+-        self._parser.complete
++        self._parser.reset()
+         self._idle_expiry = time.monotonic() + self._keepalive_duration
+ 
+ 
+@@ -106,7 +113,10 @@ class HTTPServer:
+ def serve_http(endpoint):
+     def handler(stream):
+         connection = HTTPConnection(stream, endpoint)
+-        connection.handle_requests()
++        try:
++            connection.handle_requests()
++        finally:
++            connection.close()
+ 
+     logging.basicConfig(
+         format="%(levelname)s [%(asctime)s] %(name)s - %(message)s",

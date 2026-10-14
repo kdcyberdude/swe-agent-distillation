@@ -1,0 +1,248 @@
+diff --git a/docs/en/docs/tutorial/header-param-models.md b/docs/en/docs/tutorial/header-param-models.md
+index 011d5d7fc..da9dc8fb5 100644
+--- a/docs/en/docs/tutorial/header-param-models.md
++++ b/docs/en/docs/tutorial/header-param-models.md
+@@ -57,7 +57,9 @@ The same way as with regular header parameters, when you have underscore charact
+ 
+ For example, if you have a header parameter `save_data` in the code, the expected HTTP header will be `save-data`, and it will show up like that in the docs.
+ 
+-If for some reason you need to disable this automatic conversion, you can do it as well for Pydantic models for header parameters.
++And, the same way as with regular header parameters, when `convert_underscores` is `True` (the default), **only** the header name with hyphens is accepted. So, a request with a header `save_data` (with an underscore) would not be accepted, only `save-data` (with a hyphen) would.
++
++If for some reason you need to disable this automatic conversion (to accept header names with underscores instead), you can do it as well for Pydantic models for header parameters.
+ 
+ {* ../../docs_src/header_param_models/tutorial003_an_py310.py hl[19] *}
+ 
+diff --git a/docs/en/docs/tutorial/header-params.md b/docs/en/docs/tutorial/header-params.md
+index 9f72545d3..2f5608f4e 100644
+--- a/docs/en/docs/tutorial/header-params.md
++++ b/docs/en/docs/tutorial/header-params.md
+@@ -40,6 +40,8 @@ But a variable like `user-agent` is invalid in Python.
+ 
+ So, by default, `Header` will convert the parameter names characters from underscore (`_`) to hyphen (`-`) to extract and document the headers.
+ 
++When `convert_underscores` is `True` (the default), **only** the version of the header name with hyphens is accepted. So, for a parameter `user_agent`, only the header `user-agent` would be accepted, and a header named `user_agent` would not.
++
+ Also, HTTP headers are case-insensitive, so, you can declare them with standard Python style (also known as "snake_case").
+ 
+ So, you can use `user_agent` as you normally would in Python code, instead of needing to capitalize the first letters as `User_Agent` or something similar.
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..79977b09c 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -821,7 +821,14 @@ def request_params_to_args(
+             if convert_underscores:
+                 alias = get_validation_alias(field)
+                 if alias == field.name:
++                    original_alias = alias
+                     alias = alias.replace("_", "-")
++                    if original_alias != alias:
++                        # When convert_underscores=True, only the version with hyphens
++                        # is accepted. Mark the original version with underscores as
++                        # processed so the header with underscores is not extracted
++                        # and matched with the field name.
++                        processed_keys.add(original_alias)
+         value = _get_multidict_value(field, received_params, alias=alias)
+         if value is not None:
+             params_to_process[get_validation_alias(field)] = value
+diff --git a/tests/test_header_convert_underscores.py b/tests/test_header_convert_underscores.py
+new file mode 100644
+index 000000000..d99b360b8
+--- /dev/null
++++ b/tests/test_header_convert_underscores.py
+@@ -0,0 +1,195 @@
++from dirty_equals import IsPartialDict
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel, Field
++
++app = FastAPI()
++
++
++class HeadersModel(BaseModel):
++    save_data: bool
++    if_modified_since: str | None = None
++
++
++class HeadersModelOptional(BaseModel):
++    save_data: bool | None = None
++    if_modified_since: str | None = None
++
++
++class HeadersModelNoConvert(BaseModel):
++    save_data: bool
++    if_modified_since: str | None = None
++
++
++class HeadersModelList(BaseModel):
++    x_tag: list[str] = []
++
++
++class HeadersModelExplicitAlias(BaseModel):
++    x_field: str = Field(default="nope", alias="x_custom_alias")
++
++
++@app.get("/items")
++def read_items(headers: HeadersModel = Header()):
++    return headers
++
++
++@app.get("/items-optional")
++def read_items_optional(headers: HeadersModelOptional = Header()):
++    return headers
++
++
++@app.get("/items-explicit-convert")
++def read_items_explicit_convert(headers: HeadersModel = Header(convert_underscores=True)):
++    return headers
++
++
++@app.get("/items-no-convert")
++def read_items_no_convert(
++    headers: HeadersModelNoConvert = Header(convert_underscores=False),
++):
++    return headers
++
++
++@app.get("/items-list")
++def read_items_list(headers: HeadersModelList = Header()):
++    return headers
++
++
++@app.get("/items-explicit-alias")
++def read_items_explicit_alias(headers: HeadersModelExplicitAlias = Header()):
++    return headers
++
++
++@app.get("/single")
++def read_single(x_header: str | None = Header(default=None)):
++    return {"x_header": x_header}
++
++
++@app.get("/single-no-convert")
++def read_single_no_convert(
++    x_header: str | None = Header(default=None, convert_underscores=False),
++):
++    return {"x_header": x_header}
++
++
++client = TestClient(app)
++client.headers.clear()
++
++
++def test_header_model_accepts_hyphens():
++    response = client.get("/items", headers={"save-data": "true"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"save_data": True, "if_modified_since": None}
++
++
++def test_header_model_does_not_accept_underscores():
++    response = client.get("/items", headers={"save_data": "true"})
++    assert response.status_code == 422
++    details = response.json()["detail"]
++    assert len(details) == 1
++    assert details[0]["type"] == "missing"
++    assert details[0]["loc"] == ["header", "save_data"]
++    # The header with underscores is not accepted, it's not even part of the input
++    assert "save_data" not in details[0]["input"]
++
++
++def test_header_model_optional_ignores_underscores():
++    response = client.get("/items-optional", headers={"save_data": "true"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"save_data": None, "if_modified_since": None}
++
++
++def test_header_model_explicit_convert_accepts_hyphens():
++    response = client.get("/items-explicit-convert", headers={"save-data": "true"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"save_data": True, "if_modified_since": None}
++
++
++def test_header_model_explicit_convert_does_not_accept_underscores():
++    response = client.get("/items-explicit-convert", headers={"save_data": "true"})
++    assert response.status_code == 422
++    details = response.json()["detail"]
++    assert len(details) == 1
++    assert details[0]["type"] == "missing"
++    assert details[0]["loc"] == ["header", "save_data"]
++    # The header with underscores is not accepted, it's not even part of the input
++    assert "save_data" not in details[0]["input"]
++
++
++def test_header_model_no_convert_accepts_underscores():
++    response = client.get("/items-no-convert", headers={"save_data": "true"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"save_data": True, "if_modified_since": None}
++
++
++def test_header_model_no_convert_does_not_accept_hyphens():
++    response = client.get("/items-no-convert", headers={"save-data": "true"})
++    assert response.status_code == 422
++    details = response.json()["detail"]
++    assert details == [
++        {
++            "type": "missing",
++            "loc": ["header", "save_data"],
++            "msg": "Field required",
++            "input": IsPartialDict({"save-data": "true"}),
++        }
++    ]
++
++
++def test_header_model_hyphens_take_precedence_over_underscores():
++    response = client.get(
++        "/items-optional",
++        headers={"save-data": "true", "save_data": "false"},
++    )
++    assert response.status_code == 200, response.text
++    assert response.json() == {"save_data": True, "if_modified_since": None}
++
++
++def test_header_model_list_field_uses_hyphens():
++    response = client.get(
++        "/items-list",
++        headers=[("x-tag", "one"), ("x-tag", "two")],
++    )
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_tag": ["one", "two"]}
++
++
++def test_header_model_list_field_does_not_accept_underscores():
++    response = client.get(
++        "/items-list",
++        headers=[("x_tag", "one"), ("x_tag", "two")],
++    )
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_tag": []}
++
++
++def test_header_model_explicit_alias_with_underscores_is_accepted():
++    # An explicit alias is not automatically converted, underscores are kept
++    response = client.get("/items-explicit-alias", headers={"x_custom_alias": "value"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_custom_alias": "value"}
++
++
++def test_single_header_param_accepts_hyphens():
++    response = client.get("/single", headers={"x-header": "value"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_header": "value"}
++
++
++def test_single_header_param_does_not_accept_underscores():
++    response = client.get("/single", headers={"x_header": "value"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_header": None}
++
++
++def test_single_header_param_no_convert_accepts_underscores():
++    response = client.get("/single-no-convert", headers={"x_header": "value"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_header": "value"}
++
++
++def test_single_header_param_no_convert_does_not_accept_hyphens():
++    response = client.get("/single-no-convert", headers={"x-header": "value"})
++    assert response.status_code == 200, response.text
++    assert response.json() == {"x_header": None}

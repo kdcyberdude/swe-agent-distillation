@@ -1,0 +1,417 @@
+diff --git a/apply_fix.py b/apply_fix.py
+new file mode 100644
+index 00000000..2ca6a609
+--- /dev/null
++++ b/apply_fix.py
+@@ -0,0 +1,28 @@
++import sys
++
++file_path = "rich/text.py"
++with open(file_path, "r") as f:
++    lines = f.readlines()
++
++new_lines = []
++for line in lines:
++    if "if part.plain.endswith(\"\t\"):" in line:
++        new_lines.append(line)
++        # Replace the block inside the if
++        # We need to replace:
++        #                     part._text = [part.plain[:-1] + " "]
++        #                     append(part)
++        #                     pos += len(part)
++        #                     spaces = tab_size - ((pos - 1) % tab_size) - 1
++        #                     if spaces:
++        #                         append(" " * spaces, _style)
++        #                         pos += spaces
++        
++        # Instead, we will insert our new logic.
++        # We'll skip the next few lines and insert our own.
++        continue
++    
++    # This is a bit crude, so I'll just replace the whole method.
++    new_lines.append(line)
++
++# Actually, it's better to just replace the whole method using a string replacement.
+diff --git a/fix_expand_tabs.py b/fix_expand_tabs.py
+new file mode 100644
+index 00000000..16910d33
+--- /dev/null
++++ b/fix_expand_tabs.py
+@@ -0,0 +1,14 @@
++import re
++
++file_path = "rich/text.py"
++with open(file_path, "r") as f:
++    content = f.read()
++
++with open("fixed_method.txt", "r") as f:
++    replacement = f.read()
++
++pattern = r"    def expand_tabs\(self, tab_size: Optional\[int\] = None\) -> None:.*?self\._spans\[:\] = result\._spans"
++new_content = re.sub(pattern, lambda m: replacement, content, flags=re.DOTALL)
++
++with open(file_path, "w") as f:
++    f.write(new_content)
+diff --git a/fixed_method.txt b/fixed_method.txt
+new file mode 100644
+index 00000000..e5af3359
+--- /dev/null
++++ b/fixed_method.txt
+@@ -0,0 +1,47 @@
++    def expand_tabs(self, tab_size: Optional[int] = None) -> None:
++        """Converts tabs to spaces.
++
++        Args:
++            tab_size (int, optional): Size of tabs. Defaults to 8.
++
++        """
++        if "\t" not in self.plain:
++            return
++        if tab_size is None:
++            tab_size = self.tab_size
++        assert tab_size is not None
++        result = self.blank_copy()
++        append = result.append
++
++        for line in self.split("\n", include_separator=True):
++            pos = 0
++            parts = line.split("\t", include_separator=True)
++            for part in parts:
++                if part.plain.endswith("\t"):
++                    # Get the style of the tab character
++                    tab_offset = len(part.plain) - 1
++                    
++                    # Determine the style of the tab character
++                    style = part.style
++                    if not isinstance(style, Style):
++                        style = Style.parse(style)
++                    
++                    for start, end, span_style in part._spans:
++                        if end > tab_offset >= start:
++                            if not isinstance(span_style, Style):
++                                span_style = Style.parse(span_style)
++                            style = style + span_style
++                    
++                    part._text = [part.plain[:-1] + " "]
++                    append(part)
++                    pos += len(part)
++                    spaces = tab_size - ((pos - 1) % tab_size) - 1
++                    if spaces:
++                        append(" " * spaces, style)
++                        pos += spaces
++                else:
++                    append(part)
++                    pos += len(part)
++        self._text = [result.plain]
++        self._length = len(self.plain)
++        self._spans[:] = result._spans
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..42e04955
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,54 @@
++diff --git a/rich/text.py b/rich/text.py
++index c534b3b1..12373c33 100644
++--- a/rich/text.py
+++++ b/rich/text.py
++@@ -781,31 +781,46 @@ class Text(JupyterMixin):
++         """
++         if "\t" not in self.plain:
++             return
++-        pos = 0
++         if tab_size is None:
++             tab_size = self.tab_size
++         assert tab_size is not None
++         result = self.blank_copy()
++         append = result.append
++ 
++-        _style = self.style
++         for line in self.split("\n", include_separator=True):
+++            pos = 0
++             parts = line.split("\t", include_separator=True)
++             for part in parts:
++                 if part.plain.endswith("\t"):
+++                    # Get the style of the tab character
+++                    tab_offset = len(part.plain) - 1
+++                    
+++                    # Determine the style of the tab character
+++                    style = part.style
+++                    if not isinstance(style, Style):
+++                        style = Style.parse(style)
+++                    
+++                    for start, end, span_style in part._spans:
+++                        if end > tab_offset >= start:
+++                            if not isinstance(span_style, Style):
+++                                span_style = Style.parse(span_style)
+++                            style = style + span_style
+++                    
++                     part._text = [part.plain[:-1] + " "]
++                     append(part)
++                     pos += len(part)
++                     spaces = tab_size - ((pos - 1) % tab_size) - 1
++                     if spaces:
++-                        append(" " * spaces, _style)
+++                        append(" " * spaces, style)
++                         pos += spaces
++                 else:
++                     append(part)
+++                    pos += len(part)
++         self._text = [result.plain]
++         self._length = len(self.plain)
++         self._spans[:] = result._spans
++ 
+++
++     def truncate(
++         self,
++         max_width: int,
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..cdd6605f
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,38 @@
++from rich.text import Text
++from rich.console import Console
++from io import StringIO
++
++def test_expand_tabs_style():
++    # Setup console to render the text
++    console = Console(file=StringIO(), force_terminal=True)
++    
++    # Create text with a styled tab
++    # "Start\tEnd" -> Tab is at index 5
++    text = Text("Start\tEnd")
++    text.stylize("bold red", 5, 6)  # Style the tab character
++    
++    print(f"Original plain: {repr(text.plain)}")
++    print(f"Original spans: {text.spans}")
++    
++    text.expand_tabs(tab_size=8)
++    
++    print(f"Expanded plain: {repr(text.plain)}")
++    print(f"Expanded spans: {text.spans}")
++    
++    # With tab_size=8, "Start" (5 chars) + tab should end at index 8.
++    # Tab at index 5 should expand to 3 spaces (indices 5, 6, 7).
++    # All these spaces should be 'bold red'.
++    
++    # Check if indices 5, 6, 7 are all 'bold red'.
++    # We can use get_style_at_offset for this.
++    for i in range(5, 8):
++        style = text.get_style_at_offset(console, i)
++        print(f"Offset {i}: {style}")
++        assert "bold red" in str(style), f"Offset {i} should be bold red, but got {style}"
++
++if __name__ == "__main__":
++    try:
++        test_expand_tabs_style()
++        print("Test passed!")
++    except AssertionError as e:
++        print(f"Test failed: {e}")
+diff --git a/rich/text.py b/rich/text.py
+index c534b3b1..12373c33 100644
+--- a/rich/text.py
++++ b/rich/text.py
+@@ -781,31 +781,46 @@ class Text(JupyterMixin):
+         """
+         if "\t" not in self.plain:
+             return
+-        pos = 0
+         if tab_size is None:
+             tab_size = self.tab_size
+         assert tab_size is not None
+         result = self.blank_copy()
+         append = result.append
+ 
+-        _style = self.style
+         for line in self.split("\n", include_separator=True):
++            pos = 0
+             parts = line.split("\t", include_separator=True)
+             for part in parts:
+                 if part.plain.endswith("\t"):
++                    # Get the style of the tab character
++                    tab_offset = len(part.plain) - 1
++                    
++                    # Determine the style of the tab character
++                    style = part.style
++                    if not isinstance(style, Style):
++                        style = Style.parse(style)
++                    
++                    for start, end, span_style in part._spans:
++                        if end > tab_offset >= start:
++                            if not isinstance(span_style, Style):
++                                span_style = Style.parse(span_style)
++                            style = style + span_style
++                    
+                     part._text = [part.plain[:-1] + " "]
+                     append(part)
+                     pos += len(part)
+                     spaces = tab_size - ((pos - 1) % tab_size) - 1
+                     if spaces:
+-                        append(" " * spaces, _style)
++                        append(" " * spaces, style)
+                         pos += spaces
+                 else:
+                     append(part)
++                    pos += len(part)
+         self._text = [result.plain]
+         self._length = len(self.plain)
+         self._spans[:] = result._spans
+ 
++
+     def truncate(
+         self,
+         max_width: int,
+diff --git a/test_pos.py b/test_pos.py
+new file mode 100644
+index 00000000..397aedf3
+--- /dev/null
++++ b/test_pos.py
+@@ -0,0 +1,4 @@
++from rich.text import Text
++t = Text("ABC\tD\nE\tF")
++t.expand_tabs(tab_size=8)
++print(repr(t.plain))
+diff --git a/test_pos_bug.py b/test_pos_bug.py
+new file mode 100644
+index 00000000..6990d9fa
+--- /dev/null
++++ b/test_pos_bug.py
+@@ -0,0 +1,4 @@
++from rich.text import Text
++t = Text("123\tABC\n123\tABC")
++t.expand_tabs(tab_size=8)
++print(repr(t.plain))
+diff --git a/test_pos_real.py b/test_pos_real.py
+new file mode 100644
+index 00000000..397aedf3
+--- /dev/null
++++ b/test_pos_real.py
+@@ -0,0 +1,4 @@
++from rich.text import Text
++t = Text("ABC\tD\nE\tF")
++t.expand_tabs(tab_size=8)
++print(repr(t.plain))
+diff --git a/test_style_add.py b/test_style_add.py
+new file mode 100644
+index 00000000..c7eb1bd3
+--- /dev/null
++++ b/test_style_add.py
+@@ -0,0 +1,12 @@
++from rich.style import Style
++s1 = Style.parse("bold red")
++s2 = Style.parse("italic blue")
++try:
++    s3 = s1 + s2
++    print(f"s1 + s2 = {s3}")
++except Exception as e:
++    print(f"Error: {e}")
++
++s4 = "bold red"
++s5 = "italic blue"
++print(f"s4 + s5 = {s4 + s5}")
+diff --git a/test_style_combining.py b/test_style_combining.py
+new file mode 100644
+index 00000000..9a99b60b
+--- /dev/null
++++ b/test_style_combining.py
+@@ -0,0 +1,17 @@
++from rich.style import Style
++s1 = Style.parse("bold red")
++s2 = Style.parse("italic blue")
++print(f"S1: {s1}")
++print(f"S2: {s2}")
++print(f"S1 + S2: {s1 + s2}")
++
++# Test with string
++s3 = "bold red"
++s4 = "italic blue"
++# This would be string concatenation, which is NOT what we want
++print(f"S3 + S4: {s3 + s4}")
++
++# Correct way
++s3_parsed = Style.parse(s3)
++s4_parsed = Style.parse(s4)
++print(f"S3_parsed + S4_parsed: {s3_parsed + s4_parsed}")
+diff --git a/test_style_parse.py b/test_style_parse.py
+new file mode 100644
+index 00000000..12e81f45
+--- /dev/null
++++ b/test_style_parse.py
+@@ -0,0 +1,7 @@
++from rich.style import Style
++s1 = Style.parse("bold red")
++try:
++    s2 = Style.parse(s1)
++    print("Style.parse(Style) worked")
++except Exception as e:
++    print(f"Style.parse(Style) failed: {e}")
+diff --git a/test_tab_style_logic.py b/test_tab_style_logic.py
+new file mode 100644
+index 00000000..0bde658b
+--- /dev/null
++++ b/test_tab_style_logic.py
+@@ -0,0 +1,20 @@
++from rich.style import Style
++
++def get_combined_style(base_style, spans, offset):
++    combined = Style.parse(base_style)
++    for start, end, span_style in spans:
++        if end > offset >= start:
++            combined = combined + Style.parse(span_style)
++    return combined
++
++# Test 1: No spans
++print(f"Test 1: {get_combined_style('red', [], 0)}")
++
++# Test 2: With span
++print(f"Test 2: {get_combined_style('red', [(0, 1, 'bold')], 0)}")
++
++# Test 3: With span not covering offset
++print(f"Test 3: {get_combined_style('red', [(0, 1, 'bold')], 1)}")
++
++# Test 4: Multiple spans
++print(f"Test 4: {get_combined_style('red', [(0, 2, 'bold'), (1, 3, 'italic')], 1)}")
+diff --git a/test_tabs_complex.py b/test_tabs_complex.py
+new file mode 100644
+index 00000000..2683e110
+--- /dev/null
++++ b/test_tabs_complex.py
+@@ -0,0 +1,36 @@
++from rich.text import Text
++from rich.console import Console
++from io import StringIO
++
++def test_tabs():
++    console = Console(file=StringIO(), force_terminal=True)
++    text = Text("A\tB\nCD\tE")
++    text.stylize("bold red", 1, 2)
++    text.stylize("italic blue", 6, 7)
++    
++    text.expand_tabs(tab_size=8)
++    
++    # Original: A(0)\t(1)B(2)\n(3)C(4)D(5)\t(6)E(7)
++    # Expanded:
++    # Line 1: A(0), space(1-7), B(8)
++    # Separator: \n(9)
++    # Line 2: C(10), D(11), space(12-17), E(18)
++    
++    # Offset 1-7: bold red
++    for i in range(1, 8):
++        style = text.get_style_at_offset(console, i)
++        assert "bold red" in str(style), f"Offset {i} should be bold red, got {style}"
++        
++    # Offset 12-17: italic blue
++    for i in range(12, 18):
++        style = text.get_style_at_offset(console, i)
++        assert "italic blue" in str(style), f"Offset {i} should be italic blue, got {style}"
++    
++    print("Complex tabs test passed!")
++
++if __name__ == "__main__":
++    try:
++        test_tabs()
++    except AssertionError as e:
++        print(f"Complex tabs test failed: {e}")
++        exit(1)

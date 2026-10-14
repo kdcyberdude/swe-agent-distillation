@@ -1,0 +1,268 @@
+diff --git a/scripts/release.py b/scripts/release.py
+new file mode 100644
+index 000000000..70b215852
+--- /dev/null
++++ b/scripts/release.py
+@@ -0,0 +1,127 @@
++"""Prepare a new release: bump the version and add the release notes header.
++
++The release date is added automatically by the ``add-release-date`` pre-commit
++hook (see ``scripts/add_latest_release_date.py``) when the changes are committed.
++"""
++
++import re
++from pathlib import Path
++
++import typer
++
++VERSION_FILE = Path("fastapi/__init__.py")
++RELEASE_NOTES_FILE = Path("docs/en/docs/release-notes.md")
++LATEST_CHANGES_HEADER = "## Latest Changes"
++VERSION_PATTERN = re.compile(r'^__version__ = "(\d+\.\d+\.\d+)"', re.MULTILINE)
++VERSION_RE = re.compile(r"^\d+\.\d+\.\d+$")
++RELEASE_HEADER_RE = re.compile(r"^## (\d+\.\d+\.\d+)\b")
++
++cli = typer.Typer()
++
++
++@cli.callback()
++def callback():
++    pass
++
++
++def get_current_version() -> str:
++    """Read the current version from the version file."""
++    if not VERSION_FILE.exists():
++        raise ValueError(f"Version file not found: {VERSION_FILE}")
++    content = VERSION_FILE.read_text()
++    match = VERSION_PATTERN.search(content)
++    if not match:
++        raise ValueError(f"Could not find the version in {VERSION_FILE}")
++    return match.group(1)
++
++
++def bump_version(version: str, part: str) -> str:
++    """Bump the given version by the given part (major, minor, or patch)."""
++    major, minor, patch = (int(x) for x in version.split("."))
++    if part == "major":
++        return f"{major + 1}.0.0"
++    if part == "minor":
++        return f"{major}.{minor + 1}.0"
++    if part == "patch":
++        return f"{major}.{minor}.{patch + 1}"
++    raise typer.BadParameter(
++        f"Unknown version part: {part!r}. Use major, minor, or patch."
++    )
++
++
++def set_version(version: str) -> None:
++    """Update the version in the version file."""
++    if not VERSION_FILE.exists():
++        raise ValueError(f"Version file not found: {VERSION_FILE}")
++    content = VERSION_FILE.read_text()
++    new_content, count = VERSION_PATTERN.subn(
++        f'__version__ = "{version}"', content, count=1
++    )
++    if count != 1:
++        raise ValueError(f"Could not update the version in {VERSION_FILE}")
++    VERSION_FILE.write_text(new_content)
++
++
++def add_release_notes_header(version: str) -> None:
++    """Add a new release header right after the 'Latest Changes' header."""
++    if not RELEASE_NOTES_FILE.exists():
++        raise ValueError(f"Release notes file not found: {RELEASE_NOTES_FILE}")
++    content = RELEASE_NOTES_FILE.read_text()
++    lines = content.splitlines(keepends=True)
++    for i, line in enumerate(lines):
++        if line.strip() != LATEST_CHANGES_HEADER:
++            continue
++        if any(
++            RELEASE_HEADER_RE.match(l).group(1) == version
++            for l in lines
++            if RELEASE_HEADER_RE.match(l)
++        ):
++            raise ValueError(f"Version {version} already exists in the release notes")
++        insert_index = i + 1
++        if insert_index < len(lines) and lines[insert_index].strip() == "":
++            insert_index += 1
++        lines.insert(insert_index, f"## {version}\n")
++        lines.insert(insert_index + 1, "\n")
++        RELEASE_NOTES_FILE.write_text("".join(lines))
++        return
++    raise ValueError(
++        f"Could not find the '{LATEST_CHANGES_HEADER}' header in {RELEASE_NOTES_FILE}"
++    )
++
++
++@cli.command()
++def prepare(
++    version: str | None = typer.Argument(
++        None, help="The new version. If omitted, the current version is bumped."
++    ),
++    part: str = typer.Option(
++        "patch",
++        help="Version part to bump when no explicit version is given: "
++        "major, minor, or patch.",
++    ),
++):
++    """Bump the version and add the release notes header for a new release."""
++    try:
++        current = get_current_version()
++    except (FileNotFoundError, ValueError) as e:
++        print(f"Error: {e}")
++        raise typer.Exit(code=1) from e
++    if version is None:
++        new_version = bump_version(current, part)
++    else:
++        if not VERSION_RE.match(version):
++            raise typer.BadParameter(
++                f"Invalid version: {version!r}. Expected X.Y.Z."
++            )
++        new_version = version
++    try:
++        set_version(new_version)
++        add_release_notes_header(new_version)
++    except (FileNotFoundError, ValueError) as e:
++        print(f"Error: {e}")
++        raise typer.Exit(code=1) from e
++    print(f"Prepared release {new_version} (was {current})")
++
++
++if __name__ == "__main__":
++    cli()
+diff --git a/scripts/tests/test_release/conftest.py b/scripts/tests/test_release/conftest.py
+new file mode 100644
+index 000000000..989159619
+--- /dev/null
++++ b/scripts/tests/test_release/conftest.py
+@@ -0,0 +1,50 @@
++import os
++from collections.abc import Generator
++from contextlib import contextmanager
++from pathlib import Path
++
++import pytest
++from typer.testing import CliRunner
++
++
++@contextmanager
++def changing_dir(directory: str | Path) -> Generator[None, None, None]:
++    initial_dir = os.getcwd()
++    os.chdir(directory)
++    try:
++        yield
++    finally:
++        os.chdir(initial_dir)
++
++
++@pytest.fixture(name="runner")
++def get_runner(tmp_path: Path):
++    with changing_dir(tmp_path):
++        yield CliRunner()
++
++
++@pytest.fixture(name="root_dir")
++def prepare_paths(runner: CliRunner, tmp_path: Path) -> Path:
++    """Create the minimal file layout the release script expects."""
++    fastapi_dir = Path("fastapi")
++    docs_dir = Path("docs") / "en" / "docs"
++    fastapi_dir.mkdir(parents=True, exist_ok=True)
++    docs_dir.mkdir(parents=True, exist_ok=True)
++    (fastapi_dir / "__init__.py").write_text(
++        '"""FastAPI framework"""\n\n__version__ = "0.136.3"\n'
++    )
++    (docs_dir / "release-notes.md").write_text(
++        "---\n"
++        "hide:\n"
++        "  - navigation\n"
++        "---\n"
++        "\n"
++        "# Release Notes\n"
++        "\n"
++        "## Latest Changes\n"
++        "\n"
++        "### Docs\n"
++        "\n"
++        "* Some change.\n"
++    )
++    return Path.cwd()
+diff --git a/scripts/tests/test_release/test_release.py b/scripts/tests/test_release/test_release.py
+new file mode 100644
+index 000000000..9bc0a1bf5
+--- /dev/null
++++ b/scripts/tests/test_release/test_release.py
+@@ -0,0 +1,73 @@
++from pathlib import Path
++
++from typer.testing import CliRunner
++
++from scripts.release import cli
++
++
++def test_prepare_patch_bump(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare"])
++    assert result.exit_code == 0, result.output
++
++    version = (root_dir / "fastapi" / "__init__.py").read_text("utf-8")
++    assert '__version__ = "0.136.4"' in version
++
++    notes = (root_dir / "docs" / "en" / "docs" / "release-notes.md").read_text("utf-8")
++    assert "## 0.136.4" in notes
++    # The new header is right after the Latest Changes header
++    assert "## Latest Changes\n\n## 0.136.4\n" in notes
++
++
++def test_prepare_minor_bump(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare", "--part", "minor"])
++    assert result.exit_code == 0, result.output
++
++    version = (root_dir / "fastapi" / "__init__.py").read_text("utf-8")
++    assert '__version__ = "0.137.0"' in version
++
++    notes = (root_dir / "docs" / "en" / "docs" / "release-notes.md").read_text("utf-8")
++    assert "## 0.137.0" in notes
++
++
++def test_prepare_major_bump(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare", "--part", "major"])
++    assert result.exit_code == 0, result.output
++
++    version = (root_dir / "fastapi" / "__init__.py").read_text("utf-8")
++    assert '__version__ = "1.0.0"' in version
++
++    notes = (root_dir / "docs" / "en" / "docs" / "release-notes.md").read_text("utf-8")
++    assert "## 1.0.0" in notes
++
++
++def test_prepare_explicit_version(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare", "0.200.1"])
++    assert result.exit_code == 0, result.output
++
++    version = (root_dir / "fastapi" / "__init__.py").read_text("utf-8")
++    assert '__version__ = "0.200.1"' in version
++
++    notes = (root_dir / "docs" / "en" / "docs" / "release-notes.md").read_text("utf-8")
++    assert "## 0.200.1" in notes
++
++
++def test_prepare_invalid_version(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare", "1.2"])
++    assert result.exit_code != 0
++    assert "Invalid version" in result.output
++
++
++def test_prepare_invalid_part(runner: CliRunner, root_dir: Path):
++    result = runner.invoke(cli, ["prepare", "--part", "invalid"])
++    assert result.exit_code != 0
++    assert "Unknown version part" in result.output
++
++
++def test_prepare_duplicate_version(runner: CliRunner, root_dir: Path):
++    # First prepare a release, which adds the header.
++    first = runner.invoke(cli, ["prepare", "0.136.4"])
++    assert first.exit_code == 0, first.output
++    # Preparing the same version again should fail.
++    result = runner.invoke(cli, ["prepare", "0.136.4"])
++    assert result.exit_code != 0
++    assert "already exists" in result.output

@@ -1,0 +1,584 @@
+diff --git a/analyze_shared.py b/analyze_shared.py
+new file mode 100644
+index 00000000..a87b5f57
+--- /dev/null
++++ b/analyze_shared.py
+@@ -0,0 +1,18 @@
++import ast
++
++with open('fastapi/_compat/shared.py', 'r') as f:
++    tree = ast.parse(f.read())
++
++for node in ast.walk(tree):
++    if isinstance(node, ast.FunctionDef):
++        func_name = node.name
++        uses_get_origin = False
++        uses_resolve = False
++        for subnode in ast.walk(node):
++            if isinstance(subnode, ast.Call):
++                if isinstance(subnode.func, ast.Name) and subnode.func.id == 'get_origin':
++                    uses_get_origin = True
++                if isinstance(subnode.func, ast.Name) and subnode.func.id == 'resolve_type_alias':
++                    uses_resolve = True
++        if uses_get_origin and not uses_resolve:
++            print(f"Function {func_name} uses get_origin but not resolve_type_alias")
+diff --git a/explore_typealias.py b/explore_typealias.py
+new file mode 100644
+index 00000000..047594df
+--- /dev/null
++++ b/explore_typealias.py
+@@ -0,0 +1,27 @@
++import typing
++import types
++
++try:
++    TypeAliasType = typing.TypeAliasType
++    print(f"typing.TypeAliasType exists: {TypeAliasType}")
++except AttributeError:
++    print("typing.TypeAliasType does not exist")
++
++# Creating a PEP 695 type alias
++type MyAlias = list[int]
++print(f"MyAlias: {MyAlias}")
++print(f"Type of MyAlias: {type(MyAlias)}")
++
++if 'TypeAliasType' in globals() and isinstance(MyAlias, TypeAliasType):
++    print("MyAlias is an instance of TypeAliasType")
++else:
++    print("MyAlias is NOT an instance of TypeAliasType")
++
++# Testing with a regular alias
++MyOldAlias = list[int]
++print(f"MyOldAlias: {MyOldAlias}")
++print(f"Type of MyOldAlias: {type(MyOldAlias)}")
++if 'TypeAliasType' in globals() and isinstance(MyOldAlias, TypeAliasType):
++    print("MyOldAlias is an instance of TypeAliasType")
++else:
++    print("MyOldAlias is NOT an instance of TypeAliasType")
+diff --git a/explore_typealias_v2.py b/explore_typealias_v2.py
+new file mode 100644
+index 00000000..35fd185a
+--- /dev/null
++++ b/explore_typealias_v2.py
+@@ -0,0 +1,45 @@
++import typing
++import typing_extensions
++import types
++
++def is_typealiastype(obj):
++    member = 'TypeAliasType'
++    in_typing = hasattr(typing, member)
++    in_typing_extensions = hasattr(typing_extensions, member)
++
++    if in_typing and in_typing_extensions:
++        if getattr(typing, member) is getattr(typing_extensions, member):
++            check_code = f'isinstance(obj, typing.{member})'
++        else:
++            check_code = f'isinstance(obj, (typing.{member}, typing_extensions.{member}))'
++    elif in_typing and not in_typing_extensions:
++        check_code = f'isinstance(obj, typing.{member})'
++    elif not in_typing and in_typing_extensions:
++        check_code = f'isinstance(obj, typing_extensions.{member})'
++    else:
++        return False
++
++    # We need to execute this check_code in the context of the current obj
++    # Instead of exec, let's just return the result of eval(check_code)
++    # But we need to provide the correct types.
++    
++    # Simplified version for our testing:
++    if in_typing:
++        type_alias_type = getattr(typing, member)
++    elif in_typing_extensions:
++        type_alias_type = getattr(typing_extensions, member)
++    else:
++        return False
++    
++    return isinstance(obj, type_alias_type)
++
++# PEP 695 Type Alias
++type MyList = list[int]
++print(f"MyList is typealiastype: {is_typealiastype(MyList)}")
++
++# Regular Alias
++MyOldList = list[int]
++print(f"MyOldList is typealiastype: {is_typealiastype(MyOldList)}")
++
++# Test with something else
++print(f"int is typealiastype: {is_typealiastype(int)}")
+diff --git a/fastapi/_compat/shared.py b/fastapi/_compat/shared.py
+index 68b9bbdf..35788244 100644
+--- a/fastapi/_compat/shared.py
++++ b/fastapi/_compat/shared.py
+@@ -63,7 +63,21 @@ def _annotation_is_sequence(annotation: Union[type[Any], None]) -> bool:
+     return lenient_issubclass(annotation, sequence_types)
+ 
+ 
++
++def is_typealiastype(obj: Any) -> bool:
++    for module in (typing, typing_extensions := __import__('typing_extensions')):
++        cls = getattr(module, 'TypeAliasType', None)
++        if cls and isinstance(obj, cls):
++            return True
++    return False
++
++def resolve_type_alias(annotation: Any) -> Any:
++    while is_typealiastype(annotation):
++        annotation = getattr(annotation, '__value__', annotation)
++    return annotation
++
+ def field_annotation_is_sequence(annotation: Union[type[Any], None]) -> bool:
++    annotation = resolve_type_alias(annotation)
+     origin = get_origin(annotation)
+     if origin is Union or origin is UnionType:
+         for arg in get_args(annotation):
+@@ -88,6 +102,7 @@ def _annotation_is_complex(annotation: Union[type[Any], None]) -> bool:
+ 
+ 
+ def field_annotation_is_complex(annotation: Union[type[Any], None]) -> bool:
++    annotation = resolve_type_alias(annotation)
+     origin = get_origin(annotation)
+     if origin is Union or origin is UnionType:
+         return any(field_annotation_is_complex(arg) for arg in get_args(annotation))
+@@ -109,6 +124,7 @@ def field_annotation_is_scalar(annotation: Any) -> bool:
+ 
+ 
+ def field_annotation_is_scalar_sequence(annotation: Union[type[Any], None]) -> bool:
++    annotation = resolve_type_alias(annotation)
+     origin = get_origin(annotation)
+     if origin is Union or origin is UnionType:
+         at_least_one_scalar_sequence = False
+@@ -126,6 +142,7 @@ def field_annotation_is_scalar_sequence(annotation: Union[type[Any], None]) -> b
+ 
+ 
+ def is_bytes_or_nonable_bytes_annotation(annotation: Any) -> bool:
++    annotation = resolve_type_alias(annotation)
+     if lenient_issubclass(annotation, bytes):
+         return True
+     origin = get_origin(annotation)
+@@ -137,6 +154,7 @@ def is_bytes_or_nonable_bytes_annotation(annotation: Any) -> bool:
+ 
+ 
+ def is_uploadfile_or_nonable_uploadfile_annotation(annotation: Any) -> bool:
++    annotation = resolve_type_alias(annotation)
+     if lenient_issubclass(annotation, UploadFile):
+         return True
+     origin = get_origin(annotation)
+@@ -148,6 +166,7 @@ def is_uploadfile_or_nonable_uploadfile_annotation(annotation: Any) -> bool:
+ 
+ 
+ def is_bytes_sequence_annotation(annotation: Any) -> bool:
++    annotation = resolve_type_alias(annotation)
+     origin = get_origin(annotation)
+     if origin is Union or origin is UnionType:
+         at_least_one = False
+@@ -163,6 +182,7 @@ def is_bytes_sequence_annotation(annotation: Any) -> bool:
+ 
+ 
+ def is_uploadfile_sequence_annotation(annotation: Any) -> bool:
++    annotation = resolve_type_alias(annotation)
+     origin = get_origin(annotation)
+     if origin is Union or origin is UnionType:
+         at_least_one = False
+@@ -192,6 +212,7 @@ def is_pydantic_v1_model_class(cls: Any) -> bool:
+ 
+ 
+ def annotation_is_pydantic_v1(annotation: Any) -> bool:
++    annotation = resolve_type_alias(annotation)
+     if is_pydantic_v1_model_class(annotation):
+         return True
+     origin = get_origin(annotation)
+diff --git a/modify_shared.py b/modify_shared.py
+new file mode 100644
+index 00000000..ef95410c
+--- /dev/null
++++ b/modify_shared.py
+@@ -0,0 +1,39 @@
++import sys
++
++with open('fastapi/_compat/shared.py', 'r') as f:
++    lines = f.readlines()
++
++# Add is_typealiastype and resolve_type_alias
++# We can put them before field_annotation_is_sequence (line 65 roughly)
++
++new_functions = [
++    "\n",
++    "def is_typealiastype(obj: Any) -> bool:\n",
++    "    for module in (typing, typing_extensions := __import__('typing_extensions')):\n",
++    "        cls = getattr(module, 'TypeAliasType', None)\n",
++    "        if cls and isinstance(obj, cls):\n",
++    "            return True\n",
++    "    return False\n",
++    "\n",
++    "def resolve_type_alias(annotation: Any) -> Any:\n",
++    "    while is_typealiastype(annotation):\n",
++    "        annotation = getattr(annotation, '__value__', annotation)\n",
++    "    return annotation\n",
++    "\n",
++]
++
++# Find the line where field_annotation_is_sequence starts
++insert_pos = -1
++for i, line in enumerate(lines):
++    if "def field_annotation_is_sequence(annotation: Union[type[Any], None]) -> bool:" in line:
++        insert_pos = i
++        break
++
++if insert_pos != -1:
++    lines[insert_pos:insert_pos] = new_functions
++else:
++    print("Could not find insert position")
++    sys.exit(1)
++
++with open('fastapi/_compat/shared.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..d609cb73
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,82 @@
++diff --git a/fastapi/_compat/shared.py b/fastapi/_compat/shared.py
++index 68b9bbdf..35788244 100644
++--- a/fastapi/_compat/shared.py
+++++ b/fastapi/_compat/shared.py
++@@ -63,7 +63,21 @@ def _annotation_is_sequence(annotation: Union[type[Any], None]) -> bool:
++     return lenient_issubclass(annotation, sequence_types)
++ 
++ 
+++
+++def is_typealiastype(obj: Any) -> bool:
+++    for module in (typing, typing_extensions := __import__('typing_extensions')):
+++        cls = getattr(module, 'TypeAliasType', None)
+++        if cls and isinstance(obj, cls):
+++            return True
+++    return False
+++
+++def resolve_type_alias(annotation: Any) -> Any:
+++    while is_typealiastype(annotation):
+++        annotation = getattr(annotation, '__value__', annotation)
+++    return annotation
+++
++ def field_annotation_is_sequence(annotation: Union[type[Any], None]) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     origin = get_origin(annotation)
++     if origin is Union or origin is UnionType:
++         for arg in get_args(annotation):
++@@ -88,6 +102,7 @@ def _annotation_is_complex(annotation: Union[type[Any], None]) -> bool:
++ 
++ 
++ def field_annotation_is_complex(annotation: Union[type[Any], None]) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     origin = get_origin(annotation)
++     if origin is Union or origin is UnionType:
++         return any(field_annotation_is_complex(arg) for arg in get_args(annotation))
++@@ -109,6 +124,7 @@ def field_annotation_is_scalar(annotation: Any) -> bool:
++ 
++ 
++ def field_annotation_is_scalar_sequence(annotation: Union[type[Any], None]) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     origin = get_origin(annotation)
++     if origin is Union or origin is UnionType:
++         at_least_one_scalar_sequence = False
++@@ -126,6 +142,7 @@ def field_annotation_is_scalar_sequence(annotation: Union[type[Any], None]) -> b
++ 
++ 
++ def is_bytes_or_nonable_bytes_annotation(annotation: Any) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     if lenient_issubclass(annotation, bytes):
++         return True
++     origin = get_origin(annotation)
++@@ -137,6 +154,7 @@ def is_bytes_or_nonable_bytes_annotation(annotation: Any) -> bool:
++ 
++ 
++ def is_uploadfile_or_nonable_uploadfile_annotation(annotation: Any) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     if lenient_issubclass(annotation, UploadFile):
++         return True
++     origin = get_origin(annotation)
++@@ -148,6 +166,7 @@ def is_uploadfile_or_nonable_uploadfile_annotation(annotation: Any) -> bool:
++ 
++ 
++ def is_bytes_sequence_annotation(annotation: Any) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     origin = get_origin(annotation)
++     if origin is Union or origin is UnionType:
++         at_least_one = False
++@@ -163,6 +182,7 @@ def is_bytes_sequence_annotation(annotation: Any) -> bool:
++ 
++ 
++ def is_uploadfile_sequence_annotation(annotation: Any) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     origin = get_origin(annotation)
++     if origin is Union or origin is UnionType:
++         at_least_one = False
++@@ -192,6 +212,7 @@ def is_pydantic_v1_model_class(cls: Any) -> bool:
++ 
++ 
++ def annotation_is_pydantic_v1(annotation: Any) -> bool:
+++    annotation = resolve_type_alias(annotation)
++     if is_pydantic_v1_model_class(annotation):
++         return True
++     origin = get_origin(annotation)
+diff --git a/repro.py b/repro.py
+new file mode 100644
+index 00000000..850fa4fb
+--- /dev/null
++++ b/repro.py
+@@ -0,0 +1,27 @@
++from fastapi import FastAPI, Query
++from typing import List
++
++import pytest
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++type MyList = list[int]
++
++@app.get("/test")
++def test_endpoint(q: MyList = Query(...)):
++    return q
++
++client = TestClient(app)
++
++def test_type_alias():
++    response = client.get("/test", params={"q": "1,2,3"})
++    print(f"Response: {response.json()}")
++    assert response.status_code == 200
++
++if __name__ == "__main__":
++    try:
++        test_type_alias()
++        print("Success!")
++    except Exception as e:
++        print(f"Error: {e}")
+diff --git a/test_compat.py b/test_compat.py
+new file mode 100644
+index 00000000..46f0052c
+--- /dev/null
++++ b/test_compat.py
+@@ -0,0 +1,17 @@
++from fastapi._compat.shared import field_annotation_is_complex, field_annotation_is_sequence
++from typing import List
++import typing
++
++# Regular list
++print(f"List[int] is complex: {field_annotation_is_complex(List[int])}")
++print(f"List[int] is sequence: {field_annotation_is_sequence(List[int])}")
++
++# PEP 695 Type Alias
++type MyList = list[int]
++print(f"MyList is complex: {field_annotation_is_complex(MyList)}")
++print(f"MyList is sequence: {field_annotation_is_sequence(MyList)}")
++
++# Regular Alias
++MyOldList = list[int]
++print(f"MyOldList is complex: {field_annotation_is_complex(MyOldList)}")
++print(f"MyOldList is sequence: {field_annotation_is_sequence(MyOldList)}")
+diff --git a/test_compat_complex.py b/test_compat_complex.py
+new file mode 100644
+index 00000000..b15f3c23
+--- /dev/null
++++ b/test_compat_complex.py
+@@ -0,0 +1,7 @@
++from fastapi._compat.shared import field_annotation_is_complex, field_annotation_is_sequence
++import typing
++
++type MyList = list[int]
++type MyComplex = MyList
++print(f"MyComplex is complex: {field_annotation_is_complex(MyComplex)}")
++print(f"MyComplex is sequence: {field_annotation_is_sequence(MyComplex)}")
+diff --git a/test_compat_other.py b/test_compat_other.py
+new file mode 100644
+index 00000000..9641ed65
+--- /dev/null
++++ b/test_compat_other.py
+@@ -0,0 +1,6 @@
++from fastapi._compat.shared import field_annotation_is_complex, field_annotation_is_sequence
++import typing
++
++print(f"int is complex: {field_annotation_is_complex(int)}")
++print(f"list is complex: {field_annotation_is_complex(list)}")
++print(f"str is complex: {field_annotation_is_complex(str)}")
+diff --git a/test_complex_alias.py b/test_complex_alias.py
+new file mode 100644
+index 00000000..4cd59918
+--- /dev/null
++++ b/test_complex_alias.py
+@@ -0,0 +1,8 @@
++from typing import get_origin, get_args
++import typing
++
++type MyList = list[int]
++type MyComplex = MyList
++print(f"MyComplex: {MyComplex}")
++print(f"MyComplex __value__: {getattr(MyComplex, '__value__', 'No __value__')}")
++print(f"get_origin(MyComplex): {get_origin(MyComplex)}")
+diff --git a/test_complex_alias_v2.py b/test_complex_alias_v2.py
+new file mode 100644
+index 00000000..573b39ca
+--- /dev/null
++++ b/test_complex_alias_v2.py
+@@ -0,0 +1,13 @@
++import typing
++from typing import get_origin
++
++def resolve_type_alias(annotation):
++    while hasattr(annotation, '__value__'):
++        annotation = getattr(annotation, '__value__')
++    return annotation
++
++type MyList = list[int]
++type MyComplex = MyList
++
++print(f"MyComplex resolved: {resolve_type_alias(MyComplex)}")
++print(f"get_origin(resolved MyComplex): {get_origin(resolve_type_alias(MyComplex))}")
+diff --git a/test_final_resolution.py b/test_final_resolution.py
+new file mode 100644
+index 00000000..a57209dc
+--- /dev/null
++++ b/test_final_resolution.py
+@@ -0,0 +1,27 @@
++import typing
++from typing import get_origin, get_args
++
++def is_typealiastype(obj):
++    for module in (typing, typing_extensions := __import__('typing_extensions')):
++        cls = getattr(module, 'TypeAliasType', None)
++        if cls and isinstance(obj, cls):
++            return True
++    return False
++
++def resolve_type_alias(annotation):
++    while is_typealiastype(annotation):
++        annotation = getattr(annotation, '__value__', annotation)
++    return annotation
++
++type MyList = list[int]
++type MyComplex = MyList
++
++resolved = resolve_type_alias(MyComplex)
++print(f"Resolved: {resolved}")
++print(f"Origin: {get_origin(resolved)}")
++print(f"Args: {get_args(resolved)}")
++
++resolved_list = resolve_type_alias(MyList)
++print(f"Resolved List: {resolved_list}")
++print(f"Origin: {get_origin(resolved_list)}")
++print(f"Args: {get_args(resolved_list)}")
+diff --git a/test_get_origin.py b/test_get_origin.py
+new file mode 100644
+index 00000000..765f6c16
+--- /dev/null
++++ b/test_get_origin.py
+@@ -0,0 +1,13 @@
++from typing import get_origin, get_args
++import typing
++
++type MyList = list[int]
++print(f"MyList: {MyList}")
++print(f"get_origin(MyList): {get_origin(MyList)}")
++print(f"get_args(MyList): {get_args(MyList)}")
++
++# Compare with regular alias
++MyOldList = list[int]
++print(f"MyOldList: {MyOldList}")
++print(f"get_origin(MyOldList): {get_origin(MyOldList)}")
++print(f"get_args(MyOldList): {get_args(MyOldList)}")
+diff --git a/test_get_origin_v2.py b/test_get_origin_v2.py
+new file mode 100644
+index 00000000..ffbad94e
+--- /dev/null
++++ b/test_get_origin_v2.py
+@@ -0,0 +1,8 @@
++from typing import get_origin, get_args
++import typing
++
++type MyList = list[int]
++# If we can't get origin/args directly, maybe we can get them from the TypeAliasType instance?
++print(f"MyList __value__: {getattr(MyList, '__value__', 'No __value__')}")
++
++# For Python 3.12+, TypeAliasType has __value__
+diff --git a/test_get_origin_v3.py b/test_get_origin_v3.py
+new file mode 100644
+index 00000000..2e128ae0
+--- /dev/null
++++ b/test_get_origin_v3.py
+@@ -0,0 +1,8 @@
++from typing import get_origin, get_args
++import typing
++
++type MyList = list[int]
++value = getattr(MyList, '__value__', None)
++print(f"MyList __value__: {value}")
++print(f"get_origin(value): {get_origin(value)}")
++print(f"get_args(value): {get_args(value)}")
+diff --git a/test_typealiastype_compat.py b/test_typealiastype_compat.py
+new file mode 100644
+index 00000000..053299d5
+--- /dev/null
++++ b/test_typealiastype_compat.py
+@@ -0,0 +1,22 @@
++import typing
++import typing_extensions
++
++def is_typealiastype(obj):
++    # Simple implementation of what we saw in typing-inspection
++    # We check if it is an instance of typing.TypeAliasType or typing_extensions.TypeAliasType
++    for module in (typing, typing_extensions):
++        cls = getattr(module, 'TypeAliasType', None)
++        if cls and isinstance(obj, cls):
++            return True
++    return False
++
++# PEP 695 Type Alias
++type MyList = list[int]
++print(f"MyList is typealiastype: {is_typealiastype(MyList)}")
++
++# Regular Alias
++MyOldList = list[int]
++print(f"MyOldList is typealiastype: {is_typealiastype(MyOldList)}")
++
++# Test with something else
++print(f"int is typealiastype: {is_typealiastype(int)}")
+diff --git a/update_functions.py b/update_functions.py
+new file mode 100644
+index 00000000..ae6808e8
+--- /dev/null
++++ b/update_functions.py
+@@ -0,0 +1,33 @@
++import sys
++
++with open('fastapi/_compat/shared.py', 'r') as f:
++    lines = f.readlines()
++
++functions_to_update = [
++    'field_annotation_is_sequence',
++    'field_annotation_is_complex',
++    'field_annotation_is_scalar_sequence',
++    'is_bytes_or_nonable_bytes_annotation',
++    'is_uploadfile_or_nonable_uploadfile_annotation',
++    'is_bytes_sequence_annotation',
++    'is_uploadfile_sequence_annotation',
++    'annotation_is_pydantic_v1',
++]
++
++new_lines = []
++in_function = False
++current_func = ""
++
++for line in lines:
++    if line.startswith('def ') and any(func_name in line for func_name in functions_to_update):
++        # This is the start of one of our functions
++        # Need to make sure it's the exact function name
++        func_name = next((fn for fn in functions_to_update if fn in line), "")
++        if func_name:
++            new_lines.append(line)
++            new_lines.append(f"    annotation = resolve_type_alias(annotation)\n")
++            continue
++    new_lines.append(line)
++
++with open('fastapi/_compat/shared.py', 'w') as f:
++    f.writelines(new_lines)

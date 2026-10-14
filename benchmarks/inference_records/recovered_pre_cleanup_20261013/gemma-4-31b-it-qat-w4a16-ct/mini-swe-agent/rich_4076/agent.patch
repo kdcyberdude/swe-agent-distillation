@@ -1,0 +1,304 @@
+diff --git a/debug_ipy.py b/debug_ipy.py
+new file mode 100644
+index 00000000..9f56b194
+--- /dev/null
++++ b/debug_ipy.py
+@@ -0,0 +1,24 @@
++from rich.pretty import _ipy_display_hook
++from rich.console import Console
++import io
++
++class MyRenderable:
++    def __rich__(self):
++        return "hello\n\n"
++
++def test_ipy_display_hook():
++    console = Console(file=io.StringIO(), force_terminal=False)
++    
++    with console.capture() as capture:
++        console.line()
++        console.print(MyRenderable(), end="")
++    
++    captured_val = capture.get()
++    print(f"Captured: {repr(captured_val)}")
++    
++    # The proposed fix
++    result = captured_val[:-1] if captured_val.endswith("\n") else captured_val
++    print(f"Result: {repr(result)}")
++
++if __name__ == "__main__":
++    test_ipy_display_hook()
+diff --git a/fix_pretty.py b/fix_pretty.py
+new file mode 100644
+index 00000000..d1eab124
+--- /dev/null
++++ b/fix_pretty.py
+@@ -0,0 +1,70 @@
++import sys
++
++with open('rich/pretty.py', 'r') as f:
++    lines = f.readlines()
++
++# Let's just find the _ipy_display_hook function and replace the return line.
++# I'll find the line number where the function starts.
++
++start_line = -1
++for i, line in enumerate(lines):
++    if 'def _ipy_display_hook(' in line:
++        start_line = i
++        break
++
++# Now find the end of that function (where the next 'def' starts)
++end_line = len(lines)
++for i in range(start_line + 1, len(lines)):
++    if lines[i].startswith('def '):
++        end_line = i
++        break
++
++# Now we have the function body. Let's rebuild it.
++# But wait, the function body might be corrupted.
++# Let's just replace the entire function body with a known good version.
++
++# I'll read the original version of the function from my memory (the sed output).
++
++new_function_body = [
++    "    # needed here to prevent circular import:\n",
++    "    from .console import ConsoleRenderable\n",
++    " \n",
++    "    # always skip rich generated jupyter renderables or None values\n",
++    "    if _safe_isinstance(value, JupyterRenderable) or value is None:\n",
++    "        return None\n",
++    " \n",
++    "    console = console or get_console()\n",
++    " \n",
++    "    with console.capture() as capture:\n",
++    "        # certain renderables should start on a new line\n",
++    "        if _safe_isinstance(value, ConsoleRenderable):\n",
++    "            console.line()\n",
++    "        console.print(\n",
++    "            (\n",
++    "                value\n",
++    "                if _safe_isinstance(value, RichRenderable)\n",
++    "                else Pretty(\n",
++    "                    value,\n",
++    "                    overflow=overflow,\n",
++    "                    indent_guides=indent_guides,\n",
++    "                    max_length=max_length,\n",
++    "                    max_string=max_string,\n",
++    "                    max_depth=max_depth,\n",
++    "                    expand_all=expand_all,\n",
++    "                    margin=12,\n",
++    "                )\n",
++    "            ),\n",
++    "            crop=crop,\n",
++    "            new_line_start=True,\n",
++    "            end=\"\",\n",
++    "        )\n",
++    "    # strip trailing newline, not usually part of a text repr\n",
++    "    # I'm not sure if this should be prevented at a lower level\n",
++    "    return capture.get()[:-1] if capture.get().endswith(\"\n\") else capture.get()\n"
++]
++
++# Replace the function in the lines list.
++lines[start_line + 1 : end_line] = new_function_body
++
++with open('rich/pretty.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..886bf806
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,20 @@
++diff --git a/rich/pretty.py b/rich/pretty.py
++index 00abecab..c8ca3c30 100644
++--- a/rich/pretty.py
+++++ b/rich/pretty.py
++@@ -155,7 +155,7 @@ def _ipy_display_hook(
++         )
++     # strip trailing newline, not usually part of a text repr
++     # I'm not sure if this should be prevented at a lower level
++-    return capture.get().rstrip("\n")
+++    return capture.get()[:-1] if capture.get().endswith("\n") else capture.get()
++ 
++ 
++ def _safe_isinstance(
++@@ -1013,4 +1013,4 @@ if __name__ == "__main__":  # pragma: no cover
++         def __repr__(self) -> str:
++             return "Hello\x1b[38;5;239m World!"
++ 
++-    print(Pretty(Thing()))
+++    print(Pretty(Thing()))
++\ No newline at end of file
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..bf65d286
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,19 @@
++from rich.pretty import _ipy_display_hook
++from rich.console import Console
++import io
++
++class MyRenderable:
++    def __rich__(self):
++        return "hello\n\n"
++
++def test_ipy_display_hook():
++    console = Console(file=io.StringIO(), force_terminal=False)
++    result = _ipy_display_hook(MyRenderable(), console=console)
++    print(f"Result: {repr(result)}")
++    if result == '\nhello\n':
++        print("PASS")
++    else:
++        print(f"FAIL: Unexpected result {repr(result)}")
++
++if __name__ == "__main__":
++    test_ipy_display_hook()
+diff --git a/restore_pretty.py b/restore_pretty.py
+new file mode 100644
+index 00000000..fbcac4f1
+--- /dev/null
++++ b/restore_pretty.py
+@@ -0,0 +1,67 @@
++import sys
++
++with open('rich/pretty.py', 'r') as f:
++    content = f.read()
++
++start_marker = 'def _ipy_display_hook('
++end_marker = 'def _safe_isinstance('
++
++if start_marker in content and end_marker in content:
++    start_idx = content.find(start_marker)
++    end_idx = content.find(end_marker)
++    
++    before = content[:start_idx]
++    after = content[end_idx:]
++    
++    fixed_function = r"""def _ipy_display_hook(
++    value: Any,
++    console: Optional["Console"] = None,
++    overflow: "OverflowMethod" = "ignore",
++    crop: bool = False,
++    indent_guides: bool = False,
++    max_length: Optional[int] = None,
++    max_string: Optional[int] = None,
++    max_depth: Optional[int] = None,
++    expand_all: bool = False,
++) -> Union[str, None]:
++    # needed here to prevent circular import:
++    from .console import ConsoleRenderable
++
++    # always skip rich generated jupyter renderables or None values
++    if _safe_isinstance(value, JupyterRenderable) or value is None:
++        return None
++
++    console = console or get_console()
++
++    with console.capture() as capture:
++        # certain renderables should start on a new line
++        if _safe_isinstance(value, ConsoleRenderable):
++            console.line()
++        console.print(
++            (
++                value
++                if _safe_isinstance(value, RichRenderable)
++                else Pretty(
++                    value,
++                    overflow=overflow,
++                    indent_guides=indent_guides,
++                    max_length=max_length,
++                    max_string=max_string,
++                    max_depth=max_depth,
++                    expand_all=expand_all,
++                    margin=12,
++                )
++            ),
++            crop=crop,
++            new_line_start=True,
++            end="",
++        )
++    # strip trailing newline, not usually part of a text repr
++    # I'm not sure if this should be prevented at a lower level
++    return capture.get()[:-1] if capture.get().endswith("\n") else capture.get()
++"""
++    
++    with open('rich/pretty.py', 'w') as f:
++        f.write(before + fixed_function + "\n\n" + after)
++else:
++    print("Markers not found!")
+diff --git a/rewrite_pretty.py b/rewrite_pretty.py
+new file mode 100644
+index 00000000..3747859b
+--- /dev/null
++++ b/rewrite_pretty.py
+@@ -0,0 +1,16 @@
++import sys
++
++with open('rich/pretty.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the line that contains 'return capture.get().rstrip("\n")'
++# and replace it with the correct logic.
++for i, line in enumerate(lines):
++    if 'return capture.get().rstrip("\n")' in line:
++        lines[i] = '    return capture.get()[:-1] if capture.get().endswith("\n") else capture.get()\n'
++        # We also need to remove the line just before it if it was accidentally added by sed.
++        # Actually let's just find all lines that look like "return capture.get()" and handle them.
++        # Wait, I messed up the file with sed. Let's just restore from git or just fix it.
++        # I don't have git restore. Let me just fix it manually with python.
++
++# But I don't know what the file looks like now. Let me check again.
+diff --git a/rich/pretty.py b/rich/pretty.py
+index 00abecab..c8ca3c30 100644
+--- a/rich/pretty.py
++++ b/rich/pretty.py
+@@ -155,7 +155,7 @@ def _ipy_display_hook(
+         )
+     # strip trailing newline, not usually part of a text repr
+     # I'm not sure if this should be prevented at a lower level
+-    return capture.get().rstrip("\n")
++    return capture.get()[:-1] if capture.get().endswith("\n") else capture.get()
+ 
+ 
+ def _safe_isinstance(
+@@ -1013,4 +1013,4 @@ if __name__ == "__main__":  # pragma: no cover
+         def __repr__(self) -> str:
+             return "Hello\x1b[38;5;239m World!"
+ 
+-    print(Pretty(Thing()))
++    print(Pretty(Thing()))
+\ No newline at end of file
+diff --git a/test_pretty.py b/test_pretty.py
+new file mode 100644
+index 00000000..7a469700
+--- /dev/null
++++ b/test_pretty.py
+@@ -0,0 +1,12 @@
++from rich.pretty import Pretty
++from rich.console import Console
++import io
++
++def test_pretty_string_with_newline():
++    console = Console(file=io.StringIO(), force_terminal=False)
++    with console.capture() as capture:
++        console.print(Pretty("hello\n"), end="")
++    print(f"Result: {repr(capture.get())}")
++
++if __name__ == "__main__":
++    test_pretty_string_with_newline()
+diff --git a/test_pretty_repr.py b/test_pretty_repr.py
+new file mode 100644
+index 00000000..30899dd8
+--- /dev/null
++++ b/test_pretty_repr.py
+@@ -0,0 +1,8 @@
++from rich.pretty import Pretty
++from rich.console import Console
++import io
++
++console = Console(file=io.StringIO(), force_terminal=False)
++with console.capture() as capture:
++    console.print(Pretty("hello"), end="")
++print(f"Result: {repr(capture.get())}")

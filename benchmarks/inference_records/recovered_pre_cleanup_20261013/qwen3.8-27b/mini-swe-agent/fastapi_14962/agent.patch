@@ -1,0 +1,114 @@
+diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
+index 0535c806..e4266542 100644
+--- a/fastapi/_compat/v2.py
++++ b/fastapi/_compat/v2.py
+@@ -188,6 +188,20 @@ class ModelField:
+     ) -> Any:
+         # What calls this code passes a value that already called
+         # self._type_adapter.validate_python(value)
++        # When serializing to JSON, use Pydantic's fast, Rust-implemented
++        # serializer (dump_json), which returns the result as bytes. This
++        # avoids the overhead of producing a Python object only to serialize
++        # it again (e.g. with the standard library json module).
++        if mode == "json":
++            return self._type_adapter.dump_json(
++                value,
++                include=include,
++                exclude=exclude,
++                by_alias=by_alias,
++                exclude_unset=exclude_unset,
++                exclude_defaults=exclude_defaults,
++                exclude_none=exclude_none,
++            )
+         return self._type_adapter.dump_python(
+             value,
+             mode=mode,
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index ea82ab14..2a841db4 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -455,9 +455,21 @@ def get_request_handler(
+                     is_coroutine=is_coroutine,
+                     endpoint_ctx=endpoint_ctx,
+                 )
+-                response = actual_response_class(content, **response_args)
+-                if not is_body_allowed_for_status_code(response.status_code):
+-                    response.body = b""
++                if isinstance(content, bytes):
++                    # Content was already serialized to JSON (bytes) by Pydantic's
++                    # fast, Rust-implemented serializer. Build the response with an
++                    # empty body (so it isn't serialized again) and set the real
++                    # body and content-length, avoiding a second serialization step.
++                    response = actual_response_class(None, **response_args)
++                    if is_body_allowed_for_status_code(response.status_code):
++                        response.body = content
++                        response.headers["content-length"] = str(len(content))
++                    else:
++                        response.body = b""
++                else:
++                    response = actual_response_class(content, **response_args)
++                    if not is_body_allowed_for_status_code(response.status_code):
++                        response.body = b""
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+         if errors:
+             validation_error = RequestValidationError(
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..244252b7
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,54 @@
++diff --git a/fastapi/_compat/v2.py b/fastapi/_compat/v2.py
++index 0535c806..e4266542 100644
++--- a/fastapi/_compat/v2.py
+++++ b/fastapi/_compat/v2.py
++@@ -188,6 +188,20 @@ class ModelField:
++     ) -> Any:
++         # What calls this code passes a value that already called
++         # self._type_adapter.validate_python(value)
+++        # When serializing to JSON, use Pydantic's fast, Rust-implemented
+++        # serializer (dump_json), which returns the result as bytes. This
+++        # avoids the overhead of producing a Python object only to serialize
+++        # it again (e.g. with the standard library json module).
+++        if mode == "json":
+++            return self._type_adapter.dump_json(
+++                value,
+++                include=include,
+++                exclude=exclude,
+++                by_alias=by_alias,
+++                exclude_unset=exclude_unset,
+++                exclude_defaults=exclude_defaults,
+++                exclude_none=exclude_none,
+++            )
++         return self._type_adapter.dump_python(
++             value,
++             mode=mode,
++diff --git a/fastapi/routing.py b/fastapi/routing.py
++index ea82ab14..2a841db4 100644
++--- a/fastapi/routing.py
+++++ b/fastapi/routing.py
++@@ -455,9 +455,21 @@ def get_request_handler(
++                     is_coroutine=is_coroutine,
++                     endpoint_ctx=endpoint_ctx,
++                 )
++-                response = actual_response_class(content, **response_args)
++-                if not is_body_allowed_for_status_code(response.status_code):
++-                    response.body = b""
+++                if isinstance(content, bytes):
+++                    # Content was already serialized to JSON (bytes) by Pydantic's
+++                    # fast, Rust-implemented serializer. Build the response with an
+++                    # empty body (so it isn't serialized again) and set the real
+++                    # body and content-length, avoiding a second serialization step.
+++                    response = actual_response_class(None, **response_args)
+++                    if is_body_allowed_for_status_code(response.status_code):
+++                        response.body = content
+++                        response.headers["content-length"] = str(len(content))
+++                    else:
+++                        response.body = b""
+++                else:
+++                    response = actual_response_class(content, **response_args)
+++                    if not is_body_allowed_for_status_code(response.status_code):
+++                        response.body = b""
++                 response.headers.raw.extend(solved_result.response.headers.raw)
++         if errors:
++             validation_error = RequestValidationError(

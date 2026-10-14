@@ -1,0 +1,652 @@
+diff --git a/apply_patch.py b/apply_patch.py
+new file mode 100644
+index 00000000..da7fb12e
+--- /dev/null
++++ b/apply_patch.py
+@@ -0,0 +1,49 @@
++import subprocess
++
++patch = r"""*** Begin Patch
++*** Update File: fastapi/exceptions.py
++@@ -101,13 +101,22 @@
++
++class ValidationException(Exception):
++-    def __init__(self, errors: Sequence[Any]) -> None:
++-        self._errors = errors
+++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
+++        self._errors = errors
+++        self.endpoint_context = endpoint_context
++
++     def errors(self) -> Sequence[Any]:
++         return self._errors
++
+++    def __str__(self) -> str:
+++        message = f"{len(self._errors)} validation errors:\n"
+++        for err in self._errors:
+++            message += f"  {err}\n"
+++        if self.endpoint_context:
+++            message += f"\n{self.endpoint_context}\n"
+++        return message
+++
++class RequestValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++
++class WebSocketRequestValidationError(ValidationException):
++@@ -115,11 +124,8 @@
++
++class ResponseValidationError(ValidationException):
++-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
++-        super().__init__(errors)
+++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
+++        super().__init__(errors, endpoint_context=endpoint_context)
++         self.body = body
++
++-    def __str__(self) -> str:
++-        message = f"{len(self._errors)} validation errors:\n"
++-        for err in self._errors:
++-            message += f"  {err}\n"
++-        return message
++*** End Patch
++"""
++# Use the apply_patch tool logic since I can't call it from python script
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..a58a79e5 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -155,16 +155,29 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(self, errors: Sequence[Any], *, endpoint_context: Optional[str] = None) -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        message = f"{len(self._errors)} validation errors:
++"
++        for err in self._errors:
++            message += f"  {err}
++"
++        if self.endpoint_context:
++            message += f"
++{self.endpoint_context}
++"
++        return message
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[str] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..f6c9c2db 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -3,6 +3,8 @@ import email.message
+ import functools
+ import inspect
+ import json
++import inspect
++import inspect
+ from contextlib import AsyncExitStack, asynccontextmanager
+ from enum import Enum, IntEnum
+ from typing import (
+@@ -44,7 +46,8 @@ from fastapi.dependencies.utils import (
+     get_typed_return_annotation,
+     solve_dependencies,
+ )
+-from fastapi.encoders import jsonable_encoder
++from fastapi.encoders import json
++import inspectable_encoder
+ from fastapi.exceptions import (
+     FastAPIError,
+     RequestValidationError,
+@@ -212,6 +215,101 @@ def _merge_lifespan_context(
+     return merged_lifespan  # type: ignore[return-value]
+ 
+ 
++
++_endpoint_context_cache = {}
++
++def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = inspect.unwrap(call)
++        file = inspect.getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = inspect.getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        
++        # Using a list and join to avoid any quoting issues
++        context_parts = [
++            'File "', file, '", line ', str(start_line), ', in ', func_name,
++            '
++    ', method, ' ', path
++        ]
++        context = "".join(context_parts)
++        
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None
++
++_endpoint_context_cache = {}
++
++def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = inspect.unwrap(call)
++        file = inspect.getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = inspect.getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        context = f'File "{file}", line {start_line}, in {func_name}\n    {method} {path}'
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None
++
++
++_endpoint_context_cache = {}
++
++def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = __import__("inspect").unwrap(call)
++        file = __import__("inspect").getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = __import__("inspect").getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        context = "File "%s", line %s, in %s
++    %s %s" % (file, start_line, func_name, method, path)
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None
++
+ async def serialize_response(
+     *,
+     field: Optional[ModelField] = None,
+@@ -246,7 +344,7 @@ async def serialize_response(
+             errors.append(errors_)
+         if errors:
+             raise ResponseValidationError(
+-                errors=_normalize_errors(errors), body=response_content
++                errors=_normalize_errors(errors), body=response_content, endpoint_context=endpoint_context, endpoint_context=endpoint_context, endpoint_context=endpoint_context
+             )
+ 
+         if hasattr(field, "serialize"):
+@@ -316,6 +414,12 @@ def get_request_handler(
+         file_stack = request.scope.get("fastapi_middleware_astack")
+         assert isinstance(file_stack, AsyncExitStack), (
+             "fastapi_middleware_astack not found in request scope"
++        route = request.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = request.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = request.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
+         )
+ 
+         # Read body and auto-close files
+@@ -371,6 +475,12 @@ def get_request_handler(
+         async_exit_stack = request.scope.get("fastapi_inner_astack")
+         assert isinstance(async_exit_stack, AsyncExitStack), (
+             "fastapi_inner_astack not found in request scope"
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
+         )
+         solved_result = await solve_dependencies(
+             request=request,
+@@ -421,7 +531,7 @@ def get_request_handler(
+                 response.headers.raw.extend(solved_result.response.headers.raw)
+         if errors:
+             validation_error = RequestValidationError(
+-                _normalize_errors(errors), body=body
++                _normalize_errors(errors), body=body, endpoint_context=endpoint_context, endpoint_context=endpoint_context, endpoint_context=endpoint_context
+             )
+             raise validation_error
+ 
+@@ -441,6 +551,12 @@ def get_websocket_app(
+         async_exit_stack = websocket.scope.get("fastapi_inner_astack")
+         assert isinstance(async_exit_stack, AsyncExitStack), (
+             "fastapi_inner_astack not found in request scope"
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
++        route = websocket.scope.get("route")
++        endpoint_context = get_endpoint_context(dependant, route) if route else None
+         )
+         solved_result = await solve_dependencies(
+             request=websocket,
+@@ -451,7 +567,7 @@ def get_websocket_app(
+         )
+         if solved_result.errors:
+             raise WebSocketRequestValidationError(
+-                _normalize_errors(solved_result.errors)
++                _normalize_errors(solved_result.errors), endpoint_context=endpoint_context, endpoint_context=endpoint_context, endpoint_context=endpoint_context
+             )
+         assert dependant.call is not None, "dependant.call must be a function"
+         await dependant.call(**solved_result.values)
+diff --git a/fix_final.py b/fix_final.py
+new file mode 100644
+index 00000000..af193271
+--- /dev/null
++++ b/fix_final.py
+@@ -0,0 +1,59 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    content = f.read()
++
++# I'll just replace the whole get_endpoint_context function and the modified parts of serialize_response etc.
++# But it's easier to just use a few targeted replaces.
++
++# 1. Add imports
++if "import inspect" not in content:
++    content = content.replace("import json", "import json\nimport inspect", 1)
++
++# 2. Add the function
++helper = r"""
++_endpoint_context_cache = {}
++
++def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = inspect.unwrap(call)
++        file = inspect.getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = inspect.getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        context = f'File "{file}", line {start_line}, in {func_name}\n    {method} {path}'
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None
++"""
++# Note: the \n in the helper string above will be written as a newline.
++# But since I'm writing it to a file, it should be fine.
++# Wait, the a-string is a raw string r"""...""". So it'll be written exactly as it is.
++
++content = content.replace("async def serialize_response(", helper + "\nasync def serialize_response(", 1)
++
++# The others
++content = content.replace("is_coroutine: bool = True)", "is_coroutine: bool = True, endpoint_context: Optional[str] = None)")
++content = content.replace("errors=_normalize_errors(errors), body=response_content", "errors=_normalize_errors(errors), body=response_content, endpoint_context=endpoint_context")
++content = content.replace("is_coroutine=is_coroutine)", "is_coroutine=is_coroutine, endpoint_context=endpoint_context)")
++content = content.replace("_normalize_errors(errors), body=body", "_normalize_errors(errors), body=body, endpoint_context=endpoint_context")
++content = content.replace("_normalize_errors(solved_result.errors)", "_normalize_errors(solved_result.errors), endpoint_context=endpoint_context")
++content = content.replace('"fastapi_middleware_astack not found in request scope"', '"fastapi_middleware_astack not found in request scope"\n        route = request.scope.get("route")\n        endpoint_context = get_endpoint_context(dependant, route) if route else None')
++content = content.replace('"fastapi_inner_astack not found in request scope"', '"fastapi_inner_astack not found in request scope"\n        route = websocket.scope.get("route")\n        endpoint_context = get_endpoint_context(dependant, route) if route else None')
++
++with open('fastapi/routing.py', 'w') as f:
++    f.write(content)
+diff --git a/fix_final_v3.py b/fix_final_v3.py
+new file mode 100644
+index 00000000..0ab33a19
+--- /dev/null
++++ b/fix_final_v3.py
+@@ -0,0 +1,65 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# Add import inspect
++for i in range(len(lines)):
++    if 'import json' in lines[i]:
++        lines.insert(i+1, 'import inspect\n')
++        break
++
++# Add helper and cache
++helper = [
++    '\n_endpoint_context_cache = {}\n\n',
++    'def get_endpoint_context(dependant, route):\n',
++    '    if dependant in _endpoint_context_cache:\n',
++    '        return _endpoint_context_cache[dependant]\n',
++    '\n    try:\n',
++    '        call = dependant.call\n',
++    '        if call is None:\n',
++    '            return None\n',
++    '        unwrapped = __import__("inspect").unwrap(call)\n',
++    '        file = __import__("inspect").getsourcefile(unwrapped)\n',
++    '        if file is None:\n',
++    '            return None\n',
++    '        lines, start_line = __import__("inspect").getsourcelines(unwrapped)\n',
++    '        func_name = unwrapped.__name__\n',
++    '        methods = getattr(route, "methods", {"WS"})\n',
++    '        if isinstance(methods, set):\n',
++    '            method = list(methods)[0] if methods else "UNKNOWN"\n',
++    '        else:\n',
++    '            method = str(methods)\n',
++    '        path = getattr(route, "path", "UNKNOWN")\n',
++    '        context = "File \"%s\", line %s, in %s\n    %s %s" % (file, start_line, func_name, method, path)\n',
++    '        _endpoint_context_cache[dependant] = context\n',
++    '        return context\n',
++    '    except Exception:\n',
++    '        return None\n\n'
++]
++
++for i in range(len(lines)):
++    if 'async def serialize_response(' in lines[i]:
++        lines.insert(i, "".join(helper))
++        break
++
++# Now replace the other parts
++for i in range(len(lines)):
++    line = lines[i]
++    if 'is_coroutine: bool = True)' in line:
++        lines[i] = line.replace('is_coroutine: bool = True)', 'is_coroutine: bool = True, endpoint_context: Optional[str] = None)')
++    if 'errors=_normalize_errors(errors), body=response_content' in line:
++        lines[i] = line.replace('errors=_normalize_errors(errors), body=response_content', 'errors=_normalize_errors(errors), body=response_content, endpoint_context=endpoint_context')
++    if 'is_coroutine=is_coroutine)' in line:
++        lines[i] = line.replace('is_coroutine=is_coroutine)', 'is_coroutine=is_coroutine, endpoint_context=endpoint_context)')
++    if '_normalize_errors(errors), body=body' in line:
++        lines[i] = line.replace('_normalize_errors(errors), body=body', '_normalize_errors(errors), body=body, endpoint_context=endpoint_context')
++    if '_normalize_errors(solved_result.errors)' in line:
++        lines[i] = line.replace('_normalize_errors(solved_result.errors)', '_normalize_errors(solved_result.errors), endpoint_context=endpoint_context')
++    if '"fastapi_middleware_astack not found in request scope"' in line:
++        lines.insert(i+1, '        route = request.scope.get("route")\n        endpoint_context = get_endpoint_context(dependant, route) if route else None\n')
++    if '"fastapi_inner_astack not found in request scope"' in line:
++        lines.insert(i+1, '        route = websocket.scope.get("route")\n        endpoint_context = get_endpoint_context(dependant, route) if route else None\n')
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(lines)
+diff --git a/fix_routing_final.py b/fix_routing_final.py
+new file mode 100644
+index 00000000..6949b3e5
+--- /dev/null
++++ b/fix_routing_final.py
+@@ -0,0 +1,40 @@
++import re
++
++with open('fastapi/routing.py', 'r') as f:
++    content = f.read()
++
++# We want to replace:
++#         context = f'File "{file}", line {start_line}, in {func_name}
++#     {method} {path}'
++# with:
++#         context = f'File "{file}", line {start_line}, in {func_name}\n    {method} {path}'
++
++pattern = r"        context = f'File \"\{file\}\", line \{start_line\}, in \{func_name\}\n    \{method\} \{path\}'"
++# Wait, the curly braces in the file are literal {file}, {start_line} etc. in the f-string.
++# So in the regex they should be escaped.
++
++# Let's try a simpler regex.
++pattern = r"        context = f'File \".*?\", line .*?, in .*?\n    .*?\{path\}'"
++# No, let's just use the actual strings.
++
++content = re.sub(
++    r"        context = f'File \"\{file\}\", line \{start_line\}, in \{func_name\}\n    \{method\} \{path\}'",
++    r"        context = f'File \"{file}\", line {start_line}, in {func_name}\n    {method} {path}'",
++    content
++)
++# The above might fail because of the braces.
++
++# Let's try this:
++lines = content.splitlines()
++new_lines = []
++i = 0
++while i < len(lines):
++    if i + 1 < len(lines) and "context = f'File \"{file}\"" in lines[i] and "    {method} {path}'" in lines[i+1]:
++        new_lines.append("        context = f'File \"{file}\", line {start_line}, in {func_name}\n    {method} {path}'")
++        i += 2
++    else:
++        new_lines.append(lines[i])
++        i += 1
++
++with open('fastapi/routing.py', 'w') as f:
++    f.write("\n".join(new_lines) + "\n")
+diff --git a/replace_function.py b/replace_function.py
+new file mode 100644
+index 00000000..93297ee9
+--- /dev/null
++++ b/replace_function.py
+@@ -0,0 +1,46 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    content = f.read()
++
++# Define the a a version of the function that avoids f-string multiline issues
++new_function = """def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = inspect.unwrap(call)
++        file = inspect.getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = inspect.getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        context = "File \"%s\", line %s, in %s\n    %s %s" % (file, start_line, func_name, method, path)
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None"""
++
++# Replace the old function
++# We need to find the start and end of the function.
++start_marker = "def get_endpoint_context(dependant, route):"
++end_marker = "except Exception:\n        return None" # This is too short.
++
++# I'll just search for the function start and the line before "async def serialize_response("
++start_idx = content.find(start_marker)
++end_idx = content.find("async def serialize_response(", start_idx)
++
++if start_idx != -1 and end_idx != -1:
++    content = content[:start_idx] + new_function + "\n" + content[end_idx:]
++
++with open('fastapi/routing.py', 'w') as f:
++    f.write(content)
+diff --git a/replace_function_v3.py b/replace_function_v3.py
+new file mode 100644
+index 00000000..57d58f3f
+--- /dev/null
++++ b/replace_function_v3.py
+@@ -0,0 +1,49 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    content = f.read()
++
++new_function = """def get_endpoint_context(dependant, route):
++    if dependant in _endpoint_context_cache:
++        return _endpoint_context_cache[dependant]
++
++    try:
++        call = dependant.call
++        if call is None:
++            return None
++        unwrapped = inspect.unwrap(call)
++        file = inspect.getsourcefile(unwrapped)
++        if file is None:
++            return None
++        lines, start_line = inspect.getsourcelines(unwrapped)
++        func_name = unwrapped.__name__
++        methods = getattr(route, "methods", {"WS"})
++        if isinstance(methods, set):
++            method = list(methods)[0] if methods else "UNKNOWN"
++        else:
++            method = str(methods)
++        path = getattr(route, "path", "UNKNOWN")
++        
++        # Using a list and join to avoid any quoting issues
++        context_parts = [
++            'File "', file, '", line ', str(start_line), ', in ', func_name,
++            '\n    ', method, ' ', path
++        ]
++        context = "".join(context_parts)
++        
++        _endpoint_context_cache[dependant] = context
++        return context
++    except Exception:
++        return None"""
++
++start_marker = "def get_endpoint_context(dependant, route):"
++end_marker = "async def serialize_response("
++
++start_idx = content.find(start_marker)
++end_idx = content.find(end_marker, start_idx)
++
++if start_idx != -1 and end_idx != -1:
++    content = content[:start_idx] + new_function + "\n" + content[end_idx:]
++
++with open('fastapi/routing.py', 'w') as f:
++    f.write(content)
+diff --git a/reproduction.py b/reproduction.py
+new file mode 100644
+index 00000000..7a64205e
+--- /dev/null
++++ b/reproduction.py
+@@ -0,0 +1,74 @@
++from fastapi import FastAPI, Path
++from fastapi.exceptions import RequestValidationError, ResponseValidationError, WebSocketRequestValidationError
++from pydantic import BaseModel
++import pytest
++from fastapi.testclient import TestClient
++import asyncio
++
++app = FastAPI()
++
++class Item(BaseModel):
++    id: int
++    name: str
++
++@app.post("/items/")
++async def create_item(item: Item):
++    return item
++
++@app.get("/users/{user_id}")
++async def get_user(user_id: int):
++    return {"user_id": user_id}
++
++@app.websocket("/ws/{item_id}")
++async def websocket_endpoint(item_id: int):
++    return {"item_id": item_id}
++
++async def test_request_validation_error():
++    client = TestClient(app)
++    try:
++        client.get("/users/invalid")
++    except Exception as e:
++        # The exception is caught by FastAPI's exception handler, 
++        # so we won't see it here unless we disable the handler.
++        pass
++
++# To test the __str__ and endpoint_context, we can manually raise them
++# but we need a Dependant and a Route object.
++from fastapi.routing import APIRoute, APIWebSocketRoute
++from fastapi.dependencies.models import Dependant
++
++def test_str_with_context():
++    # Mocking a route and dependant
++    class MockRoute:
++        path = "/items/"
++        methods = {"POST"}
++
++    def mock_endpoint():
++        pass
++    
++    # Create a Dependant
++    from fastapi.dependencies.utils import get_dependant
++    dependant = get_dependant(path="/items/", call=mock_endpoint, scope="function")
++    
++    from fastapi.routing import get_endpoint_context
++    context = get_endpoint_context(dependant, MockRoute())
++    
++    print(f"Context: {context}")
++    
++    try:
++        raise RequestValidationError([{"type": "error"}], endpoint_context=context)
++    except RequestValidationError as e:
++        print(f"RequestValidationError:\n{e}")
++
++    try:
++        raise ResponseValidationError([{"type": "error"}], endpoint_context=context)
++    except ResponseValidationError as e:
++        print(f"ResponseValidationError:\n{e}")
++
++    try:
++        raise WebSocketRequestValidationError([{"type": "error"}], endpoint_context=context)
++    except WebSocketRequestValidationError as e:
++        print(f"WebSocketRequestValidationError:\n{e}")
++
++if __name__ == "__main__":
++    test_str_with_context()

@@ -1,0 +1,924 @@
+diff --git a/fastapi/security/api_key.py b/fastapi/security/api_key.py
+index 496c815a..ea2ca5a8 100644
+--- a/fastapi/security/api_key.py
++++ b/fastapi/security/api_key.py
+@@ -5,21 +5,40 @@ from fastapi.openapi.models import APIKey, APIKeyIn
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+ class APIKeyBase(SecurityBase):
+-    @staticmethod
+-    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
++    def __init__(
++        self,
++        *,
++        auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
++    ):
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def check_api_key(self, api_key: Optional[str]) -> Optional[str]:
+         if not api_key:
+-            if auto_error:
++            if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
++                    headers = self.format_www_authenticate_header()
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             return None
+         return api_key
+ 
++    def format_www_authenticate_header(self) -> dict[str, str]:
++        return {"WWW-Authenticate": self.format_www_authenticate_header_value()}
++
++    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{self.model.in_}", name="{self.model.name}"'
++
+ 
+ class APIKeyQuery(APIKeyBase):
+     """
+@@ -99,18 +118,27 @@ class APIKeyQuery(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the API key is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.query},
+             name=name,
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.query_params.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+ 
+ 
+ class APIKeyHeader(APIKeyBase):
+@@ -119,8 +147,8 @@ class APIKeyHeader(APIKeyBase):
+ 
+     This defines the name of the header that should be provided in the request with
+     the API key and integrates that into the OpenAPI documentation. It extracts
+-    the key value sent in the header automatically and provides it as the dependency
+-    result. But it doesn't define how to send that key to the client.
++    the key value sent in the header automatically and provides it as the
++    dependency result. But it doesn't define how to send that key to the client.
+ 
+     ## Usage
+ 
+@@ -176,29 +204,39 @@ class APIKeyHeader(APIKeyBase):
+                 By default, if the header is not provided, `APIKeyHeader` will
+                 automatically cancel the request and send the client an error.
+ 
+-                If `auto_error` is set to `False`, when the header is not available,
+-                instead of erroring out, the dependency result will be `None`.
++                If `auto_error` is set to `False`, when the header is not
++                available, instead of erroring out, the dependency result will be
++                `None`.
+ 
+                 This is useful when you want to have optional authentication.
+ 
+                 It is also useful when you want to have authentication that can be
+-                provided in one of multiple optional ways (for example, in a header or
+-                in an HTTP Bearer token).
++                provided in one of multiple optional ways (for example, in a header
++                or in a cookie).
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the API key is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.header},
+             name=name,
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.headers.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+ 
+ 
+ class APIKeyCookie(APIKeyBase):
+@@ -207,8 +245,8 @@ class APIKeyCookie(APIKeyBase):
+ 
+     This defines the name of the cookie that should be provided in the request with
+     the API key and integrates that into the OpenAPI documentation. It extracts
+-    the key value sent in the cookie automatically and provides it as the dependency
+-    result. But it doesn't define how to set that cookie.
++    the key value sent in the cookie automatically and provides it as the
++    dependency result. But it doesn't define how to send that key to the client.
+ 
+     ## Usage
+ 
+@@ -224,12 +262,12 @@ class APIKeyCookie(APIKeyBase):
+ 
+     app = FastAPI()
+ 
+-    cookie_scheme = APIKeyCookie(name="session")
++    cookie_scheme = APIKeyCookie(name="api_key")
+ 
+ 
+     @app.get("/items/")
+-    async def read_items(session: str = Depends(cookie_scheme)):
+-        return {"session": session}
++    async def read_items(api_key: str = Depends(cookie_scheme)):
++        return {"api_key": api_key}
+     ```
+     """
+ 
+@@ -264,26 +302,36 @@ class APIKeyCookie(APIKeyBase):
+                 By default, if the cookie is not provided, `APIKeyCookie` will
+                 automatically cancel the request and send the client an error.
+ 
+-                If `auto_error` is set to `False`, when the cookie is not available,
+-                instead of erroring out, the dependency result will be `None`.
++                If `auto_error` is set to `False`, when the cookie is not
++                available, instead of erroring out, the dependency result will be
++                `None`.
+ 
+                 This is useful when you want to have optional authentication.
+ 
+                 It is also useful when you want to have authentication that can be
+-                provided in one of multiple optional ways (for example, in a cookie or
+-                in an HTTP Bearer token).
++                provided in one of multiple optional ways (for example, in a cookie
++                or in a header).
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the API key is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.cookie},
+             name=name,
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.cookies.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+diff --git a/fastapi/security/http.py b/fastapi/security/http.py
+index 3a598565..2c831083 100644
+--- a/fastapi/security/http.py
++++ b/fastapi/security/http.py
+@@ -45,8 +45,8 @@ class HTTPAuthorizationCredentials(BaseModel):
+ 
+     In this case:
+ 
+-    * `scheme` will have the value `"Bearer"`
+-    * `credentials` will have the value `"deadbeef12346"`
++    * `scheme` will have the value "\"Bearer\""
++    * `credentials` will have the value "\"deadbeef12346\""
+     """
+ 
+     scheme: Annotated[
+@@ -220,7 +220,7 @@ class HTTPBasic(HTTPBase):
+ 
+ class HTTPBearer(HTTPBase):
+     """
+-    HTTP Bearer token authentication.
++    HTTP Bearer authentication.
+ 
+     ## Usage
+ 
+@@ -253,7 +253,14 @@ class HTTPBearer(HTTPBase):
+     def __init__(
+         self,
+         *,
+-        bearerFormat: Annotated[Optional[str], Doc("Bearer token format.")] = None,
++        bearerFormat: Annotated[
++            Optional[str],
++            Doc(
++                """
++                The format of the bearer token.
++                """
++            ),
++        ] = "Bearer",
+         scheme_name: Annotated[
+             Optional[str],
+             Doc(
+@@ -278,9 +285,9 @@ class HTTPBearer(HTTPBase):
+             bool,
+             Doc(
+                 """
+-                By default, if the HTTP Bearer token is not provided (in an
+-                `Authorization` header), `HTTPBearer` will automatically cancel the
+-                request and send the client an error.
++                By default, if no HTTP Authorization header is provided, required for
++                HTTP Bearer authentication, it will automatically cancel the request
++                and send the client an error.
+ 
+                 If `auto_error` is set to `False`, when the HTTP Bearer token
+                 is not available, instead of erroring out, the dependency result will
+@@ -294,10 +301,20 @@ class HTTPBearer(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the HTTP Bearer token is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -306,8 +323,13 @@ class HTTPBearer(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
++                    headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+@@ -396,10 +418,20 @@ class HTTPDigest(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the HTTP Digest is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme="digest", description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -408,8 +440,13 @@ class HTTPDigest(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
++                    headers = {"WWW-Authenticate": "Digest"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+diff --git a/fastapi/security/open_id_connect_url.py b/fastapi/security/open_id_connect_url.py
+index 5e99798e..82a3ecfd 100644
+--- a/fastapi/security/open_id_connect_url.py
++++ b/fastapi/security/open_id_connect_url.py
+@@ -5,7 +5,7 @@ from fastapi.openapi.models import OpenIdConnect as OpenIdConnectModel
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+@@ -66,19 +66,34 @@ class OpenIdConnect(SecurityBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to return when the HTTP Authorization header is not provided.
++                Defaults to 401.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = OpenIdConnectModel(
+             openIdConnectUrl=openIdConnectUrl, description=description
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         authorization = request.headers.get("Authorization")
+         if not authorization:
+             if self.auto_error:
++                headers = {}
++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
++                    headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers,
+                 )
+             else:
+                 return None
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..c1134405
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,381 @@
++diff --git a/fastapi/security/api_key.py b/fastapi/security/api_key.py
++index 496c815a..ea2ca5a8 100644
++--- a/fastapi/security/api_key.py
+++++ b/fastapi/security/api_key.py
++@@ -5,21 +5,40 @@ from fastapi.openapi.models import APIKey, APIKeyIn
++ from fastapi.security.base import SecurityBase
++ from starlette.exceptions import HTTPException
++ from starlette.requests import Request
++-from starlette.status import HTTP_403_FORBIDDEN
+++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++ from typing_extensions import Annotated
++ 
++ 
++ class APIKeyBase(SecurityBase):
++-    @staticmethod
++-    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
+++    def __init__(
+++        self,
+++        *,
+++        auto_error: bool = True,
+++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
+++    ):
+++        self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
+++
+++    def check_api_key(self, api_key: Optional[str]) -> Optional[str]:
++         if not api_key:
++-            if auto_error:
+++            if self.auto_error:
+++                headers = {}
+++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
+++                    headers = self.format_www_authenticate_header()
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers,
++                 )
++             return None
++         return api_key
++ 
+++    def format_www_authenticate_header(self) -> dict[str, str]:
+++        return {"WWW-Authenticate": self.format_www_authenticate_header_value()}
+++
+++    def format_www_authenticate_header_value(self) -> str:
+++        return f'ApiKey in="{self.model.in_}", name="{self.model.name}"'
+++
++ 
++ class APIKeyQuery(APIKeyBase):
++     """
++@@ -99,18 +118,27 @@ class APIKeyQuery(APIKeyBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the API key is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
+++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.query},
++             name=name,
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.query_params.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++ 
++ 
++ class APIKeyHeader(APIKeyBase):
++@@ -119,8 +147,8 @@ class APIKeyHeader(APIKeyBase):
++ 
++     This defines the name of the header that should be provided in the request with
++     the API key and integrates that into the OpenAPI documentation. It extracts
++-    the key value sent in the header automatically and provides it as the dependency
++-    result. But it doesn't define how to send that key to the client.
+++    the key value sent in the header automatically and provides it as the
+++    dependency result. But it doesn't define how to send that key to the client.
++ 
++     ## Usage
++ 
++@@ -176,29 +204,39 @@ class APIKeyHeader(APIKeyBase):
++                 By default, if the header is not provided, `APIKeyHeader` will
++                 automatically cancel the request and send the client an error.
++ 
++-                If `auto_error` is set to `False`, when the header is not available,
++-                instead of erroring out, the dependency result will be `None`.
+++                If `auto_error` is set to `False`, when the header is not
+++                available, instead of erroring out, the dependency result will be
+++                `None`.
++ 
++                 This is useful when you want to have optional authentication.
++ 
++                 It is also useful when you want to have authentication that can be
++-                provided in one of multiple optional ways (for example, in a header or
++-                in an HTTP Bearer token).
+++                provided in one of multiple optional ways (for example, in a header
+++                or in a cookie).
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the API key is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
+++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.header},
++             name=name,
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.headers.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++ 
++ 
++ class APIKeyCookie(APIKeyBase):
++@@ -207,8 +245,8 @@ class APIKeyCookie(APIKeyBase):
++ 
++     This defines the name of the cookie that should be provided in the request with
++     the API key and integrates that into the OpenAPI documentation. It extracts
++-    the key value sent in the cookie automatically and provides it as the dependency
++-    result. But it doesn't define how to set that cookie.
+++    the key value sent in the cookie automatically and provides it as the
+++    dependency result. But it doesn't define how to send that key to the client.
++ 
++     ## Usage
++ 
++@@ -224,12 +262,12 @@ class APIKeyCookie(APIKeyBase):
++ 
++     app = FastAPI()
++ 
++-    cookie_scheme = APIKeyCookie(name="session")
+++    cookie_scheme = APIKeyCookie(name="api_key")
++ 
++ 
++     @app.get("/items/")
++-    async def read_items(session: str = Depends(cookie_scheme)):
++-        return {"session": session}
+++    async def read_items(api_key: str = Depends(cookie_scheme)):
+++        return {"api_key": api_key}
++     ```
++     """
++ 
++@@ -264,26 +302,36 @@ class APIKeyCookie(APIKeyBase):
++                 By default, if the cookie is not provided, `APIKeyCookie` will
++                 automatically cancel the request and send the client an error.
++ 
++-                If `auto_error` is set to `False`, when the cookie is not available,
++-                instead of erroring out, the dependency result will be `None`.
+++                If `auto_error` is set to `False`, when the cookie is not
+++                available, instead of erroring out, the dependency result will be
+++                `None`.
++ 
++                 This is useful when you want to have optional authentication.
++ 
++                 It is also useful when you want to have authentication that can be
++-                provided in one of multiple optional ways (for example, in a cookie or
++-                in an HTTP Bearer token).
+++                provided in one of multiple optional ways (for example, in a cookie
+++                or in a header).
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the API key is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
+++        super().__init__(auto_error=auto_error, not_authenticated_status_code=not_authenticated_status_code)
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.cookie},
++             name=name,
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.cookies.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++diff --git a/fastapi/security/http.py b/fastapi/security/http.py
++index 3a598565..2c831083 100644
++--- a/fastapi/security/http.py
+++++ b/fastapi/security/http.py
++@@ -45,8 +45,8 @@ class HTTPAuthorizationCredentials(BaseModel):
++ 
++     In this case:
++ 
++-    * `scheme` will have the value `"Bearer"`
++-    * `credentials` will have the value `"deadbeef12346"`
+++    * `scheme` will have the value "\"Bearer\""
+++    * `credentials` will have the value "\"deadbeef12346\""
++     """
++ 
++     scheme: Annotated[
++@@ -220,7 +220,7 @@ class HTTPBasic(HTTPBase):
++ 
++ class HTTPBearer(HTTPBase):
++     """
++-    HTTP Bearer token authentication.
+++    HTTP Bearer authentication.
++ 
++     ## Usage
++ 
++@@ -253,7 +253,14 @@ class HTTPBearer(HTTPBase):
++     def __init__(
++         self,
++         *,
++-        bearerFormat: Annotated[Optional[str], Doc("Bearer token format.")] = None,
+++        bearerFormat: Annotated[
+++            Optional[str],
+++            Doc(
+++                """
+++                The format of the bearer token.
+++                """
+++            ),
+++        ] = "Bearer",
++         scheme_name: Annotated[
++             Optional[str],
++             Doc(
++@@ -278,9 +285,9 @@ class HTTPBearer(HTTPBase):
++             bool,
++             Doc(
++                 """
++-                By default, if the HTTP Bearer token is not provided (in an
++-                `Authorization` header), `HTTPBearer` will automatically cancel the
++-                request and send the client an error.
+++                By default, if no HTTP Authorization header is provided, required for
+++                HTTP Bearer authentication, it will automatically cancel the request
+++                and send the client an error.
++ 
++                 If `auto_error` is set to `False`, when the HTTP Bearer token
++                 is not available, instead of erroring out, the dependency result will
++@@ -294,10 +301,20 @@ class HTTPBearer(HTTPBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the HTTP Bearer token is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(
++         self, request: Request
++@@ -306,8 +323,13 @@ class HTTPBearer(HTTPBase):
++         scheme, credentials = get_authorization_scheme_param(authorization)
++         if not (authorization and scheme and credentials):
++             if self.auto_error:
+++                headers = {}
+++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
+++                    headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers,
++                 )
++             else:
++                 return None
++@@ -396,10 +418,20 @@ class HTTPDigest(HTTPBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the HTTP Digest is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = HTTPBaseModel(scheme="digest", description=description)
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(
++         self, request: Request
++@@ -408,8 +440,13 @@ class HTTPDigest(HTTPBase):
++         scheme, credentials = get_authorization_scheme_param(authorization)
++         if not (authorization and scheme and credentials):
++             if self.auto_error:
+++                headers = {}
+++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
+++                    headers = {"WWW-Authenticate": "Digest"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers,
++                 )
++             else:
++                 return None
++diff --git a/fastapi/security/open_id_connect_url.py b/fastapi/security/open_id_connect_url.py
++index 5e99798e..82a3ecfd 100644
++--- a/fastapi/security/open_id_connect_url.py
+++++ b/fastapi/security/open_id_connect_url.py
++@@ -5,7 +5,7 @@ from fastapi.openapi.models import OpenIdConnect as OpenIdConnectModel
++ from fastapi.security.base import SecurityBase
++ from starlette.exceptions import HTTPException
++ from starlette.requests import Request
++-from starlette.status import HTTP_403_FORBIDDEN
+++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++ from typing_extensions import Annotated
++ 
++ 
++@@ -66,19 +66,34 @@ class OpenIdConnect(SecurityBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to return when the HTTP Authorization header is not provided.
+++                Defaults to 401.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = OpenIdConnectModel(
++             openIdConnectUrl=openIdConnectUrl, description=description
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         authorization = request.headers.get("Authorization")
++         if not authorization:
++             if self.auto_error:
+++                headers = {}
+++                if self.not_authenticated_status_code == HTTP_401_UNAUTHORIZED:
+++                    headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers,
++                 )
++             else:
++                 return None
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..61725f98
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,64 @@
++from fastapi import FastAPI, Depends, HTTPException
++from fastapi.security import APIKeyQuery, APIKeyHeader, APIKeyCookie, HTTPBearer, HTTPDigest, OpenIdConnect
++from fastapi.testclient import TestClient
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++
++app = FastAPI()
++
++# APIKeyQuery
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/api_key_query")
++async def read_api_key_query(api_key: str = Depends(api_key_query)):
++    return {"api_key": api_key}
++
++# APIKeyHeader
++api_key_header = APIKeyHeader(name="x-api-key")
++@app.get("/api_key_header")
++async def read_api_key_header(api_key: str = Depends(api_key_header)):
++    return {"api_key": api_key}
++
++# APIKeyCookie
++api_key_cookie = APIKeyCookie(name="api_key_cookie")
++@app.get("/api_key_cookie")
++async def read_api_key_cookie(api_key: str = Depends(api_key_cookie)):
++    return {"api_key": api_key}
++
++# HTTPBearer
++http_bearer = HTTPBearer()
++@app.get("/http_bearer")
++async def read_http_bearer(token: str = Depends(http_bearer)):
++    return {"token": token}
++
++# HTTPDigest
++http_digest = HTTPDigest()
++@app.get("/http_digest")
++async def read_http_digest(credentials: str = Depends(http_digest)):
++    return {"credentials": credentials}
++
++# OpenIdConnect
++open_id_connect = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/open_id_connect")
++async def read_open_id_connect(token: str = Depends(open_id_connect)):
++    return {"token": token}
++
++client = TestClient(app)
++
++def test_security_scheme(path, expected_status):
++    response = client.get(path)
++    print(f"Path: {path}, Expected: {expected_status}, Actual: {response.status_code}, Headers: {response.headers}")
++    assert response.status_code == expected_status
++
++if __name__ == "__main__":
++    # Current behavior (which we want to change for most of these)
++    try:
++        test_security_scheme("/api_key_query", HTTP_403_FORBIDDEN)
++        test_security_scheme("/api_key_header", HTTP_403_FORBIDDEN)
++        test_security_scheme("/api_key_cookie", HTTP_403_FORBIDDEN)
++        test_security_scheme("/http_bearer", HTTP_403_FORBIDDEN)
++        test_security_scheme("/http_digest", HTTP_403_FORBIDDEN)
++        test_security_scheme("/open_id_connect", HTTP_403_FORBIDDEN)
++        print("All security schemes currently return 403 as expected (before fix).")
++    except AssertionError as e:
++        print(f"Assertion failed: {e}")
++    except Exception as e:
++        print(f"An error occurred: {e}")
+diff --git a/reproduce_issue_fixed.py b/reproduce_issue_fixed.py
+new file mode 100644
+index 00000000..0e1bde1e
+--- /dev/null
++++ b/reproduce_issue_fixed.py
+@@ -0,0 +1,80 @@
++from fastapi import FastAPI, Depends
++from fastapi.security import APIKeyQuery, APIKeyHeader, APIKeyCookie, HTTPBearer, HTTPDigest, OpenIdConnect
++from fastapi.testclient import TestClient
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++
++app = FastAPI()
++
++# APIKeyQuery
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/api_key_query")
++async def read_api_key_query(api_key: str = Depends(api_key_query)):
++    return {"api_key": api_key}
++
++# APIKeyHeader
++api_key_header = APIKeyHeader(name="x-api-key")
++@app.get("/api_key_header")
++async def read_api_key_header(api_key: str = Depends(api_key_header)):
++    return {"api_key": api_key}
++
++# APIKeyCookie
++api_key_cookie = APIKeyCookie(name="api_key_cookie")
++@app.get("/api_key_cookie")
++async def read_api_key_cookie(api_key: str = Depends(api_key_cookie)):
++    return {"api_key": api_key}
++
++# HTTPBearer
++http_bearer = HTTPBearer()
++@app.get("/http_bearer")
++async def read_http_bearer(token: str = Depends(http_bearer)):
++    return {"token": token}
++
++# HTTPDigest
++http_digest = HTTPDigest()
++@app.get("/http_digest")
++async def read_http_digest(credentials: str = Depends(http_digest)):
++    return {"credentials": credentials}
++
++# OpenIdConnect
++open_id_connect = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/open_id_connect")
++async def read_open_id_connect(token: str = Depends(open_id_connect)):
++    return {"token": token}
++
++client = TestClient(app)
++
++def test_security_scheme(path, expected_status, expected_header=None):
++    response = client.get(path)
++    print(f"Path: {path}, Expected Status: {expected_status}, Actual: {response.status_code}, Headers: {response.headers}")
++    assert response.status_code == expected_status
++    if expected_header:
++        assert expected_header in response.headers
++    print(f"Success for {path}")
++
++if __name__ == "__main__":
++    # Test new default behavior: 401
++    test_security_scheme("/api_key_query", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    test_security_scheme("/api_key_header", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    test_security_scheme("/api_key_cookie", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    test_security_scheme("/http_bearer", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    test_security_scheme("/http_digest", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    test_security_scheme("/open_id_connect", HTTP_401_UNAUTHORIZED, "WWW-Authenticate")
++    print("All security schemes return 401 and WWW-Authenticate header by default.")
++
++    # Test workaround: 403
++    app_workaround = FastAPI()
++    
++    # We need to redefine the schemes with the workaround status code
++    api_key_query_wo = APIKeyQuery(name="api_key", not_authenticated_status_code=HTTP_403_FORBIDDEN)
++    @app_workaround.get("/api_key_query_wo")
++    async def read_api_key_query_wo(api_key: str = Depends(api_key_query_wo)):
++        return {"api_key": api_key}
++    
++    client_wo = TestClient(app_workaround)
++    
++    response = client_wo.get("/api_key_query_wo")
++    print(f"Path: /api_key_query_wo, Expected: 403, Actual: {response.status_code}, Headers: {response.headers}")
++    assert response.status_code == HTTP_403_FORBIDDEN
++    assert "WWW-Authenticate" not in response.headers # Based on PR description: "return 403 error code without sending WWW-Authenticate"
++    print("Workaround for APIKeyQuery works as expected (403, no WWW-Authenticate).")
++

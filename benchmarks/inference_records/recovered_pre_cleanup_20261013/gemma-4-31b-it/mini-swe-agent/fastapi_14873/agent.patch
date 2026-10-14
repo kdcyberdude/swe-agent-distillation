@@ -1,0 +1,542 @@
+diff --git a/cleanup_routing.py b/cleanup_routing.py
+new file mode 100644
+index 00000000..8a79ca34
+--- /dev/null
++++ b/cleanup_routing.py
+@@ -0,0 +1,46 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the comment "# Determine the lifespan context to use"
++comment_idx = -1
++for i, line in enumerate(lines):
++    if "# Determine the lifespan context to use" in line:
++        comment_idx = i
++        break
++
++if comment_idx == -1:
++    print("Could not find the comment")
++    sys.exit(1)
++
++# Find where to move it: before "if lifespan is None:"
++target_idx = -1
++for i, line in enumerate(lines):
++    if "if lifespan is None:" in line:
++        target_idx = i
++        break
++
++if target_idx == -1:
++    print("Could not find target index")
++    sys.exit(1)
++
++# Remove the comment line and the surrounding empty lines if any
++# For simplicity, let's just remove the line and insert it at target_idx
++new_lines = lines[:comment_idx] + lines[comment_idx+1:]
++# Recalculate target_idx after removal
++target_idx -= 1 if comment_idx < target_idx else 0
++
++# Insert the comment line
++comment_line = lines[comment_idx]
++new_lines.insert(target_idx, comment_line)
++
++# Remove double empty lines
++final_lines = []
++for line in new_lines:
++    if line == "\n" and final_lines and final_lines[-1] == "\n":
++        continue
++    final_lines.append(line)
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(final_lines)
+diff --git a/debug_markers.py b/debug_markers.py
+new file mode 100644
+index 00000000..765ae7fe
+--- /dev/null
++++ b/debug_markers.py
+@@ -0,0 +1,44 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++start_idx = -1
++for i, line in enumerate(lines):
++    if "    ) -> None:" in line:
++        for j in range(i, 0, -1):
++            if "class APIRouter" in lines[j]:
++                start_idx = i + 1
++                break
++        if start_idx != -1:
++            break
++
++on_startup_start = -1
++on_shutdown_end = -1
++for i in range(start_idx, len(lines)):
++    if "        self.on_startup: list[Callable[[], Any]] =" in lines[i]:
++        on_startup_start = i
++        for j in range(i + 1, len(lines)):
++            if "        self.on_shutdown: list[Callable[[], Any]] =" in lines[j]:
++                for k in range(j + 1, len(lines)):
++                    if "        )" in lines[k]:
++                        on_shutdown_end = k + 1
++                        break
++                break
++        break
++
++super_init_start = -1
++super_init_end = -1
++for i in range(start_idx, len(lines)):
++    if "        super().__init__(" in lines[i]:
++        super_init_start = i
++        for j in range(i + 1, len(lines)):
++            if "        )" in lines[j]:
++                super_init_end = j + 1
++                break
++        break
++
++print(f"on_startup_start: {on_startup_start} -> {lines[on_startup_start].strip()}")
++print(f"on_shutdown_end: {on_shutdown_end} -> {lines[on_shutdown_end-1].strip()}")
++print(f"super_init_start: {super_init_start} -> {lines[super_init_start].strip()}")
++print(f"super_init_end: {super_init_end} -> {lines[super_init_end-1].strip()}")
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 0b4d2887..d67fcfa1 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -955,12 +955,6 @@ class APIRouter(routing.Router):
+         # Handle on_startup/on_shutdown locally since Starlette removed support
+         # Ref: https://github.com/Kludex/starlette/pull/3117
+         # TODO: deprecate this once the lifespan (or alternative) interface is improved
+-        self.on_startup: list[Callable[[], Any]] = (
+-            [] if on_startup is None else list(on_startup)
+-        )
+-        self.on_shutdown: list[Callable[[], Any]] = (
+-            [] if on_shutdown is None else list(on_shutdown)
+-        )
+ 
+         # Determine the lifespan context to use
+         if lifespan is None:
+@@ -980,6 +974,12 @@ class APIRouter(routing.Router):
+             default=default,
+             lifespan=lifespan_context,
+         )
++        self.on_startup: list[Callable[[], Any]] = (
++            [] if on_startup is None else list(on_startup)
++        )
++        self.on_shutdown: list[Callable[[], Any]] = (
++            [] if on_shutdown is None else list(on_shutdown)
++        )
+         if prefix:
+             assert prefix.startswith("/"), "A path prefix must start with '/'"
+             assert not prefix.endswith("/"), (
+diff --git a/fix_routing.py b/fix_routing.py
+new file mode 100644
+index 00000000..a854b0a1
+--- /dev/null
++++ b/fix_routing.py
+@@ -0,0 +1,139 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the start of APIRouter.__init__'s body
++start_idx = -1
++for i, line in enumerate(lines):
++    if "    ) -> None:" in line:
++        # Check if this is the APIRouter.__init__
++        # Search backwards for "class APIRouter"
++        for j in range(i, 0, -1):
++            if "class APIRouter" in lines[j]:
++                start_idx = i + 1
++                break
++        if start_idx != -1:
++            break
++
++if start_idx == -1:
++    print("Could not find APIRouter.__init__ body start")
++    sys.exit(1)
++
++# We want to identify the blocks:
++# Block 1: on_startup/on_shutdown assignments
++# Block 2: lifespan_context determination
++# Block 3: super().__init__ call
++
++# Block 1: on_startup and on_shutdown
++on_startup_start = -1
++on_shutdown_end = -1
++for i in range(start_idx, len(lines)):
++    if "self.on_startup: list[Callable[[], Any]] =" in lines[i]:
++        on_startup_start = i
++        # find end of on_shutdown assignment
++        for j in range(i + 1, len(lines)):
++            if "self.on_shutdown: list[Callable[[], Any]] =" in lines[j]:
++                # find end of this assignment
++                for k in range(j + 1, len(lines)):
++                    if ")" in lines[k] and "        " in lines[k]:
++                        on_shutdown_end = k + 1
++                        break
++                break
++        break
++
++# Block 2: lifespan_context determination
++lifespan_start = -1
++lifespan_end = -1
++for i in range(start_idx, len(lines)):
++    if "if lifespan is None:" in lines[i]:
++        lifespan_start = i
++        # find end of self.lifespan_context = lifespan_context
++        for j in range(i + 1, len(lines)):
++            if "self.lifespan_context = lifespan_context" in lines[j]:
++                lifespan_end = j + 1
++                break
++        break
++
++# Block 3: super().__init__ call
++super_init_start = -1
++super_init_end = -1
++for i in range(start_idx, len(lines)):
++    if "super().__init__(" in lines[i]:
++        super_init_start = i
++        # find end of the call
++        for j in range(i + 1, len(lines)):
++            if "        )" in lines[j]:
++                super_init_end = j + 1
++                break
++        break
++
++if any(x == -1 for x in [on_startup_start, on_shutdown_end, lifespan_start, lifespan_end, super_init_start, super_init_end]):
++    print("Could not find all necessary blocks")
++    sys.exit(1)
++
++# Reconstruct the lines
++# 1.-start_idx: prologue
++# Block 2: lifespan_context
++# Block 3: super().__init__
++# Block 1: on_startup/on_shutdown
++# everything else
++
++new_lines = lines[:start_idx]
++# Add any comments/whitespace before on_startup
++for i in range(start_idx, on_startup_start):
++    new_lines.append(lines[i])
++
++# Move Block 2 (lifespan_context)
++new_lines.extend(lines[lifespan_start:lifespan_end])
++
++# Move Block 3 (super().__init__)
++new_lines.extend(lines[super_init_start:super_init_end])
++
++# Move Block 1 (on_startup/on_shutdown)
++new_lines.extend(lines[on_startup_start:on_shutdown_end])
++
++# Add remaining lines after super().__init__
++new_lines.extend(lines[super_init_end:])
++
++# Wait, I need to remove the blocks from their original positions if I'm just adding them.
++# Let's use a different approach.
++
++# Original:
++# [start_idx] -> [on_startup_start] : (some lines)
++# [on_startup_start] -> [on_shutdown_end] : Block 1
++# [on_shutdown_end] -> [lifespan_start] : (some lines)
++# [lifespan_start] -> [lifespan_end] : Block 2
++# [lifespan_end] -> [super_init_start] : (some lines)
++# [super_init_start] -> [super_init_end] : Block 3
++# [super_init_end] -> end : (remaining lines)
++
++final_lines = lines[:on_startup_start]
++final_lines.extend(lines[lifespan_start:lifespan_end])
++final_lines.extend(lines[super_init_start:super_init_end])
++final_lines.extend(lines[on_startup_start:on_shutdown_end])
++final_lines.extend(lines[on_shutdown_end:lifespan_start]) # lines between Block 1 and 2
++# Block 2 is already added
++final_lines.extend(lines[lifespan_end:super_init_start]) # lines between Block 2 and 3
++# Block 3 is already added
++final_lines.extend(lines[super_init_end:])
++
++# Actually, let's just be very explicit.
++# I will replace the whole section from on_startup_start to super_init_end.
++
++# Section to replace:
++# lines[on_startup_start : super_init_end]
++# This section contains: Block 1, then some lines, Block 2, then some lines, Block 3.
++
++# I want it to be: Block 2, Block 3, Block 1, then whatever was between them.
++
++# Let's identify the gaps:
++gap1 = lines[on_shutdown_end : lifespan_start]
++gap2 = lines[lifespan_end : super_init_start]
++
++replacement = lines[lifespan_start:lifespan_end] + lines[super_init_start:super_init_end] + lines[on_startup_start:on_shutdown_end] + gap1 + gap2
++
++final_lines = lines[:on_startup_start] + replacement + lines[super_init_end:]
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(final_lines)
+diff --git a/fix_routing_final.py b/fix_routing_final.py
+new file mode 100644
+index 00000000..cc1a8690
+--- /dev/null
++++ b/fix_routing_final.py
+@@ -0,0 +1,22 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# on_startup start: 957 (0-indexed)
++# on_shutdown end: 963 (0-indexed)
++# super().__init__ end: 981 (0-indexed)
++
++on_start = 957
++on_end = 963
++super_end = 982
++
++block = lines[on_start:on_end]
++remaining = lines[:on_start] + lines[on_end:]
++
++new_super_end = super_end - (on_end - on_start)
++
++final = remaining[:new_super_end] + block + remaining[new_super_end:]
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(final)
+diff --git a/fix_routing_precise.py b/fix_routing_precise.py
+new file mode 100644
+index 00000000..49b0d49b
+--- /dev/null
++++ b/fix_routing_precise.py
+@@ -0,0 +1,83 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# Find APIRouter.__init__'s body start
++start_idx = -1
++for i, line in enumerate(lines):
++    if "    ) -> None:" in line:
++        # Check if this is the APIRouter.__init__
++        for j in range(i, 0, -1):
++            if "class APIRouter" in lines[j]:
++                start_idx = i + 1
++                break
++        if start_idx != -1:
++            break
++
++if start_idx == -1:
++    print("Could not find APIRouter.__init__ body start")
++    sys.exit(1)
++
++# identify on_startup/on_shutdown block
++on_startup_start = -1
++on_shutdown_end = -1
++for i in range(start_idx, len(lines)):
++    if "        self.on_startup: list[Callable[[], Any]] =" in lines[i]:
++        on_startup_start = i
++        for j in range(i + 1, len(lines)):
++            if "        self.on_shutdown: list[Callable[[], Any]] =" in lines[j]:
++                for k in range(j + 1, len(lines)):
++                    if ")" in lines[k] and "        " in lines[k]:
++                        on_shutdown_end = k + 1
++                        break
++                break
++        break
++
++# identify super().__init__ call block
++super_init_start = -1
++super_init_end = -1
++for i in range(start_idx, len(lines)):
++    if "        super().__init__(" in lines[i]:
++        super_init_start = i
++        for j in range(i + 1, len(lines)):
++            if "        )" in lines[j]:
++                super_init_end = j + 1
++                break
++        break
++
++if any(x == -1 for x in [on_startup_start, on_shutdown_end, super_init_start, super_init_end]):
++    print("Could not find all necessary markers")
++    sys.exit(1)
++
++# We want to move [on_startup_start, on_shutdown_end] to after [super_init_end]
++# Be careful with indices.
++
++# Extract the block to move
++block_to_move = lines[on_startup_start:on_shutdown_end]
++
++# Remove it from original position
++lines_without_block = lines[:on_startup_start] + lines[on_shutdown_end:]
++
++# Find new position of super_init_end
++new_super_init_end = -1
++for i, line in enumerate(lines_without_block):
++    if "        super().__init__(" in line:
++        for j in range(i + 1, len(lines_without_block)):
++            if "        )" in line or "        )" in lines_without_block[j]:
++                new_super_init_end = j + 1
++                break
++        if new_super_init_end != -1:
++            break
++
++# The above loop for new_super_init_end is a bit buggy. Let's refine it.
++# Since we just removed a block BEFORE super_init_start, 
++# super_init_start shifted by -(on_shutdown_end - on_startup_start)
++
++shift = on_shutdown_end - on_startup_start
++new_super_init_end = super_init_end - shift
++
++final_lines = lines_without_block[:new_super_init_end] + block_to_move + lines_without_block[new_super_init_end:]
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(final_lines)
+diff --git a/fix_routing_robust.py b/fix_routing_robust.py
+new file mode 100644
+index 00000000..8d1a7144
+--- /dev/null
++++ b/fix_routing_robust.py
+@@ -0,0 +1,72 @@
++import sys
++
++with open('fastapi/routing.py', 'r') as f:
++    lines = f.readlines()
++
++# Find the start of APIRouter.__init__'s body
++start_idx = -1
++for i, line in enumerate(lines):
++    if "    ) -> None:" in line:
++        # Verify this is the right one
++        for j in range(i, 0, -1):
++            if "class APIRouter" in lines[j]:
++                start_idx = i + 1
++                break
++        if start_idx != -1:
++            break
++
++if start_idx == -1:
++    print("Could not find APIRouter.__init__ body start")
++    sys.exit(1)
++
++# 1. Find the block for on_startup and on_shutdown
++# This block starts with "self.on_startup: list[Callable[[], Any]] =" and ends with the assignment of on_shutdown.
++on_startup_start = -1
++on_shutdown_end = -1
++for i in range(start_idx, len(lines)):
++    if "        self.on_startup: list[Callable[[], Any]] =" in lines[i]:
++        on_startup_start = i
++        for j in range(i + 1, len(lines)):
++            if "        self.on_shutdown: list[Callable[[], Any]] =" in lines[j]:
++                # Find the end of the on_shutdown assignment (the closing parenthesis)
++                for k in range(j + 1, len(lines)):
++                    if "        )" in lines[k]:
++                        on_shutdown_end = k + 1
++                        break
++                break
++        break
++
++# 2. Find the block for super().__init__
++super_init_start = -1
++super_init_end = -1
++for i in range(start_idx, len(lines)):
++    if "        super().__init__(" in lines[i]:
++        super_init_start = i
++        for j in range(i + 1, len(lines)):
++            if "        )" in lines[j]:
++                super_init_end = j + 1
++                break
++        break
++
++if any(x == -1 for x in [on_startup_start, on_shutdown_end, super_init_start, super_init_end]):
++    print(f"Could not find all markers: start={on_startup_start}, end={on_shutdown_end}, s_start={super_init_start}, s_end={super_init_end}")
++    sys.exit(1)
++
++# Construct the new content
++# everything before on_startup_start
++new_lines = lines[:on_startup_start]
++
++# everything between on_shutdown_end and super_init_start
++new_lines.extend(lines[on_shutdown_end : super_init_start])
++
++# the super().__init__ block
++new_lines.extend(lines[super_init_start : super_init_end])
++
++# the on_startup/on_shutdown block
++new_lines.extend(lines[on_startup_start : on_shutdown_end])
++
++# everything after super_init_end
++new_lines.extend(lines[super_init_end:])
++
++with open('fastapi/routing.py', 'w') as f:
++    f.writelines(new_lines)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..4f714d35
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,30 @@
++diff --git a/fastapi/routing.py b/fastapi/routing.py
++index 0b4d2887..d67fcfa1 100644
++--- a/fastapi/routing.py
+++++ b/fastapi/routing.py
++@@ -955,12 +955,6 @@ class APIRouter(routing.Router):
++         # Handle on_startup/on_shutdown locally since Starlette removed support
++         # Ref: https://github.com/Kludex/starlette/pull/3117
++         # TODO: deprecate this once the lifespan (or alternative) interface is improved
++-        self.on_startup: list[Callable[[], Any]] = (
++-            [] if on_startup is None else list(on_startup)
++-        )
++-        self.on_shutdown: list[Callable[[], Any]] = (
++-            [] if on_shutdown is None else list(on_shutdown)
++-        )
++ 
++         # Determine the lifespan context to use
++         if lifespan is None:
++@@ -980,6 +974,12 @@ class APIRouter(routing.Router):
++             default=default,
++             lifespan=lifespan_context,
++         )
+++        self.on_startup: list[Callable[[], Any]] = (
+++            [] if on_startup is None else list(on_startup)
+++        )
+++        self.on_shutdown: list[Callable[[], Any]] = (
+++            [] if on_shutdown is None else list(on_shutdown)
+++        )
++         if prefix:
++             assert prefix.startswith("/"), "A path prefix must start with '/'"
++             assert not prefix.endswith("/"), (
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..dbf596e7
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,28 @@
++from fastapi import FastAPI
++from fastapi.testclient import TestClient
++import pytest
++
++def s_start():
++    print("SYNC START", flush=True)
++    s_start.called = True
++
++s_start.called = False
++
++app = FastAPI(on_startup=[s_start])
++
++@app.get("/health")
++async def health():
++    return {"ok": True}
++
++def test_startup():
++    with TestClient(app):
++        app.get("/health")
++    
++    if s_start.called:
++        print("Startup event was called!")
++    else:
++        print("Startup event was NOT called!")
++        exit(1)
++
++if __name__ == "__main__":
++    test_startup()

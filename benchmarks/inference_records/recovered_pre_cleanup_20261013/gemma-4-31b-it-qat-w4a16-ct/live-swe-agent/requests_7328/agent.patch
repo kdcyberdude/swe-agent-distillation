@@ -1,0 +1,151 @@
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..6f1d8486
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,62 @@
++import requests
++from requests import Session
++from requests.models import Response
++from unittest.mock import MagicMock
++
++def test_redirect_history_self_reference():
++    session = Session()
++    
++    # Mock responses
++    resp1 = Response()
++    resp1.url = "http://example.com/1"
++    resp1.status_code = 302
++    
++    resp2 = Response()
++    resp2.url = "http://example.com/2"
++    resp2.status_code = 302
++    
++    resp3 = Response()
++    resp3.url = "http://example.com/3"
++    resp3.status_code = 200
++
++    # Mock the adapter's send method
++    def mock_adapter_send(request, **kwargs):
++        if request.url == "http://example.com/1":
++            return resp1
++        if request.url == "http://example.com/2":
++            return resp2
++        if request.url == "http://example.com/3":
++            return resp3
++        return Response()
++
++    # We need to mock the adapter that session.get_adapter returns
++    mock_adapter = MagicMock()
++    mock_adapter.send = MagicMock(side_effect=mock_adapter_send)
++    session.get_adapter = MagicMock(return_value=mock_adapter)
++    
++    # We need to mock get_redirect_target to simulate redirects
++    def mock_get_redirect_target(resp):
++        if resp == resp1:
++            return "http://example.com/2"
++        if resp == resp2:
++            return "http://example.com/3"
++        return None
++    
++    session.get_redirect_target = mock_get_redirect_target
++
++    # Now call session.send
++    print("Starting session.send...")
++    r = session.send(requests.Request('GET', 'http://example.com/1').prepare())
++    
++    print(f"Final Response: {r.url}")
++    print(f"History: {r.history}")
++    for h in r.history:
++        print(f"  History item: {h.url}")
++        if h is r:
++            print("  SELF REFERENCE DETECTED!")
++    
++    if len(r.history) != 2:
++        print(f"ERROR: History length should be 2, got {len(r.history)}")
++    
++if __name__ == "__main__":
++    test_redirect_history_self_reference()
+diff --git a/src/requests/sessions.py b/src/requests/sessions.py
+index 578cc44d..da785a90 100644
+--- a/src/requests/sessions.py
++++ b/src/requests/sessions.py
+@@ -179,16 +179,14 @@ class SessionRedirectMixin:
+             prepared_request = req.copy()
+ 
+             # Update history and keep track of redirects.
+-            # resp.history must ignore the original request in this loop
+             hist.append(resp)
+-            resp.history = hist[1:]
+ 
+             try:
+                 resp.content  # Consume socket so it can be released
+             except (ChunkedEncodingError, ContentDecodingError, RuntimeError):
+                 resp.raw.read(decode_content=False)
+ 
+-            if len(resp.history) >= self.max_redirects:
++            if len(hist) - 1 >= self.max_redirects:
+                 raise TooManyRedirects(
+                     f"Exceeded {self.max_redirects} redirects.", response=resp
+                 )
+diff --git a/test_too_many_redirects.py b/test_too_many_redirects.py
+new file mode 100644
+index 00000000..f4634c64
+--- /dev/null
++++ b/test_too_many_redirects.py
+@@ -0,0 +1,55 @@
++import requests
++from requests import Session
++from requests.models import Response
++from unittest.mock import MagicMock
++
++def test_too_many_redirects():
++    session = Session()
++    session.max_redirects = 1
++    
++    # Mock responses
++    resp1 = Response()
++    resp1.url = "http://example.com/1"
++    resp1.status_code = 302
++    
++    resp2 = Response()
++    resp2.url = "http://example.com/2"
++    resp2.status_code = 302
++    
++    resp3 = Response()
++    resp3.url = "http://example.com/3"
++    resp3.status_code = 302
++
++    def mock_adapter_send(request, **kwargs):
++        if request.url == "http://example.com/1":
++            return resp1
++        if request.url == "http://example.com/2":
++            return resp2
++        if request.url == "http://example.com/3":
++            return resp3
++        return Response()
++
++    mock_adapter = MagicMock()
++    mock_adapter.send = MagicMock(side_effect=mock_adapter_send)
++    session.get_adapter = MagicMock(return_value=mock_adapter)
++    
++    def mock_get_redirect_target(resp):
++        if resp == resp1:
++            return "http://example.com/2"
++        if resp == resp2:
++            return "http://example.com/3"
++        if resp == resp3:
++            return "http://example.com/4"
++        return None
++    
++    session.get_redirect_target = mock_get_redirect_target
++
++    print("Testing TooManyRedirects with max_redirects=1...")
++    try:
++        session.send(requests.Request('GET', 'http://example.com/1').prepare())
++        print("FAILED: Should have raised TooManyRedirects")
++    except requests.exceptions.TooManyRedirects as e:
++        print("SUCCESS: Caught TooManyRedirects")
++
++if __name__ == "__main__":
++    test_too_many_redirects()

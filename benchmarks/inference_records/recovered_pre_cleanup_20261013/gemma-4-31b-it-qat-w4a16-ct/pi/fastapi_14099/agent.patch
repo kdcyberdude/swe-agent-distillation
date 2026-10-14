@@ -1,0 +1,56 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index f620ced5..12d365c0 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -246,8 +246,10 @@ def get_request_handler(
+ 
+     async def app(request: Request) -> Response:
+         response: Union[Response, None] = None
+-        async with AsyncExitStack() as file_stack:
+-            try:
++        file_stack = AsyncExitStack()
++        async_exit_stack = AsyncExitStack()
++        stacks_delegated = False
++        try:
+                 body: Any = None
+                 if body_field:
+                     if is_body_form:
+@@ -294,7 +296,7 @@ def get_request_handler(
+                 )
+                 raise http_error from e
+             errors: List[Any] = []
+-            async with AsyncExitStack() as async_exit_stack:
++            try:
+                 solved_result = await solve_dependencies(
+                     request=request,
+                     dependant=dependant,
+@@ -346,11 +348,29 @@ def get_request_handler(
+                         if not is_body_allowed_for_status_code(response.status_code):
+                             response.body = b""
+                         response.headers.raw.extend(solved_result.response.headers.raw)
++            except Exception:
++                # If something failed, we must close the stacks now.
++                await async_exit_stack.aclose()
++                await file_stack.aclose()
++                raise
+             if errors:
++                # Validation errors - no response returned, so close stacks now.
++                await async_exit_stack.aclose()
++                await file_stack.aclose()
+                 validation_error = RequestValidationError(
+                     _normalize_errors(errors), body=body
+                 )
+                 raise validation_error
++            if response is not None:
++                if response.background is None:
++                    response.background = StarletteBackgroundTasks()
++                response.background.add_task(async_exit_stack.aclose)
++                response.background.add_task(file_stack.aclose)
++                stacks_delegated = True
++        finally:
++            if not stacks_delegated:
++                await async_exit_stack.aclose()
++                await file_stack.aclose()
+         if response is None:
+             raise FastAPIError(
+                 "No response object was returned. There's a high chance that the "

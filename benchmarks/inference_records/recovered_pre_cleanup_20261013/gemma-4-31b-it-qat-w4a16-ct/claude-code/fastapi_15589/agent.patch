@@ -1,0 +1,316 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..96f1f7ed2 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -795,6 +795,7 @@ def request_params_to_args(
+     fields_to_extract = fields
+     single_not_embedded_field = False
+     default_convert_underscores = True
++    excluded_keys = set()
+     if len(fields) == 1 and lenient_issubclass(
+         first_field.field_info.annotation, BaseModel
+     ):
+@@ -822,6 +823,7 @@ def request_params_to_args(
+                 alias = get_validation_alias(field)
+                 if alias == field.name:
+                     alias = alias.replace("_", "-")
++                processed_keys.add(field.name)
+         value = _get_multidict_value(field, received_params, alias=alias)
+         if value is not None:
+             params_to_process[get_validation_alias(field)] = value
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 000000000..b07183e03
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,55 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++class CommonHeaders(BaseModel):
++    my_header: str | None = None
++
++@app.get("/")
++async def read_headers(headers: CommonHeaders = Header(None)):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_underscore_header_model():
++    # Default convert_underscores=True for the Header(None) call.
++    # Pydantic model should only accept 'my-header' if convert_underscores=True.
++    resp1 = client.get("/", headers={"my-header": "hyphen"})
++    print(f"Hyphen header: {resp1.json()}")
++    assert resp1.json() == {"headers": {"my_header": "hyphen"}}
++
++    # It should NOT accept 'my_header'
++    resp2 = client.get("/", headers={"my_header": "underscore"})
++    print(f"Underscore header: {resp2.json()}")
++    # We expect it to be {"headers": {"my_header": None}}
++    assert resp2.json() == {"headers": {"my_header": None}}
++
++def test_explicit_convert_underscores_false_model():
++    @app.get("/false")
++    async def read_headers_false(headers: CommonHeaders = Header(None, convert_underscores=False)):
++        return {"headers": headers}
++    
++    # Should accept 'my_header'
++    resp1 = client.get("/false", headers={"my_header": "underscore"})
++    print(f"Underscore header (convert_underscores=False): {resp1.json()}")
++    assert resp1.json() == {"headers": {"my_header": "underscore"}}
++    
++    # Should NOT accept 'my-header'
++    resp2 = client.get("/false", headers={"my-header": "hyphen"})
++    print(f"Hyphen header (convert_underscores=False): {resp2.json()}")
++    assert resp2.json() == {"headers": {"my_header": None}}
++
++if __name__ == "__main__":
++    try:
++        test_underscore_header_model()
++        print("test_underscore_header_model passed")
++    except AssertionError as e:
++        print(f"test_underscore_header_model failed")
++    
++    try:
++        test_explicit_convert_underscores_false_model()
++        print("test_explicit_convert_underscores_false_model passed")
++    except AssertionError as e:
++        print(f"test_explicit_convert_underscores_false_model failed")
+diff --git a/test_false_leak.py b/test_false_leak.py
+new file mode 100644
+index 000000000..3bd12010c
+--- /dev/null
++++ b/test_false_leak.py
+@@ -0,0 +1,28 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/")
++async def read_header(my_header: str | None = Header(None, convert_underscores=False)):
++    return {"my_header": my_header}
++
++client = TestClient(app)
++
++def test_false_leak():
++    # convert_underscores=False. Should accept 'my_header', NOT 'my-header'.
++    resp1 = client.get("/", headers={"my_header": "underscore"})
++    print(f"Underscore header: {resp1.json()}")
++    assert resp1.json() == {"my_header": "underscore"}
++
++    resp2 = client.get("/", headers={"my-header": "hyphen"})
++    print(f"Hyphen header: {resp2.json()}")
++    # If it accepts this, it's a "leak" in the opposite direction
++    assert resp2.json() == {"my_header": None}
++
++if __name__ == "__main__":
++    try:
++        test_false_leak()
++        print("test_false_leak passed")
++    except AssertionError as e:
++        print(f"test_false_leak failed")
+diff --git a/test_full_coverage.py b/test_full_coverage.py
+new file mode 100644
+index 000000000..21ad7ee16
+--- /dev/null
++++ b/test_full_coverage.py
+@@ -0,0 +1,68 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++# Test 1: Single Header, Default (convert_underscores=True)
++@app.get("/single")
++async def read_single(my_header: str | None = Header(None)):
++    return {"my_header": my_header}
++
++# Test 2: Single Header, Explicit False
++@app.get("/single-false")
++async def read_single_false(my_header: str | None = Header(None, convert_underscores=False)):
++    return {"my_header": my_header}
++
++# Test 3: Model, Default (convert_underscores=True)
++class CommonHeaders(BaseModel):
++    my_header: str | None = None
++
++@app.get("/model")
++async def read_model(headers: CommonHeaders = Header(None)):
++    return {"headers": headers}
++
++# Test 4: Model, Explicit False
++@app.get("/model-false")
++async def read_model_false(headers: CommonHeaders = Header(None, convert_underscores=False)):
++    return {"headers": headers}
++
++client = TestClient(app)
++
++def test_single_default():
++    # Hyphen ok
++    assert client.get("/single", headers={"my-header": "val"}).json() == {"my_header": "val"}
++    # Underscore NOT ok
++    assert client.get("/single", headers={"my_header": "val"}).json() == {"my_header": None}
++
++def test_single_false():
++    # Underscore ok
++    assert client.get("/single-false", headers={"my_header": "val"}).json() == {"my_header": "val"}
++    # Hyphen NOT ok
++    assert client.get("/single-false", headers={"my-header": "val"}).json() == {"my_header": None}
++
++def test_model_default():
++    # Hyphen ok
++    assert client.get("/model", headers={"my-header": "val"}).json() == {"headers": {"my_header": "val"}}
++    # Underscore NOT ok
++    assert client.get("/model", headers={"my_header": "val"}).json() == {"headers": {"my_header": None}}
++
++def test_model_false():
++    # Underscore ok
++    assert client.get("/model-false", headers={"my_header": "val"}).json() == {"headers": {"my_header": "val"}}
++    # Hyphen NOT ok
++    assert client.get("/model-false", headers={"my-header": "val"}).json() == {"headers": {"my_header": None}}
++
++if __name__ == "__main__":
++    try:
++        test_single_default()
++        print("test_single_default passed")
++        test_single_false()
++        print("test_single_false passed")
++        test_model_default()
++        print("test_model_default passed")
++        test_model_false()
++        print("test_model_false passed")
++        print("All tests passed!")
++    except AssertionError as e:
++        print(f"Test failed: {e}")
+diff --git a/test_query_underscores.py b/test_query_underscores.py
+new file mode 100644
+index 000000000..3156701a7
+--- /dev/null
++++ b/test_query_underscores.py
+@@ -0,0 +1,31 @@
++from fastapi import FastAPI, Query
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++@app.get("/")
++async def read_query(my_query: str | None = Query(None)):
++    return {"my_query": my_query}
++
++client = TestClient(app)
++
++def test_query_underscore():
++    # Hyphenated query param
++    resp1 = client.get("/", params={"my-query": "hyphen"})
++    print(f"Hyphen query: {resp1.json()}")
++    assert resp1.json() == {"my_query": "hyphen"}
++
++    # Underscore query param
++    resp2 = client.get("/", params={"my_query": "underscore"})
++    print(f"Underscore query: {resp2.json()}")
++    # If it currently accepts underscore, this will fail my expectation of it being "fixed"
++    # But the issue is specifically about "underscore headers".
++    # Let's see what it does now.
++    assert resp2.json() == {"my_query": "underscore"}
++
++if __name__ == "__main__":
++    try:
++        test_query_underscore()
++        print("test_query_underscore passed")
++    except AssertionError as e:
++        print(f"test_query_underscore failed")
+diff --git a/tests/test_request_params/test_header/test_underscore_conversion.py b/tests/test_request_params/test_header/test_underscore_conversion.py
+new file mode 100644
+index 000000000..0a82ef3b0
+--- /dev/null
++++ b/tests/test_request_params/test_header/test_underscore_conversion.py
+@@ -0,0 +1,84 @@
++import pytest
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++# =====================================================================================
++# Single Header, Default (convert_underscores=True)
++# =====================================================================================
++
++@app.get("/single-default")
++async def read_single_default(my_header: str | None = Header(None)):
++    return {"my_header": my_header}
++
++def test_single_default_hyphen():
++    client = TestClient(app)
++    response = client.get("/single-default", headers={"my-header": "val"})
++    assert response.json() == {"my_header": "val"}
++
++def test_single_default_underscore():
++    client = TestClient(app)
++    response = client.get("/single-default", headers={"my_header": "val"})
++    assert response.json() == {"my_header": None}
++
++# =====================================================================================
++# Single Header, Explicit False (convert_underscores=False)
++# =====================================================================================
++
++@app.get("/single-false")
++async def read_single_false(my_header: str | None = Header(None, convert_underscores=False)):
++    return {"my_header": my_header}
++
++def test_single_false_underscore():
++    client = TestClient(app)
++    response = client.get("/single-false", headers={"my_header": "val"})
++    assert response.json() == {"my_header": "val"}
++
++def test_single_false_hyphen():
++    client = TestClient(app)
++    response = client.get("/single-false", headers={"my-header": "val"})
++    assert response.json() == {"my_header": None}
++
++# =====================================================================================
++# Model Header, Default (convert_underscores=True)
++# =====================================================================================
++
++class CommonHeaders(BaseModel):
++    my_header: str | None = None
++
++@app.get("/model-default")
++async def read_model_default(headers: CommonHeaders = Header(None)):
++    return {"headers": headers}
++
++def test_model_default_hyphen():
++    client = TestClient(app)
++    response = client.get("/model-default", headers={"my-header": "val"})
++    assert response.json() == {"headers": {"my_header": "val"}}
++
++def test_model_default_underscore():
++    client = TestClient(app)
++    response = client.get("/model-default", headers={"my_header": "val"})
++    assert response.json() == {"headers": {"my_header": None}}
++
++# =====================================================================================
++# Model Header, Explicit False (convert_underscores=False)
++# =====================================================================================
++
++class CommonHeadersFalse(BaseModel):
++    my_header: str | None = None
++
++@app.get("/model-false")
++async def read_model_false(headers: CommonHeadersFalse = Header(None, convert_underscores=False)):
++    return {"headers": headers}
++
++def test_model_false_underscore():
++    client = TestClient(app)
++    response = client.get("/model-false", headers={"my_header": "val"})
++    assert response.json() == {"headers": {"my_header": "val"}}
++
++def test_model_false_hyphen():
++    client = TestClient(app)
++    response = client.get("/model-false", headers={"my-header": "val"})
++    assert response.json() == {"headers": {"my_header": None}}

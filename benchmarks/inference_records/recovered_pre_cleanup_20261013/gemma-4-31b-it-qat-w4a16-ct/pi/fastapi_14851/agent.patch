@@ -1,0 +1,125 @@
+diff --git a/fastapi/applications.py b/fastapi/applications.py
+index 340cabfc..f228679c 100644
+--- a/fastapi/applications.py
++++ b/fastapi/applications.py
+@@ -996,6 +996,7 @@ class FastAPI(Starlette):
+             [] if middleware is None else list(middleware)
+         )
+         self.middleware_stack: Union[ASGIApp, None] = None
++        super().__init__(lifespan=self.router.lifespan_context)
+         self.setup()
+ 
+     def build_middleware_stack(self) -> ASGIApp:
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 9ca2f467..ecdda9bc 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -160,6 +160,26 @@ def _merge_lifespan_context(
+     return merged_lifespan  # type: ignore[return-value]
+ 
+ 
++def _create_lifespan_from_events(
++    router: "APIRouter",
++) -> Lifespan[Any]:
++    @asynccontextmanager
++    async def lifespan(app: AppType) -> AsyncIterator[Optional[Mapping[str, Any]]]:
++        for handler in router.on_startup:
++            if is_async_callable(handler):
++                await handler()
++            else:
++                run_in_threadpool(handler)()
++        yield None
++        for handler in reversed(router.on_shutdown):
++            if is_async_callable(handler):
++                await handler()
++            else:
++                run_in_threadpool(handler)()
++
++    return lifespan
++
++
+ # Cache for endpoint context to avoid re-extracting on every request
+ _endpoint_context_cache: dict[int, EndpointContext] = {}
+ 
+@@ -907,8 +927,6 @@ class APIRouter(routing.Router):
+             routes=routes,
+             redirect_slashes=redirect_slashes,
+             default=default,
+-            on_startup=on_startup,
+-            on_shutdown=on_shutdown,
+             lifespan=lifespan,
+         )
+         if prefix:
+@@ -927,6 +945,13 @@ class APIRouter(routing.Router):
+         self.route_class = route_class
+         self.default_response_class = default_response_class
+         self.generate_unique_id_function = generate_unique_id_function
++        self.on_startup = list(on_startup or [])
++        self.on_shutdown = list(on_shutdown or [])
++        event_lifespan = _create_lifespan_from_events(self)
++        if lifespan:
++            self.lifespan_context = _merge_lifespan_context(event_lifespan, lifespan)
++        else:
++            self.lifespan_context = event_lifespan
+ 
+     def route(
+         self,
+@@ -4473,6 +4498,21 @@ class APIRouter(routing.Router):
+             generate_unique_id_function=generate_unique_id_function,
+         )
+ 
++    def add_event_handler(
++        self,
++        event_type: str,
++        handler: Callable[[], Any],
++    ) -> None:
++        """
++        Add an event handler for the router.
++        """
++        if event_type == "startup":
++            self.on_startup.append(handler)
++        elif event_type == "shutdown":
++            self.on_shutdown.append(handler)
++        else:
++            raise FastAPIError(f"Unsupported event type: {event_type}. Use 'startup' or 'shutdown'.")
++
+     @deprecated(
+         """
+         on_event is deprecated, use lifespan event handlers instead.
+diff --git a/test_on_event.py b/test_on_event.py
+new file mode 100644
+index 00000000..5ac3ad6f
+--- /dev/null
++++ b/test_on_event.py
+@@ -0,0 +1,31 @@
++from fastapi import FastAPI
++import asyncio
++from starlette.testclient import TestClient
++
++app = FastAPI()
++startup_called = False
++shutdown_called = False
++
++@app.on_event("startup")
++async def startup_event():
++    global startup_called
++    startup_called = True
++    print("Startup called")
++
++@app.on_event("shutdown")
++async def shutdown_event():
++    global shutdown_called
++    shutdown_called = True
++    print("Shutdown called")
++
++async def main():
++    # Use the lifespan manually to test
++    async with app.router.lifespan_context(app):
++        print(f"Lifespan started. Startup called: {startup_called}")
++        assert startup_called is True
++    
++    print(f"Lifespan ended. Shutdown called: {shutdown_called}")
++    assert shutdown_called is True
++
++if __name__ == "__main__":
++    asyncio.run(main())

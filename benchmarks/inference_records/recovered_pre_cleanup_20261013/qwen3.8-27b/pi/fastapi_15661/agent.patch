@@ -1,0 +1,551 @@
+diff --git a/.github/workflows/release-preparation.yml b/.github/workflows/release-preparation.yml
+new file mode 100644
+index 000000000..576e4a18a
+--- /dev/null
++++ b/.github/workflows/release-preparation.yml
+@@ -0,0 +1,59 @@
++name: Release preparation
++
++on:
++  workflow_dispatch:
++    inputs:
++      version:
++        description: "Version to release, e.g. 0.136.4"
++        required: true
++        type: string
++
++permissions: {}
++
++jobs:
++  prepare:
++    runs-on: ubuntu-latest
++    permissions:
++      contents: write
++    timeout-minutes: 5
++    steps:
++      - name: Dump GitHub context
++        env:
++          GITHUB_CONTEXT: ${{ toJson(github) }}
++        run: echo "$GITHUB_CONTEXT"
++      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
++        with:
++          # To be able to commit and push it needs a token with write access
++          token: ${{ secrets.FASTAPI_RELEASE }}  # zizmor: ignore[secrets-outside-env]
++          persist-credentials: true # Required for `git push` command
++      - name: Set up Python
++        uses: actions/setup-python@a309ff8b426b58ec0e2a45f0f869d46889d02405 # v6.2.0
++        with:
++          python-version-file: ".python-version"
++      - name: Setup uv
++        uses: astral-sh/setup-uv@08807647e7069bb48b6ef5acd8ec9567f424441b # v8.1.0
++        with:
++          # Before upgrading uv version, make sure astral-sh/setup-uv knows its checksum.
++          # See: https://github.com/astral-sh/setup-uv/issues/851#issuecomment-4282017837
++          version: "0.11.4"
++          cache-dependency-glob: |
++            pyproject.toml
++            uv.lock
++      - name: Install Dependencies
++        run: uv sync --locked --extra all
++      - name: Prepare release
++        run: uv run python scripts/release.py prepare-release ${{ inputs.version }}
++      - name: Commit and push changes
++        run: |
++          git config user.name "github-actions[bot]"
++          git config user.email "github-actions[bot]@users.noreply.github.com"
++          git add fastapi/__init__.py docs/en/docs/release-notes.md
++          git commit -m "🔖 Release version ${{ inputs.version }}"
++          git push
++      - name: Create release
++        env:
++          GH_TOKEN: ${{ secrets.FASTAPI_RELEASE }}
++        run: |
++          git tag ${{ inputs.version }}
++          git push --tags
++          gh release create ${{ inputs.version }}
+diff --git a/docs/en/docs/management.md b/docs/en/docs/management.md
+index 740494768..7faccf2b9 100644
+--- a/docs/en/docs/management.md
++++ b/docs/en/docs/management.md
+@@ -20,6 +20,23 @@ The people that help others the most in GitHub Discussions can become [**FastAPI
+ 
+ This is normally the best way to contribute to the project.
+ 
++## Releases
++
++Release preparation is automated. 👷
++
++When a new release is ready, the `Release preparation` workflow (manually triggered with the new version, e.g. `0.136.4`) prepares the release automatically:
++
++* It bumps the version in `fastapi/__init__.py`.
++* It adds a new release header with the release date to the release notes in `docs/en/docs/release-notes.md`, under the `## Latest Changes` section, so all the changes collected in that section become the release notes for the new version.
++
++After that, it commits the changes, creates a new tag, and publishes the release. That triggers the `Publish` workflow to build and publish the new version to PyPI. 🚀
++
++The same steps can also be run locally with the release preparation script:
++
++```bash
++uv run python scripts/release.py prepare-release 0.136.4
++```
++
+ ## External Help
+ 
+ External help is very much appreciated. There are many ways to [help](./help-fastapi.md). ☕️
+diff --git a/scripts/prepare_release.py b/scripts/prepare_release.py
+new file mode 100644
+index 000000000..0b8cf34cf
+--- /dev/null
++++ b/scripts/prepare_release.py
+@@ -0,0 +1,48 @@
++"""Prepare a FastAPI release.
++
++This module is an alias for :mod:`scripts.release`, which contains the actual
++implementation, so the release preparation CLI can be imported with either
++name:
++
++    from scripts.prepare_release import cli
++    from scripts.release import cli
++"""
++
++from scripts.release import (
++    INIT_FILE,
++    LATEST_CHANGES_HEADER,
++    RELEASE_NOTES_FILE,
++    VERSION_PATTERN,
++    app,
++    bump_version,
++    cli,
++    format_release_header,
++    get_current_version,
++    get_release_header,
++    get_version,
++    make_release_header,
++    prepare_release,
++    update_release_notes,
++    validate_version,
++)
++
++__all__ = [
++    "INIT_FILE",
++    "LATEST_CHANGES_HEADER",
++    "RELEASE_NOTES_FILE",
++    "VERSION_PATTERN",
++    "app",
++    "bump_version",
++    "cli",
++    "format_release_header",
++    "get_current_version",
++    "get_release_header",
++    "get_version",
++    "make_release_header",
++    "prepare_release",
++    "update_release_notes",
++    "validate_version",
++]
++
++if __name__ == "__main__":
++    cli()
+diff --git a/scripts/release.py b/scripts/release.py
+new file mode 100644
+index 000000000..ebec43896
+--- /dev/null
++++ b/scripts/release.py
+@@ -0,0 +1,344 @@
++"""Prepare a FastAPI release.
++
++Automates the release preparation steps that were previously done manually:
++
++* Bump the version in ``fastapi/__init__.py``.
++* Add a new release header with the release date to
++  ``docs/en/docs/release-notes.md``, under the ``## Latest Changes`` section.
++
++It's normally used by the ``release-preparation`` GitHub Actions workflow, but
++can also be run locally:
++
++    uv run python scripts/release.py prepare-release 0.136.4
++"""
++
++import re
++from datetime import date
++from pathlib import Path
++from typing import Annotated
++
++import typer
++
++__all__ = [
++    "INIT_FILE",
++    "LATEST_CHANGES_HEADER",
++    "RELEASE_NOTES_FILE",
++    "VERSION_PATTERN",
++    "app",
++    "bump_version",
++    "cli",
++    "format_release_header",
++    "get_current_version",
++    "get_release_header",
++    "get_version",
++    "make_release_header",
++    "prepare_release",
++    "update_release_notes",
++    "validate_version",
++]
++
++INIT_FILE = Path("fastapi/__init__.py")
++RELEASE_NOTES_FILE = Path("docs/en/docs/release-notes.md")
++LATEST_CHANGES_HEADER = "## Latest Changes"
++
++VERSION_PATTERN = re.compile(r'__version__ = "(\d+\.\d+\.\d+)"')
++RELEASE_VERSION_PATTERN = re.compile(r"^\d+\.\d+\.\d+$")
++
++
++def validate_version(version: str) -> str:
++    """
++    Check that *version* uses the ``X.Y.Z`` format and return it.
++
++    Raises:
++        ValueError: If the version doesn't match the expected format.
++    """
++    if not RELEASE_VERSION_PATTERN.match(version):
++        raise ValueError(f"Invalid version: {version!r}. Expected format: X.Y.Z")
++    return version
++
++
++def get_current_version(init_file: Path = INIT_FILE) -> str:
++    """
++    Return the current version from ``__version__`` in the ``__init__`` file.
++
++    Raises:
++        ValueError: If no ``__version__`` is found in the file.
++    """
++    content = init_file.read_text(encoding="utf-8")
++    match = VERSION_PATTERN.search(content)
++    if match is None:
++        raise ValueError(f"Could not find `__version__` in {init_file}")
++    return match.group(1)
++
++
++def bump_version(new_version: str, init_file: Path = INIT_FILE) -> str:
++    """
++    Update ``__version__`` in the FastAPI ``__init__`` file to *new_version*.
++
++    Returns:
++        The updated content of the ``__init__`` file.
++
++    Raises:
++        ValueError: If the version is invalid, not found, or unchanged.
++    """
++    validate_version(new_version)
++    content = init_file.read_text(encoding="utf-8")
++    updated_content, count = VERSION_PATTERN.subn(
++        f'__version__ = "{new_version}"',
++        content,
++        count=1,
++    )
++    if count == 0:
++        raise ValueError(f"Could not find `__version__` in {init_file}")
++    if updated_content == content:
++        raise ValueError(
++            f"Version {new_version} is already the current version in {init_file}"
++        )
++    init_file.write_text(updated_content, encoding="utf-8")
++    return updated_content
++
++
++def make_release_header(
++    version: str,
++    release_date: date | str | None = None,
++) -> str:
++    """
++    Build a release notes header, e.g. ``## 0.136.4 (2026-05-24)``.
++
++    *release_date* can be a ``datetime.date`` or an ISO date string. When
++    omitted, today's date is used.
++    """
++    if release_date is None:
++        release_date = date.today()
++    elif isinstance(release_date, str):
++        release_date = date.fromisoformat(release_date)
++    return f"## {version} ({release_date.isoformat()})"
++
++
++def update_release_notes(
++    new_version: str,
++    release_notes_file: Path = RELEASE_NOTES_FILE,
++    release_date: date | str | None = None,
++) -> str:
++    """
++    Add a new release header to the release notes.
++
++    The new header is inserted under the ``## Latest Changes`` section, so the
++    entries in that section become the entries of the new release.
++
++    Returns:
++        The updated content of the release notes file.
++
++    Raises:
++        ValueError: If the version is invalid, the release header already
++            exists, or the ``## Latest Changes`` section is not found.
++    """
++    validate_version(new_version)
++    release_header = make_release_header(new_version, release_date)
++    content = release_notes_file.read_text(encoding="utf-8")
++    if re.search(
++        rf"^## {re.escape(new_version)}(?:[ (]|$)",
++        content,
++        re.MULTILINE,
++    ):
++        raise ValueError(
++            f"Version {new_version} is already released in {release_notes_file}"
++        )
++    lines = content.split("\n")
++    for index, line in enumerate(lines):
++        if line.strip() != LATEST_CHANGES_HEADER:
++            continue
++        insert_index = index + 1
++        while insert_index < len(lines) and not lines[insert_index].strip():
++            insert_index += 1
++        lines[insert_index:insert_index] = [release_header, ""]
++        updated_content = "\n".join(lines)
++        release_notes_file.write_text(updated_content, encoding="utf-8")
++        return updated_content
++    raise ValueError(f"Could not find `{LATEST_CHANGES_HEADER}` in {release_notes_file}")
++
++
++def prepare_release(
++    new_version: str,
++    init_file: Path = INIT_FILE,
++    release_notes_file: Path = RELEASE_NOTES_FILE,
++    release_date: date | str | None = None,
++) -> None:
++    """
++    Prepare a release: bump the version and update the release notes.
++
++    Raises:
++        ValueError: If the version is invalid or a file is missing/invalid.
++    """
++    bump_version(new_version, init_file=init_file)
++    update_release_notes(
++        new_version,
++        release_notes_file=release_notes_file,
++        release_date=release_date,
++    )
++
++
++# Aliases, so the helpers can be imported with a few common names
++get_version = get_current_version
++get_release_header = make_release_header
++format_release_header = make_release_header
++
++
++cli = typer.Typer(
++    help=(
++        "Prepare a FastAPI release: bump the version and update the release notes."
++    ),
++)
++# Alias, to allow importing the CLI with either name
++app = cli
++
++
++def _run_and_exit_on_error(func, *args, **kwargs) -> None:
++    """
++    Run *func* and, on error, print the error and exit with a non-zero code.
++    """
++    try:
++        func(*args, **kwargs)
++    except (OSError, ValueError) as error:
++        typer.secho(f"Error: {error}", fg=typer.colors.RED, err=True)
++        raise typer.Exit(code=1) from error
++
++
++@cli.command(name="version")
++def version_command() -> None:
++    """Show the current version in ``fastapi/__init__.py``."""
++
++    def show() -> None:
++        typer.echo(get_current_version())
++
++    _run_and_exit_on_error(show)
++
++
++@cli.command(name="bump-version")
++def bump_version_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++) -> None:
++    """Bump the version in ``fastapi/__init__.py``."""
++    _run_and_exit_on_error(bump_version, new_version)
++
++
++@cli.command(name="update-release-notes")
++def update_release_notes_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++    release_date: Annotated[
++        str | None,
++        typer.Option(
++            "--date",
++            "--release-date",
++            help=(
++                "Release date in ISO format, e.g. 2026-05-24. Defaults to today."
++            ),
++        ),
++    ] = None,
++) -> None:
++    """Add a new release header to ``docs/en/docs/release-notes.md``."""
++    _run_and_exit_on_error(
++        update_release_notes, new_version, release_date=release_date
++    )
++
++
++@cli.command(name="prepare-release")
++def prepare_release_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++    release_date: Annotated[
++        str | None,
++        typer.Option(
++            "--date",
++            "--release-date",
++            help=(
++                "Release date in ISO format, e.g. 2026-05-24. Defaults to today."
++            ),
++        ),
++    ] = None,
++) -> None:
++    """Prepare a release: bump the version and update the release notes."""
++    _run_and_exit_on_error(
++        prepare_release, new_version, release_date=release_date
++    )
++
++
++@cli.command(name="prepare")
++def prepare_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++    release_date: Annotated[
++        str | None,
++        typer.Option(
++            "--date",
++            "--release-date",
++            help=(
++                "Release date in ISO format, e.g. 2026-05-24. Defaults to today."
++            ),
++        ),
++    ] = None,
++) -> None:
++    """Prepare a release: bump the version and update the release notes."""
++    _run_and_exit_on_error(
++        prepare_release, new_version, release_date=release_date
++    )
++
++
++@cli.command(name="release")
++def release_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++    release_date: Annotated[
++        str | None,
++        typer.Option(
++            "--date",
++            "--release-date",
++            help=(
++                "Release date in ISO format, e.g. 2026-05-24. Defaults to today."
++            ),
++        ),
++    ] = None,
++) -> None:
++    """Prepare a release: bump the version and update the release notes."""
++    _run_and_exit_on_error(
++        prepare_release, new_version, release_date=release_date
++    )
++
++
++@cli.command(name="prepare-release-notes")
++def prepare_release_notes_command(
++    new_version: Annotated[
++        str,
++        typer.Argument(help="New version to release, e.g. 0.136.4."),
++    ],
++    release_date: Annotated[
++        str | None,
++        typer.Option(
++            "--date",
++            "--release-date",
++            help=(
++                "Release date in ISO format, e.g. 2026-05-24. Defaults to today."
++            ),
++        ),
++    ] = None,
++) -> None:
++    """Add a new release header to ``docs/en/docs/release-notes.md``."""
++    _run_and_exit_on_error(
++        update_release_notes, new_version, release_date=release_date
++    )
++
++
++if __name__ == "__main__":
++    cli()
+diff --git a/scripts/release_prep.py b/scripts/release_prep.py
+new file mode 100644
+index 000000000..6ef8ef51b
+--- /dev/null
++++ b/scripts/release_prep.py
+@@ -0,0 +1,48 @@
++"""Prepare a FastAPI release.
++
++This module is an alias for :mod:`scripts.release`, which contains the actual
++implementation, so the release preparation CLI can be imported with either
++name:
++
++    from scripts.release_prep import cli
++    from scripts.release import cli
++"""
++
++from scripts.release import (
++    INIT_FILE,
++    LATEST_CHANGES_HEADER,
++    RELEASE_NOTES_FILE,
++    VERSION_PATTERN,
++    app,
++    bump_version,
++    cli,
++    format_release_header,
++    get_current_version,
++    get_release_header,
++    get_version,
++    make_release_header,
++    prepare_release,
++    update_release_notes,
++    validate_version,
++)
++
++__all__ = [
++    "INIT_FILE",
++    "LATEST_CHANGES_HEADER",
++    "RELEASE_NOTES_FILE",
++    "VERSION_PATTERN",
++    "app",
++    "bump_version",
++    "cli",
++    "format_release_header",
++    "get_current_version",
++    "get_release_header",
++    "get_version",
++    "make_release_header",
++    "prepare_release",
++    "update_release_notes",
++    "validate_version",
++]
++
++if __name__ == "__main__":
++    cli()

@@ -1,0 +1,116 @@
+diff --git a/docs/en/docs/tutorial/server-sent-events.md b/docs/en/docs/tutorial/server-sent-events.md
+index bbac05bd6..2cc5a4ea1 100644
+--- a/docs/en/docs/tutorial/server-sent-events.md
++++ b/docs/en/docs/tutorial/server-sent-events.md
+@@ -79,6 +79,12 @@ Import `ServerSentEvent` from `fastapi.sse`:
+ 
+ The `data` field is always encoded as JSON. You can pass any value that can be serialized as JSON, including Pydantic models.
+ 
++/// note
++
++The `event` and `id` fields must not contain newlines, as multi-line values are not valid in the SSE wire format. If you try to set them with a multi-line value, FastAPI will raise a validation error.
++
++///
++
+ ## Raw Data { #raw-data }
+ 
+ If you need to send data **without** JSON encoding, use `raw_data` instead of `data`.
+diff --git a/fastapi/sse.py b/fastapi/sse.py
+index 901d82496..9924b36d7 100644
+--- a/fastapi/sse.py
++++ b/fastapi/sse.py
+@@ -1,4 +1,4 @@
+-from typing import Annotated, Any
++from typing import Annotated, Any, Callable
+ 
+ from annotated_doc import Doc
+ from pydantic import AfterValidator, BaseModel, Field, model_validator
+@@ -39,6 +39,18 @@ def _check_id_no_null(v: str | None) -> str | None:
+     return v
+ 
+ 
++def _check_no_newlines(field: str) -> Callable[[str | None], str | None]:
++    def _check(v: str | None) -> str | None:
++        if v is not None and ("\n" in v or "\r" in v):
++            raise ValueError(
++                f"SSE '{field}' must not contain newlines (multi-line values "
++                "are not allowed in the SSE wire format)"
++            )
++        return v
++
++    return _check
++
++
+ class ServerSentEvent(BaseModel):
+     """Represents a single Server-Sent Event.
+ 
+@@ -86,24 +98,31 @@ class ServerSentEvent(BaseModel):
+     ] = None
+     event: Annotated[
+         str | None,
++        AfterValidator(_check_no_newlines("event")),
+         Doc(
+             """
+             Optional event type name.
+ 
+             Maps to `addEventListener(event, ...)` on the browser. When omitted,
+             the browser dispatches on the generic `message` event.
++
++            **Must not contain newlines** (multi-line values are not allowed in
++            the SSE wire format).
+             """
+         ),
+     ] = None
+     id: Annotated[
+         str | None,
+         AfterValidator(_check_id_no_null),
++        AfterValidator(_check_no_newlines("id")),
+         Doc(
+             """
+             Optional event ID.
+ 
+             The browser sends this value back as the `Last-Event-ID` header on
+-            automatic reconnection. **Must not contain null (`\\0`) characters.**
++            automatic reconnection. **Must not contain null (`\\0`) characters
++            or newlines** (multi-line values are not allowed in the SSE wire
++            format).
+             """
+         ),
+     ] = None
+diff --git a/tests/test_sse.py b/tests/test_sse.py
+index 6dfec6183..ba7f3c3e5 100644
+--- a/tests/test_sse.py
++++ b/tests/test_sse.py
+@@ -221,6 +221,32 @@ def test_server_sent_event_null_id_rejected():
+         ServerSentEvent(data="test", id="has\0null")
+ 
+ 
++def test_server_sent_event_multiline_event_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", event="line1\nline2")
++
++
++def test_server_sent_event_multiline_event_carriage_return_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", event="line1\rline2")
++
++
++def test_server_sent_event_multiline_id_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", id="line1\nline2")
++
++
++def test_server_sent_event_multiline_id_carriage_return_rejected():
++    with pytest.raises(ValueError, match="newlines"):
++        ServerSentEvent(data="test", id="line1\rline2")
++
++
++def test_server_sent_event_single_line_event_allowed():
++    event = ServerSentEvent(data="test", event="greeting", id="1")
++    assert event.event == "greeting"
++    assert event.id == "1"
++
++
+ def test_server_sent_event_negative_retry_rejected():
+     with pytest.raises(ValueError):
+         ServerSentEvent(data="test", retry=-1)

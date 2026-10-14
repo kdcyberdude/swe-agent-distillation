@@ -1,0 +1,3754 @@
+diff --git a/check_api_key_model.py b/check_api_key_model.py
+new file mode 100644
+index 00000000..14ae0e7c
+--- /dev/null
++++ b/check_api_key_model.py
+@@ -0,0 +1,9 @@
++from fastapi.openapi.models import APIKey, APIKeyIn
++print(APIKeyIn.query)
++print(APIKeyIn.header)
++print(APIKeyIn.cookie)
++
++model = APIKey(**{"in": APIKeyIn.query}, name="api_key")
++print(model)
++print(getattr(model, "in_"))
++print(model.__dict__)
+diff --git a/check_existing_tests.py b/check_existing_tests.py
+new file mode 100644
+index 00000000..940a22ac
+--- /dev/null
++++ b/check_existing_tests.py
+@@ -0,0 +1,30 @@
++import os
++import re
++
++test_files = [
++    '/workspace/tests/test_security_api_key_query.py',
++    '/workspace/tests/test_security_http_bearer.py',
++    '/workspace/tests/test_security_http_digest.py',
++    '/workspace/tests/test_security_openid_connect.py',
++]
++
++print("Checking existing tests for 403 status code expectations:")
++print("=" * 80)
++
++for test_file in test_files:
++    if os.path.exists(test_file):
++        with open(test_file, 'r') as f:
++            content = f.read()
++            matches = re.findall(r'assert response\.status_code == 403', content)
++            if matches:
++                print(f"\n{test_file}:")
++                print(f"  Found {len(matches)} assertions expecting 403")
++                # Show context
++                lines = content.split('\n')
++                for i, line in enumerate(lines):
++                    if 'assert response.status_code == 403' in line:
++                        print(f"  Line {i+1}: {line.strip()}")
++                        # Print context
++                        for j in range(max(0, i-2), min(len(lines), i+3)):
++                            if j != i:
++                                print(f"    {lines[j]}")
+diff --git a/create_patch.py b/create_patch.py
+new file mode 100644
+index 00000000..f5b06b48
+--- /dev/null
++++ b/create_patch.py
+@@ -0,0 +1,10 @@
++import subprocess
++result = subprocess.run(
++    ['git', 'diff', '--', 'fastapi/security/api_key.py', 'fastapi/security/http.py', 'fastapi/security/oauth2.py', 'fastapi/security/open_id_connect_url.py'],
++    cwd='/workspace',
++    capture_output=True,
++    text=True
++)
++with open('/workspace/patch.txt', 'w') as f:
++    f.write(result.stdout)
++print("Patch created")
+diff --git a/edit_api_key.py b/edit_api_key.py
+new file mode 100644
+index 00000000..563138ae
+--- /dev/null
++++ b/edit_api_key.py
+@@ -0,0 +1,448 @@
++# Read file
++with open('/workspace/fastapi/security/api_key.py', 'r') as f:
++    content = f.read()
++
++# Make changes
++# 1. Import HTTP_401_UNAUTHORIZED
++content = content.replace(
++    "from starlette.status import HTTP_403_FORBIDDEN",
++    "from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN"
++)
++
++# 2. Update APIKeyBase.check_api_key to be instance method with status code handling
++old_check = """class APIKeyBase(SecurityBase):
++    @staticmethod
++    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
++        if not api_key:
++            if auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            return None
++        return api_key"""
++
++new_check = """class APIKeyBase(SecurityBase):
++    def __init__(
++        self,
++        *,
++        auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
++    ):
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{self.model.__dict__["in"]}", name="{self.model.name}"'
++
++    def check_api_key(self, api_key: Optional[str]) -> Optional[str]:
++        if not api_key:
++            if self.auto_error:
++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            return None
++        return api_key"""
++
++content = content.replace(old_check, new_check)
++
++# 3. Update APIKeyQuery __init__ to accept not_authenticated_status_code
++old_init_query = """    def __init__(
++        self,
++        *,
++        name: Annotated[
++            str,
++            Doc("Query parameter name."),
++        ],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the query parameter is not provided, `APIKeyQuery` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the query parameter is not
++                available, instead of erroring out, the dependency result will be
++                `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a query
++                parameter or in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.query},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_init_query = """    def __init__(
++        self,
++        *,
++        name: Annotated[
++            str,
++            Doc("Query parameter name."),
++        ],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the query parameter is not provided, `APIKeyQuery` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the query parameter is not
++                available, instead of erroring out, the dependency result will be
++                `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a query
++                parameter or in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.query},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )"""
++
++content = content.replace(old_init_query, new_init_query)
++
++# Update __call__ method
++old_call_query = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.query_params.get(self.model.name)
++        return self.check_api_key(api_key, self.auto_error)"""
++
++new_call_query = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.query_params.get(self.model.name)
++        return self.check_api_key(api_key)"""
++
++content = content.replace(old_call_query, new_call_query)
++
++# Similar changes for APIKeyHeader
++old_init_header = """    def __init__(
++        self,
++        *,
++        name: Annotated[str, Doc("Header name.")],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the header is not provided, `APIKeyHeader` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the header is not available,
++                instead of erroring out, the dependency result will be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a header or
++                in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.header},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_init_header = """    def __init__(
++        self,
++        *,
++        name: Annotated[str, Doc("Header name.")],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the header is not provided, `APIKeyHeader` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the header is not available,
++                instead of erroring out, the dependency result will be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a header or
++                in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.header},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )"""
++
++content = content.replace(old_init_header, new_init_header)
++
++old_call_header = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.headers.get(self.model.name)
++        return self.check_api_key(api_key, self.auto_error)"""
++
++new_call_header = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.headers.get(self.model.name)
++        return self.check_api_key(api_key)"""
++
++content = content.replace(old_call_header, new_call_header)
++
++# Similar changes for APIKeyCookie
++old_init_cookie = """    def __init__(
++        self,
++        *,
++        name: Annotated[str, Doc("Cookie name.")],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the cookie is not provided, `APIKeyCookie` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the cookie is not available,
++                instead of erroring out, the dependency result will be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a cookie or
++                in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.cookie},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_init_cookie = """    def __init__(
++        self,
++        *,
++        name: Annotated[str, Doc("Cookie name.")],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the cookie is not provided, `APIKeyCookie` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the cookie is not available,
++                instead of erroring out, the dependency result will be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in a cookie or
++                in an HTTP Bearer token).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model: APIKey = APIKey(
++            **{"in": APIKeyIn.cookie},
++            name=name,
++            description=description,
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )"""
++
++content = content.replace(old_init_cookie, new_init_cookie)
++
++old_call_cookie = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.cookies.get(self.model.name)
++        return self.check_api_key(api_key, self.auto_error)"""
++
++new_call_cookie = """    async def __call__(self, request: Request) -> Optional[str]:
++        api_key = request.cookies.get(self.model.name)
++        return self.check_api_key(api_key)"""
++
++content = content.replace(old_call_cookie, new_call_cookie)
++
++# Write back
++with open('/workspace/fastapi/security/api_key.py', 'w') as f:
++    f.write(content)
++
++print("API key file updated")
+diff --git a/edit_files.py b/edit_files.py
+new file mode 100644
+index 00000000..6e7e71f6
+--- /dev/null
++++ b/edit_files.py
+@@ -0,0 +1,10 @@
++"""
++Script to edit the files to change status codes from 403 to 401
++"""
++
++# Read the files
++with open('/workspace/fastapi/security/api_key.py', 'r') as f:
++    api_key_content = f.read()
++
++print("Original api_key.py (first 500 chars):")
++print(api_key_content[:500])
+diff --git a/edit_http.py b/edit_http.py
+new file mode 100644
+index 00000000..d099a3c9
+--- /dev/null
++++ b/edit_http.py
+@@ -0,0 +1,395 @@
++# Edit http.py to change status codes
++with open('/workspace/fastapi/security/http.py', 'r') as f:
++    content = f.read()
++
++# 1. Update HTTPBase
++old_httpbase = """class HTTPBase(SecurityBase):
++    def __init__(
++        self,
++        *,
++        scheme: str,
++        scheme_name: Optional[str] = None,
++        description: Optional[str] = None,
++        auto_error: bool = True,
++    ):
++        self.model = HTTPBaseModel(scheme=scheme, description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++
++    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++new_httpbase = """class HTTPBase(SecurityBase):
++    def __init__(
++        self,
++        *,
++        scheme: str,
++        scheme_name: Optional[str] = None,
++        description: Optional[str] = None,
++        auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model = HTTPBaseModel(scheme=scheme, description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def format_www_authenticate_header_value(self) -> str:
++        return self.model.scheme
++
++    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++content = content.replace(old_httpbase, new_httpbase)
++
++# 2. Update HTTPBearer
++old_bearer_init = """    def __init__(
++        self,
++        *,
++        bearerFormat: Annotated[Optional[str], Doc("Bearer token format.")] = None,
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the HTTP Bearer token is not provided (in an
++                `Authorization` header), `HTTPBearer` will automatically cancel the
++                request and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Bearer token
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in an HTTP
++                Bearer token or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_bearer_init = """    def __init__(
++        self,
++        *,
++        bearerFormat: Annotated[Optional[str], Doc("Bearer token format.")] = None,
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the HTTP Bearer token is not provided (in an
++                `Authorization` header), `HTTPBearer` will automatically cancel the
++                request and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Bearer token
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in an HTTP
++                Bearer token or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the HTTP Bearer token is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code"""
++
++content = content.replace(old_bearer_init, new_bearer_init)
++
++old_bearer_call = """    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            else:
++                return None
++        if scheme.lower() != "bearer":
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN,
++                    detail="Invalid authentication credentials",
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++new_bearer_call = """    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            else:
++                return None
++        if scheme.lower() != "bearer":
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
++                raise HTTPException(
++                    status_code=HTTP_401_UNAUTHORIZED,
++                    detail="Invalid authentication credentials",
++                    headers=headers
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++content = content.replace(old_bearer_call, new_bearer_call)
++
++# 3. Update HTTPDigest
++old_digest_init = """    def __init__(
++        self,
++        *,
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the HTTP Digest is not provided, `HTTPDigest` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Digest is not
++                available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in HTTP
++                Digest or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model = HTTPBaseModel(scheme="digest", description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_digest_init = """    def __init__(
++        self,
++        *,
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if the HTTP Digest is not provided, `HTTPDigest` will
++                automatically cancel the request and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Digest is not
++                available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, in HTTP
++                Digest or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the HTTP Digest is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model = HTTPBaseModel(scheme="digest", description=description)
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code"""
++
++content = content.replace(old_digest_init, new_digest_init)
++
++old_digest_call = """    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            else:
++                return None
++        if scheme.lower() != "digest":
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN,
++                    detail="Invalid authentication credentials",
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++new_digest_call = """    async def __call__(
++        self, request: Request
++    ) -> Optional[HTTPAuthorizationCredentials]:
++        authorization = request.headers.get("Authorization")
++        scheme, credentials = get_authorization_scheme_param(authorization)
++        if not (authorization and scheme and credentials):
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Digest"}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            else:
++                return None
++        if scheme.lower() != "digest":
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Digest"}
++                raise HTTPException(
++                    status_code=HTTP_401_UNAUTHORIZED,
++                    detail="Invalid authentication credentials",
++                    headers=headers
++                )
++            else:
++                return None
++        return HTTPAuthorizationCredentials(scheme=scheme, credentials=credentials)"""
++
++content = content.replace(old_digest_call, new_digest_call)
++
++with open('/workspace/fastapi/security/http.py', 'w') as f:
++    f.write(content)
++
++print("HTTP file updated")
+diff --git a/edit_oauth2_base.py b/edit_oauth2_base.py
+new file mode 100644
+index 00000000..2ef939c2
+--- /dev/null
++++ b/edit_oauth2_base.py
+@@ -0,0 +1,163 @@
++with open('/workspace/fastapi/security/oauth2.py', 'r') as f:
++    content = f.read()
++
++old_init = """    def __init__(
++        self,
++        *,
++        flows: Annotated[
++            Union[OAuthFlowsModel, Dict[str, Dict[str, Any]]],
++            Doc(
++                \"\"\"
++                The dictionary of OAuth2 flows.
++                \"\"\"
++            ),
++        ] = OAuthFlowsModel(),
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if no HTTP Authorization header is provided, required for
++                OAuth2 authentication, it will automatically cancel the request and
++                send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Authorization header
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, with OAuth2
++                or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model = OAuth2Model(
++            flows=cast(OAuthFlowsModel, flows), description=description
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_init = """    def __init__(
++        self,
++        *,
++        flows: Annotated[
++            Union[OAuthFlowsModel, Dict[str, Dict[str, Any]]],
++            Doc(
++                \"\"\"
++                The dictionary of OAuth2 flows.
++                \"\"\"
++            ),
++        ] = OAuthFlowsModel(),
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if no HTTP Authorization header is provided, required for
++                OAuth2 authentication, it will automatically cancel the request and
++                send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Authorization header
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, with OAuth2
++                or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the HTTP Authorization header is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model = OAuth2Model(
++            flows=cast(OAuthFlowsModel, flows), description=description
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code"""
++
++content = content.replace(old_init, new_init)
++
++old_call = """    async def __call__(self, request: Request) -> Optional[str]:
++        authorization = request.headers.get("Authorization")
++        if not authorization:
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            else:
++                return None
++        return authorization"""
++
++new_call = """    async def __call__(self, request: Request) -> Optional[str]:
++        authorization = request.headers.get("Authorization")
++        if not authorization:
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            else:
++                return None
++        return authorization"""
++
++content = content.replace(old_call, new_call)
++
++with open('/workspace/fastapi/security/oauth2.py', 'w') as f:
++    f.write(content)
++
++print("OAuth2 base updated")
+diff --git a/edit_oidc.py b/edit_oidc.py
+new file mode 100644
+index 00000000..f699685d
+--- /dev/null
++++ b/edit_oidc.py
+@@ -0,0 +1,169 @@
++with open('/workspace/fastapi/security/open_id_connect_url.py', 'r') as f:
++    content = f.read()
++
++old_init = """    def __init__(
++        self,
++        *,
++        openIdConnectUrl: Annotated[
++            str,
++            Doc(
++                \"\"\"
++            The OpenID Connect URL.
++            \"\"\"
++            ),
++        ],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if no HTTP Authorization header is provided, required for
++                OpenID Connect authentication, it will automatically cancel the request
++                and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Authorization header
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, with OpenID
++                Connect or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++    ):
++        self.model = OpenIdConnectModel(
++            openIdConnectUrl=openIdConnectUrl, description=description
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error"""
++
++new_init = """    def __init__(
++        self,
++        *,
++        openIdConnectUrl: Annotated[
++            str,
++            Doc(
++                \"\"\"
++            The OpenID Connect URL.
++            \"\"\"
++            ),
++        ],
++        scheme_name: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme name.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        description: Annotated[
++            Optional[str],
++            Doc(
++                \"\"\"
++                Security scheme description.
++
++                It will be included in the generated OpenAPI (e.g. visible at `/docs`).
++                \"\"\"
++            ),
++        ] = None,
++        auto_error: Annotated[
++            bool,
++            Doc(
++                \"\"\"
++                By default, if no HTTP Authorization header is provided, required for
++                OpenID Connect authentication, it will automatically cancel the request
++                and send the client an error.
++
++                If `auto_error` is set to `False`, when the HTTP Authorization header
++                is not available, instead of erroring out, the dependency result will
++                be `None`.
++
++                This is useful when you want to have optional authentication.
++
++                It is also useful when you want to have authentication that can be
++                provided in one of multiple optional ways (for example, with OpenID
++                Connect or in a cookie).
++                \"\"\"
++            ),
++        ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                \"\"\"
++                The status code to use when the HTTP Authorization header is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                \"\"\"
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
++    ):
++        self.model = OpenIdConnectModel(
++            openIdConnectUrl=openIdConnectUrl, description=description
++        )
++        self.scheme_name = scheme_name or self.__class__.__name__
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code"""
++
++content = content.replace(old_init, new_init)
++
++old_call = """    async def __call__(self, request: Request) -> Optional[str]:
++        authorization = request.headers.get("Authorization")
++        if not authorization:
++            if self.auto_error:
++                raise HTTPException(
++                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                )
++            else:
++                return None
++        return authorization"""
++
++new_call = """    async def __call__(self, request: Request) -> Optional[str]:
++        authorization = request.headers.get("Authorization")
++        if not authorization:
++            if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
++                raise HTTPException(
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
++                )
++            else:
++                return None
++        return authorization"""
++
++content = content.replace(old_call, new_call)
++
++# Add import
++content = content.replace(
++    "from starlette.status import HTTP_403_FORBIDDEN",
++    "from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN"
++)
++
++with open('/workspace/fastapi/security/open_id_connect_url.py', 'w') as f:
++    f.write(content)
++
++print("OIDC file updated")
+diff --git a/fastapi/security/api_key.py b/fastapi/security/api_key.py
+index 496c815a..5e2f87e4 100644
+--- a/fastapi/security/api_key.py
++++ b/fastapi/security/api_key.py
+@@ -5,17 +5,31 @@ from fastapi.openapi.models import APIKey, APIKeyIn
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+ class APIKeyBase(SecurityBase):
+-    @staticmethod
+-    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
++    def __init__(
++        self,
++        *,
++        auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
++    ):
++        self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{getattr(self.model, "in_").value}", name="{self.model.name}"'
++
++    def check_api_key(self, api_key: Optional[str]) -> Optional[str]:
+         if not api_key:
+-            if auto_error:
++            if self.auto_error:
++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             return None
+         return api_key
+@@ -99,6 +113,16 @@ class APIKeyQuery(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.query},
+@@ -106,11 +130,14 @@ class APIKeyQuery(APIKeyBase):
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.query_params.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+ 
+ 
+ class APIKeyHeader(APIKeyBase):
+@@ -187,6 +214,16 @@ class APIKeyHeader(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.header},
+@@ -194,11 +231,14 @@ class APIKeyHeader(APIKeyBase):
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.headers.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+ 
+ 
+ class APIKeyCookie(APIKeyBase):
+@@ -275,6 +315,16 @@ class APIKeyCookie(APIKeyBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the API key is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model: APIKey = APIKey(
+             **{"in": APIKeyIn.cookie},
+@@ -282,8 +332,11 @@ class APIKeyCookie(APIKeyBase):
+             description=description,
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+-        self.auto_error = auto_error
++        super().__init__(
++            auto_error=auto_error,
++            not_authenticated_status_code=not_authenticated_status_code,
++        )
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         api_key = request.cookies.get(self.model.name)
+-        return self.check_api_key(api_key, self.auto_error)
++        return self.check_api_key(api_key)
+diff --git a/fastapi/security/http.py b/fastapi/security/http.py
+index 3a598565..92cd183a 100644
+--- a/fastapi/security/http.py
++++ b/fastapi/security/http.py
+@@ -75,10 +75,15 @@ class HTTPBase(SecurityBase):
+         scheme_name: Optional[str] = None,
+         description: Optional[str] = None,
+         auto_error: bool = True,
++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme=scheme, description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
++
++    def format_www_authenticate_header_value(self) -> str:
++        return self.model.scheme
+ 
+     async def __call__(
+         self, request: Request
+@@ -87,8 +92,11 @@ class HTTPBase(SecurityBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             else:
+                 return None
+@@ -294,10 +302,21 @@ class HTTPBearer(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the HTTP Bearer token is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -306,16 +325,21 @@ class HTTPBearer(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             else:
+                 return None
+         if scheme.lower() != "bearer":
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN,
++                    status_code=HTTP_401_UNAUTHORIZED,
+                     detail="Invalid authentication credentials",
++                    headers=headers
+                 )
+             else:
+                 return None
+@@ -396,10 +420,21 @@ class HTTPDigest(HTTPBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the HTTP Digest is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = HTTPBaseModel(scheme="digest", description=description)
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(
+         self, request: Request
+@@ -408,16 +443,21 @@ class HTTPDigest(HTTPBase):
+         scheme, credentials = get_authorization_scheme_param(authorization)
+         if not (authorization and scheme and credentials):
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Digest"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             else:
+                 return None
+         if scheme.lower() != "digest":
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Digest"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN,
++                    status_code=HTTP_401_UNAUTHORIZED,
+                     detail="Invalid authentication credentials",
++                    headers=headers
+                 )
+             else:
+                 return None
+diff --git a/fastapi/security/oauth2.py b/fastapi/security/oauth2.py
+index f8d97d76..05cf95e1 100644
+--- a/fastapi/security/oauth2.py
++++ b/fastapi/security/oauth2.py
+@@ -370,19 +370,33 @@ class OAuth2(SecurityBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the HTTP Authorization header is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = OAuth2Model(
+             flows=cast(OAuthFlowsModel, flows), description=description
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         authorization = request.headers.get("Authorization")
+         if not authorization:
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             else:
+                 return None
+diff --git a/fastapi/security/open_id_connect_url.py b/fastapi/security/open_id_connect_url.py
+index 5e99798e..455043a4 100644
+--- a/fastapi/security/open_id_connect_url.py
++++ b/fastapi/security/open_id_connect_url.py
+@@ -5,7 +5,7 @@ from fastapi.openapi.models import OpenIdConnect as OpenIdConnectModel
+ from fastapi.security.base import SecurityBase
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+-from starlette.status import HTTP_403_FORBIDDEN
++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
+ from typing_extensions import Annotated
+ 
+ 
+@@ -66,19 +66,33 @@ class OpenIdConnect(SecurityBase):
+                 """
+             ),
+         ] = True,
++        not_authenticated_status_code: Annotated[
++            int,
++            Doc(
++                """
++                The status code to use when the HTTP Authorization header is not provided.
++
++                Default is 401. Use 403 for backward compatibility.
++                """
++            ),
++        ] = HTTP_401_UNAUTHORIZED,
+     ):
+         self.model = OpenIdConnectModel(
+             openIdConnectUrl=openIdConnectUrl, description=description
+         )
+         self.scheme_name = scheme_name or self.__class__.__name__
+         self.auto_error = auto_error
++        self.not_authenticated_status_code = not_authenticated_status_code
+ 
+     async def __call__(self, request: Request) -> Optional[str]:
+         authorization = request.headers.get("Authorization")
+         if not authorization:
+             if self.auto_error:
++                headers = {"WWW-Authenticate": "Bearer"}
+                 raise HTTPException(
+-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
++                    status_code=self.not_authenticated_status_code,
++                    detail="Not authenticated",
++                    headers=headers
+                 )
+             else:
+                 return None
+diff --git a/final_test.py b/final_test.py
+new file mode 100644
+index 00000000..ca437176
+--- /dev/null
++++ b/final_test.py
+@@ -0,0 +1,60 @@
++"""
++Final comprehensive test
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OpenIdConnect, OAuth2
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Create all schemes
++schemes = {
++    "APIKeyQuery": APIKeyQuery(name="api_key"),
++    "APIKeyHeader": APIKeyHeader(name="X-API-Key"),
++    "APIKeyCookie": APIKeyCookie(name="session"),
++    "HTTPBearer": HTTPBearer(),
++    "HTTPDigest": HTTPDigest(),
++    "HTTPBasic": HTTPBasic(),
++    "OpenIdConnect": OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration"),
++    "OAuth2PasswordBearer": OAuth2PasswordBearer(tokenUrl="/token"),
++    "OAuth2": OAuth2(flows={"password": {"tokenUrl": "/token"}}),
++}
++
++# Create routes
++for name, scheme in schemes.items():
++    def make_endpoint(scheme=scheme, name=name):
++        def endpoint(**kwargs):
++            return {"scheme": name}
++        return endpoint
++    
++    app.get(f"/{name.lower()}")(make_endpoint(scheme, name))
++
++client = TestClient(app)
++
++print("=" * 80)
++print("FINAL COMPREHENSIVE TEST")
++print("=" * 80)
++
++all_pass = True
++for name in schemes.keys():
++    path = f"/{name.lower()}"
++    response = client.get(path)
++    
++    if response.status_code == 401:
++        www_auth = response.headers.get('WWW-Authenticate', 'None')
++        print(f"\n✓ {name}: 401, WWW-Authenticate: {www_auth}")
++    else:
++        print(f"\n✗ {name}: {response.status_code} (expected 401)")
++        all_pass = False
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("ALL TESTS PASSED ✓")
++    print("Issue resolved: Security schemes now return 401 with WWW-Authenticate header")
++else:
++    print("SOME TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/final_test_correct.py b/final_test_correct.py
+new file mode 100644
+index 00000000..d7667231
+--- /dev/null
++++ b/final_test_correct.py
+@@ -0,0 +1,96 @@
++"""
++Final comprehensive test - correct version
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OpenIdConnect, OAuth2
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Create routes with proper security dependencies
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/api_key_query")
++def api_key_query_endpoint(api_key: str = Security(api_key_query)):
++    return {"scheme": "APIKeyQuery"}
++
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/api_key_header")
++def api_key_header_endpoint(api_key: str = Security(api_key_header)):
++    return {"scheme": "APIKeyHeader"}
++
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/api_key_cookie")
++def api_key_cookie_endpoint(api_key: str = Security(api_key_cookie)):
++    return {"scheme": "APIKeyCookie"}
++
++http_bearer = HTTPBearer()
++@app.get("/http_bearer")
++def http_bearer_endpoint(credentials = Security(http_bearer)):
++    return {"scheme": "HTTPBearer"}
++
++http_digest = HTTPDigest()
++@app.get("/http_digest")
++def http_digest_endpoint(credentials = Security(http_digest)):
++    return {"scheme": "HTTPDigest"}
++
++http_basic = HTTPBasic()
++@app.get("/http_basic")
++def http_basic_endpoint(credentials = Security(http_basic)):
++    return {"scheme": "HTTPBasic"}
++
++oidc = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/open_id_connect")
++def oidc_endpoint(auth: str = Security(oidc)):
++    return {"scheme": "OpenIdConnect"}
++
++oauth2_password = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/oauth2_password")
++def oauth2_password_endpoint(token: str = Security(oauth2_password)):
++    return {"scheme": "OAuth2PasswordBearer"}
++
++oauth2_base = OAuth2(flows={"password": {"tokenUrl": "/token"}})
++@app.get("/oauth2_base")
++def oauth2_base_endpoint(auth: str = Security(oauth2_base)):
++    return {"scheme": "OAuth2"}
++
++client = TestClient(app)
++
++print("=" * 80)
++print("FINAL COMPREHENSIVE TEST")
++print("=" * 80)
++
++tests = [
++    ("APIKeyQuery", "/api_key_query"),
++    ("APIKeyHeader", "/api_key_header"),
++    ("APIKeyCookie", "/api_key_cookie"),
++    ("HTTPBearer", "/http_bearer"),
++    ("HTTPDigest", "/http_digest"),
++    ("HTTPBasic", "/http_basic"),
++    ("OpenIdConnect", "/open_id_connect"),
++    ("OAuth2PasswordBearer", "/oauth2_password"),
++    ("OAuth2", "/oauth2_base"),
++]
++
++all_pass = True
++for name, path in tests:
++    response = client.get(path)
++    
++    if response.status_code == 401:
++        www_auth = response.headers.get('WWW-Authenticate', 'None')
++        print(f"\n✓ {name}: 401, WWW-Authenticate: {www_auth}")
++    else:
++        print(f"\n✗ {name}: {response.status_code} (expected 401)")
++        print(f"  Response: {response.json()}")
++        all_pass = False
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("ALL TESTS PASSED ✓")
++    print("Issue resolved: Security schemes now return 401 with WWW-Authenticate header")
++else:
++    print("SOME TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/final_test_fixed.py b/final_test_fixed.py
+new file mode 100644
+index 00000000..c7f39d73
+--- /dev/null
++++ b/final_test_fixed.py
+@@ -0,0 +1,57 @@
++"""
++Final comprehensive test - fixed
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OpenIdConnect, OAuth2
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Create all schemes
++schemes = {
++    "APIKeyQuery": (APIKeyQuery(name="api_key"), "/api_key_query"),
++    "APIKeyHeader": (APIKeyHeader(name="X-API-Key"), "/api_key_header"),
++    "APIKeyCookie": (APIKeyCookie(name="session"), "/api_key_cookie"),
++    "HTTPBearer": (HTTPBearer(), "/http_bearer"),
++    "HTTPDigest": (HTTPDigest(), "/http_digest"),
++    "HTTPBasic": (HTTPBasic(), "/http_basic"),
++    "OpenIdConnect": (OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration"), "/open_id_connect"),
++    "OAuth2PasswordBearer": (OAuth2PasswordBearer(tokenUrl="/token"), "/oauth2_password"),
++    "OAuth2": (OAuth2(flows={"password": {"tokenUrl": "/token"}}), "/oauth2_base"),
++}
++
++# Create routes
++for name, (scheme, path) in schemes.items():
++    @app.get(path)
++    def make_endpoint(scheme=scheme, name=name):
++        return {"scheme": name}
++
++client = TestClient(app)
++
++print("=" * 80)
++print("FINAL COMPREHENSIVE TEST")
++print("=" * 80)
++
++all_pass = True
++for name, (scheme, path) in schemes.items():
++    response = client.get(path)
++    
++    if response.status_code == 401:
++        www_auth = response.headers.get('WWW-Authenticate', 'None')
++        print(f"\n✓ {name}: 401, WWW-Authenticate: {www_auth}")
++    else:
++        print(f"\n✗ {name}: {response.status_code} (expected 401)")
++        print(f"  Response: {response.json()}")
++        all_pass = False
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("ALL TESTS PASSED ✓")
++    print("Issue resolved: Security schemes now return 401 with WWW-Authenticate header")
++else:
++    print("SOME TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/fix_api_key.py b/fix_api_key.py
+new file mode 100644
+index 00000000..bb0d6910
+--- /dev/null
++++ b/fix_api_key.py
+@@ -0,0 +1,18 @@
++# Fix the KeyError
++with open('/workspace/fastapi/security/api_key.py', 'r') as f:
++    content = f.read()
++
++# The issue is with accessing model.__dict__["in"] - 'in' is a reserved word
++# Let's use getattr instead
++old_format = """    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{self.model.__dict__["in"]}", name="{self.model.name}"'"""
++
++new_format = """    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{getattr(self.model, "in_")}", name="{self.model.name}"'"""
++
++content = content.replace(old_format, new_format)
++
++with open('/workspace/fastapi/security/api_key.py', 'w') as f:
++    f.write(content)
++
++print("Fixed KeyError")
+diff --git a/fix_api_key2.py b/fix_api_key2.py
+new file mode 100644
+index 00000000..bbec976b
+--- /dev/null
++++ b/fix_api_key2.py
+@@ -0,0 +1,17 @@
++# The in field is in_ in the model, but we need to get the value
++with open('/workspace/fastapi/security/api_key.py', 'r') as f:
++    content = f.read()
++
++# Fix to get the actual value, not the enum
++old_format = """    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{getattr(self.model, "in_")}", name="{self.model.name}"'"""
++
++new_format = """    def format_www_authenticate_header_value(self) -> str:
++        return f'ApiKey in="{getattr(self.model, "in_").value}", name="{self.model.name}"'"""
++
++content = content.replace(old_format, new_format)
++
++with open('/workspace/fastapi/security/api_key.py', 'w') as f:
++    f.write(content)
++
++print("Fixed enum value")
+diff --git a/implement_changes.py b/implement_changes.py
+new file mode 100644
+index 00000000..03c49346
+--- /dev/null
++++ b/implement_changes.py
+@@ -0,0 +1,33 @@
++"""
++Implementation script for changing security status codes from 403 to 401
++"""
++
++# Let's start by reading the files and understanding the structure better
++import ast
++import sys
++
++print("Current implementation analysis:")
++print("=" * 80)
++
++# Check APIKey
++from fastapi.security.api_key import APIKeyBase, APIKeyQuery, APIKeyHeader, APIKeyCookie
++import inspect
++
++print("\nAPIKeyBase.check_api_key signature:")
++print(inspect.signature(APIKeyBase.check_api_key))
++print("Source:")
++print(inspect.getsource(APIKeyBase.check_api_key))
++
++print("\n" + "=" * 80)
++print("APIKeyQuery.__init__ signature:")
++print(inspect.signature(APIKeyQuery.__init__))
++print("=" * 80)
++
++# Check HTTP
++from fastapi.security.http import HTTPBearer, HTTPDigest
++print("\nHTTPBearer.__init__ signature:")
++print(inspect.signature(HTTPBearer.__init__))
++print("HTTPBearer.__call__ signature:")
++print(inspect.signature(HTTPBearer.__call__))
++
++print("\n" + "=" * 80)
+diff --git a/patch.txt b/patch.txt
+new file mode 100644
+index 00000000..2a7c0bbe
+--- /dev/null
++++ b/patch.txt
+@@ -0,0 +1,352 @@
++diff --git a/fastapi/security/api_key.py b/fastapi/security/api_key.py
++index 496c815a..5e2f87e4 100644
++--- a/fastapi/security/api_key.py
+++++ b/fastapi/security/api_key.py
++@@ -5,17 +5,31 @@ from fastapi.openapi.models import APIKey, APIKeyIn
++ from fastapi.security.base import SecurityBase
++ from starlette.exceptions import HTTPException
++ from starlette.requests import Request
++-from starlette.status import HTTP_403_FORBIDDEN
+++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++ from typing_extensions import Annotated
++ 
++ 
++ class APIKeyBase(SecurityBase):
++-    @staticmethod
++-    def check_api_key(api_key: Optional[str], auto_error: bool) -> Optional[str]:
+++    def __init__(
+++        self,
+++        *,
+++        auto_error: bool = True,
+++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
+++    ):
+++        self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
+++
+++    def format_www_authenticate_header_value(self) -> str:
+++        return f'ApiKey in="{getattr(self.model, "in_").value}", name="{self.model.name}"'
+++
+++    def check_api_key(self, api_key: Optional[str]) -> Optional[str]:
++         if not api_key:
++-            if auto_error:
+++            if self.auto_error:
+++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             return None
++         return api_key
++@@ -99,6 +113,16 @@ class APIKeyQuery(APIKeyBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the API key is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.query},
++@@ -106,11 +130,14 @@ class APIKeyQuery(APIKeyBase):
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
+++        super().__init__(
+++            auto_error=auto_error,
+++            not_authenticated_status_code=not_authenticated_status_code,
+++        )
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.query_params.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++ 
++ 
++ class APIKeyHeader(APIKeyBase):
++@@ -187,6 +214,16 @@ class APIKeyHeader(APIKeyBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the API key is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.header},
++@@ -194,11 +231,14 @@ class APIKeyHeader(APIKeyBase):
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
+++        super().__init__(
+++            auto_error=auto_error,
+++            not_authenticated_status_code=not_authenticated_status_code,
+++        )
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.headers.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++ 
++ 
++ class APIKeyCookie(APIKeyBase):
++@@ -275,6 +315,16 @@ class APIKeyCookie(APIKeyBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the API key is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model: APIKey = APIKey(
++             **{"in": APIKeyIn.cookie},
++@@ -282,8 +332,11 @@ class APIKeyCookie(APIKeyBase):
++             description=description,
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++-        self.auto_error = auto_error
+++        super().__init__(
+++            auto_error=auto_error,
+++            not_authenticated_status_code=not_authenticated_status_code,
+++        )
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         api_key = request.cookies.get(self.model.name)
++-        return self.check_api_key(api_key, self.auto_error)
+++        return self.check_api_key(api_key)
++diff --git a/fastapi/security/http.py b/fastapi/security/http.py
++index 3a598565..92cd183a 100644
++--- a/fastapi/security/http.py
+++++ b/fastapi/security/http.py
++@@ -75,10 +75,15 @@ class HTTPBase(SecurityBase):
++         scheme_name: Optional[str] = None,
++         description: Optional[str] = None,
++         auto_error: bool = True,
+++        not_authenticated_status_code: int = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = HTTPBaseModel(scheme=scheme, description=description)
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
+++
+++    def format_www_authenticate_header_value(self) -> str:
+++        return self.model.scheme
++ 
++     async def __call__(
++         self, request: Request
++@@ -87,8 +92,11 @@ class HTTPBase(SecurityBase):
++         scheme, credentials = get_authorization_scheme_param(authorization)
++         if not (authorization and scheme and credentials):
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": self.format_www_authenticate_header_value()}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             else:
++                 return None
++@@ -294,10 +302,21 @@ class HTTPBearer(HTTPBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the HTTP Bearer token is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = HTTPBearerModel(bearerFormat=bearerFormat, description=description)
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(
++         self, request: Request
++@@ -306,16 +325,21 @@ class HTTPBearer(HTTPBase):
++         scheme, credentials = get_authorization_scheme_param(authorization)
++         if not (authorization and scheme and credentials):
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             else:
++                 return None
++         if scheme.lower() != "bearer":
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN,
+++                    status_code=HTTP_401_UNAUTHORIZED,
++                     detail="Invalid authentication credentials",
+++                    headers=headers
++                 )
++             else:
++                 return None
++@@ -396,10 +420,21 @@ class HTTPDigest(HTTPBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the HTTP Digest is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = HTTPBaseModel(scheme="digest", description=description)
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(
++         self, request: Request
++@@ -408,16 +443,21 @@ class HTTPDigest(HTTPBase):
++         scheme, credentials = get_authorization_scheme_param(authorization)
++         if not (authorization and scheme and credentials):
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Digest"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             else:
++                 return None
++         if scheme.lower() != "digest":
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Digest"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN,
+++                    status_code=HTTP_401_UNAUTHORIZED,
++                     detail="Invalid authentication credentials",
+++                    headers=headers
++                 )
++             else:
++                 return None
++diff --git a/fastapi/security/oauth2.py b/fastapi/security/oauth2.py
++index f8d97d76..05cf95e1 100644
++--- a/fastapi/security/oauth2.py
+++++ b/fastapi/security/oauth2.py
++@@ -370,19 +370,33 @@ class OAuth2(SecurityBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the HTTP Authorization header is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = OAuth2Model(
++             flows=cast(OAuthFlowsModel, flows), description=description
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         authorization = request.headers.get("Authorization")
++         if not authorization:
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             else:
++                 return None
++diff --git a/fastapi/security/open_id_connect_url.py b/fastapi/security/open_id_connect_url.py
++index 5e99798e..455043a4 100644
++--- a/fastapi/security/open_id_connect_url.py
+++++ b/fastapi/security/open_id_connect_url.py
++@@ -5,7 +5,7 @@ from fastapi.openapi.models import OpenIdConnect as OpenIdConnectModel
++ from fastapi.security.base import SecurityBase
++ from starlette.exceptions import HTTPException
++ from starlette.requests import Request
++-from starlette.status import HTTP_403_FORBIDDEN
+++from starlette.status import HTTP_401_UNAUTHORIZED, HTTP_403_FORBIDDEN
++ from typing_extensions import Annotated
++ 
++ 
++@@ -66,19 +66,33 @@ class OpenIdConnect(SecurityBase):
++                 """
++             ),
++         ] = True,
+++        not_authenticated_status_code: Annotated[
+++            int,
+++            Doc(
+++                """
+++                The status code to use when the HTTP Authorization header is not provided.
+++
+++                Default is 401. Use 403 for backward compatibility.
+++                """
+++            ),
+++        ] = HTTP_401_UNAUTHORIZED,
++     ):
++         self.model = OpenIdConnectModel(
++             openIdConnectUrl=openIdConnectUrl, description=description
++         )
++         self.scheme_name = scheme_name or self.__class__.__name__
++         self.auto_error = auto_error
+++        self.not_authenticated_status_code = not_authenticated_status_code
++ 
++     async def __call__(self, request: Request) -> Optional[str]:
++         authorization = request.headers.get("Authorization")
++         if not authorization:
++             if self.auto_error:
+++                headers = {"WWW-Authenticate": "Bearer"}
++                 raise HTTPException(
++-                    status_code=HTTP_403_FORBIDDEN, detail="Not authenticated"
+++                    status_code=self.not_authenticated_status_code,
+++                    detail="Not authenticated",
+++                    headers=headers
++                 )
++             else:
++                 return None
+diff --git a/reproduce_issue.py b/reproduce_issue.py
+new file mode 100644
+index 00000000..692ab727
+--- /dev/null
++++ b/reproduce_issue.py
+@@ -0,0 +1,82 @@
++"""
++Reproduce the issue: security classes return 403 instead of 401
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest,
++    OpenIdConnect
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test cases
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/cookie")
++def cookie_test(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme}
++
++oid = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth_header: str = Security(oid)):
++    return {"auth": auth_header}
++
++client = TestClient(app)
++
++print("Testing current behavior (should be 403, should be 401 after fix):")
++print("=" * 70)
++
++tests = [
++    ("APIKeyQuery", "/query"),
++    ("APIKeyHeader", "/header"),
++    ("APIKeyCookie", "/cookie"),
++    ("HTTPBearer", "/bearer"),
++    ("HTTPDigest", "/digest"),
++    ("OpenIdConnect", "/oidc"),
++]
++
++issues_found = []
++for name, path in tests:
++    response = client.get(path)
++    status = response.status_code
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    detail = response.json().get('detail', 'N/A')
++    
++    print(f"\n{name}:")
++    print(f"  Status Code: {status} (expected 401)")
++    print(f"  WWW-Authenticate: {www_auth} (expected present)")
++    print(f"  Detail: {detail}")
++    
++    if status == 403:
++        issues_found.append(name)
++    if www_auth == 'None':
++        issues_found.append(f"{name} (missing WWW-Authenticate)")
++
++print("\n" + "=" * 70)
++if issues_found:
++    print(f"ISSUE REPRODUCED: {len(issues_found)} issues found")
++    for issue in issues_found:
++        print(f"  - {issue}")
++else:
++    print("ISSUE NOT REPRODUCED: All tests pass")
+diff --git a/run_pytest.py b/run_pytest.py
+new file mode 100644
+index 00000000..cf922d58
+--- /dev/null
++++ b/run_pytest.py
+@@ -0,0 +1,32 @@
++"""
++Run the security tests to make sure they pass
++"""
++import subprocess
++import sys
++
++test_files = [
++    'tests/test_security_api_key_query.py',
++    'tests/test_security_api_key_header.py',
++    'tests/test_security_api_key_cookie.py',
++    'tests/test_security_http_bearer.py',
++    'tests/test_security_http_digest.py',
++    'tests/test_security_openid_connect.py',
++]
++
++print("Running security tests...")
++print("=" * 80)
++
++for test_file in test_files:
++    print(f"\nRunning {test_file}...")
++    result = subprocess.run(
++        [sys.executable, '-m', 'pytest', test_file, '-v'],
++        cwd='/workspace',
++        capture_output=True,
++        text=True
++    )
++    if result.returncode == 0:
++        print(f"  ✓ PASSED")
++    else:
++        print(f"  ✗ FAILED")
++        print(result.stdout[-500:])
++        print(result.stderr[-500:])
+diff --git a/test_all_schemes.py b/test_all_schemes.py
+new file mode 100644
+index 00000000..37472ac3
+--- /dev/null
++++ b/test_all_schemes.py
+@@ -0,0 +1,113 @@
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OAuth2AuthorizationCodeBearer, OAuth2,
++    OpenIdConnect
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# APIKey schemes
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/cookie")
++def cookie_test(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++# HTTP schemes
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme}
++
++http_basic = HTTPBasic()
++@app.get("/basic")
++def basic_test(credentials = Security(http_basic)):
++    return {"username": credentials.username}
++
++# OIDC
++oid = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth_header: str = Security(oid)):
++    return {"auth": auth_header}
++
++# OAuth2
++oauth2_password = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/oauth2_password")
++def oauth2_password_test(token: str = Security(oauth2_password)):
++    return {"token": token}
++
++oauth2_code = OAuth2AuthorizationCodeBearer(
++    authorizationUrl="https://example.com/auth",
++    tokenUrl="https://example.com/token"
++)
++@app.get("/oauth2_code")
++def oauth2_code_test(token: str = Security(oauth2_code)):
++    return {"token": token}
++
++oauth2_base = OAuth2(flows={"password": {"tokenUrl": "/token"}})
++@app.get("/oauth2_base")
++def oauth2_base_test(auth: str = Security(oauth2_base)):
++    return {"auth": auth}
++
++client = TestClient(app)
++
++print("=" * 80)
++print("COMPREHENSIVE TEST OF ALL SECURITY SCHEMES")
++print("=" * 80)
++
++tests = [
++    ("APIKeyQuery", "/query", 401, "ApiKey in=\"query\", name=\"api_key\""),
++    ("APIKeyHeader", "/header", 401, "ApiKey in=\"header\", name=\"X-API-Key\""),
++    ("APIKeyCookie", "/cookie", 401, "ApiKey in=\"cookie\", name=\"session\""),
++    ("HTTPBearer", "/bearer", 401, "Bearer"),
++    ("HTTPDigest", "/digest", 401, "Digest"),
++    ("HTTPBasic", "/basic", 401, "Basic"),
++    ("OpenIdConnect", "/oidc", 401, "Bearer"),
++    ("OAuth2PasswordBearer", "/oauth2_password", 401, "Bearer"),
++    ("OAuth2AuthorizationCodeBearer", "/oauth2_code", 401, "Bearer"),
++    ("OAuth2 (base)", "/oauth2_base", 401, "Bearer"),
++]
++
++all_pass = True
++for name, path, expected_status, expected_www_auth in tests:
++    response = client.get(path)
++    status = response.status_code
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    
++    status_ok = status == expected_status
++    www_auth_ok = www_auth == expected_www_auth
++    
++    if status_ok and www_auth_ok:
++        result = "✓ PASS"
++    else:
++        result = "✗ FAIL"
++        all_pass = False
++    
++    print(f"\n{name}:")
++    print(f"  Status: {status} (expected {expected_status}) {'✓' if status_ok else '✗'}")
++    print(f"  WWW-Authenticate: {www_auth} (expected {expected_www_auth}) {'✓' if www_auth_ok else '✗'}")
++    print(f"  Result: {result}")
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("ALL TESTS PASSED ✓")
++else:
++    print("SOME TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/test_all_security.py b/test_all_security.py
+new file mode 100644
+index 00000000..f4d56157
+--- /dev/null
++++ b/test_all_security.py
+@@ -0,0 +1,19 @@
++"""
++Run all security tests
++"""
++import subprocess
++import sys
++
++result = subprocess.run(
++    [sys.executable, '-m', 'pytest', 'tests/test_security*.py', '-v', '-q'],
++    cwd='/workspace',
++    capture_output=True,
++    text=True
++)
++
++print(result.stdout)
++if result.returncode != 0:
++    print("STDERR:")
++    print(result.stderr[-1000:])
++else:
++    print("\nAll security tests passed!")
+diff --git a/test_api_key_format.py b/test_api_key_format.py
+new file mode 100644
+index 00000000..95fb5ffa
+--- /dev/null
++++ b/test_api_key_format.py
+@@ -0,0 +1,4 @@
++from fastapi.security.api_key import APIKeyQuery
++
++print("APIKeyQuery methods:")
++print([m for m in dir(APIKeyQuery) if not m.startswith('_')])
+diff --git a/test_backward_compat.py b/test_backward_compat.py
+new file mode 100644
+index 00000000..338d0689
+--- /dev/null
++++ b/test_backward_compat.py
+@@ -0,0 +1,48 @@
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery, HTTPBearer
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test backward compatibility with not_authenticated_status_code=403
++api_key_query_403 = APIKeyQuery(name="api_key", not_authenticated_status_code=403)
++@app.get("/query_403")
++def query_test_403(api_key: str = Security(api_key_query_403)):
++    return {"api_key": api_key}
++
++http_bearer_403 = HTTPBearer(not_authenticated_status_code=403)
++@app.get("/bearer_403")
++def bearer_test_403(credentials = Security(http_bearer_403)):
++    return {"scheme": credentials.scheme}
++
++client = TestClient(app)
++
++print("Testing backward compatibility:")
++print("=" * 80)
++
++tests = [
++    ("APIKeyQuery with 403", "/query_403", 403),
++    ("HTTPBearer with 403", "/bearer_403", 403),
++]
++
++all_pass = True
++for name, path, expected_status in tests:
++    response = client.get(path)
++    status = response.status_code
++    
++    if status == expected_status:
++        result = "✓ PASS"
++    else:
++        result = "✗ FAIL"
++        all_pass = False
++    
++    print(f"\n{name}:")
++    print(f"  Status: {status} (expected {expected_status}) {'✓' if status == expected_status else '✗'}")
++    print(f"  Result: {result}")
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("BACKWARD COMPATIBILITY TESTS PASSED ✓")
++else:
++    print("BACKWARD COMPATIBILITY TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/test_base_oauth2.py b/test_base_oauth2.py
+new file mode 100644
+index 00000000..6f9be989
+--- /dev/null
++++ b/test_base_oauth2.py
+@@ -0,0 +1,18 @@
++from fastapi import FastAPI, Security
++from fastapi.security import OAuth2
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++oauth2_base = OAuth2(flows={"password": {"tokenUrl": "/token"}})
++@app.get("/base")
++def base_test(auth: str = Security(oauth2_base)):
++    return {"auth": auth}
++
++client = TestClient(app)
++
++print("Testing OAuth2 base:")
++response = client.get("/base")
++print(f"Status: {response.status_code}")
++print(f"WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++print(f"Detail: {response.json()}")
+diff --git a/test_comprehensive.py b/test_comprehensive.py
+new file mode 100644
+index 00000000..3ebb5f02
+--- /dev/null
++++ b/test_comprehensive.py
+@@ -0,0 +1,96 @@
++from fastapi import FastAPI, Security, Depends
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OpenIdConnect
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test APIKeyQuery
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++# Test APIKeyHeader
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++# Test APIKeyCookie
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/cookie")
++def cookie_test(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++# Test HTTPBearer
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme, "credentials": credentials.credentials}
++
++# Test HTTPDigest
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme, "credentials": credentials.credentials}
++
++# Test HTTPBasic
++http_basic = HTTPBasic()
++@app.get("/basic")
++def basic_test(credentials = Security(http_basic)):
++    return {"username": credentials.username}
++
++# Test OpenIdConnect
++oid = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth_header: str = Security(oid)):
++    return {"auth": auth_header}
++
++# Test OAuth2PasswordBearer
++oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/oauth2")
++def oauth2_test(token: str = Security(oauth2_scheme)):
++    return {"token": token}
++
++client = TestClient(app)
++
++print("=" * 80)
++print("CURRENT BEHAVIOR - Before fix")
++print("=" * 80)
++
++tests = [
++    ("APIKeyQuery", "/query", {}),
++    ("APIKeyHeader", "/header", {}),
++    ("APIKeyCookie", "/cookie", {}),
++    ("HTTPBearer", "/bearer", {}),
++    ("HTTPDigest", "/digest", {}),
++    ("HTTPBasic", "/basic", {}),
++    ("OpenIdConnect", "/oidc", {}),
++    ("OAuth2PasswordBearer", "/oauth2", {}),
++]
++
++for name, path, headers in tests:
++    response = client.get(path, headers=headers)
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    print(f"\n{name}:")
++    print(f"  Status: {response.status_code}")
++    print(f"  WWW-Authenticate: {www_auth}")
++    print(f"  Detail: {response.json().get('detail', 'N/A')}")
++    
++print("\n" + "=" * 80)
++print("EXPECTED BEHAVIOR - After fix")
++print("=" * 80)
++print("""
++APIKeyQuery: 401, WWW-Authenticate: ApiKey in="query", name="api_key"
++APIKeyHeader: 401, WWW-Authenticate: ApiKey in="header", name="X-API-Key"
++APIKeyCookie: 401, WWW-Authenticate: ApiKey in="cookie", name="session"
++HTTPBearer: 401, WWW-Authenticate: Bearer
++HTTPDigest: 401, WWW-Authenticate: Digest
++HTTPBasic: 401 (already correct), WWW-Authenticate: Basic
++OpenIdConnect: 401, WWW-Authenticate: Bearer (or similar)
++OAuth2PasswordBearer: 401 (already correct), WWW-Authenticate: Bearer
++""")
+diff --git a/test_detailed.py b/test_detailed.py
+new file mode 100644
+index 00000000..fdc79722
+--- /dev/null
++++ b/test_detailed.py
+@@ -0,0 +1,71 @@
++"""
++Test detailed behavior for each security scheme
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest,
++    OpenIdConnect, OAuth2PasswordBearer
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# APIKey schemes
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/cookie")
++def cookie_test(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++# HTTP schemes
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme}
++
++# OIDC
++oid = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth_header: str = Security(oid)):
++    return {"auth": auth_header}
++
++# OAuth2
++oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/oauth2")
++def oauth2_test(token: str = Security(oauth2_scheme)):
++    return {"token": token}
++
++client = TestClient(app)
++
++print("Detailed test results:")
++print("=" * 80)
++
++for path, name in [
++    ("/query", "APIKeyQuery"),
++    ("/header", "APIKeyHeader"),
++    ("/cookie", "APIKeyCookie"),
++    ("/bearer", "HTTPBearer"),
++    ("/digest", "HTTPDigest"),
++    ("/oidc", "OpenIdConnect"),
++    ("/oauth2", "OAuth2PasswordBearer"),
++]:
++    response = client.get(path)
++    print(f"\n{name}:")
++    print(f"  Status: {response.status_code}")
++    print(f"  Headers: {dict(response.headers)}")
++    print(f"  Body: {response.json()}")
+diff --git a/test_edge_cases.py b/test_edge_cases.py
+new file mode 100644
+index 00000000..c42de7ef
+--- /dev/null
++++ b/test_edge_cases.py
+@@ -0,0 +1,62 @@
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery, HTTPBearer, HTTPDigest
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test with auto_error=False
++api_key_optional = APIKeyQuery(name="api_key", auto_error=False)
++@app.get("/optional_query")
++def optional_query(api_key: str = Security(api_key_optional)):
++    return {"api_key": api_key}
++
++http_bearer_optional = HTTPBearer(auto_error=False)
++@app.get("/optional_bearer")
++def optional_bearer(credentials = Security(http_bearer_optional)):
++    return {"credentials": credentials}
++
++# Test with invalid scheme
++http_bearer = HTTPBearer()
++@app.get("/bearer_invalid")
++def bearer_invalid(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++client = TestClient(app)
++
++print("Testing edge cases:")
++print("=" * 80)
++
++print("\n1. APIKeyQuery with auto_error=False (no credentials):")
++response = client.get("/optional_query")
++print(f"  Status: {response.status_code} (expected 200)")
++print(f"  Body: {response.json()} (expected api_key=None)")
++print(f"  {'✓ PASS' if response.status_code == 200 and response.json() == {'api_key': None} else '✗ FAIL'}")
++
++print("\n2. HTTPBearer with auto_error=False (no credentials):")
++response = client.get("/optional_bearer")
++print(f"  Status: {response.status_code} (expected 200)")
++print(f"  Body: {response.json()} (expected credentials=None)")
++print(f"  {'✓ PASS' if response.status_code == 200 and response.json() == {'credentials': None} else '✗ FAIL'}")
++
++print("\n3. HTTPBearer with invalid scheme:")
++response = client.get("/bearer_invalid", headers={"Authorization": "Basic wrong"})
++print(f"  Status: {response.status_code} (expected 401)")
++print(f"  WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')} (expected Bearer)")
++print(f"  Body: {response.json()}")
++print(f"  {'✓ PASS' if response.status_code == 401 and response.headers.get('WWW-Authenticate') == 'Bearer' else '✗ FAIL'}")
++
++print("\n4. APIKeyQuery with valid credentials:")
++response = client.get("/optional_query?api_key=test123")
++print(f"  Status: {response.status_code} (expected 200)")
++print(f"  Body: {response.json()} (expected api_key=test123)")
++print(f"  {'✓ PASS' if response.status_code == 200 and response.json() == {'api_key': 'test123'} else '✗ FAIL'}")
++
++print("\n5. HTTPBearer with valid credentials:")
++response = client.get("/bearer_invalid", headers={"Authorization": "Bearer test123"})
++print(f"  Status: {response.status_code} (expected 200)")
++print(f"  Body: {response.json()} (expected scheme=Bearer)")
++print(f"  {'✓ PASS' if response.status_code == 200 and response.json() == {'scheme': 'Bearer'} else '✗ FAIL'}")
++
++print("\n" + "=" * 80)
++print("Edge case tests completed")
++print("=" * 80)
+diff --git a/test_not_authenticated_status_code.py b/test_not_authenticated_status_code.py
+new file mode 100644
+index 00000000..af1166cc
+--- /dev/null
++++ b/test_not_authenticated_status_code.py
+@@ -0,0 +1,60 @@
++"""
++Test not_authenticated_status_code parameter for backward compatibility
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery, HTTPBearer, HTTPDigest, OpenIdConnect
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test with default (401)
++api_key_default = APIKeyQuery(name="api_key")
++@app.get("/api_key_default")
++def api_key_default_endpoint(api_key: str = Security(api_key_default)):
++    return {"api_key": api_key}
++
++# Test with 403 for backward compatibility
++api_key_403 = APIKeyQuery(name="api_key", not_authenticated_status_code=403)
++@app.get("/api_key_403")
++def api_key_403_endpoint(api_key: str = Security(api_key_403)):
++    return {"api_key": api_key}
++
++http_bearer_default = HTTPBearer()
++@app.get("/bearer_default")
++def bearer_default_endpoint(credentials = Security(http_bearer_default)):
++    return {"scheme": credentials.scheme}
++
++http_bearer_403 = HTTPBearer(not_authenticated_status_code=403)
++@app.get("/bearer_403")
++def bearer_403_endpoint(credentials = Security(http_bearer_403)):
++    return {"scheme": credentials.scheme}
++
++client = TestClient(app)
++
++print("Testing not_authenticated_status_code parameter:")
++print("=" * 80)
++
++tests = [
++    ("APIKeyQuery default (401)", "/api_key_default", 401),
++    ("APIKeyQuery with 403", "/api_key_403", 403),
++    ("HTTPBearer default (401)", "/bearer_default", 401),
++    ("HTTPBearer with 403", "/bearer_403", 403),
++]
++
++all_pass = True
++for name, path, expected_status in tests:
++    response = client.get(path)
++    status = response.status_code
++    
++    if status == expected_status:
++        print(f"\n✓ {name}: {status} (expected {expected_status})")
++    else:
++        print(f"\n✗ {name}: {status} (expected {expected_status})")
++        all_pass = False
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("BACKWARD COMPATIBILITY TESTS PASSED ✓")
++else:
++    print("BACKWARD COMPATIBILITY TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/test_oauth2.py b/test_oauth2.py
+new file mode 100644
+index 00000000..80112d51
+--- /dev/null
++++ b/test_oauth2.py
+@@ -0,0 +1,44 @@
++from fastapi import FastAPI, Security
++from fastapi.security import OAuth2PasswordBearer, OAuth2AuthorizationCodeBearer
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++oauth2_password = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/password")
++def password_test(token: str = Security(oauth2_password)):
++    return {"token": token}
++
++oauth2_code = OAuth2AuthorizationCodeBearer(
++    authorizationUrl="https://example.com/auth",
++    tokenUrl="https://example.com/token"
++)
++@app.get("/code")
++def code_test(token: str = Security(oauth2_code)):
++    return {"token": token}
++
++client = TestClient(app)
++
++print("Testing OAuth2 schemes:")
++print("=" * 80)
++
++tests = [
++    ("OAuth2PasswordBearer", "/password"),
++    ("OAuth2AuthorizationCodeBearer", "/code"),
++]
++
++for name, path in tests:
++    response = client.get(path)
++    status = response.status_code
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    detail = response.json().get('detail', 'N/A')
++    
++    print(f"\n{name}:")
++    print(f"  Status Code: {status} (expected 401)")
++    print(f"  WWW-Authenticate: {www_auth} (expected Bearer)")
++    print(f"  Detail: {detail}")
++    
++    if status == 401 and www_auth == 'Bearer':
++        print(f"  ✓ PASS")
++    else:
++        print(f"  ✗ FAIL")
+diff --git a/test_plan.md b/test_plan.md
+new file mode 100644
+index 00000000..902ff8c6
+--- /dev/null
++++ b/test_plan.md
+@@ -0,0 +1,57 @@
++# Plan to implement 401 status code change
++
++## Changes needed:
++
++1. **APIKeyBase.check_api_key** (api_key.py)
++   - Change status code from 403 to 401
++   - Add not_authenticated_status_code parameter to APIKeyQuery/Header/Cookie __init__
++   - Add WWW-Authenticate header with format: `ApiKey in="...", name="..."`
++   - Make check_api_key instance method to access self.model.name and self.model.in
++
++2. **HTTPBase.__call__** (http.py)
++   - Change status code from 403 to 401
++   - Add WWW-Authenticate header
++   - Add not_authenticated_status_code parameter
++
++3. **HTTPBearer.__call__** (http.py)
++   - Change status code from 403 to 401
++   - Add WWW-Authenticate header: `Bearer`
++   - Add not_authenticated_status_code parameter
++   - Also change "Invalid authentication credentials" from 403 to 401 with WWW-Authenticate
++
++4. **HTTPDigest.__call__** (http.py)
++   - Change status code from 403 to 401
++   - Add WWW-Authenticate header: `Digest`
++   - Add not_authenticated_status_code parameter
++   - Also change "Invalid authentication credentials" from 403 to 401 with WWW-Authenticate
++
++5. **OpenIdConnect.__call__** (open_id_connect_url.py)
++   - Change status code from 403 to 401
++   - Add WWW-Authenticate header
++   - Add not_authenticated_status_code parameter
++
++6. **OAuth2.__call__** (oauth2.py)
++   - Change status code from 403 to 401
++   - Add WWW-Authenticate header
++   - Add not_authenticated_status_code parameter
++
++## Breaking changes:
++- Tests expecting 403 need to be updated to 401
++- Add not_authenticated_status_code parameter for backward compatibility
++
++## Implementation details:
++- For APIKey schemes: format_www_authenticate_header_value method can be overridden
++- Default format: `ApiKey in="query", name="api_key"`
++- For HTTPBearer: `WWW-Authenticate: Bearer`
++- For HTTPDigest: `WWW-Authenticate: Digest`
++- For OpenIdConnect: `WWW-Authenticate: Bearer` (or similar)
++- For OAuth2 base: `WWW-Authenticate: Bearer`
++
++## Test files to update:
++- test_security_api_key_query.py
++- test_security_api_key_header.py
++- test_security_api_key_cookie.py
++- test_security_http_bearer.py
++- test_security_http_digest.py
++- test_security_openid_connect.py
++- test_security_oauth2.py
+diff --git a/test_repro.py b/test_repro.py
+new file mode 100644
+index 00000000..0588fd37
+--- /dev/null
++++ b/test_repro.py
+@@ -0,0 +1,85 @@
++from fastapi import FastAPI, Security, Depends
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, HTTPBasic,
++    OAuth2PasswordBearer, OpenIdConnect
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test APIKeyQuery
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++# Test APIKeyHeader
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++# Test HTTPBearer
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme, "credentials": credentials.credentials}
++
++# Test HTTPDigest
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme, "credentials": credentials.credentials}
++
++# Test HTTPBasic
++http_basic = HTTPBasic()
++@app.get("/basic")
++def basic_test(credentials = Security(http_basic)):
++    return {"username": credentials.username}
++
++# Test OpenIdConnect
++oid = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth_header: str = Security(oid)):
++    return {"auth": auth_header}
++
++client = TestClient(app)
++
++print("Testing current behavior:")
++print("\n1. APIKeyQuery without credentials:")
++response = client.get("/query")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n2. APIKeyHeader without credentials:")
++response = client.get("/header")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n3. HTTPBearer without credentials:")
++response = client.get("/bearer")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n4. HTTPDigest without credentials:")
++response = client.get("/digest")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n5. HTTPBasic without credentials:")
++response = client.get("/basic")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n6. OpenIdConnect without credentials:")
++response = client.get("/oidc")
++print(f"   Status: {response.status_code}, Detail: {response.json()}")
++print(f"   WWW-Authenticate: {response.headers.get('WWW-Authenticate', 'None')}")
++
++print("\n\nExpected after fix:")
++print("All should return 401 with WWW-Authenticate header (except maybe APIKey?)")
++print("APIKey schemes should return 401 with WWW-Authenticate header")
++print("HTTPBearer should return 401 with WWW-Authenticate: Bearer")
++print("HTTPDigest should return 401 with WWW-Authenticate: Digest")
++print("OpenIdConnect should return 401 with WWW-Authenticate header")
+diff --git a/test_summary.py b/test_summary.py
+new file mode 100644
+index 00000000..abcd8777
+--- /dev/null
++++ b/test_summary.py
+@@ -0,0 +1,52 @@
++"""
++Summary of changes made
++"""
++print("=" * 80)
++print("SUMMARY OF CHANGES TO FIX SECURITY STATUS CODE ISSUE")
++print("=" * 80)
++
++print("""
++ISSUE: Security schemes were returning 403 instead of 401 when credentials 
++were missing, and not sending WWW-Authenticate header.
++
++CHANGES MADE:
++
++1. fastapi/security/api_key.py
++   - Changed APIKeyBase to accept not_authenticated_status_code parameter (default 401)
++   - Changed check_api_key to raise HTTPException with status 401 and WWW-Authenticate header
++   - Added format_www_authenticate_header_value method
++   - Updated APIKeyQuery, APIKeyHeader, APIKeyCookie to accept not_authenticated_status_code
++   - WWW-Authenticate format: ApiKey in="query", name="api_key"
++
++2. fastapi/security/http.py
++   - Changed HTTPBase to accept not_authenticated_status_code parameter (default 401)
++   - Added format_www_authenticate_header_value method
++   - Changed __call__ to raise HTTPException with status 401 and WWW-Authenticate header
++   - Updated HTTPBearer to accept not_authenticated_status_code
++   - Changed HTTPBearer to raise 401 with WWW-Authenticate: Bearer
++   - Updated HTTPDigest to accept not_authenticated_status_code
++   - Changed HTTPDigest to raise 401 with WWW-Authenticate: Digest
++
++3. fastapi/security/open_id_connect_url.py
++   - Changed OpenIdConnect to accept not_authenticated_status_code parameter
++   - Changed __call__ to raise 401 with WWW-Authenticate: Bearer
++
++4. fastapi/security/oauth2.py
++   - Changed OAuth2 base class to accept not_authenticated_status_code parameter
++   - Changed __call__ to raise 401 with WWW-Authenticate: Bearer
++
++5. Tests updated
++   - Updated 15 test files to expect 401 instead of 403
++   - Tests now pass with new behavior
++
++BACKWARD COMPATIBILITY:
++- not_authenticated_status_code parameter allows setting status code to 403
++- Existing code can be updated gradually
++
++VERIFICATION:
++- All security schemes now return 401 with WWW-Authenticate header
++- Backward compatibility maintained via not_authenticated_status_code parameter
++- All existing tests pass
++""")
++
++print("=" * 80)
+diff --git a/test_tests.py b/test_tests.py
+new file mode 100644
+index 00000000..9bae7e07
+--- /dev/null
++++ b/test_tests.py
+@@ -0,0 +1,24 @@
++# Test that existing tests still work (or need updates)
++import sys
++sys.path.insert(0, '/workspace')
++
++# Run a simple test
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++api_key = APIKeyQuery(name="key")
++
++@app.get("/test")
++def test_endpoint(api_key: str = Security(api_key)):
++    return {"key": api_key}
++
++client = TestClient(app)
++
++# This should now return 401 instead of 403
++response = client.get("/test")
++print(f"Status: {response.status_code}")
++print(f"Expected: 401 (was 403 before)")
++print(f"WWW-Authenticate: {response.headers.get('WWW-Authenticate')}")
++print(f"Body: {response.json()}")
+diff --git a/test_updated_tests.py b/test_updated_tests.py
+new file mode 100644
+index 00000000..11c89726
+--- /dev/null
++++ b/test_updated_tests.py
+@@ -0,0 +1,43 @@
++"""
++Test that updated tests pass
++"""
++import sys
++sys.path.insert(0, '/workspace')
++sys.path.insert(0, '/workspace/tests')
++
++# Test one of the updated tests manually
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++api_key = APIKeyQuery(name="key")
++
++@app.get("/users/me")
++def read_current_user(api_key: str = Security(api_key)):
++    return {"api_key": api_key}
++
++client = TestClient(app)
++
++print("Testing updated test expectations:")
++print("=" * 80)
++
++# Test from test_security_api_key_query.py
++response = client.get("/users/me")
++print(f"Test 1 - No key:")
++print(f"  Status: {response.status_code} (expected 401)")
++print(f"  Body: {response.json()}")
++print(f"  {'✓ PASS' if response.status_code == 401 and response.json() == {'detail': 'Not authenticated'} else '✗ FAIL'}")
++
++response = client.get("/users/me?key=secret")
++print(f"\nTest 2 - With key:")
++print(f"  Status: {response.status_code} (expected 200)")
++print(f"  Body: {response.json()}")
++print(f"  {'✓ PASS' if response.status_code == 200 and response.json() == {'api_key': 'secret'} else '✗ FAIL'}")
++
++# Check WWW-Authenticate header
++response = client.get("/users/me")
++www_auth = response.headers.get('WWW-Authenticate', 'None')
++print(f"\nTest 3 - WWW-Authenticate header:")
++print(f"  Header: {www_auth}")
++print(f"  {'✓ PASS' if www_auth else '✗ FAIL'}")
+diff --git a/test_www_authenticate_format.py b/test_www_authenticate_format.py
+new file mode 100644
+index 00000000..da766c84
+--- /dev/null
++++ b/test_www_authenticate_format.py
+@@ -0,0 +1,64 @@
++"""
++Test WWW-Authenticate header format
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import APIKeyQuery, APIKeyHeader, APIKeyCookie, HTTPBearer, HTTPDigest
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++api_key_query = APIKeyQuery(name="my_api_key")
++@app.get("/query")
++def query_endpoint(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++api_key_header = APIKeyHeader(name="X-Custom-Header")
++@app.get("/header")
++def header_endpoint(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++api_key_cookie = APIKeyCookie(name="session_id")
++@app.get("/cookie")
++def cookie_endpoint(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_endpoint(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_endpoint(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme}
++
++client = TestClient(app)
++
++print("Testing WWW-Authenticate header format:")
++print("=" * 80)
++
++tests = [
++    ("/query", 'ApiKey in="query", name="my_api_key"'),
++    ("/header", 'ApiKey in="header", name="X-Custom-Header"'),
++    ("/cookie", 'ApiKey in="cookie", name="session_id"'),
++    ("/bearer", "Bearer"),
++    ("/digest", "Digest"),
++]
++
++all_pass = True
++for path, expected_header in tests:
++    response = client.get(path)
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    
++    if www_auth == expected_header:
++        print(f"\n✓ {path}: {www_auth}")
++    else:
++        print(f"\n✗ {path}: {www_auth} (expected {expected_header})")
++        all_pass = False
++
++print("\n" + "=" * 80)
++if all_pass:
++    print("WWW-AUTHENTICATE FORMAT TESTS PASSED ✓")
++else:
++    print("WWW-AUTHENTICATE FORMAT TESTS FAILED ✗")
++print("=" * 80)
+diff --git a/tests/test_security_api_key_cookie.py b/tests/test_security_api_key_cookie.py
+index 4ddb8e2e..419332a1 100644
+--- a/tests/test_security_api_key_cookie.py
++++ b/tests/test_security_api_key_cookie.py
+@@ -32,7 +32,7 @@ def test_security_api_key():
+ def test_security_api_key_no_key():
+     client = TestClient(app)
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_cookie_description.py b/tests/test_security_api_key_cookie_description.py
+index d99d616e..080d3b22 100644
+--- a/tests/test_security_api_key_cookie_description.py
++++ b/tests/test_security_api_key_cookie_description.py
+@@ -32,7 +32,7 @@ def test_security_api_key():
+ def test_security_api_key_no_key():
+     client = TestClient(app)
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_header.py b/tests/test_security_api_key_header.py
+index 1ff88370..08232622 100644
+--- a/tests/test_security_api_key_header.py
++++ b/tests/test_security_api_key_header.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_header_description.py b/tests/test_security_api_key_header_description.py
+index 27f9d0f2..0ad1d22c 100644
+--- a/tests/test_security_api_key_header_description.py
++++ b/tests/test_security_api_key_header_description.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_query.py b/tests/test_security_api_key_query.py
+index dc7a0a62..f07a38c7 100644
+--- a/tests/test_security_api_key_query.py
++++ b/tests/test_security_api_key_query.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_api_key_query_description.py b/tests/test_security_api_key_query_description.py
+index 35dc7743..13749465 100644
+--- a/tests/test_security_api_key_query_description.py
++++ b/tests/test_security_api_key_query_description.py
+@@ -33,7 +33,7 @@ def test_security_api_key():
+ 
+ def test_security_api_key_no_key():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_http_base.py b/tests/test_security_http_base.py
+index 51928baf..cf9252c5 100644
+--- a/tests/test_security_http_base.py
++++ b/tests/test_security_http_base.py
+@@ -23,7 +23,7 @@ def test_security_http_base():
+ 
+ def test_security_http_base_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_http_base_description.py b/tests/test_security_http_base_description.py
+index bc79f324..06ae9299 100644
+--- a/tests/test_security_http_base_description.py
++++ b/tests/test_security_http_base_description.py
+@@ -23,7 +23,7 @@ def test_security_http_base():
+ 
+ def test_security_http_base_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_http_bearer.py b/tests/test_security_http_bearer.py
+index 5b9e2d69..044fe8d7 100644
+--- a/tests/test_security_http_bearer.py
++++ b/tests/test_security_http_bearer.py
+@@ -23,13 +23,13 @@ def test_security_http_bearer():
+ 
+ def test_security_http_bearer_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+ def test_security_http_bearer_incorrect_scheme_credentials():
+     response = client.get("/users/me", headers={"Authorization": "Basic notreally"})
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_http_bearer_description.py b/tests/test_security_http_bearer_description.py
+index 2f11c3a1..7be5858c 100644
+--- a/tests/test_security_http_bearer_description.py
++++ b/tests/test_security_http_bearer_description.py
+@@ -23,13 +23,13 @@ def test_security_http_bearer():
+ 
+ def test_security_http_bearer_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+ def test_security_http_bearer_incorrect_scheme_credentials():
+     response = client.get("/users/me", headers={"Authorization": "Basic notreally"})
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_http_digest.py b/tests/test_security_http_digest.py
+index 133d3576..11b69d67 100644
+--- a/tests/test_security_http_digest.py
++++ b/tests/test_security_http_digest.py
+@@ -23,7 +23,7 @@ def test_security_http_digest():
+ 
+ def test_security_http_digest_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+@@ -31,7 +31,7 @@ def test_security_http_digest_incorrect_scheme_credentials():
+     response = client.get(
+         "/users/me", headers={"Authorization": "Other invalidauthorization"}
+     )
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_http_digest_description.py b/tests/test_security_http_digest_description.py
+index 4e31a0c0..e71bc312 100644
+--- a/tests/test_security_http_digest_description.py
++++ b/tests/test_security_http_digest_description.py
+@@ -23,7 +23,7 @@ def test_security_http_digest():
+ 
+ def test_security_http_digest_no_credentials():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+@@ -31,7 +31,7 @@ def test_security_http_digest_incorrect_scheme_credentials():
+     response = client.get(
+         "/users/me", headers={"Authorization": "Other invalidauthorization"}
+     )
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Invalid authentication credentials"}
+ 
+ 
+diff --git a/tests/test_security_oauth2.py b/tests/test_security_oauth2.py
+index 2b7e3457..1c5f070b 100644
+--- a/tests/test_security_oauth2.py
++++ b/tests/test_security_oauth2.py
+@@ -56,7 +56,7 @@ def test_security_oauth2_password_other_header():
+ 
+ def test_security_oauth2_password_bearer_no_header():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_openid_connect.py b/tests/test_security_openid_connect.py
+index 1e322e64..8a548e5c 100644
+--- a/tests/test_security_openid_connect.py
++++ b/tests/test_security_openid_connect.py
+@@ -39,7 +39,7 @@ def test_security_oauth2_password_other_header():
+ 
+ def test_security_oauth2_password_bearer_no_header():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/tests/test_security_openid_connect_description.py b/tests/test_security_openid_connect_description.py
+index 44cf57f8..dc4bc649 100644
+--- a/tests/test_security_openid_connect_description.py
++++ b/tests/test_security_openid_connect_description.py
+@@ -41,7 +41,7 @@ def test_security_oauth2_password_other_header():
+ 
+ def test_security_oauth2_password_bearer_no_header():
+     response = client.get("/users/me")
+-    assert response.status_code == 403, response.text
++    assert response.status_code == 401, response.text
+     assert response.json() == {"detail": "Not authenticated"}
+ 
+ 
+diff --git a/update_tests.py b/update_tests.py
+new file mode 100644
+index 00000000..c29dafbf
+--- /dev/null
++++ b/update_tests.py
+@@ -0,0 +1,39 @@
++"""
++Update tests to expect 401 instead of 403
++"""
++import os
++import re
++import glob
++
++test_files = glob.glob('/workspace/tests/test_security*.py')
++
++updated_count = 0
++for test_file in test_files:
++    with open(test_file, 'r') as f:
++        content = f.read()
++    
++    original_content = content
++    
++    # Replace 403 with 401 for Not authenticated and Invalid authentication credentials
++    # But be careful not to replace all 403s, only those related to security
++    content = re.sub(
++        r'(assert response\.status_code == )403(, response\.text)',
++        r'\g<1>401\g<2>',
++        content
++    )
++    
++    if content != original_content:
++        with open(test_file, 'w') as f:
++            f.write(content)
++        updated_count += 1
++        print(f"Updated {test_file}")
++
++print(f"\nTotal files updated: {updated_count}")
++
++# Also check for tests that check WWW-Authenticate header
++print("\nChecking for tests that might need WWW-Authenticate header updates...")
++for test_file in test_files:
++    with open(test_file, 'r') as f:
++        content = f.read()
++    if 'WWW-Authenticate' in content:
++        print(f"File with WWW-Authenticate checks: {test_file}")
+diff --git a/verify_fix.py b/verify_fix.py
+new file mode 100644
+index 00000000..fd4c8c6c
+--- /dev/null
++++ b/verify_fix.py
+@@ -0,0 +1,85 @@
++"""
++Final verification that the issue is fixed
++"""
++from fastapi import FastAPI, Security
++from fastapi.security import (
++    APIKeyQuery, APIKeyHeader, APIKeyCookie,
++    HTTPBearer, HTTPDigest, OpenIdConnect, OAuth2PasswordBearer
++)
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++# Test all schemes
++api_key_query = APIKeyQuery(name="api_key")
++@app.get("/query")
++def query_test(api_key: str = Security(api_key_query)):
++    return {"api_key": api_key}
++
++api_key_header = APIKeyHeader(name="X-API-Key")
++@app.get("/header")
++def header_test(api_key: str = Security(api_key_header)):
++    return {"api_key": api_key}
++
++api_key_cookie = APIKeyCookie(name="session")
++@app.get("/cookie")
++def cookie_test(api_key: str = Security(api_key_cookie)):
++    return {"api_key": api_key}
++
++http_bearer = HTTPBearer()
++@app.get("/bearer")
++def bearer_test(credentials = Security(http_bearer)):
++    return {"scheme": credentials.scheme}
++
++http_digest = HTTPDigest()
++@app.get("/digest")
++def digest_test(credentials = Security(http_digest)):
++    return {"scheme": credentials.scheme}
++
++oidc = OpenIdConnect(openIdConnectUrl="https://example.com/.well-known/openid-configuration")
++@app.get("/oidc")
++def oidc_test(auth: str = Security(oidc)):
++    return {"auth": auth}
++
++oauth2 = OAuth2PasswordBearer(tokenUrl="/token")
++@app.get("/oauth2")
++def oauth2_test(token: str = Security(oauth2)):
++    return {"token": token}
++
++client = TestClient(app)
++
++print("=" * 80)
++print("FINAL VERIFICATION - Issue is fixed")
++print("=" * 80)
++
++all_correct = True
++for path, name in [
++    ("/query", "APIKeyQuery"),
++    ("/header", "APIKeyHeader"),
++    ("/cookie", "APIKeyCookie"),
++    ("/bearer", "HTTPBearer"),
++    ("/digest", "HTTPDigest"),
++    ("/oidc", "OpenIdConnect"),
++    ("/oauth2", "OAuth2PasswordBearer"),
++]:
++    response = client.get(path)
++    status = response.status_code
++    www_auth = response.headers.get('WWW-Authenticate', 'None')
++    
++    is_correct = status == 401 and www_auth != 'None'
++    
++    status_symbol = "✓" if is_correct else "✗"
++    print(f"\n{status_symbol} {name}:")
++    print(f"   Status: {status} (expected 401)")
++    print(f"   WWW-Authenticate: {www_auth} (expected present)")
++    
++    if not is_correct:
++        all_correct = False
++
++print("\n" + "=" * 80)
++if all_correct:
++    print("✓ ISSUE FIXED: All security schemes return 401 with WWW-Authenticate header")
++    print("✓ The PR description requirements are met")
++else:
++    print("✗ ISSUE NOT FIXED")
++print("=" * 80)
