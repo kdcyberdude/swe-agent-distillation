@@ -8,8 +8,10 @@ Tools for small/large Gemma SFT, complete-cycle GRPO experiments, and measuremen
 | --- | --- |
 | `prepare.py`, `prepare_varying.py` | Freeze admitted external SFT fixtures with exact tokenizer and target-mask checks |
 | `sft.py` | Small/large SFT runs, profiling, and optional adapter/quality readouts |
-| `small_sft_run.py`, `small_sft_attention.py`, `small_sft_attention_cache.py` | Resident E2B natural-32K SFT with opt-in native-forward/window-backward attention and selective output caching; see [usage and qualification](small_sft_README.md) |
+| `small_sft_run.py`, `small_sft_*attention*.py`, `small_sft_mlp_replay.py`, `small_sft_rmsnorm.py` | Resident E2B natural-32K SFT; opt-in optimized/global-cache7 recipe sustains41.45% useful MFU, with every minute above40%; see [usage and qualification](small_sft_README.md) |
 | `small_sft_readout.py` | Validate closed small-SFT600 evidence, common-window counters/energy, and matched held-out checkpoint provenance |
+| `small_sft_mixed_run.py`, `small_sft_mixed_readout.py` | Opt-in E2B FP16 frozen MLP/BF16 state: sustains 50.64% BF16-reference MFU with every minute above 50%, versus 38.90% precision-normalized efficiency; see [arithmetic, quality and whole-job evidence](small_sft_README.md) |
+| `small_sft_bf16_balanced_run.py`, `small_sft_bf16_balanced_readout.py`, `small_sft_bf16_balanced_job_readout.py` | BF16/F32 E2B natural32K/rank32 SFT: **50.72% useful MFU over600s**, every minute above50%, both matched17 NLL seeds pass; cold job115.77s versus132.23s with10.56–10.63% less six-board energy. See [runtime and qualification](small_sft_README.md). |
 | `run.py` | Bounded launch wrapper with source snapshots, GPU leases, and telemetry |
 | `gpu_queue.py` | Lease-aware admission and prepared bounded experiment dispatch |
 | `large_sft_run.py`, `large_sft_attention.py` | Queued natural-32K large SFT experiments with original or opt-in fused attention |

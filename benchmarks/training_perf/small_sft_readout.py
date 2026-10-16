@@ -58,7 +58,9 @@ class Evidence:
 
     def job(self, directory):
         directory = Path(directory).resolve()
-        require(directory.is_relative_to(ROOT), 'Queue evidence must be ROOT-local')
+        queue = (ROOT / 'benchmarks/results/training_perf/gpu_queue/jobs').resolve()
+        require(directory.is_relative_to(ROOT) or directory.is_relative_to(queue),
+                'Queue evidence must be ROOT-local or in its configured artifact queue')
         manifest, launch, receipt = [self.read(directory / name) for name in ('job.json', 'launch.json', 'receipt.json')]
         require(receipt['exit_code'] == 0 and not receipt.get('timed_out') and receipt.get('finished_utc')
                 and manifest['label'] == launch.get('label', manifest['label']) == receipt['label']

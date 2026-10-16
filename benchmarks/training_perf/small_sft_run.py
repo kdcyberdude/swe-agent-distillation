@@ -1,4 +1,4 @@
-"""Bounded resident E2B32K SFT; hybrid/cache16 remains experimental and opt-in."""
+"""Bounded resident E2B32K SFT with opt-in qualified attention recipes."""
 from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 import argparse
@@ -44,9 +44,16 @@ def write(path, value):
 
 
 @contextmanager
-def local_window(torch, gemma):
+def local_window(torch, gemma, candidate="hybrid"):
     """Only the fixed unpadded causal512 fixture may use this binding."""
-    operation = load(HERE / "small_sft_attention.py", "small_sft_attention")
+    operation = load(HERE / ("small_sft_flash_attention.py" if candidate in ("fused", "bmm", "optimized")
+                             else "small_sft_overlap_attention.py" if candidate == "overlap"
+                             else "small_sft_attention.py"), "small_sft_attention")
+    global_attention = (load(HERE / "small_sft_score_attention.py", "small_sft_score_attention").create(torch, enabled=True)
+        if candidate == "optimized" else load(HERE / "small_sft_bmm_attention.py", "small_sft_bmm_attention").create(torch, enabled=True)
+        if candidate == "bmm" else load(HERE / "small_sft_global_attention.py", "small_sft_global_attention").create(
+        torch, splits=8 if torch.cuda.get_device_capability()[0] == 8 else 20 if candidate == "fused" else None,
+        enabled=True) if candidate in ("overlap", "fused", "bmm", "optimized") else None)
     registry = gemma.ALL_ATTENTION_FUNCTIONS
     original = registry["sdpa"]
     if "sdpa" in registry._local_mapping:
@@ -57,6 +64,12 @@ def local_window(torch, gemma):
         kind = "local" if module.is_sliding else "global"
         calls[kind] += 1
         if kind == "global":
+            if global_attention is not None:
+                if (attention_mask is not None or module.head_dim != 512 or not module.is_causal
+                        or dropout != 0 or scaling != 1.0 or kwargs.get("softcap") is not None
+                        or kwargs.get("position_bias") is not None or kwargs.get("output_attentions", False)):
+                    raise ValueError("Only the fixed unpadded global causal attention contract is supported")
+                return global_attention(query, key, value), None
             return original(module, query, key, value, attention_mask, dropout=dropout, scaling=scaling, **kwargs)
         if (module.head_dim != 256 or module.sliding_window != 512 or not module.is_causal
                 or dropout != 0 or scaling != 1.0 or kwargs.get("softcap") is not None
@@ -78,16 +91,16 @@ def local_window(torch, gemma):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--candidate", choices=("baseline", "hybrid"), default="baseline")
-    parser.add_argument("--attention-cache", action="store_true", help="Cache native outputs for the hybrid candidate's last sixteen local layers")
+    parser.add_argument("--candidate", choices=("baseline", "hybrid", "overlap", "fused", "bmm", "optimized"), default="baseline")
+    parser.add_argument("--attention-cache", action="store_true", help="Fused caches seven global outputs; hybrid/overlap also cache sixteen local outputs")
     parser.add_argument("--repeats", type=int, default=1)
     parser.add_argument("--profile", action="store_true")
     parser.add_argument("--profile-rank", type=int, default=2)
     args = parser.parse_args()
     if not 1 <= args.repeats <= 32 or not 0 <= args.profile_rank < 6:
         parser.error("Use 1–32 measured updates and a profile rank from 0–5")
-    if args.attention_cache and args.candidate != "hybrid":
-        parser.error("The selective attention cache requires --candidate hybrid")
+    if args.attention_cache and args.candidate == "baseline":
+        parser.error("The selective attention cache requires --candidate hybrid, overlap, fused, bmm or optimized")
     sys.path[:0] = [str(PERF), str(RESEARCH), str(ROOT / "benchmarks")]
     from gpu_queue import UUIDS
     rank = int(os.environ.get("LOCAL_RANK", -1))
@@ -109,10 +122,20 @@ def main():
     source = PERF / "sft.py"
     chunks_path = RESEARCH / "baseline32k-small-sft-mlp-chunks-v1.py"
     sources = [Path(__file__), source, chunks_path, INPUTS]
-    if args.candidate != "baseline":
+    if args.candidate in ("overlap", "fused", "bmm", "optimized"):
+        sources.extend([HERE / ("small_sft_flash_attention.py" if args.candidate in ("fused", "bmm", "optimized")
+                                else "small_sft_overlap_attention.py"), HERE / ("small_sft_score_attention.py"
+                                    if args.candidate == "optimized" else "small_sft_bmm_attention.py"
+                                    if args.candidate == "bmm" else "small_sft_global_attention.py")])
+        if args.candidate in ("fused", "bmm", "optimized"):
+            sources.append(HERE / "small_sft_rmsnorm.py")
+    elif args.candidate != "baseline":
         sources.append(HERE / "small_sft_attention.py")
+    if args.candidate == "optimized":
+        sources.extend([HERE / "small_sft_mlp_replay.py", HERE / "small_sft_bmm_attention.py"])
     if args.attention_cache:
-        sources.append(HERE / "small_sft_attention_cache.py")
+        sources.append(HERE / ("small_sft_attention_cache23.py" if args.candidate in ("overlap", "fused", "bmm", "optimized")
+                               else "small_sft_attention_cache.py"))
     write(output / f"rank{rank}.runner.json", {
         "started_utc": datetime.now(timezone.utc).isoformat(), "rank": rank, "pid": os.getpid(),
         "candidate": args.candidate,
@@ -144,12 +167,20 @@ def main():
                 "--attention", "sdpa", "--activation-storage", "gpu", "--checkpoint-cache", "none"]
     if args.profile:
         sys.argv += ["--profile", "--profile-rank", str(args.profile_rank), "--profile-repetition", "1"]
-    candidate = local_window(torch, gemma) if args.candidate != "baseline" else nullcontext(None)
-    cache = (load(HERE / "small_sft_attention_cache.py", "sft_mfu_attention_cache").binding(
-                 torch, gemma, enabled=True, local_layer_count=16, max_output_bytes=2300 * 2**20)
+    candidate = (local_window(torch, gemma, args.candidate) if args.candidate in ("overlap", "fused", "bmm", "optimized")
+                 else local_window(torch, gemma) if args.candidate != "baseline" else nullcontext(None))
+    cache = (load(HERE / ("small_sft_attention_cache23.py" if args.candidate in ("overlap", "fused", "bmm", "optimized")
+                          else "small_sft_attention_cache.py"), "sft_mfu_attention_cache").binding(
+                 torch, gemma, enabled=True, local_layer_count=0 if args.candidate in ("fused", "bmm", "optimized") else 16,
+                 max_output_bytes=(2000 if args.candidate in ("fused", "bmm", "optimized") else 4200 if args.candidate == "overlap" else 2300) * 2**20)
              if args.attention_cache else nullcontext(None))
+    normalizer = (load(HERE / "small_sft_rmsnorm.py", "small_sft_rmsnorm").binding(torch, gemma, enabled=True)
+                  if args.candidate in ("fused", "bmm", "optimized") else nullcontext(None))
+    chunks_scope = nullcontext(None) if args.candidate == "optimized" else chunks.binding(torch, gemma, enabled=True)
+    mlp = (load(HERE / "small_sft_mlp_replay.py", "small_sft_mlp_replay").binding(torch, gemma, enabled=True)
+           if args.candidate == "optimized" else nullcontext(None))
     try:
-        with chunks.binding(torch, gemma, enabled=True), candidate as calls, cache as cache_metadata:
+        with chunks_scope, candidate as calls, cache as cache_metadata, normalizer, mlp as mlp_metadata:
             native.main()
         if cache_metadata is not None and (cache_metadata["cached_output_bytes"] != 0
                 or not cache_metadata["cached_forward_calls"]
@@ -158,7 +189,8 @@ def main():
         if rank == 0 and sum(path.stat().st_size for path in output.rglob("*") if path.is_file()) > output_budget:
             raise RuntimeError("Retained run output exceeded its declared bound")
         write(output / f"rank{rank}.runner-complete.json", {"rank": rank, "candidate": args.candidate,
-              "attention_calls": calls, "attention_cache": cache_metadata})
+              "attention_calls": calls, "attention_cache": cache_metadata,
+              "mlp_replay": {k: v for k, v in mlp_metadata.items() if k != "outputs"} if mlp_metadata is not None else None})
     finally:
         signal.alarm(0)
         if torch.distributed.is_initialized():

@@ -33,6 +33,23 @@ def make_job(root, label, sources, command, gpus):
     return job
 
 
+def test_evidence_accepts_configured_queue_symlink_and_rejects_other_artifacts(tmp_path, monkeypatch):
+    root, artifacts = tmp_path / 'root', tmp_path / 'nvme'
+    root.mkdir()
+    artifacts.mkdir()
+    monkeypatch.setattr(readout, 'ROOT', root)
+    job = make_job(root, 'closed', {Path('worker.py'): b'closed source'}, ['python', 'worker.py'], [2])
+    destination = artifacts / 'training_perf/gpu_queue/jobs/closed'
+    destination.parent.mkdir(parents=True)
+    job.rename(destination)
+    (root / 'benchmarks').mkdir()
+    (root / 'benchmarks/results').symlink_to(artifacts, target_is_directory=True)
+    manifest, _, _ = readout.Evidence().job(root / 'benchmarks/results/training_perf/gpu_queue/jobs/closed')
+    assert manifest['label'] == 'closed'
+    with pytest.raises(ValueError, match='configured artifact queue'):
+        readout.Evidence().job(artifacts / 'unrelated')
+
+
 def retained(tmp_path, monkeypatch, version=2):
     group_size = {2: 5, 3: 2}[version]
     records_per_update = 2 + 3 * ((35 + group_size - 1) // group_size)

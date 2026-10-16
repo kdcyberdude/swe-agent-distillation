@@ -106,7 +106,7 @@ def test_rejects_invalid_run_before_loading_framework(monkeypatch, tmp_path, opt
     assert error.value.code == 2
 
 
-@pytest.mark.parametrize('candidate,cache', [('baseline', False), ('hybrid', False), ('hybrid', True)])
+@pytest.mark.parametrize('candidate,cache', [('baseline', False), ('hybrid', False), ('hybrid', True), ('overlap', False), ('overlap', True), ('fused', False), ('fused', True), ('bmm', False), ('bmm', True), ('optimized', False), ('optimized', True)])
 def test_default_and_optin_selection_then_fixture_checksum_guard(monkeypatch, tmp_path, candidate, cache):
     selected = []
     original = runner.argparse.ArgumentParser.parse_args
@@ -143,3 +143,63 @@ def test_write_does_not_overwrite_receipt(tmp_path):
     with pytest.raises(FileExistsError):
         runner.write(destination, {'candidate': 'hybrid'})
     assert destination.read_bytes() == original
+
+
+@pytest.mark.parametrize('capability,expected', [((8, 9), 8), ((12, 0), None)])
+@pytest.mark.parametrize('candidate', ['overlap', 'fused'])
+def test_overlap_dispatch_preserves_mask_and_selects_architecture_split(monkeypatch, capability, expected, candidate):
+    masks, selected_splits = [], []
+    def load(path, name):
+        if path.name == 'small_sft_global_attention.py':
+            def create(torch, *, splits, enabled):
+                assert enabled
+                selected_splits.append(splits)
+                return lambda *_args: 'global output'
+            return SimpleNamespace(create=create)
+        assert path.name == ('small_sft_flash_attention.py' if candidate == 'fused' else 'small_sft_overlap_attention.py')
+        def create(torch, *, mask, enabled):
+            assert enabled
+            masks.append(mask)
+            return lambda *_args: 'local output'
+        return SimpleNamespace(create=create)
+    monkeypatch.setattr(runner, 'load', load)
+    torch = SimpleNamespace(cuda=SimpleNamespace(get_device_capability=lambda: capability))
+    gemma = SimpleNamespace(ALL_ATTENTION_FUNCTIONS=Registry(lambda *_args, **_kwargs: None))
+    local = SimpleNamespace(is_sliding=True, head_dim=256, sliding_window=512, is_causal=True)
+    global_layer = SimpleNamespace(is_sliding=False, head_dim=512, is_causal=True)
+    query = SimpleNamespace(shape=(1, 8, 7, 256))
+    mask = SimpleNamespace(shape=(1, 1, 7, 7), requires_grad=False)
+    with runner.local_window(torch, gemma, candidate) as calls:
+        selected = gemma.ALL_ATTENTION_FUNCTIONS['sdpa']
+        assert selected(local, query, None, None, mask, scaling=1.) == ('local output', None)
+        assert selected(global_layer, None, None, None, None, scaling=1.) == ('global output', None)
+        with pytest.raises(ValueError, match='global causal'):
+            selected(global_layer, None, None, None, mask, scaling=1.)
+        assert masks == [mask] and selected_splits == [20 if candidate == 'fused' and expected is None else expected]
+        assert calls == {'local': 1, 'global': 2}
+    assert not gemma.ALL_ATTENTION_FUNCTIONS._local_mapping
+
+
+@pytest.mark.parametrize("candidate,provider", [("bmm", "small_sft_bmm_attention.py"), ("optimized", "small_sft_score_attention.py")])
+def test_bmm_dispatch_uses_native_primal_provider_and_flash_local(monkeypatch, candidate, provider):
+    loaded = []
+    def load(path, name):
+        loaded.append(path.name)
+        if path.name == provider:
+            return SimpleNamespace(create=lambda torch, *, enabled: lambda *_args: 'bmm global')
+        assert path.name == 'small_sft_flash_attention.py'
+        return SimpleNamespace(create=lambda torch, *, mask, enabled: lambda *_args: 'flash local')
+    monkeypatch.setattr(runner, 'load', load)
+    gemma = SimpleNamespace(ALL_ATTENTION_FUNCTIONS=Registry(lambda *_args, **_kwargs: None))
+    local = SimpleNamespace(is_sliding=True, head_dim=256, sliding_window=512, is_causal=True)
+    global_layer = SimpleNamespace(is_sliding=False, head_dim=512, is_causal=True)
+    query = SimpleNamespace(shape=(1, 8, 7, 256))
+    mask = SimpleNamespace(shape=(1, 1, 7, 7), requires_grad=False)
+    with runner.local_window(None, gemma, candidate):
+        selected = gemma.ALL_ATTENTION_FUNCTIONS['sdpa']
+        assert selected(local, query, None, None, mask, scaling=1.) == ('flash local', None)
+        assert selected(global_layer, None, None, None, None, scaling=1.) == ('bmm global', None)
+        with pytest.raises(ValueError, match='global causal'):
+            selected(global_layer, None, None, None, mask, scaling=1.)
+    assert loaded == ['small_sft_flash_attention.py', provider]
+    assert not gemma.ALL_ATTENTION_FUNCTIONS._local_mapping
