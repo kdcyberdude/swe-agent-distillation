@@ -1,0 +1,218 @@
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -109,6 +109,7 @@
+   TASK_RMS_NORM = 119,
+   TASK_LINEAR = 120,
+   TASK_IDENTITY = 121,
++  TASK_QWEN_ORIGINAL_FP8_N64 = 128,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- a/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
++++ b/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
+@@ -11,6 +11,9 @@
+ #include "multitoken_paged_attention.cuh"
+ #include "reduction.cuh"
+ #include "rmsnorm.cuh"
++#ifdef MPK_QWEN_ORIGINAL_FP8_N64
++#include "qwen_original_fp8.cuh"
++#endif
+ #include "rotary_embedding.cuh"
+ #include "silu_mul.cuh"
+ 
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -30,6 +30,7 @@
+   static TaskRegister *get_instance();
+   int register_embedding_task(threadblock::Graph const &bgraph,
+                               std::vector<int> const &params);
++  int register_qwen_original_fp8_n64_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+                             std::vector<int> const &params);
+   int register_rmsnorm_linear_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ #include "mirage/kernel/task_register.h"
++#include <stdexcept>
+ #include "mirage/kernel/operator.h"
+ #include "mirage/transpiler/utils.h"
+ 
+@@ -23,6 +24,45 @@
+ namespace tb = mirage::threadblock;
+ 
+ TaskRegister *TaskRegister::singleton = nullptr;
++
++// Raw-byte views preserve original E4M3 bits; original scales remain FP32.
++int TaskRegister::register_qwen_original_fp8_n64_task(
++    threadblock::Graph const &bgraph, std::vector<int> const &params) {
++  if (params.size()!=3 || params[0]!=5 || params[1]!=64
++      || (params[2]!=128 && params[2]!=17408) || bgraph.operators.size()!=5
++      || bgraph.block_dim.x!=128 || bgraph.block_dim.y!=1 || bgraph.block_dim.z!=1
++      || bgraph.grid_dim.x!=1 || bgraph.grid_dim.y!=1 || bgraph.grid_dim.z!=1)
++    throw std::runtime_error("Original Qwen FP8 N64 task params/arity/launch ABI");
++  const int k=params[2];
++  std::vector<tb::TBInputOp *> ops;
++  for (auto const &op:bgraph.operators) {
++    if(op->op_type!=type::TB_INPUT_OP) throw std::runtime_error("Original FP8 input descriptor required");
++    ops.push_back(static_cast<tb::TBInputOp *>(op));
++  }
++  const int rows[5]={5,64,5,1,5}, cols[5]={k,k,k/128,k/128,64};
++  for(int i=0;i<5;i++) {
++    auto const &d=ops[i]->dtensor;
++    const auto dtype=i<2 ? type::DT_UINT8 : (i<4 ? type::DT_FLOAT32 : type::DT_BFLOAT16);
++    if(d.num_dims!=2 || d.dim[0]!=rows[i] || d.dim[1]!=cols[i]
++        || d.stride[0]!=cols[i] || d.stride[1]!=1 || d.data_type!=dtype)
++      throw std::runtime_error("Original Qwen FP8 raw-byte/block128 layout changed");
++    if(i<4) {
++      auto const &out=ops[4]->dtensor;
++      if((d.base_guid ? d.base_guid : d.guid)==(out.base_guid ? out.base_guid : out.guid))
++        throw std::runtime_error("Original FP8 output must not alias inputs");
++    }
++  }
++  mirage::transpiler::CodeKeeper code;
++  code.inc_indent();
++  code.e("qwen_original_fp8_v5::projection_n64<5,"+std::to_string(k)+">(");
++  code.e(" static_cast<uint8_t const *>(task_desc->input_ptrs[0]),");
++  code.e(" static_cast<uint8_t const *>(task_desc->input_ptrs[1]),");
++  code.e(" static_cast<float const *>(task_desc->input_ptrs[2]),");
++  code.e(" static_cast<float const *>(task_desc->input_ptrs[3]),");
++  code.e(" static_cast<nv_bfloat16 *>(task_desc->output_ptrs[0]));");
++  return register_task_variant(TASK_QWEN_ORIGINAL_FP8_N64,code.to_string());
++}
++
+ 
+ TaskRegister::TaskRegister() {}
+ 
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -446,6 +446,9 @@
+     int variant_id =
+         task_register->register_embedding_task(customized->bgraph, params);
+     task_config[op] = std::make_tuple(2, 1, TASK_EMBEDDING, variant_id);
++  } else if (name == "qwen.original-fp8-block128-n64/v1") {
++    int variant_id=task_register->register_qwen_original_fp8_n64_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(4,1,TASK_QWEN_ORIGINAL_FP8_N64,variant_id);
+   } else if (name == "rmsnorm") {
+     int variant_id =
+         task_register->register_rmsnorm_task(customized->bgraph, params);
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -383,6 +383,9 @@
+     if profiling:
+         flags = flags + ["-DMPK_ENABLE_PROFILING"]
+ 
++    if getattr(mpk,"_qwen_original_fp8_n64",False):
++        flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
++        flags.append("-DMPK_QWEN_ORIGINAL_FP8_N64")
+     return common_cmd + specific_cmd + flags
+ 
+ 
+@@ -838,6 +841,27 @@
+         sizes_or_chunks may be an int (equal-size chunk count) or a list of
+         explicit sizes summing to `input.dim[dim]`."""
+         return self.kn_graph.split(input, sizes_or_chunks, dim)
++
++    def qwen_original_fp8_n64_layer(self, activation, weight, activation_scale, weight_scale, output):
++        if self.target_cc not in (89,120):
++            raise ValueError('Original Qwen FP8 task requires SM89 or SM120')
++        m,k=activation.shape
++        if m!=5 or k not in (128,17408):
++            raise ValueError('Qualified task preparation only covers M5 K128/fullK17408')
++        for tensor,shape,dtype,stride in [(activation,(m,k),uint8,(k,1)),
++                (weight,(64,k),uint8,(k,1)),(activation_scale,(m,k//128),float32,(k//128,1)),
++                (weight_scale,(1,k//128),float32,(k//128,1)),(output,(m,64),bfloat16,(64,1))]:
++            if tensor.shape!=shape or tensor.dtype!=dtype or tensor.stride!=stride:
++                raise ValueError('Original FP8 raw-byte/block128 shape, dtype or stride changed')
++        base=lambda t: getattr(t,'base_guid',0) or t.guid
++        if any(base(output)==base(t) for t in (activation,weight,activation_scale,weight_scale)):
++            raise ValueError('Original FP8 task output must not alias inputs')
++        self._qwen_original_fp8_n64=True
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (activation,weight,activation_scale,weight_scale,output):
++            tb.new_input(tensor,(-1,-1,-1),-1,True)
++        self.kn_graph.customized([activation,weight,activation_scale,weight_scale,output],tb)
++        self.kn_graph.register_task(tb,'qwen.original-fp8-block128-n64/v1',[m,64,k])
+ 
+     def embed_layer(
+         self,
+--- a/python/mirage/mpk/profiler_persistent.py
++++ b/python/mirage/mpk/profiler_persistent.py
+@@ -31,6 +31,7 @@
+     119: "TASK_RMS_NORM",
+     120: "TASK_LINEAR",
+     121: "TASK_IDENTITY",
++    128: "TASK_QWEN_ORIGINAL_FP8_N64",
+     150: "TASK_HOPPER_TASK_BEGIN",
+     151: "TASK_LINEAR_WITH_RESIDUAL_HOPPER",
+     152: "TASK_LINEAR_HOPPER",
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/qwen_original_fp8.cuh
+@@ -0,0 +1,65 @@
++// Original Qwen E4M3/block128 represented operands. CPU-prepared Task128 body.
++#pragma once
++#include <cstdint>
++#include <cuda_bf16.h>
++
++namespace qwen_original_fp8_v5 {
++__device__ __forceinline__ void mma_e4m3_k32(
++    const uint32_t a[4], const uint32_t b[2], float c[4]) {
++  asm volatile(
++      "mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
++      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};\n"
++      : "=f"(c[0]),"=f"(c[1]),"=f"(c[2]),"=f"(c[3])
++      : "r"(a[0]),"r"(a[1]),"r"(a[2]),"r"(a[3]),"r"(b[0]),"r"(b[1]),
++        "f"(c[0]),"f"(c[1]),"f"(c[2]),"f"(c[3]));
++}
++
++// One64-column output tile. K may span the entire original projection; input
++// scales[M,K/128] and weight scales[1,K/128] are original FP32 values. A tile
++// must lie wholly inside one original128-column weight-quantization group.
++// There is no quantization, dequantized-weight allocation, or TF32 arithmetic.
++template<int M,int K>
++__device__ __forceinline__ void projection_n64(
++    const uint8_t* activation, const uint8_t* weight,
++    const float* activation_scale, const float* weight_scale,
++    __nv_bfloat16* output) {
++  static_assert(M>0 && M<=16 && K>0 && K%128==0,"Original block128 projection");
++  const int warp=threadIdx.x/32,lane=threadIdx.x%32;
++  if(warp>=4)return;
++  const int group=lane/4,pair=lane%4;
++  constexpr int KG=K/128;
++  #pragma unroll
++  for(int subtile=0;subtile<2;++subtile){
++    float accumulated[4]={0.f,0.f,0.f,0.f};
++    #pragma unroll 1
++    for(int block=0;block<KG;++block){
++      float dot[4]={0.f,0.f,0.f,0.f};
++      #pragma unroll
++      for(int chunk=0;chunk<4;++chunk){
++        const int k=block*128+chunk*32+pair*4;
++        uint32_t a[4],b[2];
++        a[0]=group<M ? *reinterpret_cast<const uint32_t*>(activation+group*K+k) : 0;
++        a[1]=group+8<M ? *reinterpret_cast<const uint32_t*>(activation+(group+8)*K+k) : 0;
++        a[2]=group<M ? *reinterpret_cast<const uint32_t*>(activation+group*K+k+16) : 0;
++        a[3]=group+8<M ? *reinterpret_cast<const uint32_t*>(activation+(group+8)*K+k+16) : 0;
++        const int n=warp*16+subtile*8+group;
++        b[0]=*reinterpret_cast<const uint32_t*>(weight+n*K+k);
++        b[1]=*reinterpret_cast<const uint32_t*>(weight+n*K+k+16);
++        mma_e4m3_k32(a,b,dot);
++      }
++      // Actual retained native Triton PTX: mul(dot,As), then fma(*Bs,acc).
++      // Do not replace this with separately rounded second multiply and add.
++      const float sa0=group<M ? activation_scale[group*KG+block] : 0.f;
++      const float sa1=group+8<M ? activation_scale[(group+8)*KG+block] : 0.f;
++      const float sw=weight_scale[block];
++      accumulated[0]=__fmaf_rn(__fmul_rn(dot[0],sa0),sw,accumulated[0]);
++      accumulated[1]=__fmaf_rn(__fmul_rn(dot[1],sa0),sw,accumulated[1]);
++      accumulated[2]=__fmaf_rn(__fmul_rn(dot[2],sa1),sw,accumulated[2]);
++      accumulated[3]=__fmaf_rn(__fmul_rn(dot[3],sa1),sw,accumulated[3]);
++    }
++    const int n=warp*16+subtile*8+pair*2;
++    if(group<M){output[group*64+n]=__float2bfloat16_rn(accumulated[0]);output[group*64+n+1]=__float2bfloat16_rn(accumulated[1]);}
++    if(group+8<M){output[(group+8)*64+n]=__float2bfloat16_rn(accumulated[2]);output[(group+8)*64+n+1]=__float2bfloat16_rn(accumulated[3]);}
++  }
++}
++}  // namespace qwen_original_fp8_v5

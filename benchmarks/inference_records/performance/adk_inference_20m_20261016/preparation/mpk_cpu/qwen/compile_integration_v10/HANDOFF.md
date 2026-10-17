@@ -1,0 +1,11 @@
+# Actual Qwen Task128/guarded129 CPU integration
+
+After primary stage5 actualhostextensionPASS, approved symbolicCPU codegen passed in1.013s at605,937,664B aggregateRSS, core31/thread1, CUDAtripwire armed. Exact taskcounts: twoTask128(M5N64K128/fullK17408), oneTask129(full48headpostconvMTP5, compactStateS6). Six actual stagedPythonAPI negative shape/dtype cases rejected before addingtasks. No tensor payload/model orGPU operation occurred. Generated source/taskgraph ART/mpk_qwen_codegen_v10 is symbolic/uninitialized and must never be executed.
+
+GDN descriptor uses original checkpointBF16bias/BF16norm plus explicitly-nativeFP32Alog. This is header/schema-based preparation, not proof of actual loaded postconv dtype; original native capture remains mandatory. GuardedTask129 validates copied actualcontrols before arithmetic in futuredevice execution, but no actual control bytes are bound in symbolic artifacts.
+
+New derive.py extracts exact stage5 native compiler AST/helpers with sourceSHA assertion. Runtime geometry4workers/4locals/0remote,B1/32768,profilingTrue,CUTLASSFalse and bothQwen flags produce capacity2, guarded128/129macros and remove fastmath; QATmacro stays absent. Two stdlib compiler-configuration tests pass for both89/120 and nine changedconfigs reject. Initial test found a helper hardcoded120; failedsource/receipt retained, corrected explicittarget nowpasses. No compiler started.
+
+compile_commands_DRAFT.json prepares sequential exactoriginalimageCUDA13 CPU compile/resource dumps forSM120 thenSM89, onecore31/thread,4GiB/150s pertarget. Primary must create new empty isolated outputdirs, review source/image/commands and run only after separate CPU slot approval. Full generatedworker static+dynamic shared/register/spill/residency and dependencyclosure must be audited on eacharch; GDN28,736B externscratch alone does not establish safety. No Docker orGPU admission occurred.
+
+Sharedruntimefactory currently lacks a qualifiedQwen role/stateoutputABI; real original MTP5 postconv input/dtype/control capture, nativebefore/after/state/strictnumerical gates and actualtrace remain missing. Task128 dynamicquantizer/wholeprojection assembly, Task129 conv/state/MTPcommit integration and full persistent hybridmodel/vLLM/xhigh/trainedMTP4/originalprecision quality remain pending.

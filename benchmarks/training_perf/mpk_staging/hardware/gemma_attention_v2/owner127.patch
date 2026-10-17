@@ -1,0 +1,116 @@
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -110,6 +110,7 @@
+   TASK_LINEAR = 120,
+   TASK_IDENTITY = 121,
+   TASK_GEMMA4_ATTENTION = 124,
++  TASK_GEMMA4_KV_OWNER = 127,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -30,6 +30,8 @@
+   static TaskRegister *get_instance();
+   int register_gemma4_attention_task(threadblock::Graph const &bgraph,
+                                      std::vector<int> const &params);
++  int register_gemma4_owner_task(threadblock::Graph const &bgraph,
++                                std::vector<int> const &params);
+   int register_embedding_task(threadblock::Graph const &bgraph,
+                               std::vector<int> const &params);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -442,7 +442,10 @@
+   assert(op->op_type == type::KN_CUSTOMIZED_OP);
+   KNCustomizedOp const *customized = static_cast<KNCustomizedOp const *>(op);
+   TaskRegister *task_register = TaskRegister::get_instance();
+-  if (name == "gemma4_attention") {
++  if (name == "gemma4_kv_store") {
++    int variant_id=task_register->register_gemma4_owner_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(3,2,TASK_GEMMA4_KV_OWNER,variant_id);
++  } else if (name == "gemma4_attention") {
+     int variant_id=task_register->register_gemma4_attention_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(4,1,TASK_GEMMA4_ATTENTION,variant_id);
+   } else if (name == "embedding") {
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -91,6 +91,41 @@
+ 
+ // Insert inside mirage::runtime namespace in src/kernel/task_register.cc.
+ // Host graph validation plus generated callback body for the real task ABI.
++// OriginalBF16 KV append as explicit persistent owner task; shared readers omit it.
++int TaskRegister::register_gemma4_owner_task(threadblock::Graph const &bgraph,
++                                          std::vector<int> const &params) {
++  auto require=[](bool ok) { if (!ok) throw std::runtime_error("Gemma4 KV owner ABI rejected"); };
++  require(params.size()==1);
++  int const d=params[0];require(d==256 || d==512);
++  require(bgraph.operators.size()==5);
++  require(bgraph.grid_dim.x==1 && bgraph.grid_dim.y==1 && bgraph.grid_dim.z==1);
++  require(bgraph.block_dim.x==128 && bgraph.block_dim.y==1 && bgraph.block_dim.z==1);
++  std::vector<tb::TBInputOp*> ops;
++  for (auto const& op:bgraph.operators) {
++    require(op->op_type==mirage::type::TB_INPUT_OP);
++    ops.push_back(static_cast<tb::TBInputOp*>(op));
++  }
++  for (int i:{0,1,3,4}) {
++    auto const& x=ops[i]->dtensor;
++    require(x.data_type==type::DT_BFLOAT16 && x.num_dims==2);
++    require(x.dim[0]==(i<2 ? 1:32768) && x.dim[1]==d);
++    require(x.stride[0]==d && x.stride[1]==1);
++  }
++  auto const& p=ops[2]->dtensor;
++  require(p.data_type==type::DT_INT64 && p.num_dims==1 && p.dim[0]==1 && p.stride[0]==1);
++  for (int i=0;i<5;++i)
++    require(ops[i]->input_map.x==-1 && ops[i]->input_map.y==-1 && ops[i]->input_map.z==-1);
++  auto storage=[](auto const& x){return x.base_guid ? x.base_guid : x.guid;};
++  require(storage(ops[3]->dtensor)!=storage(ops[4]->dtensor));
++  for (int i:{0,1,2}) for(int j:{3,4})
++    require(storage(ops[i]->dtensor)!=storage(ops[j]->dtensor));
++  mirage::transpiler::CodeKeeper code;
++  code.e("gemma4_mpk::owner_store<$>(",d);
++  code.e(" task_desc->input_ptrs[0],task_desc->input_ptrs[1],");
++  code.e(" static_cast<int64_t const*>(task_desc->input_ptrs[2]),task_desc->output_ptrs[0],task_desc->output_ptrs[1]);");
++  return register_task_variant(TASK_GEMMA4_KV_OWNER,code.to_string());
++}
++
+ int TaskRegister::register_gemma4_attention_task(threadblock::Graph const &bgraph,
+                                                std::vector<int> const &params) {
+   if (!(params.size() == 2)) throw std::runtime_error("Gemma4 attention ABI rejected");
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -1763,6 +1763,7 @@
+   task_type_to_name[TASK_EMBEDDING] = "TASK_EMBEDDING";
+   task_type_to_name[TASK_RMS_NORM] = "TASK_RMS_NORM";
+   task_type_to_name[TASK_GEMMA4_ATTENTION] = "TASK_GEMMA4_ATTENTION";
++  task_type_to_name[TASK_GEMMA4_KV_OWNER] = "TASK_GEMMA4_KV_OWNER";
+   task_type_to_name[TASK_RMS_NORM_LINEAR] = "TASK_RMS_NORM_LINEAR";
+   task_type_to_name[TASK_ATTENTION_1] = "TASK_ATTENTION_1";
+   task_type_to_name[TASK_SILU_MUL] = "TASK_SILU_MUL";
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -2414,6 +2414,24 @@
+ 
+     # Insert in PersistentKernel; globals use its actual imported TBGraph/CyTBGraph
+     # and bfloat16/int64 type objects. No CUDA action occurs while building the graph.
++    def gemma4_kv_store_layer(self, key, value, position, keys, values, head_dim):
++        if self.target_cc not in (89,120) or head_dim not in (256,512):
++            raise ValueError('original E2B owner target/head required')
++        for x,shape,stride,dtype in [(key,(1,head_dim),(head_dim,1),bfloat16),
++            (value,(1,head_dim),(head_dim,1),bfloat16),
++            (position,(1,),(1,),int64),
++            (keys,(32768,head_dim),(head_dim,1),bfloat16),
++            (values,(32768,head_dim),(head_dim,1),bfloat16)]:
++            if x.shape!=shape or x.stride!=stride or x.dtype!=dtype:
++                raise ValueError('Gemma4 original owner KV dtype/layout required')
++        if keys.guid==values.guid or any(x.guid==y.guid for x in (key,value,position) for y in (keys,values)):
++            raise ValueError('owner source/cache storage must be disjoint')
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (key,value,position,keys,values):
++            tb.new_input(tensor,(-1,-1,-1),0 if tensor is position else 1,True)
++        self.kn_graph.customized([key,value,position,keys,values],tb)
++        self.kn_graph.register_task(tb,'gemma4_kv_store',[head_dim])
++
+     def gemma4_attention_layer(self, query, keys, values, position, output, head_dim, window):
+         if self.target_cc not in (89,120) or (head_dim,window) not in ((256,512),(512,0)):
+             raise ValueError('original E2B target/head/window required')

@@ -1,7 +1,7 @@
 """Cumulative energy bounds must cover uncertainty without interpolating."""
 import pytest
 
-from benchmarks.training_perf.large_sft_readout import endpoint_intervals, energy_interval, energy_samples
+from benchmarks.training_perf.large_sft_readout import average_threshold_met, endpoint_intervals, energy_interval, energy_samples
 
 
 def trace(entries, gpu=0, uuid="gpu0"):
@@ -109,3 +109,33 @@ def test_endpoint_rejects_start_after_warmup_and_reordered_updates():
     rows[0][2]["start_monotonic_seconds"] = 4.5
     with pytest.raises(ValueError, match="Ordered"):
         endpoint_intervals(rows, {}, None)
+
+
+def average_bounds():
+    return dict(complete600_capture=True, records=100, unplaced_records=0,
+                whole=dict(full_six_hardware=dict(MFU_lower_pct=15.1, useful_FLOPs_upper=100)),
+                windows=[dict(index=i, offset_seconds=[60*i, 60*(i+1)],
+                              full_six_hardware=dict(MFU_lower_pct=8 if i % 2 else 22.2,
+                                                     useful_FLOPs_upper=10)) for i in range(10)])
+
+
+def test_average_milestone_allows_minutes_below_fifteen():
+    assert average_threshold_met(average_bounds())
+
+
+@pytest.mark.parametrize("fault", ["incomplete", "unplaced", "missing_minute", "wrong_minute", "unknown", "equal_threshold"])
+def test_average_milestone_requires_complete_evidence_and_strict_threshold(fault):
+    bounds = average_bounds()
+    if fault == "incomplete":
+        bounds["complete600_capture"] = False
+    elif fault == "unplaced":
+        bounds["unplaced_records"] = 1
+    elif fault == "missing_minute":
+        bounds["windows"].pop()
+    elif fault == "wrong_minute":
+        bounds["windows"][1]["offset_seconds"] = [0, 60]
+    elif fault == "unknown":
+        bounds["windows"][1]["full_six_hardware"]["useful_FLOPs_upper"] = None
+    else:
+        bounds["whole"]["full_six_hardware"]["MFU_lower_pct"] = 15
+    assert not average_threshold_met(bounds)

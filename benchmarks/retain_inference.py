@@ -17,6 +17,7 @@ TASK_IDS = ROOT / "benchmarks/task_ids.json"
 MAX_FILE_BYTES = 64 * 1024 * 1024
 FILES = (
     "result.json", "trajectory.json", "events.jsonl", "llm_requests.jsonl",
+    "provider_calls.jsonl", "model_route.jsonl", "compaction_monitor.jsonl",
     "agent.patch", "workspace.patch", "server_config.json", "intervention.json",
     "context_requests.jsonl", "context_events.jsonl", "context_stats.json",
     "training_calls.jsonl", "sandbox_setup.log", "cli_stderr.log",

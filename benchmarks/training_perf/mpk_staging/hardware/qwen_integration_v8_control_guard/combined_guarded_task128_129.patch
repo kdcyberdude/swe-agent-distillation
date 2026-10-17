@@ -1,0 +1,706 @@
+--- a/python/mirage/mpk/profiler_persistent.py
++++ b/python/mirage/mpk/profiler_persistent.py
+@@ -37,6 +37,8 @@
+     125: "TASK_GEMMA4_ELEMENTWISE",
+     127: "TASK_GEMMA4_KV_OWNER",
+     126: "TASK_GEMMA31B_ORIGINAL_QAT_TILE",
++    128: "TASK_QWEN_ORIGINAL_FP8_N64",
++    129: "TASK_QWEN_ORIGINAL_GDN_MTP5",
+     150: "TASK_HOPPER_TASK_BEGIN",
+     151: "TASK_LINEAR_WITH_RESIDUAL_HOPPER",
+     152: "TASK_LINEAR_HOPPER",
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -401,6 +401,12 @@
+         common_cmd.append("-DMPK_GEMMA31B_ORIGINAL_QAT_TILE")
+         flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
+         common_cmd.append("-I"+os.path.join(os.path.dirname(torch.__file__),"include"))
++    if getattr(mpk,"_qwen_original_fp8_n64",False):
++        flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
++        flags.append("-DMPK_QWEN_ORIGINAL_FP8_N64")
++    if getattr(mpk,"_qwen_original_gdn_mtp5",False):
++        flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
++        flags.append("-DMPK_QWEN_ORIGINAL_GDN_MTP5")
+     return common_cmd + specific_cmd + flags
+ 
+ 
+@@ -994,6 +1000,44 @@
+             tb.new_input(tensor,(-1,-1,-1),-1,True)
+         self.kn_graph.customized([activation,packed,scales,output],tb)
+         self.kn_graph.register_task(tb,'gemma31b_original_qat_group32_v1',[1,64,128])
++
++    def qwen_original_fp8_n64_layer(self, activation, weight, activation_scale, weight_scale, output):
++        if self.target_cc not in (89,120):
++            raise ValueError('Original Qwen FP8 task requires SM89 or SM120')
++        m,k=activation.shape
++        if m!=5 or k not in (128,17408):
++            raise ValueError('Qualified task preparation only covers M5 K128/fullK17408')
++        for tensor,shape,dtype,stride in [(activation,(m,k),uint8,(k,1)),
++                (weight,(64,k),uint8,(k,1)),(activation_scale,(m,k//128),float32,(k//128,1)),
++                (weight_scale,(1,k//128),float32,(k//128,1)),(output,(m,64),bfloat16,(64,1))]:
++            if tensor.shape!=shape or tensor.dtype!=dtype or tensor.stride!=stride:
++                raise ValueError('Original FP8 raw-byte/block128 shape, dtype or stride changed')
++        base=lambda t: getattr(t,'base_guid',0) or t.guid
++        if any(base(output)==base(t) for t in (activation,weight,activation_scale,weight_scale)):
++            raise ValueError('Original FP8 task output must not alias inputs')
++        self._qwen_original_fp8_n64=True
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (activation,weight,activation_scale,weight_scale,output):
++            tb.new_input(tensor,(-1,-1,-1),-1,True)
++        self.kn_graph.customized([activation,weight,activation_scale,weight_scale,output],tb)
++        self.kn_graph.register_task(tb,'qwen.original-fp8-block128-n64/v1',[m,64,k])
++
++    def qwen_original_gdn_mtp5_layer(self, qkv, abgate, a_log, dt_bias, norm, control, state, output):
++        if self.target_cc not in (89,120):raise ValueError('Original GDN SM89/SM120 required')
++        slots=state.shape[0]
++        if not 2<=slots<=6:raise ValueError('Original compact state requires reserved null slot0')
++        if dt_bias.dtype not in (bfloat16,float32) or norm.dtype not in (bfloat16,float32):raise ValueError('Preserve native bias/norm dtype')
++        tensors=[qkv,abgate,a_log,dt_bias,norm,control,state,output]
++        for t,shape,dtype in zip(tensors,[(5,10240),(5,6240),(1,48),(1,48),(1,128),(1,8),(slots,786432),(5,6144)],
++                [bfloat16,bfloat16,float32,dt_bias.dtype,norm.dtype,int32,float32,bfloat16],strict=True):
++            if t.shape!=shape or t.dtype!=dtype or t.stride!=(shape[1],1):raise ValueError('Original GDN exact matrix ABI required')
++        base=lambda t:getattr(t,'base_guid',0) or t.guid
++        if len({base(t) for t in tensors})!=8:raise ValueError('GDN descriptor buffers must be distinct')
++        self._qwen_original_gdn_mtp5=True
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for t in tensors:tb.new_input(t,(-1,-1,-1),-1,True)
++        self.kn_graph.customized(tensors,tb)
++        self.kn_graph.register_task(tb,'qwen.original-gdn-fp32-mtp5/v1',[slots,1 if dt_bias.dtype==bfloat16 else 0,1 if norm.dtype==bfloat16 else 0])
+ 
+     def embed_layer(
+         self,
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -129,6 +129,8 @@
+   TASK_GEMMA4_ELEMENTWISE = 125,
+   TASK_GEMMA31B_ORIGINAL_QAT_TILE = 126,
+   TASK_GEMMA4_KV_OWNER = 127,
++  TASK_QWEN_ORIGINAL_FP8_N64 = 128,
++  TASK_QWEN_ORIGINAL_GDN_MTP5 = 129,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -35,6 +35,8 @@
+                               std::vector<int> const &params);
+   int register_gemma4_elementwise_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_gemma4_primitive_task(threadblock::Graph const &, std::vector<int> const &);
++  int register_qwen_original_fp8_n64_task(threadblock::Graph const &, std::vector<int> const &);
++  int register_qwen_original_gdn_mtp5_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+                             std::vector<int> const &params);
+   int register_rmsnorm_linear_task(threadblock::Graph const &bgraph,
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/qwen_original_fp8.cuh
+@@ -0,0 +1,65 @@
++// Original Qwen E4M3/block128 represented operands. CPU-prepared Task128 body.
++#pragma once
++#include <cstdint>
++#include <cuda_bf16.h>
++
++namespace qwen_original_fp8_v5 {
++__device__ __forceinline__ void mma_e4m3_k32(
++    const uint32_t a[4], const uint32_t b[2], float c[4]) {
++  asm volatile(
++      "mma.sync.aligned.m16n8k32.row.col.f32.e4m3.e4m3.f32 "
++      "{%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%10,%11,%12,%13};\n"
++      : "=f"(c[0]),"=f"(c[1]),"=f"(c[2]),"=f"(c[3])
++      : "r"(a[0]),"r"(a[1]),"r"(a[2]),"r"(a[3]),"r"(b[0]),"r"(b[1]),
++        "f"(c[0]),"f"(c[1]),"f"(c[2]),"f"(c[3]));
++}
++
++// One64-column output tile. K may span the entire original projection; input
++// scales[M,K/128] and weight scales[1,K/128] are original FP32 values. A tile
++// must lie wholly inside one original128-column weight-quantization group.
++// There is no quantization, dequantized-weight allocation, or TF32 arithmetic.
++template<int M,int K>
++__device__ __forceinline__ void projection_n64(
++    const uint8_t* activation, const uint8_t* weight,
++    const float* activation_scale, const float* weight_scale,
++    __nv_bfloat16* output) {
++  static_assert(M>0 && M<=16 && K>0 && K%128==0,"Original block128 projection");
++  const int warp=threadIdx.x/32,lane=threadIdx.x%32;
++  if(warp>=4)return;
++  const int group=lane/4,pair=lane%4;
++  constexpr int KG=K/128;
++  #pragma unroll
++  for(int subtile=0;subtile<2;++subtile){
++    float accumulated[4]={0.f,0.f,0.f,0.f};
++    #pragma unroll 1
++    for(int block=0;block<KG;++block){
++      float dot[4]={0.f,0.f,0.f,0.f};
++      #pragma unroll
++      for(int chunk=0;chunk<4;++chunk){
++        const int k=block*128+chunk*32+pair*4;
++        uint32_t a[4],b[2];
++        a[0]=group<M ? *reinterpret_cast<const uint32_t*>(activation+group*K+k) : 0;
++        a[1]=group+8<M ? *reinterpret_cast<const uint32_t*>(activation+(group+8)*K+k) : 0;
++        a[2]=group<M ? *reinterpret_cast<const uint32_t*>(activation+group*K+k+16) : 0;
++        a[3]=group+8<M ? *reinterpret_cast<const uint32_t*>(activation+(group+8)*K+k+16) : 0;
++        const int n=warp*16+subtile*8+group;
++        b[0]=*reinterpret_cast<const uint32_t*>(weight+n*K+k);
++        b[1]=*reinterpret_cast<const uint32_t*>(weight+n*K+k+16);
++        mma_e4m3_k32(a,b,dot);
++      }
++      // Actual retained native Triton PTX: mul(dot,As), then fma(*Bs,acc).
++      // Do not replace this with separately rounded second multiply and add.
++      const float sa0=group<M ? activation_scale[group*KG+block] : 0.f;
++      const float sa1=group+8<M ? activation_scale[(group+8)*KG+block] : 0.f;
++      const float sw=weight_scale[block];
++      accumulated[0]=__fmaf_rn(__fmul_rn(dot[0],sa0),sw,accumulated[0]);
++      accumulated[1]=__fmaf_rn(__fmul_rn(dot[1],sa0),sw,accumulated[1]);
++      accumulated[2]=__fmaf_rn(__fmul_rn(dot[2],sa1),sw,accumulated[2]);
++      accumulated[3]=__fmaf_rn(__fmul_rn(dot[3],sa1),sw,accumulated[3]);
++    }
++    const int n=warp*16+subtile*8+pair*2;
++    if(group<M){output[group*64+n]=__float2bfloat16_rn(accumulated[0]);output[group*64+n+1]=__float2bfloat16_rn(accumulated[1]);}
++    if(group+8<M){output[(group+8)*64+n]=__float2bfloat16_rn(accumulated[2]);output[(group+8)*64+n+1]=__float2bfloat16_rn(accumulated[3]);}
++  }
++}
++}  // namespace qwen_original_fp8_v5
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/qwen_original_gdn.cuh
+@@ -0,0 +1,375 @@
++// SPDX-License-Identifier: Apache-2.0
++// Derived from pinned vLLM ced6857afa0ea7b2e3f0846a62e1394e90f15607.
++// CPU-prepared callback only; GPU/native/state/quality gates remain unrun.
++#pragma once
++#include <cstdint>
++#include <type_traits>
++#include <cuda_bf16.h>
++#include <cuda_fp16.h>
++#include <cuda_runtime.h>
++namespace qwen_original_gdn_v6 {
++
++
++template <typename StateT>
++__device__ __forceinline__ void cp_async_16b(StateT* smem_ptr,
++                                             const StateT* gmem_ptr) {
++  const uint32_t smem_addr =
++      static_cast<uint32_t>(__cvta_generic_to_shared(smem_ptr));
++  asm volatile("cp.async.cg.shared.global [%0], [%1], 16;\n"
++               :
++               : "r"(smem_addr), "l"(gmem_ptr));
++}
++
++__device__ __forceinline__ void cp_async_commit() {
++  asm volatile("cp.async.commit_group;\n" ::);
++}
++
++__device__ __forceinline__ void cp_async_wait_all() {
++  asm volatile("cp.async.wait_all;\n" ::: "memory");
++}
++
++template <typename StateT, int ChunkV, int DimK, int Stages>
++__device__ __forceinline__ void copy_state_chunk(StateT* shared_state,
++                                                 const StateT* state, int chunk,
++                                                 int thread, int threads) {
++  constexpr int kElementsPerCopy = 16 / sizeof(StateT);
++  constexpr int kCopiesPerChunk = ChunkV * DimK / kElementsPerCopy;
++  const int stage = chunk % Stages;
++  for (int copy = thread; copy < kCopiesPerChunk; copy += threads) {
++    const int element = copy * kElementsPerCopy;
++    cp_async_16b(shared_state + stage * ChunkV * DimK + element,
++                 state + chunk * ChunkV * DimK + element);
++  }
++  cp_async_commit();
++}
++
++template <typename StateT>
++__device__ __forceinline__ float4 load_state4(const StateT* state);
++
++template <>
++__device__ __forceinline__ float4 load_state4<float>(const float* state) {
++  return *reinterpret_cast<const float4*>(state);
++}
++
++template <>
++__device__ __forceinline__ float4
++load_state4<__nv_bfloat16>(const __nv_bfloat16* state) {
++  const __nv_bfloat162 lo = *reinterpret_cast<const __nv_bfloat162*>(state);
++  const __nv_bfloat162 hi = *reinterpret_cast<const __nv_bfloat162*>(state + 2);
++  return make_float4(__bfloat162float(lo.x), __bfloat162float(lo.y),
++                     __bfloat162float(hi.x), __bfloat162float(hi.y));
++}
++
++template <typename StateT>
++__device__ __forceinline__ void store_state4(StateT* state, float4 value);
++
++template <>
++__device__ __forceinline__ void store_state4<float>(float* state,
++                                                    float4 value) {
++  *reinterpret_cast<float4*>(state) = value;
++}
++
++template <>
++__device__ __forceinline__ void store_state4<__nv_bfloat16>(
++    __nv_bfloat16* state, float4 value) {
++  *reinterpret_cast<__nv_bfloat162*>(state) =
++      __floats2bfloat162_rn(value.x, value.y);
++  *reinterpret_cast<__nv_bfloat162*>(state + 2) =
++      __floats2bfloat162_rn(value.z, value.w);
++}
++
++constexpr int kDimK = 128;
++constexpr int kDimV = 128;
++constexpr int kThreads = 128;
++constexpr int kWarps = kThreads / 32;
++constexpr int kChunkV = 16;
++constexpr int kNumChunks = kDimV / kChunkV;
++constexpr int kRowsPerWarp = kChunkV / kWarps;
++constexpr int kMaxMtpTokens = 8;
++constexpr int kDtBiasFloat32 = 0;
++constexpr int kDtBiasBFloat16 = 1;
++constexpr int kDtBiasFloat16 = 2;
++
++struct GdnDecodeStrides {
++  int64_t mixed_row;
++  int64_t a_row;
++  int64_t b_row;
++  int64_t gate_row;
++  int64_t state_slot;
++};
++
++__device__ __forceinline__ float sigmoid_fast(float x) {
++  return 1.0f / (1.0f + __expf(-x));
++}
++
++__device__ __forceinline__ float silu_fast(float x) {
++  return x * sigmoid_fast(x);
++}
++
++__device__ __forceinline__ float softplus_fast(float x) {
++  return x > 20.0f ? x : log1pf(__expf(x));
++}
++
++__device__ __forceinline__ float load_dt_bias(const void* dt_bias, int head,
++                                              int dt_bias_type) {
++  if (dt_bias_type == kDtBiasBFloat16) {
++    return __bfloat162float(static_cast<const __nv_bfloat16*>(dt_bias)[head]);
++  }
++  if (dt_bias_type == kDtBiasFloat16) {
++    return __half2float(static_cast<const __half*>(dt_bias)[head]);
++  }
++  return static_cast<const float*>(dt_bias)[head];
++}
++
++__device__ __forceinline__ float warp_reduce_sum(float value) {
++#pragma unroll
++  for (int offset = 16; offset > 0; offset >>= 1) {
++    value += __shfl_xor_sync(0xffffffffu, value, offset);
++  }
++  return value;
++}
++
++struct Sum2 {
++  float x;
++  float y;
++};
++
++__device__ __forceinline__ Sum2 warp_reduce_sum_pair(float x, float y) {
++#pragma unroll
++  for (int offset = 16; offset > 0; offset >>= 1) {
++    x += __shfl_xor_sync(0xffffffffu, x, offset);
++    y += __shfl_xor_sync(0xffffffffu, y, offset);
++  }
++  return {x, y};
++}
++
++template <typename StateT, int ValueHeadsPerKeyHead, bool SigmoidGate, int ScratchBytes>
++__device__ __forceinline__ void original_gdn_post_conv_callback(
++    const __nv_bfloat16* __restrict__ mixed_qkv,
++    const __nv_bfloat16* __restrict__ a, const __nv_bfloat16* __restrict__ b,
++    const float* __restrict__ a_log, const void* __restrict__ dt_bias,
++    const int* __restrict__ state_indices, const int* __restrict__ cu_seqlens,
++    const int* __restrict__ num_accepted_tokens, StateT* __restrict__ state,
++    const __nv_bfloat16* __restrict__ output_gate,
++    const void* __restrict__ norm_weight, __nv_bfloat16* __restrict__ out,
++    int H, int HV, int state_indices_width, int dt_bias_type,
++    bool norm_weight_is_bf16, float scale, float norm_eps,
++    GdnDecodeStrides strides, int request, int value_head, unsigned char* scratch) {
++  const int tid = threadIdx.x;
++  const int lane = tid & 31;
++  const int warp = tid >> 5;
++  const int bos = cu_seqlens[request];
++  const int eos = cu_seqlens[request + 1];
++  const int num_tokens = eos - bos;
++  if (num_tokens <= 0) {
++    return;
++  }
++
++  const int accepted = num_accepted_tokens[request];
++  const int source_slot =
++      accepted > 0 && accepted <= state_indices_width
++          ? state_indices[request * state_indices_width + accepted - 1]
++          : 0;
++  if (source_slot <= 0 || num_tokens > kMaxMtpTokens) {
++    for (int linear = tid; linear < num_tokens * kDimV; linear += kThreads) {
++      const int token = bos + linear / kDimV;
++      const int value = linear % kDimV;
++      const int64_t out_offset =
++          (static_cast<int64_t>(token) * HV + value_head) * kDimV + value;
++      out[out_offset] = __float2bfloat16(0.0f);
++    }
++    return;
++  }
++
++  const int key_head = value_head / ValueHeadsPerKeyHead;
++  // Per-CTA MPK extern-shared scratch: caller provides 16-byte alignment.
++  // Capacity is the actual generated worker compile-time dynamic budget.
++  static_assert(std::is_same<StateT,float>::value, "Original FP32 recurrent state only");
++  static_assert(ScratchBytes>=28736, "GDN scratch exceeds worker capacity");
++  auto shared_state=reinterpret_cast<StateT (*)[kChunkV][kDimK]>(scratch+0);
++  auto shared_q=reinterpret_cast<float (*)[kDimK]>(scratch+16384);
++  auto shared_k=reinterpret_cast<float (*)[kDimK]>(scratch+20480);
++  auto shared_v=reinterpret_cast<__nv_bfloat16 (*)[kDimV]>(scratch+24576);
++  auto shared_out=reinterpret_cast<__nv_bfloat16 (*)[kDimV]>(scratch+26624);
++  auto shared_decay=reinterpret_cast<float*>(scratch+28672);
++  auto shared_beta=reinterpret_cast<float*>(scratch+28704);
++
++  StateT* source_state =
++      state + static_cast<int64_t>(source_slot) * strides.state_slot +
++      value_head * kDimV * kDimK;
++  copy_state_chunk<StateT, kChunkV, kDimK, 2>(&shared_state[0][0][0],
++                                              source_state, 0, tid, kThreads);
++
++  for (int t = warp; t < num_tokens; t += kWarps) {
++    const int token = bos + t;
++    const int64_t mixed_base = static_cast<int64_t>(token) * strides.mixed_row;
++    float q_values[4];
++    float k_values[4];
++    float q_square = 0.0f;
++    float k_square = 0.0f;
++#pragma unroll
++    for (int i = 0; i < 4; ++i) {
++      const int dim = lane + i * 32;
++      q_values[i] =
++          __bfloat162float(mixed_qkv[mixed_base + key_head * kDimK + dim]);
++      k_values[i] = __bfloat162float(
++          mixed_qkv[mixed_base + H * kDimK + key_head * kDimK + dim]);
++      shared_v[t][dim] =
++          mixed_qkv[mixed_base + 2 * H * kDimK + value_head * kDimV + dim];
++      q_square += q_values[i] * q_values[i];
++      k_square += k_values[i] * k_values[i];
++    }
++    const Sum2 qk_sums = warp_reduce_sum_pair(q_square, k_square);
++    const float q_scale = __shfl_sync(
++        0xffffffffu, lane == 0 ? rsqrtf(qk_sums.x + 1.0e-6f) * scale : 0.0f, 0);
++    const float k_scale = __shfl_sync(
++        0xffffffffu, lane == 0 ? rsqrtf(qk_sums.y + 1.0e-6f) : 0.0f, 0);
++#pragma unroll
++    for (int i = 0; i < 4; ++i) {
++      const int dim = lane + i * 32;
++      shared_q[t][dim] = q_values[i] * q_scale;
++      shared_k[t][dim] = k_values[i] * k_scale;
++    }
++    if (lane == 0) {
++      const float a_value = __bfloat162float(
++          a[static_cast<int64_t>(token) * strides.a_row + value_head]);
++      const float b_value = __bfloat162float(
++          b[static_cast<int64_t>(token) * strides.b_row + value_head]);
++      const float g = -__expf(a_log[value_head]) *
++                      softplus_fast(a_value + load_dt_bias(dt_bias, value_head,
++                                                           dt_bias_type));
++      shared_decay[t] = __expf(g);
++      shared_beta[t] = sigmoid_fast(b_value);
++    }
++  }
++  __syncthreads();
++
++  const int k_base = lane * 4;
++  int rows[kRowsPerWarp];
++#pragma unroll
++  for (int row = 0; row < kRowsPerWarp; ++row) {
++    rows[row] = warp + row * kWarps;
++  }
++
++#pragma unroll
++  for (int chunk = 0; chunk < kNumChunks; ++chunk) {
++    cp_async_wait_all();
++    __syncthreads();
++    if (chunk + 1 < kNumChunks) {
++      copy_state_chunk<StateT, kChunkV, kDimK, 2>(
++          &shared_state[0][0][0], source_state, chunk + 1, tid, kThreads);
++    }
++
++    float h[kRowsPerWarp][4];
++#pragma unroll
++    for (int row = 0; row < kRowsPerWarp; ++row) {
++      const float4 state_value =
++          load_state4(&shared_state[chunk & 1][rows[row]][k_base]);
++      h[row][0] = state_value.x;
++      h[row][1] = state_value.y;
++      h[row][2] = state_value.z;
++      h[row][3] = state_value.w;
++    }
++
++    for (int t = 0; t < num_tokens; ++t) {
++      const float4 q4 = *reinterpret_cast<const float4*>(&shared_q[t][k_base]);
++      const float4 k4 = *reinterpret_cast<const float4*>(&shared_k[t][k_base]);
++      const float q_values[4] = {q4.x, q4.y, q4.z, q4.w};
++      const float k_values[4] = {k4.x, k4.y, k4.z, k4.w};
++
++      float dot_hk[kRowsPerWarp] = {0.0f, 0.0f, 0.0f, 0.0f};
++#pragma unroll
++      for (int row = 0; row < kRowsPerWarp; ++row) {
++#pragma unroll
++        for (int i = 0; i < 4; ++i) {
++          h[row][i] *= shared_decay[t];
++          dot_hk[row] += h[row][i] * k_values[i];
++        }
++      }
++      const Sum2 dot_hk_01 = warp_reduce_sum_pair(dot_hk[0], dot_hk[1]);
++      const Sum2 dot_hk_23 = warp_reduce_sum_pair(dot_hk[2], dot_hk[3]);
++      const float reduced_hk[kRowsPerWarp] = {dot_hk_01.x, dot_hk_01.y,
++                                              dot_hk_23.x, dot_hk_23.y};
++
++      float dot_hq[kRowsPerWarp] = {0.0f, 0.0f, 0.0f, 0.0f};
++#pragma unroll
++      for (int row = 0; row < kRowsPerWarp; ++row) {
++        const int value = chunk * kChunkV + rows[row];
++        const float delta =
++            (__bfloat162float(shared_v[t][value]) - reduced_hk[row]) *
++            shared_beta[t];
++#pragma unroll
++        for (int i = 0; i < 4; ++i) {
++          h[row][i] += k_values[i] * delta;
++          dot_hq[row] += h[row][i] * q_values[i];
++        }
++      }
++      const Sum2 dot_hq_01 = warp_reduce_sum_pair(dot_hq[0], dot_hq[1]);
++      const Sum2 dot_hq_23 = warp_reduce_sum_pair(dot_hq[2], dot_hq[3]);
++      if (lane == 0) {
++        shared_out[t][chunk * kChunkV + rows[0]] =
++            __float2bfloat16(dot_hq_01.x);
++        shared_out[t][chunk * kChunkV + rows[1]] =
++            __float2bfloat16(dot_hq_01.y);
++        shared_out[t][chunk * kChunkV + rows[2]] =
++            __float2bfloat16(dot_hq_23.x);
++        shared_out[t][chunk * kChunkV + rows[3]] =
++            __float2bfloat16(dot_hq_23.y);
++      }
++
++      const int destination_slot =
++          state_indices[request * state_indices_width + t];
++      if (destination_slot > 0) {
++        StateT* destination_state =
++            state +
++            static_cast<int64_t>(destination_slot) * strides.state_slot +
++            value_head * kDimV * kDimK;
++#pragma unroll
++        for (int row = 0; row < kRowsPerWarp; ++row) {
++          const int value = chunk * kChunkV + rows[row];
++          store_state4(destination_state + value * kDimK + k_base,
++                       make_float4(h[row][0], h[row][1], h[row][2], h[row][3]));
++        }
++      }
++    }
++  }
++  __syncthreads();
++
++  for (int t = warp; t < num_tokens; t += kWarps) {
++    float output_values[4];
++    float sum_square = 0.0f;
++#pragma unroll
++    for (int i = 0; i < 4; ++i) {
++      const int value = lane + i * 32;
++      output_values[i] = __bfloat162float(shared_out[t][value]);
++      sum_square += output_values[i] * output_values[i];
++    }
++    sum_square = warp_reduce_sum(sum_square);
++    const float rstd =
++        rsqrtf(sum_square / static_cast<float>(kDimV) + norm_eps);
++    const int token = bos + t;
++#pragma unroll
++    for (int i = 0; i < 4; ++i) {
++      const int value = lane + i * 32;
++      const float gate_input = __bfloat162float(
++          output_gate[static_cast<int64_t>(token) * strides.gate_row +
++                      value_head * kDimV + value]);
++      const float gate =
++          SigmoidGate ? sigmoid_fast(gate_input) : silu_fast(gate_input);
++      const float weight =
++          norm_weight_is_bf16
++              ? __bfloat162float(
++                    static_cast<const __nv_bfloat16*>(norm_weight)[value])
++              : static_cast<const float*>(norm_weight)[value];
++      const int64_t out_offset =
++          (static_cast<int64_t>(token) * HV + value_head) * kDimV + value;
++      out[out_offset] =
++          __float2bfloat16(output_values[i] * rstd * weight * gate);
++    }
++  }
++}
++
++static_assert(kThreads==128 && kWarps==4 && kRowsPerWarp==4,
++              "Keep exact native four-row warp arithmetic");
++static_assert(kChunkV*kNumChunks==128,"Preserve all value rows");
++}  // namespace qwen_original_gdn_v6
+--- a/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
++++ b/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
+@@ -11,6 +11,13 @@
+ #include "multitoken_paged_attention.cuh"
+ #include "reduction.cuh"
+ #include "rmsnorm.cuh"
++#ifdef MPK_QWEN_ORIGINAL_GDN_MTP5
++#include "qwen_control_guard.cuh"
++#include "qwen_original_gdn.cuh"
++#endif
++#ifdef MPK_QWEN_ORIGINAL_FP8_N64
++#include "qwen_original_fp8.cuh"
++#endif
+ #ifdef MPK_GEMMA31B_ORIGINAL_QAT_TILE
+ #include "gemma31b_qat_tile.cuh"
+ #endif
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -24,6 +24,90 @@
+ namespace tb = mirage::threadblock;
+ 
+ TaskRegister *TaskRegister::singleton = nullptr;
++
++// Six immutable inputs, two mutable outputs. State is read/write output memory.
++int TaskRegister::register_qwen_original_gdn_mtp5_task(
++    threadblock::Graph const &bgraph, std::vector<int> const &params) {
++  if(params.size()!=3 || params[0]<2 || params[0]>6 || params[1]<0 || params[1]>1 || params[2]<0 || params[2]>1
++      || bgraph.operators.size()!=8 || bgraph.grid_dim.x!=1 || bgraph.grid_dim.y!=1 || bgraph.grid_dim.z!=1
++      || bgraph.block_dim.x!=128 || bgraph.block_dim.y!=1 || bgraph.block_dim.z!=1 || bgraph.forloop_range!=1)
++    throw std::runtime_error("Original GDN exact task ABI required");
++  std::vector<tb::TBInputOp *> ops;
++  for(auto const &op:bgraph.operators) {
++    if(op->op_type!=type::TB_INPUT_OP) throw std::runtime_error("Original GDN task input op required");
++    ops.push_back(static_cast<tb::TBInputOp *>(op));
++  }
++  const int rows[8]={5,5,1,1,1,1,params[0],5},cols[8]={10240,6240,48,48,128,8,786432,6144};
++  const type::DataType types[8]={type::DT_BFLOAT16,type::DT_BFLOAT16,type::DT_FLOAT32,
++    params[1] ? type::DT_BFLOAT16:type::DT_FLOAT32,params[2] ? type::DT_BFLOAT16:type::DT_FLOAT32,
++    type::DT_INT32,type::DT_FLOAT32,type::DT_BFLOAT16};
++  for(int i=0;i<8;++i) {
++    auto const &d=ops[i]->dtensor;
++    if(d.num_dims!=2 || d.dim[0]!=rows[i] || d.dim[1]!=cols[i] || d.stride[0]!=cols[i] || d.stride[1]!=1 || d.data_type!=types[i]
++        || ops[i]->input_map.x!=-1 || ops[i]->input_map.y!=-1 || ops[i]->input_map.z!=-1 || ops[i]->forloop_dim!=-1)
++      throw std::runtime_error("Original GDN dtype/shape/stride/partition changed");
++    for(int j=0;j<i;++j) {
++      auto const &other=ops[j]->dtensor;
++      if((d.base_guid ? d.base_guid:d.guid)==(other.base_guid ? other.base_guid:other.guid))
++        throw std::runtime_error("Original GDN buffers must not alias");
++    }
++  }
++  mirage::transpiler::CodeKeeper code;
++  code.e("extern __shared__ __align__(16) unsigned char qwen_gdn_scratch[];");
++  code.e("int validated_control[8];");
++  code.e("qwen_gdn_control_v8::guard<"+std::to_string(params[0])+">(static_cast<int const*>(task_desc->input_ptrs[5]),qwen_gdn_scratch,validated_control);");
++  code.e("qwen_original_gdn_v6::GdnDecodeStrides strides{10240,6240,6240,6240,786432};");
++  code.e("for(int head=0;head<48;++head) {");
++  code.e("qwen_original_gdn_v6::original_gdn_post_conv_callback<float,3,false,mirage::runtime::MAX_DYNAMIC_SHARED_MEMORY_SIZE>(");
++  code.e("static_cast<nv_bfloat16 const*>(task_desc->input_ptrs[0]),");
++  code.e("static_cast<nv_bfloat16 const*>(task_desc->input_ptrs[1]),static_cast<nv_bfloat16 const*>(task_desc->input_ptrs[1])+48,");
++  code.e("static_cast<float const*>(task_desc->input_ptrs[2]),task_desc->input_ptrs[3],");
++  code.e("validated_control+3,validated_control,validated_control+2,");
++  code.e("static_cast<float*>(task_desc->output_ptrs[0]),static_cast<nv_bfloat16 const*>(task_desc->input_ptrs[1])+96,task_desc->input_ptrs[4],");
++  code.e("static_cast<nv_bfloat16*>(task_desc->output_ptrs[1]),16,48,5,"+std::to_string(params[1])+","+std::to_string(params[2])+",0.08838834764831845f,1.e-6f,strides,0,head,qwen_gdn_scratch);");
++  code.e("}");
++  return register_task_variant(TASK_QWEN_ORIGINAL_GDN_MTP5,code.to_string());
++}
++
++
++// Raw-byte views preserve original E4M3 bits; original scales remain FP32.
++int TaskRegister::register_qwen_original_fp8_n64_task(
++    threadblock::Graph const &bgraph, std::vector<int> const &params) {
++  if (params.size()!=3 || params[0]!=5 || params[1]!=64
++      || (params[2]!=128 && params[2]!=17408) || bgraph.operators.size()!=5
++      || bgraph.block_dim.x!=128 || bgraph.block_dim.y!=1 || bgraph.block_dim.z!=1
++      || bgraph.grid_dim.x!=1 || bgraph.grid_dim.y!=1 || bgraph.grid_dim.z!=1)
++    throw std::runtime_error("Original Qwen FP8 N64 task params/arity/launch ABI");
++  const int k=params[2];
++  std::vector<tb::TBInputOp *> ops;
++  for (auto const &op:bgraph.operators) {
++    if(op->op_type!=type::TB_INPUT_OP) throw std::runtime_error("Original FP8 input descriptor required");
++    ops.push_back(static_cast<tb::TBInputOp *>(op));
++  }
++  const int rows[5]={5,64,5,1,5}, cols[5]={k,k,k/128,k/128,64};
++  for(int i=0;i<5;i++) {
++    auto const &d=ops[i]->dtensor;
++    const auto dtype=i<2 ? type::DT_UINT8 : (i<4 ? type::DT_FLOAT32 : type::DT_BFLOAT16);
++    if(d.num_dims!=2 || d.dim[0]!=rows[i] || d.dim[1]!=cols[i]
++        || d.stride[0]!=cols[i] || d.stride[1]!=1 || d.data_type!=dtype)
++      throw std::runtime_error("Original Qwen FP8 raw-byte/block128 layout changed");
++    if(i<4) {
++      auto const &out=ops[4]->dtensor;
++      if((d.base_guid ? d.base_guid : d.guid)==(out.base_guid ? out.base_guid : out.guid))
++        throw std::runtime_error("Original FP8 output must not alias inputs");
++    }
++  }
++  mirage::transpiler::CodeKeeper code;
++  code.inc_indent();
++  code.e("qwen_original_fp8_v5::projection_n64<5,"+std::to_string(k)+">(");
++  code.e(" static_cast<uint8_t const *>(task_desc->input_ptrs[0]),");
++  code.e(" static_cast<uint8_t const *>(task_desc->input_ptrs[1]),");
++  code.e(" static_cast<float const *>(task_desc->input_ptrs[2]),");
++  code.e(" static_cast<float const *>(task_desc->input_ptrs[3]),");
++  code.e(" static_cast<nv_bfloat16 *>(task_desc->output_ptrs[0]));");
++  return register_task_variant(TASK_QWEN_ORIGINAL_FP8_N64,code.to_string());
++}
++
+ 
+ // Original checkpoint-layout QAT M1N64K128 tile only; not a full projection.
+ int TaskRegister::register_gemma31b_original_qat_tile_task(
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -464,6 +464,12 @@
+   } else if (name == "gemma31b_original_qat_group32_v1") {
+     int variant_id=task_register->register_gemma31b_original_qat_tile_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(3,1,TASK_GEMMA31B_ORIGINAL_QAT_TILE,variant_id);
++  } else if (name == "qwen.original-fp8-block128-n64/v1") {
++    int variant_id=task_register->register_qwen_original_fp8_n64_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(4,1,TASK_QWEN_ORIGINAL_FP8_N64,variant_id);
++  } else if (name == "qwen.original-gdn-fp32-mtp5/v1") {
++    int variant_id=task_register->register_qwen_original_gdn_mtp5_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(6,2,TASK_QWEN_ORIGINAL_GDN_MTP5,variant_id);
+   } else if (name == "rmsnorm") {
+     int variant_id =
+         task_register->register_rmsnorm_task(customized->bgraph, params);
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/qwen_control_guard.cuh
+@@ -0,0 +1,40 @@
++#pragma once
++#include <cuda_runtime.h>
++namespace qwen_gdn_control_v8 {
++// This representative task accepts actual five-token requests only. Native
++// null-request fallback is deliberately not a registered Task129 input mode.
++__device__ __forceinline__ bool controls_valid(int const *c,int slots) {
++  return slots>=2 && slots<=6 && c[0]==0 && c[1]==5 && c[2]>=1 && c[2]<=5
++      && c[3]>=1 && c[3]<slots && c[4]>=1 && c[4]<slots
++      && c[5]>=1 && c[5]<slots && c[6]>=1 && c[6]<slots
++      && c[7]>=1 && c[7]<slots;
++}
++// Snapshot immutable external control before scratch is reused by arithmetic.
++// All threads observe the same decision, including under NDEBUG. Duplicate
++// positive slot IDs remain valid. No state/output writes occur in this guard.
++template<int StateSlots>
++__device__ __forceinline__ void guard(int const *control,
++                                     unsigned char *scratch,int (&validated)[8]) {
++  static_assert(StateSlots>=2 && StateSlots<=6,"Original compact state capacity");
++  if(blockDim.x!=128 || blockDim.y!=1 || blockDim.z!=1) {
++    asm volatile("trap;" ::: "memory");
++    return;
++  }
++  int *shared_control=reinterpret_cast<int *>(scratch);
++  if(threadIdx.x==0) {
++    #pragma unroll
++    for(int i=0;i<8;++i)shared_control[i]=control[i];
++    shared_control[8]=controls_valid(shared_control,StateSlots) ? 1 : 0;
++  }
++  __syncthreads();
++  if(shared_control[8]==0) {
++    asm volatile("trap;" ::: "memory");
++    return;
++  }
++  #pragma unroll
++  for(int i=0;i<8;++i)validated[i]=shared_control[i];
++  // Every thread must finish taking its private snapshot before the existing
++  // GDN callback repurposes this same dynamic allocation for recurrent math.
++  __syncthreads();
++}
++} // namespace qwen_gdn_control_v8

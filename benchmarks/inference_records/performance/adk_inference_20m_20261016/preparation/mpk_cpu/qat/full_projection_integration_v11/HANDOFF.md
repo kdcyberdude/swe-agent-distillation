@@ -1,0 +1,5 @@
+Source-ready combined Task132/133/134 registration and projection lowerer against sealed stage5. Six stdlib checks and patch apply-check pass. No host build, CUDA compilation, model/tensor payload import, or GPU execution occurred in this wave.
+
+A native virtualCTA runs once and emits exact disjoint row views; ordered reducers consume every native row. The device epilogue rehydrates original fragment groups and uses the original native BF16 conversion/shared-shuffle body byte-for-byte. Metadata union is zero for these fixed-parameter callbacks. Native-selected256, arbitrary/unobserved executable plans and virtualCTAs exceeding three output rows reject explicitly.
+
+Primary must build stage7, generate/audit the actual symbolic full-K taskgraph and compile/resource-audit the real worker. Symbolic generation is non-executable; actual native dispatch and repacked tensor provenance remain required. Native-bit, FP64 and full-model quality requirements—including the layer35 BF16-floor failure—are unchanged.

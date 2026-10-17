@@ -1,0 +1,168 @@
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -123,6 +123,7 @@
+   TASK_RMS_NORM = 119,
+   TASK_LINEAR = 120,
+   TASK_IDENTITY = 121,
++  TASK_GEMMA31B_NATIVE_ORDERED_FP32 = 132,
+   TASK_GEMMA4_RMSNORM = 122,
+   TASK_GEMMA4_ROPE = 123,
+   TASK_GEMMA4_ATTENTION = 124,
+--- a/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
++++ b/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
+@@ -11,6 +11,9 @@
+ #include "multitoken_paged_attention.cuh"
+ #include "reduction.cuh"
+ #include "rmsnorm.cuh"
++#ifdef MPK_GEMMA31B_NATIVE_ORDERED_FP32
++#include "gemma31b_ordered_fp32.cuh"
++#endif
+ #ifdef MPK_QWEN_ORIGINAL_GDN_MTP5
+ #include "qwen_control_guard.cuh"
+ #include "qwen_original_gdn.cuh"
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -37,6 +37,7 @@
+   int register_gemma4_primitive_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_qwen_original_fp8_n64_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_qwen_original_gdn_mtp5_task(threadblock::Graph const &, std::vector<int> const &);
++  int register_gemma31b_native_ordered_fp32_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+                             std::vector<int> const &params);
+   int register_rmsnorm_linear_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -458,6 +458,34 @@
+   code.e(" task_desc->input_ptrs[0],task_desc->input_ptrs[1],task_desc->input_ptrs[2],");
+   code.e(" static_cast<int64_t const*>(task_desc->input_ptrs[3]),task_desc->output_ptrs[0],0);");
+   return register_task_variant(TASK_GEMMA4_ATTENTION,code.to_string());
++}
++
++int TaskRegister::register_gemma31b_native_ordered_fp32_task(
++    threadblock::Graph const& graph,std::vector<int> const& params) {
++  auto require=[](bool ok){if(!ok)throw std::runtime_error("Native QAT ordered FP32 fragment ABI");};
++  require(params.size()==3);
++  int const tile_n=params[0],slices=params[1];
++  require((tile_n==64 || tile_n==128) && slices>=1 && slices<=512 && params[2]==8);
++  require(graph.grid_dim.x==1 && graph.grid_dim.y==1 && graph.grid_dim.z==1
++      && graph.block_dim.x==128 && graph.block_dim.y==1 && graph.block_dim.z==1 && graph.forloop_range==1 && graph.operators.size()==2);
++  std::vector<tb::TBInputOp*> inputs;
++  for(auto const& op:graph.operators) {
++    require(op->op_type==type::TB_INPUT_OP);auto* input=static_cast<tb::TBInputOp*>(op);
++    require(input->output_tensors.size()==1);inputs.push_back(input);
++  }
++  for(int i=0;i<2;++i) {
++    auto const& d=inputs[i]->dtensor;auto const& local=inputs[i]->output_tensors[0];
++    require(d.num_dims==2 && d.dim[0]==(i==0?slices:1) && d.dim[1]==16*tile_n
++        && d.stride[0]==16*tile_n && d.stride[1]==1 && d.data_type==type::DT_FLOAT32);
++    require(inputs[i]->input_map.x==-1 && inputs[i]->input_map.y==-1 && inputs[i]->input_map.z==-1 && inputs[i]->forloop_dim==-1);
++    require(local.num_dims==2 && local.dim[0]==d.dim[0] && local.dim[1]==d.dim[1]);
++    require(d.view_offset%16==0);gemma4_span(d);
++  }
++  gemma4_disjoint(inputs[0]->dtensor,inputs[1]->dtensor);
++  mirage::transpiler::CodeKeeper code;
++  code.e("gemma31b_native_reduce_v9::ordered_fp32_fragments<"+std::to_string(tile_n)+","+std::to_string(slices)+">(");
++  code.e("static_cast<float const*>(task_desc->input_ptrs[0]),static_cast<float*>(task_desc->output_ptrs[0]));");
++  return register_task_variant(TASK_GEMMA31B_NATIVE_ORDERED_FP32,code.to_string());
+ }
+ 
+ int TaskRegister::register_rmsnorm_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -470,6 +470,9 @@
+   } else if (name == "qwen.original-gdn-fp32-mtp5/v1") {
+     int variant_id=task_register->register_qwen_original_gdn_mtp5_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(6,2,TASK_QWEN_ORIGINAL_GDN_MTP5,variant_id);
++  } else if(name=="gemma31b.native-marlin-ordered-fp32/v1") {
++    int variant=task_register->register_gemma31b_native_ordered_fp32_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(1,1,TASK_GEMMA31B_NATIVE_ORDERED_FP32,variant);
+   } else if (name == "rmsnorm") {
+     int variant_id =
+         task_register->register_rmsnorm_task(customized->bgraph, params);
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -1780,6 +1780,7 @@
+   task_type_to_name[TASK_ATTENTION_1] = "TASK_ATTENTION_1";
+   task_type_to_name[TASK_SILU_MUL] = "TASK_SILU_MUL";
+   task_type_to_name[TASK_IDENTITY] = "TASK_IDENTITY";
++  task_type_to_name[TASK_GEMMA31B_NATIVE_ORDERED_FP32] = "TASK_GEMMA31B_NATIVE_ORDERED_FP32";
+   task_type_to_name[TASK_SILU_MUL_LINEAR_WITH_RESIDUAL] =
+       "TASK_SILU_MUL_LINEAR_WITH_RESIDUAL";
+   task_type_to_name[TASK_LINEAR] = "TASK_LINEAR";
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -407,6 +407,9 @@
+     if getattr(mpk,"_qwen_original_gdn_mtp5",False):
+         flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
+         flags.append("-DMPK_QWEN_ORIGINAL_GDN_MTP5")
++    if getattr(mpk,"_gemma31b_native_ordered_fp32",False):
++        flags=[f for f in flags if f not in ("-use_fast_math","--use_fast_math")]
++        flags.append("-DMPK_GEMMA31B_NATIVE_ORDERED_FP32")
+     return common_cmd + specific_cmd + flags
+ 
+ 
+@@ -1038,6 +1041,25 @@
+         for t in tensors:tb.new_input(t,(-1,-1,-1),-1,True)
+         self.kn_graph.customized(tensors,tb)
+         self.kn_graph.register_task(tb,'qwen.original-gdn-fp32-mtp5/v1',[slots,1 if dt_bias.dtype==bfloat16 else 0,1 if norm.dtype==bfloat16 else 0])
++
++    def gemma31b_native_ordered_fp32_layer(self,partials,output,tile_n):
++        if self.target_cc not in (89,120) or tile_n not in (64,128):raise ValueError('Native QAT reducer tile/target')
++        slices=partials.shape[0]
++        if not 1<=slices<=512:raise ValueError('Explicit bounded original native slice count')
++        def span(tensor,shape):
++            if tensor.dtype!=float32 or tensor.shape!=shape or tensor.stride!=(shape[1],1):raise ValueError('Native C_tmp FP32 contiguous fragment layout')
++            offset=tensor.view_offset;root=tensor.base_guid or tensor.guid
++            if type(root)is not int or root<=0 or type(offset)is not int or offset<0 or offset%16 or (not tensor.base_guid and offset):raise ValueError('Native fragment root/16byte alignment')
++            end=offset+shape[0]*shape[1]*4
++            if end>2**63-1:raise ValueError('Native fragment span overflow')
++            return root,offset,end
++        a,ab,ae=span(partials,(slices,16*tile_n));b,bb,be=span(output,(1,16*tile_n))
++        if a==b and ab<be and bb<ae:raise ValueError('Native reducer input/output must not overlap')
++        self._gemma31b_native_ordered_fp32=True
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (partials,output):tb.new_input(tensor,(-1,-1,-1),-1,True)
++        self.kn_graph.customized([partials,output],tb)
++        self.kn_graph.register_task(tb,'gemma31b.native-marlin-ordered-fp32/v1',[tile_n,slices,8])
+ 
+     def embed_layer(
+         self,
+--- a/python/mirage/mpk/profiler_persistent.py
++++ b/python/mirage/mpk/profiler_persistent.py
+@@ -31,6 +31,7 @@
+     119: "TASK_RMS_NORM",
+     120: "TASK_LINEAR",
+     121: "TASK_IDENTITY",
++    132: "TASK_GEMMA31B_NATIVE_ORDERED_FP32",
+     122: "TASK_GEMMA4_RMSNORM",
+     123: "TASK_GEMMA4_ROPE",
+     124: "TASK_GEMMA4_ATTENTION",
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/gemma31b_ordered_fp32.cuh
+@@ -0,0 +1,26 @@
++// Original nativeMarlin BF16 Mblock8 FP32 C_tmp layout and ordered additions.
++#pragma once
++#include <cuda_runtime.h>
++namespace gemma31b_native_reduce_v9 {
++template<int TileN,int Slices>
++__device__ __forceinline__ void ordered_fp32_fragments(
++    float const* __restrict__ partials,float* __restrict__ output) {
++  static_assert(TileN==64 || TileN==128,"Original native B1 tileN");
++  static_assert(Slices>=1 && Slices<=512,"Explicit bounded native slice count");
++  constexpr int active_threads=TileN/2;
++  constexpr int capacity=16*TileN;
++  if(blockDim.x!=128 || blockDim.y!=1 || blockDim.z!=1) {
++    asm volatile("trap;" ::: "memory");return;
++  }
++  for(int index=threadIdx.x;index<capacity;index+=128) {
++    // Native global_reduce_fp32 iterates int4groups k=0,2,4,6 for Mblock8.
++    int const group=(index/4)/active_threads;
++    if(group&1)continue; // Native padding holes are never read or overwritten.
++    float value=partials[index]; // Copy, never add0 (preserve signedzero).
++    #pragma unroll 1
++    for(int slice=1;slice<Slices;++slice)
++      value=__fadd_rn(partials[slice*capacity+index],value);
++    output[index]=value;
++  }
++}
++} // namespace gemma31b_native_reduce_v9

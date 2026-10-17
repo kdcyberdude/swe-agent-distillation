@@ -1,0 +1,12 @@
+import triton
+import triton.language as tl
+@triton.jit
+def custom_kernel_5(dtensor10000035: tl.tensor, dtensor10000033: tl.tensor, dtensor10000034: tl.tensor):
+  stensor20000095 = tl.zeros((16,256,), dtype=tl.float32)
+  # Original shape: (1,256,)
+  for i in range(2):
+    stensor20000092 = tl.load(dtensor10000033 + (tl.arange(0, 1))[:, None] * 256 + (i * 128 + tl.arange(0, 128))[None, :] * 1, mask=None)
+    stensor20000093 = tl.load(dtensor10000034 + (i * 128 + tl.arange(0, 128))[:, None] * 1 + (tl.program_id(0) * 256 + tl.arange(0, 256))[None, :] * 256, mask=None)
+    stensor20000094 = tl.sum(tl.trans(stensor20000093.to(tl.float32)) * stensor20000092.to(tl.float32), axis=1)[None, :]
+    stensor20000095 += stensor20000094
+  tl.store(dtensor10000035 + (tl.arange(0, 16))[:, None] * 256 + (tl.program_id(0) * 256 + tl.arange(0, 256))[None, :], stensor20000095, mask=((tl.arange(0, 16)[:, None]) < 1))

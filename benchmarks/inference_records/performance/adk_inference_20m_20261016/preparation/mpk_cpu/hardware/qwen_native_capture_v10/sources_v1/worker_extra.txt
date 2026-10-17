@@ -1,0 +1,55 @@
+
+    def native_capture_identity(self):
+        import inspect
+        from vllm.model_executor.layers.quantization.utils import fp8_utils
+        from vllm import _custom_ops
+        from vllm.model_executor.layers.mamba.gdn import qwen_gdn_linear_attn
+        native_paths={'fp8_utils':Path(fp8_utils.__file__),'custom_ops':Path(_custom_ops.__file__),'gdn':Path(qwen_gdn_linear_attn.__file__)}
+        prop=torch.cuda.get_device_properties(torch.cuda.current_device())
+        return dict(uuid='GPU-'+str(prop.uuid).removeprefix('GPU-'),rank=self.parallel_config.rank,arch=prop.major*10+prop.minor,
+            hidden=self.model_config.hf_text_config.hidden_size,model_dtype=str(self.model_config.dtype),
+            quantization=self.model_config.quantization,ssm_dtype=self.cache_config.mamba_ssm_cache_dtype,
+            kv_dtype=self.cache_config.cache_dtype,targets=self.gdn_targets,
+            native_source_sha256={k:hashlib.sha256(p.read_bytes()).hexdigest() for k,p in native_paths.items()},
+            native_GDN_signature=str(inspect.signature(_custom_ops.fused_gdn_decode_post_conv_mtp)),
+            observer='native_postconv_S6_M5_v10',selected_layer='language_model.model.layers.0.linear_attn')
+
+    def native_capture_phase(self,seed):
+        if seed not in (42,43):raise ValueError('Preserve both original sampling seeds')
+        self.capture_seed=seed
+        return dict(rank=self.parallel_config.rank,seed=seed)
+
+    def native_capture_arm(self):
+        result=self.native_gdn_mtp_arm()
+        self.fp8_armed=self.fp8_target is not None
+        return result
+
+    def native_capture_finish(self,directory):
+        gdn=self.native_gdn_mtp_take(str(Path(directory)/'gdn'))
+        if not gdn.get('skipped'):
+            report_path=Path(gdn['report']);report=json.loads(report_path.read_text());cpu=torch.load(report_path.parent/report['file'],map_location='cpu',weights_only=True)
+            if not all(bool(torch.isfinite(v.float()).all()) for v in cpu.values()):raise ValueError('Actual native GDN tensors must be finite')
+            report['all_tensors_finite_CPU']=True;report_path.write_text(json.dumps(report,indent=2)+'\n')
+        self.fp8_armed=False
+        identity=self.native_capture_identity();result=dict(**identity,gdn=gdn,fp8={'skipped':True})
+        if self.fp8_target is not None:
+            if self.fp8_snapshot is None:raise ValueError('No actual native down-projection M5 speculative call captured')
+            folder=Path(directory)/'fp8'/identity['uuid'];folder.mkdir(parents=True,exist_ok=False)
+            tensors={k:v.detach().cpu().contiguous() for k,v in self.fp8_snapshot['tensors'].items()}
+            path=folder/'actual_down_M5.pt';torch.save(tensors,path)
+            if not all(bool(torch.isfinite(v.float()).all()) for v in tensors.values()):raise ValueError('Actual native FP8 tensors must be finite')
+            if not bool((tensors['a_scale']>0).all()) or not bool((tensors['weight_scale']>0).all()):raise ValueError('Original FP8 block scales must remain positive')
+            represented=tensors['a'].float().double()*tensors['a_scale'].double().repeat_interleave(128,dim=1)
+            weights=tensors['weight'].float().double()*tensors['weight_scale'].double().repeat_interleave(128,dim=1)
+            reference=represented@weights.t();delta=tensors['native_output'].double()-reference
+            relative=float(delta.norm()/reference.norm().clamp_min(1e-30));maximum=float(delta.abs().max()/reference.square().mean().sqrt().clamp_min(1e-30))
+            torch.save(dict(reference=reference),folder/'native_FP64_reference.pt')
+            report={k:v for k,v in self.fp8_snapshot.items() if k!='tensors'}
+            report['native_FP64']={'relative_l2':relative,'max_error_over_reference_rms':maximum,'passed':relative<=.01 and maximum<=.1,'scope':'FullK17408 actual native first64 columns; CPU FP64 represented operands, no candidate operation'}
+            report.update(uuid=identity['uuid'],file=path.name,file_sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
+                metadata={k:dict(shape=list(v.shape),dtype=str(v.dtype),stride=list(v.stride())) for k,v in tensors.items()},
+                tensor_sha256={k:hashlib.sha256(v.view(torch.uint8).numpy().tobytes()).hexdigest() for k,v in tensors.items()})
+            (folder/'report.json').write_text(json.dumps(report,indent=2)+'\n')
+            if not report['native_FP64']['passed']:raise ValueError('Original native FP8 unchanged FP64 gate failed')
+            result['fp8']=dict(skipped=False,report=str(folder/'report.json'))
+        return result

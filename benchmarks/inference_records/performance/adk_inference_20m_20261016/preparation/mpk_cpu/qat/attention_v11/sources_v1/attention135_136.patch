@@ -1,0 +1,222 @@
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -28,6 +28,7 @@
+ 
+ public:
+   static TaskRegister *get_instance();
++  int register_gemma31b_attention_task(threadblock::Graph const&,std::vector<int> const&);
+   int register_gemma31b_original_qat_tile_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_gemma4_attention_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_gemma4_owner_task(threadblock::Graph const &, std::vector<int> const &);
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -131,6 +131,8 @@
+   TASK_GEMMA4_KV_OWNER = 127,
+   TASK_QWEN_ORIGINAL_FP8_N64 = 128,
+   TASK_QWEN_ORIGINAL_GDN_MTP5 = 129,
++  TASK_GEMMA31B_MULTI_KV_STORE = 135,
++  TASK_GEMMA31B_GQA_ATTENTION = 136,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- a/include/mirage/persistent_kernel/persistent_kernel.cuh
++++ b/include/mirage/persistent_kernel/persistent_kernel.cuh
+@@ -20,6 +20,7 @@
+ #endif
+ #include "mpk_atoms.cuh"
+ #include "runtime_header.h"
++#include "tasks/gemma31b/gemma31b_attention.cuh"
+ #include "tasks/gemma4/gemma4_attention.cuh"
+ #ifdef USE_NVSHMEM
+ #include <mpi.h>
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -458,6 +458,38 @@
+   code.e(" task_desc->input_ptrs[0],task_desc->input_ptrs[1],task_desc->input_ptrs[2],");
+   code.e(" static_cast<int64_t const*>(task_desc->input_ptrs[3]),task_desc->output_ptrs[0],0);");
+   return register_task_variant(TASK_GEMMA4_ATTENTION,code.to_string());
++}
++
++int TaskRegister::register_gemma31b_attention_task(threadblock::Graph const& graph,std::vector<int> const& params) {
++  auto require=[](bool ok){if(!ok)throw std::runtime_error("Original31B multi-KV attention ABI rejected");};
++  require(params.size()==4);int d=params[0],nk=params[1],window=params[2];bool owner=params[3]==0;
++  require(params[3]==0||params[3]==1);
++  require((d==256&&nk==16&&window==1024)||(d==512&&nk==4&&window==0));
++  require(graph.grid_dim.x==(owner?nk:32)&&graph.grid_dim.y==1&&graph.grid_dim.z==1);
++  require(graph.block_dim.x==128&&graph.block_dim.y==1&&graph.block_dim.z==1&&graph.forloop_range==1&&graph.operators.size()==5);
++  std::vector<tb::TBInputOp*> ops;
++  for(auto const& op:graph.operators){require(op->op_type==type::TB_INPUT_OP);auto* input=static_cast<tb::TBInputOp*>(op);require(input->output_tensors.size()==1);ops.push_back(input);}
++  for(int i=0;i<5;++i){
++    auto const& t=ops[i]->dtensor;bool pos=i==(owner?2:3);bool cache=owner?i>=3:(i==1||i==2);bool partition=owner?i<2:(i==0||i==4);
++    require(t.data_type==(pos?type::DT_INT64:type::DT_BFLOAT16));
++    if(pos)require(t.num_dims==1&&t.dim[0]==1&&t.stride[0]==1);
++    else if(cache)require(t.num_dims==3&&t.dim[0]==32768&&t.dim[1]==nk&&t.dim[2]==d&&t.stride[0]==nk*d&&t.stride[1]==d&&t.stride[2]==1);
++    else require(t.num_dims==2&&t.dim[0]==(owner?nk:32)&&t.dim[1]==d&&t.stride[0]==d&&t.stride[1]==1);
++    require(ops[i]->input_map.x==(partition?0:-1)&&ops[i]->input_map.y==-1&&ops[i]->input_map.z==-1&&ops[i]->forloop_dim==-1);
++    auto const& local=ops[i]->output_tensors[0];require(local.num_dims==t.num_dims);
++    for(int j=0;j<t.num_dims;++j)require(local.dim[j]==((partition&&j==0)?1:t.dim[j]));
++    gemma4_span(t);
++  }
++  for(int i=0;i<5;++i)for(int j=i+1;j<5;++j)gemma4_disjoint(ops[i]->dtensor,ops[j]->dtensor);
++  mirage::transpiler::CodeKeeper code;
++  if(owner){
++    code.e("gemma31b_attention_v11::store<$,$>(",d,nk);
++    code.e("task_desc->input_ptrs[0],task_desc->input_ptrs[1],static_cast<int64_t const*>(task_desc->input_ptrs[2]),task_desc->output_ptrs[0],task_desc->output_ptrs[1],task_desc->task_metadata.task_offset);");
++  }else{
++    code.e("gemma31b_attention_v11::attend<$,$,$>(",d,nk,window);
++    code.e("task_desc->input_ptrs[0],task_desc->input_ptrs[1],task_desc->input_ptrs[2],static_cast<int64_t const*>(task_desc->input_ptrs[3]),task_desc->output_ptrs[0],task_desc->task_metadata.task_offset);");
++  }
++  return register_task_variant(owner?TASK_GEMMA31B_MULTI_KV_STORE:TASK_GEMMA31B_GQA_ATTENTION,code.to_string());
+ }
+ 
+ int TaskRegister::register_rmsnorm_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -442,7 +442,11 @@
+   assert(op->op_type == type::KN_CUSTOMIZED_OP);
+   KNCustomizedOp const *customized = static_cast<KNCustomizedOp const *>(op);
+   TaskRegister *task_register = TaskRegister::get_instance();
+-  if (name == "gemma4_kv_store") {
++  if (name == "gemma31b_multi_kv_store" || name == "gemma31b_gqa_attention") {
++    int variant=task_register->register_gemma31b_attention_task(customized->bgraph,params);
++    bool owner=name=="gemma31b_multi_kv_store";
++    task_config[op]=std::make_tuple(owner?3:4,owner?2:1,owner?TASK_GEMMA31B_MULTI_KV_STORE:TASK_GEMMA31B_GQA_ATTENTION,variant);
++  } else if (name == "gemma4_kv_store") {
+     int variant_id=task_register->register_gemma4_owner_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(3,2,TASK_GEMMA4_KV_OWNER,variant_id);
+   } else if (name == "gemma4_attention") {
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -345,7 +345,8 @@
+             // Argmax partial tasks: grid_dim.x partitions the vocab dimension
+             if (task_type == TASK_ARGMAX_PARTIAL ||
+                 task_type == TASK_ARGMAX_PARTIAL_SM100 ||
+-                task_type == TASK_SAMPLING_PARTIAL_SM100) {
++                task_type == TASK_SAMPLING_PARTIAL_SM100 ||
++                task_type == TASK_GEMMA31B_MULTI_KV_STORE || task_type == TASK_GEMMA31B_GQA_ATTENTION) {
+               task.task_metadata.task_offset = bid.x;
+             }
+             // Set expert_offset for MoE tasks
+@@ -1768,6 +1769,8 @@
+   std::map<TaskType, std::string> task_type_to_name;
+   task_type_to_name[TASK_EMBEDDING] = "TASK_EMBEDDING";
+   task_type_to_name[TASK_RMS_NORM] = "TASK_RMS_NORM";
++  task_type_to_name[TASK_GEMMA31B_MULTI_KV_STORE] = "TASK_GEMMA31B_MULTI_KV_STORE";
++  task_type_to_name[TASK_GEMMA31B_GQA_ATTENTION] = "TASK_GEMMA31B_GQA_ATTENTION";
+   task_type_to_name[TASK_GEMMA4_RMSNORM] = "TASK_GEMMA4_RMSNORM";
+   task_type_to_name[TASK_GEMMA4_ROPE] = "TASK_GEMMA4_ROPE";
+   task_type_to_name[TASK_GEMMA4_ELEMENTWISE] = "TASK_GEMMA4_ELEMENTWISE";
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -3919,6 +3919,33 @@
+         """Block until both persistent GPU streams have exited."""
+         self.wait_func()
+ 
++    def gemma31b_multi_kv_store_layer(self,key,value,position,keys,values,d,nk):
++        window=1024 if d==256 else 0
++        self._gemma31b_attention_graph((key,value,position,keys,values),d,nk,window,True)
++
++    def gemma31b_gqa_attention_layer(self,query,keys,values,position,output,d,nk,window,native_topology):
++        if native_topology!=('triton-2d-tile32' if window else 'triton-2d-tile16'):raise NotImplementedError('Actual native backend/2D tile topology must be audited; segmented3D not implemented')
++        self._gemma31b_attention_graph((query,keys,values,position,output),d,nk,window,False)
++
++    def _gemma31b_attention_graph(self,tensors,d,nk,window,owner):
++        if self.target_cc not in (89,120) or (d,nk,window) not in ((256,16,1024),(512,4,0)):
++            raise ValueError('Original31B global heads/32K geometry required')
++        if len(tensors)!=5:raise ValueError('Original31B exact tensor ABI')
++        maps=[]
++        for i,t in enumerate(tensors):
++            pos=i==(2 if owner else 3);cache=(i>=3) if owner else i in (1,2);partition=(i<2) if owner else i in (0,4)
++            shape=(1,) if pos else ((32768,nk,d) if cache else (nk if owner else 32,d))
++            stride=(1,) if pos else ((nk*d,d,1) if cache else (d,1))
++            if t.dtype!=(int64 if pos else bfloat16) or t.shape!=shape or t.stride!=stride:
++                raise ValueError('Original31B BF16 cache/head or int64 position layout rejected')
++            self._gemma4_byte_span(t);maps.append((0,-1,-1) if partition else (-1,-1,-1))
++        for i in range(5):
++            for j in range(i+1,5):self._gemma4_disjoint(tensors[i],tensors[j])
++        tb=TBGraph(CyTBGraph((nk if owner else 32,1,1),(128,1,1),1,64))
++        for t,mapping in zip(tensors,maps):tb.new_input(t,mapping,-1,True)
++        self.kn_graph.customized(list(tensors),tb)
++        self.kn_graph.register_task(tb,'gemma31b_multi_kv_store' if owner else 'gemma31b_gqa_attention',[d,nk,window,0 if owner else 1])
++
+     def finalize(self):
+         assert not self.__finalized__
+         if self._is_compiled:
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/gemma31b/gemma31b_attention.cuh
+@@ -0,0 +1,75 @@
++#pragma once
++#include <cmath>
++#include <cstdint>
++#include "tasks/common/bfloat16.h"
++// Persistent128-thread bring-up callbacks. Original BF16 operands and online
++// unnormalized-P BF16 boundary are preserved. Scalar QK/PV reduction order and
++// CUDA exp differ from native Triton MMA/exp; no bit/numerical qualification.
++namespace gemma31b_attention_v11 {
++template<int D,int NK>
++__device__ __forceinline__ void store(void const* key,void const* value,
++    int64_t const* position,void* keys,void* values,int head) {
++  static_assert((D==256 && NK==16)||(D==512 && NK==4));
++  if(blockDim.x!=128||blockDim.y!=1||blockDim.z!=1||head<0||head>=NK) {asm volatile("trap;":::"memory");return;}
++  int64_t p=*position;
++  if(p<0||p>=32768){asm volatile("trap;":::"memory");return;}
++  auto* k=static_cast<type::bfloat16_t*>(keys)+(p*NK+head)*D;
++  auto* v=static_cast<type::bfloat16_t*>(values)+(p*NK+head)*D;
++  auto const* src_k=static_cast<type::bfloat16_t const*>(key);
++  auto const* src_v=static_cast<type::bfloat16_t const*>(value);
++  for(int d=threadIdx.x;d<D;d+=128){k[d]=src_k[d];v[d]=src_v[d];}
++  __threadfence();__syncthreads();
++}
++template<int D,int NK,int WINDOW>
++__device__ __forceinline__ void attend(void const* query,void const* keys,
++    void const* values,int64_t const* position,void* output,int head) {
++  static_assert((D==256&&NK==16&&WINDOW==1024)||(D==512&&NK==4&&WINDOW==0));
++  if(blockDim.x!=128||blockDim.y!=1||blockDim.z!=1||head<0||head>=32){asm volatile("trap;":::"memory");return;}
++  int64_t p=*position;
++  if(p<0||p>=32768){asm volatile("trap;":::"memory");return;}
++  int const tid=threadIdx.x,kv=head/(32/NK);
++  int64_t first=WINDOW?(p>=WINDOW?p-WINDOW+1:0):0;
++  auto const* q=static_cast<type::bfloat16_t const*>(query); // already head-sliced
++  auto const* k=static_cast<type::bfloat16_t const*>(keys);
++  auto const* v=static_cast<type::bfloat16_t const*>(values);
++  auto* out=static_cast<type::bfloat16_t*>(output); // already head-sliced
++  constexpr int TILE=WINDOW?32:16; // actual _is_gemma3_attention signature also matches31B sliding
++  __shared__ float dot[128],scores[TILE],probabilities[TILE],reductions[TILE];
++  __shared__ float maximum,denominator,alpha;
++  float accumulator[D/128]={};
++  if(tid==0){maximum=-INFINITY;denominator=0.f;}
++  __syncthreads();
++  for(int64_t tile=(first/TILE)*TILE;tile<=p;tile+=TILE){
++    for(int s=0;s<TILE;++s){
++      int64_t t=tile+s;float sum=0.f;
++      if(t>=first&&t<=p)
++        for(int d=tid;d<D;d+=128)sum=__fmaf_rn(float(q[d]),float(k[(t*NK+kv)*D+d]),sum);
++      dot[tid]=sum;__syncthreads();
++      for(int n=64;n;n/=2){if(tid<n)dot[tid]=__fadd_rn(dot[tid],dot[tid+n]);__syncthreads();}
++      if(tid==0)scores[s]=(t>=first&&t<=p)?dot[0]:-INFINITY;
++      __syncthreads();
++    }
++    if(tid<TILE)reductions[tid]=scores[tid];__syncthreads();
++    for(int n=TILE/2;n;n/=2){if(tid<n)reductions[tid]=fmaxf(reductions[tid],reductions[tid+n]);__syncthreads();}
++    if(tid==0){float next=fmaxf(maximum,reductions[0]);if(next==-INFINITY)next=0.f;alpha=expf(maximum-next);maximum=next;}
++    __syncthreads();
++    if(tid<TILE){probabilities[tid]=expf(scores[tid]-maximum);reductions[tid]=probabilities[tid];}
++    __syncthreads();
++    for(int n=TILE/2;n;n/=2){if(tid<n)reductions[tid]=__fadd_rn(reductions[tid],reductions[tid+n]);__syncthreads();}
++    if(tid==0)denominator=__fmaf_rn(denominator,alpha,reductions[0]);
++    for(int j=0;j<D/128;++j)accumulator[j]*=alpha;
++    __syncthreads();
++    for(int s=0;s<TILE;++s){
++      int64_t t=tile+s;
++      if(t>=first&&t<=p){
++        float represented_probability=float(type::bfloat16_t(probabilities[s]));
++        for(int j=0;j<D/128;++j){int d=tid+j*128;accumulator[j]=__fmaf_rn(represented_probability,float(v[(t*NK+kv)*D+d]),accumulator[j]);}
++      }
++    }
++    __syncthreads();
++  }
++  if(!(denominator>0.f)||!isfinite(denominator)){asm volatile("trap;":::"memory");return;}
++  for(int j=0;j<D/128;++j)out[tid+j*128]=type::bfloat16_t(accumulator[j]/denominator);
++  __syncthreads();
++}
++}

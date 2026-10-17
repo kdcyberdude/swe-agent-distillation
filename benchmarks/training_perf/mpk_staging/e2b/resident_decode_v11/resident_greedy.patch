@@ -1,0 +1,373 @@
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -129,6 +129,8 @@
+   TASK_GEMMA4_ELEMENTWISE = 125,
+   TASK_GEMMA31B_ORIGINAL_QAT_TILE = 126,
+   TASK_GEMMA4_KV_OWNER = 127,
++  TASK_GEMMA4_GREEDY_PARTIAL = 130,
++  TASK_GEMMA4_GREEDY_FINAL = 131,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+@@ -356,6 +358,10 @@
+ };
+ 
+ struct RuntimeConfig {
++#ifdef MPK_E2B_RESIDENT_GREEDY
++  long long *e2b_resident_state,*e2b_current_token,*e2b_position;
++  long long *e2b_next_token,*e2b_generated_tokens,*e2b_iteration_trace;
++#endif
+   int num_workers, num_local_schedulers, num_remote_schedulers, num_graphs;
+   int num_gpus, my_gpu_id;
+   int num_events;
+--- a/include/mirage/persistent_kernel/persistent_kernel.cuh
++++ b/include/mirage/persistent_kernel/persistent_kernel.cuh
+@@ -55,6 +55,8 @@
+ 
+ using bfloat16 = type::bfloat16_t;
+ using namespace mirage::runtime;
++#include "tasks/gemma4/gemma4_greedy.cuh"
++#include "tasks/gemma4/resident_control.cuh"
+ // Configurations for the MPK runtime
+ // #define MPK_MAX_NUM_BATCHED_REQUESTS 16
+ // #define MPK_MAX_NUM_BATCHED_TOKENS 64
+@@ -1393,12 +1395,16 @@
+         PROFILER_EVENT_START(TASK_SCHD_PREPARE_BATCH, sched_profiling_cnt);
+ #endif
+ #ifdef MODE_ONEPASS
++#ifdef MPK_E2B_RESIDENT_GREEDY
++        bool const start_another_graph=gemma4_resident_end(config,iteration_num);
++#else
+         // prepare_kernel seeds END as the initial start marker. BEGIN's
+         // broadcast increments every scheduler from iteration0 to1. Thus
+         // only the initial marker starts work; the real all-leaves END
+         // terminates. Never mutate caller token/position/KV/request metadata.
+         if (iteration_num > 1) { __trap(); return; }
+         bool const start_another_graph = (iteration_num == 0);
++#endif
+         if (!start_another_graph)
+ #elif defined(MODE_ONLINE_NOTOKEN)
+         if (!prepare_next_batch(config, iteration_num))
+@@ -1441,8 +1447,13 @@
+         }
+       } else if (e.event_type == EVENT_LAUNCH_DEPENDENT_TASKS) {
+ #ifdef MODE_ONEPASS
++#ifdef MPK_E2B_RESIDENT_GREEDY
++        // Every scheduler observes each BEGIN broadcast in queue order.
++        if(iteration_num>=511){__trap();return;}
++#else
+         // A second BEGIN broadcast is invalid in a single-graph launch.
+         if (iteration_num != 0) { __trap(); return; }
++#endif
+ #endif
+         iteration_num = iteration_num + 1;
+         // assign event in a round-robin fashion
+@@ -1658,6 +1669,15 @@
+   for (size_t i = 0; i < model_tensor_names.size(); i++) {
+     global_model_tensors[model_tensor_names[i]] = model_tensor_ptrs[i];
+   }
++#ifdef MPK_E2B_RESIDENT_GREEDY
++  if(num_workers<1 || num_remote_schedulers!=0) abort();
++  global_runtime_config.e2b_resident_state=static_cast<long long*>(global_model_tensors.at("resident_state"));
++  global_runtime_config.e2b_current_token=static_cast<long long*>(global_model_tensors.at("token"));
++  global_runtime_config.e2b_position=static_cast<long long*>(global_model_tensors.at("position"));
++  global_runtime_config.e2b_next_token=static_cast<long long*>(global_model_tensors.at("resident_next_token"));
++  global_runtime_config.e2b_generated_tokens=static_cast<long long*>(global_model_tensors.at("resident_output_tokens"));
++  global_runtime_config.e2b_iteration_trace=static_cast<long long*>(global_model_tensors.at("resident_iteration_trace"));
++#endif
+   // meta_tensors[0..6] are always required.
+   // meta_tensors[7 .. 7+MPK_NUM_KV_GROUPS*4-1]: per-group KV buffers,
+   //   interleaved as [indptr, indices, last_page_len, snapshot] × G groups.
+@@ -1830,6 +1850,25 @@
+   std::vector<TaskId> first_tasks;
+   _init_persistent_kernel(
+       all_fulltasks, all_events, first_tasks, npes, mype, global_model_tensors);
++#ifdef MPK_E2B_RESIDENT_GREEDY
++  if(npes!=1 || all_fulltasks.size()!=20424) abort();
++  std::map<int,size_t> resident_counts;
++  for(auto const &task:all_fulltasks) resident_counts[int(task.task_type)]++;
++  std::map<int,size_t> const expected_counts={{0,1},{10,1},{120,18944},{122,521},{123,50},{124,280},{125,355},{127,15},{130,256},{131,1}};
++  if(resident_counts!=expected_counts) abort();
++  size_t end_id=all_events.size(),end_events=0,end_producers=0;
++  for(size_t i=0;i<all_events.size();++i) if(all_events[i].event_type==EVENT_END_OF_TASK_GRAPH) {
++    end_id=i;end_events++;
++    if(all_events[i].num_triggers!=1) abort();
++  }
++  if(end_events!=1) abort();
++  for(auto const &task:all_fulltasks) if(task.trigger_event==end_id) {
++    if(task.task_type!=TASK_GEMMA4_GREEDY_FINAL) abort();
++    end_producers++;
++  }
++  if(end_producers!=1) abort();
++#endif
++
+   std::vector<TaskDesc> all_tasks;
+   for (auto const &ft : all_fulltasks) {
+     TaskDesc task_desc(ft);
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -343,7 +343,8 @@
+               task.task_metadata.request_id = bid.x;
+             }
+             // Argmax partial tasks: grid_dim.x partitions the vocab dimension
+-            if (task_type == TASK_ARGMAX_PARTIAL ||
++            if (task_type == TASK_GEMMA4_GREEDY_PARTIAL ||
++                task_type == TASK_ARGMAX_PARTIAL ||
+                 task_type == TASK_ARGMAX_PARTIAL_SM100 ||
+                 task_type == TASK_SAMPLING_PARTIAL_SM100) {
+               task.task_metadata.task_offset = bid.x;
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -30,6 +30,7 @@
+   static TaskRegister *get_instance();
+   int register_gemma31b_original_qat_tile_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_gemma4_attention_task(threadblock::Graph const &, std::vector<int> const &);
++  int register_gemma4_greedy_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_gemma4_owner_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_embedding_task(threadblock::Graph const &bgraph,
+                               std::vector<int> const &params);
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -1217,6 +1217,44 @@
+   } else {
+     return register_task_variant(TASK_LINEAR, code.to_string());
+   }
++}
++
++// Insert after existing gemma4_span/disjoint definitions.
++int TaskRegister::register_gemma4_greedy_task(threadblock::Graph const &g,std::vector<int> const &params) {
++  auto require=[](bool ok){if(!ok)throw std::runtime_error("Gemma4 greedy task ABI rejected");};
++  require(params.size()==1 && (params[0]==0 || params[0]==1));
++  bool final=params[0]==1;
++  require(g.grid_dim.x==(final?1:256) && g.grid_dim.y==1 && g.grid_dim.z==1 &&
++          g.block_dim.x==128 && g.block_dim.y==1 && g.block_dim.z==1 && g.forloop_range==1);
++  require(g.operators.size()==3);
++  std::vector<tb::TBInputOp*> ops;
++  for(auto const &op:g.operators) {
++    require(op->op_type==type::TB_INPUT_OP);
++    auto *input=static_cast<tb::TBInputOp*>(op);
++    require(input->output_tensors.size()==1);ops.push_back(input);
++  }
++  for(int i=0;i<3;i++) {
++    auto const &d=ops[i]->dtensor;
++    require(d.num_dims==(final && i==2?1:2));
++    if(d.num_dims==2)require(d.dim[0]==1 && d.stride[0]==d.dim[1] && d.stride[1]==1);
++    else require(d.dim[0]==1 && d.stride[0]==1);
++    auto expected=final ? (i==0?type::DT_FLOAT32:type::DT_INT64) : (i==0?type::DT_BFLOAT16:(i==1?type::DT_FLOAT32:type::DT_INT64));
++    require(d.data_type==expected);
++    if(!final)require(d.dim[1]==(i==0?262144:256));
++    else if(i<2)require(d.dim[1]==256);
++    require(ops[i]->input_map.x==(final?-1:1) && ops[i]->input_map.y==-1 && ops[i]->input_map.z==-1);
++    require(ops[i]->forloop_dim==(final && i==2?0:1));
++    auto const &local=ops[i]->output_tensors[0];
++    if(!final)require(local.dim[0]==1 && local.dim[1]==(i==0?1024:1));
++    else if(i<2)require(local.dim[0]==1 && local.dim[1]==256);
++    else require(local.num_dims==1 && local.dim[0]==1);
++    gemma4_span(d);
++  }
++  for(int i=0;i<3;i++)for(int j=i+1;j<3;j++)gemma4_disjoint(ops[i]->dtensor,ops[j]->dtensor);
++  mirage::transpiler::CodeKeeper code;
++  if(final)code.e("kernel::gemma4_greedy_final(task_desc->input_ptrs[0],task_desc->input_ptrs[1],task_desc->output_ptrs[0]);");
++  else code.e("kernel::gemma4_greedy_partial<bfloat16>(task_desc->input_ptrs[0],task_desc->output_ptrs[0],task_desc->output_ptrs[1],task_desc->task_metadata.task_offset);");
++  return register_task_variant(final?TASK_GEMMA4_GREEDY_FINAL:TASK_GEMMA4_GREEDY_PARTIAL,code.to_string());
+ }
+ 
+ int TaskRegister::register_argmax_partial_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -442,7 +442,11 @@
+   assert(op->op_type == type::KN_CUSTOMIZED_OP);
+   KNCustomizedOp const *customized = static_cast<KNCustomizedOp const *>(op);
+   TaskRegister *task_register = TaskRegister::get_instance();
+-  if (name == "gemma4_kv_store") {
++  if(name=="gemma4_greedy_partial" || name=="gemma4_greedy_final") {
++    int variant=task_register->register_gemma4_greedy_task(customized->bgraph,params);
++    bool final=name=="gemma4_greedy_final";
++    task_config[op]=std::make_tuple(final?2:1,final?1:2,final?TASK_GEMMA4_GREEDY_FINAL:TASK_GEMMA4_GREEDY_PARTIAL,variant);
++  } else if (name == "gemma4_kv_store") {
+     int variant_id=task_register->register_gemma4_owner_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(3,2,TASK_GEMMA4_KV_OWNER,variant_id);
+   } else if (name == "gemma4_attention") {
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -325,6 +325,8 @@
+         py_so_path,
+     ]
+     flags = flags + [f"-DMPK_TARGET_CC={target_cc}", "-DMIRAGE_BACKEND_USE_CUDA"]
++    if getattr(mpk,"_e2b_resident_greedy",False):
++        flags = flags + ["-DMPK_E2B_RESIDENT_GREEDY"]
+     if test_mode:
+         flags = flags + ["-DMPK_TEST_MODE"]
+     if mpk.mode == "offline":
+@@ -919,6 +921,23 @@
+         self.kn_graph.customized([input,cos_sin,position,output],tb)
+         self.kn_graph.register_task(tb,'gemma4_rope',[2,head_dim,width//head_dim])
+ 
++    def gemma4_greedy_layer(self,logits,max_values,max_indices,next_token):
++        if self.target_cc not in (89,120):raise ValueError('SM89/120 original BF16 greedy only')
++        expected=[(logits,(1,262144),bfloat16),(max_values,(1,256),float32),(max_indices,(1,256),int64),(next_token,(1,),int64)]
++        for t,shape,dtype in expected:
++            if t.shape!=shape or t.dtype!=dtype or t.stride!=((shape[1],1) if len(shape)==2 else (1,)):
++                raise ValueError('original BF16 B1 greedy shape/dtype/layout required')
++        if len({t.guid for t,_,_ in expected})!=4:raise ValueError('greedy inputs/scratch/next token must be distinct')
++        partial=TBGraph(CyTBGraph((256,1,1),(128,1,1),1,64))
++        for t in (logits,max_values,max_indices):partial.new_input(t,(1,-1,-1),1,True)
++        self.kn_graph.customized([logits,max_values,max_indices],partial)
++        self.kn_graph.register_task(partial,'gemma4_greedy_partial',[0])
++        final=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for t in (max_values,max_indices):final.new_input(t,(-1,-1,-1),1,True)
++        final.new_input(next_token,(-1,-1,-1),0,True)
++        self.kn_graph.customized([max_values,max_indices,next_token],final)
++        self.kn_graph.register_task(final,'gemma4_greedy_final',[1])
++
+     def gemma4_elementwise_layer(self, mode, input, output, other=None, aux=0):
+         if self.target_cc not in (89,120) or mode not in range(10):
+             raise ValueError('Gemma4 elementwise target/mode')
+@@ -3461,7 +3480,21 @@
+         **kwargs,
+     ):
+         assert not self._is_compiled
+-        
++        resident=kwargs.get("resident_greedy",False)
++        if type(resident)is not bool:raise ValueError('explicit resident greedy bool required')
++        if resident:
++            if self.mode!='onepass' or self.world_size!=1 or self.target_cc not in (89,120) or self.use_nvshmem or self.profiler_tensor is not None or self.spec_decode_config is not None or self.max_num_batched_requests!=1 or self.max_num_batched_tokens!=1 or self.max_seq_length!=32768:
++                raise ValueError('resident E2B is original B1 singleGPU greedy32K, no legacy profiler/speculation')
++            required={'token':(1,),'position':(1,),'resident_next_token':(1,),'resident_state':(8,),'resident_output_tokens':(512,),'resident_iteration_trace':(512,4)}
++            intervals=[]
++            for name,shape in required.items():
++                t=self._model_tensors.get(name)
++                if t is None or tuple(t.shape)!=shape or t.dtype!=torch.int64 or not t.is_contiguous() or t.device.type!='cuda':
++                    raise ValueError('actual original resident device control binding required: '+name)
++                begin=t.data_ptr();end=begin+t.numel()*t.element_size()
++                if any(begin<b and a<end for a,b in intervals):raise ValueError('resident current/next/state/output/trace alias rejected')
++                intervals.append((begin,end))
++        self._e2b_resident_greedy=resident
+         output_dir = kwargs.get("output_dir", None)
+ 
+         MIRAGE_ROOT, INCLUDE_PATH, DEPS_PATH = get_key_paths()
+@@ -3824,6 +3857,9 @@
+         self._is_compiled = True
+ 
+     def __call__(self, **kwargs):
++        if getattr(self,"_e2b_resident_greedy",False):
++            if getattr(self,"_e2b_resident_started",False):raise RuntimeError('resident greedy runtime is single-request; prepare a fresh quiescent runtime')
++            self._e2b_resident_started=True
+         if self.__finalized__:
+             raise RuntimeError("cannot launch a finalized persistent kernel")
+         stream = kwargs.get("default_stream", None)
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/gemma4/gemma4_greedy.cuh
+@@ -0,0 +1,61 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++#include "tasks/common/common_header.cuh"
++namespace kernel {
++__device__ __forceinline__ bool gemma4_better(float value,long long index,float best,long long best_index) {
++  return value>best || (value==best && index<best_index);
++}
++__device__ __forceinline__ void gemma4_reduce_max(float &value,long long &index) {
++  static_assert(NUM_THREADS==128);
++  __shared__ float warp_values[4];
++  __shared__ long long warp_indices[4];
++  for(int delta=16;delta;delta>>=1) {
++    float v=__shfl_down_sync(0xffffffffu,value,delta);
++    long long i=__shfl_down_sync(0xffffffffu,index,delta);
++    if(gemma4_better(v,i,value,index)){value=v;index=i;}
++  }
++  if((threadIdx.x&31)==0){warp_values[threadIdx.x>>5]=value;warp_indices[threadIdx.x>>5]=index;}
++  __syncthreads();
++  if(threadIdx.x==0) {
++    for(int i=1;i<4;i++) if(gemma4_better(warp_values[i],warp_indices[i],value,index)) {
++      value=warp_values[i];index=warp_indices[i];
++    }
++  }
++}
++// One128-thread persistent task per1024-vocabulary tile. No standalone launch.
++template<typename T> __device__ __forceinline__ void gemma4_greedy_partial(
++    void const *input,void *max_output,void *index_output,int tile) {
++  if(blockDim.x!=128 || tile<0 || tile>=256){asm volatile("trap;");return;}
++  T const *logits=static_cast<T const*>(input);
++  float best=-INFINITY;long long index=0x7fffffffffffffffLL;
++  for(int i=threadIdx.x;i<1024;i+=128) {
++    float value=float(logits[i]);
++    if(!isfinite(value)){asm volatile("trap;");return;}
++    long long candidate=static_cast<long long>(tile)*1024+i;
++    if(gemma4_better(value,candidate,best,index)){best=value;index=candidate;}
++  }
++  gemma4_reduce_max(best,index);
++  if(threadIdx.x==0) {
++    *static_cast<float*>(max_output)=best;
++    *static_cast<long long*>(index_output)=index;
++    __threadfence();
++  }
++  __syncthreads();
++}
++// Separate next-token output: never write current token/position inside the DAG.
++__device__ __forceinline__ void gemma4_greedy_final(
++    void const *max_input,void const *index_input,void *next_token) {
++  if(blockDim.x!=128){asm volatile("trap;");return;}
++  float const *values=static_cast<float const*>(max_input);
++  long long const *indices=static_cast<long long const*>(index_input);
++  float best=-INFINITY;long long index=0x7fffffffffffffffLL;
++  for(int i=threadIdx.x;i<256;i+=128) {
++    float value=values[i];long long candidate=indices[i];
++    if(!isfinite(value) || candidate<0 || candidate>=262144){asm volatile("trap;");return;}
++    if(gemma4_better(value,candidate,best,index)){best=value;index=candidate;}
++  }
++  gemma4_reduce_max(best,index);
++  if(threadIdx.x==0){*static_cast<long long*>(next_token)=index;__threadfence();}
++  __syncthreads();
++}
++} // namespace kernel
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/gemma4/resident_control.cuh
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++#if defined(MPK_E2B_RESIDENT_GREEDY)
++#if !defined(MODE_ONEPASS) || defined(MPK_ENABLE_PROFILING) || defined(USE_NVSHMEM)
++#error "resident E2B requires singleGPU ONEPASS, no overflowing legacy per-task profiler"
++#endif
++// State[8] = generated_count,prompt_length,total_cap,stop_code,last_token,
++// completed_model_steps,reserved,reserved. stop0running/1EOS/2cap.
++__device__ __forceinline__ bool gemma4_is_eos(long long token) {
++  return token==1 || token==106 || token==50;
++}
++__device__ __forceinline__ unsigned long long gemma4_timer64() {
++  unsigned long long result;asm volatile("mov.u64 %0, %globaltimer;":"=l"(result));return result;
++}
++__device__ __forceinline__ bool gemma4_resident_end(RuntimeConfig const &config,size_t iteration) {
++  long long *s=config.e2b_resident_state;
++  if(!s){asm volatile("trap;");return false;}
++  long long count=s[0],prompt=s[1],cap=s[2];
++  if(blockDim.x!=128 || !config.e2b_next_token || !config.e2b_current_token ||
++     !config.e2b_position || !config.e2b_generated_tokens || !config.e2b_iteration_trace ||
++     prompt<1 || prompt>32767 || cap<1 || cap>512 || prompt+cap>32768 || count<1 || count>cap ||
++     iteration>511 || s[3]!=0 || *config.e2b_position!=prompt+count-1) {
++    asm volatile("trap;");return false;
++  }
++  long long token;
++  if(iteration==0) {
++    token=*config.e2b_current_token;
++    if(count!=1 || token<0 || token>=262144 || config.e2b_generated_tokens[0]!=token || s[4]!=token || s[5]!=0){asm volatile("trap;");return false;}
++  } else {
++    if(iteration!=size_t(count)){asm volatile("trap;");return false;}
++    token=*config.e2b_next_token; // all-leaves END acquire transitively orders final task's store
++    if(token<0 || token>=262144){asm volatile("trap;");return false;}
++    config.e2b_generated_tokens[count]=token;
++    count++;s[0]=count;s[4]=token;s[5]=iteration;
++    *config.e2b_current_token=token;
++    *config.e2b_position=prompt+count-1; // next sampled token remains unconsumed on final stop
++  }
++  if(gemma4_is_eos(token))s[3]=1;
++  else if(count==cap)s[3]=2;
++  long long *trace=config.e2b_iteration_trace+(count-1)*4;
++  trace[0]=static_cast<long long>(gemma4_timer64());trace[1]=static_cast<long long>(iteration);
++  trace[2]=*config.e2b_position;trace[3]=token;
++  // One scheduler handles the END event; publish all token/state/KV-position
++  // changes before existing atom.add.release queue publication of next BEGIN.
++  __threadfence();
++  return s[3]==0;
++}
++#endif

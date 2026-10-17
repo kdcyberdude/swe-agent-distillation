@@ -1,0 +1,122 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1e73412..0ac2e8b 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -25,7 +25,7 @@ set(CMAKE_MODULE_PATH ${CMAKE_MODULE_PATH} ${CMAKE_CURRENT_LIST_DIR}/cmake)
+ 
+ #add_subdirectory(deps/cutlass)
+ 
+-set(CMAKE_CUDA_ARCHITECTURES "75;80;86;89;90")
++set(CMAKE_CUDA_ARCHITECTURES "89;120")
+ #set(CUTLASS_NVCC_ARCHS "80;86")
+ 
+ file(GLOB_RECURSE MIRAGE_SRCS
+@@ -177,7 +177,7 @@ endif()
+ include_directories(${FORMAL_VERIFIER_LIB})
+ list(APPEND MIRAGE_LINK_LIBS ${FORMAL_VERIFIER_LIBRARIES})
+ 
+-set_target_properties(mirage_runtime PROPERTIES CUDA_ARCHITECTURES "75;80;86;89;90")
++set_target_properties(mirage_runtime PROPERTIES CUDA_ARCHITECTURES "89;120")
+ 
+ target_compile_features(mirage_runtime PUBLIC cxx_std_17)
+ 
+diff --git a/python/mirage/kernel.py b/python/mirage/kernel.py
+index 395d034..042a6b3 100644
+--- a/python/mirage/kernel.py
++++ b/python/mirage/kernel.py
+@@ -154,7 +154,9 @@ def get_cc_cmd(
+         so_path,
+     ]
+ 
+-    if target == 90:
++    if target == 120:
++        specific_cmd = ["-arch=sm_120"] + (["-DMIRAGE_ENABLE_PROFILER"] if profiling else [])
++    elif target == 90:
+         specific_cmd = [
+             "-arch=sm_90a",
+             "-gencode=arch=compute_90a,code=sm_90a",
+@@ -166,7 +168,7 @@ def get_cc_cmd(
+         ] + (["-DMIRAGE_ENABLE_PROFILER"] if profiling else [])
+     else:
+         specific_cmd = [
+-            "-arch=native",
++            f"-arch=sm_{target}",
+         ] + (["-DMIRAGE_ENABLE_PROFILER"] if profiling else [])
+ 
+     return common_cmd[:6] + specific_cmd + common_cmd[6:]
+@@ -337,7 +339,7 @@ class KNGraph:
+         input_tensors = kwargs.get("inputs", [])
+         stream = kwargs.get("stream", None)
+         if stream is None:
+-            stream = torch.cuda.default_stream()
++            stream = torch.cuda.current_stream(device=input_tensors[0].device)
+ 
+         assert self.cygraph.get_num_inputs() == len(
+             input_tensors
+@@ -417,20 +419,23 @@ class KNGraph:
+                 strides, input_tensors[i].stride()
+             )
+             input_strides.append(strides)
+-        target_cc = kwargs.get(
+-            "target_cc",
+-            torch.cuda.get_device_properties(0).major * 10
+-            + torch.cuda.get_device_properties(0).minor,
+-        )
++        target_cc = kwargs.get("target_cc")
++        if target_cc is None:
++            props = torch.cuda.get_device_properties(0)
++            target_cc = props.major * 10 + props.minor
+         num_warp_groups = kwargs.get("num_warp_groups", 2)
+         pipeline_stages = kwargs.get("pipeline_stages", 2)
+         # TODO, add profling for Ampere later to show gpu wave
+         profiling = kwargs.get("profiling", False)
+         enable_online_softmax = kwargs.get("enable_online_softmax", False)
+ 
++        # SM120 supports the SM80 mma.sync/cp.async instruction subset.
++        # Select that lowering while compiling the resulting code for SM120;
++        # SM90/SM100 warpgroup and tensor-memory instructions are not enabled.
++        codegen_cc = 89 if target_cc == 120 else target_cc
+         result = generate_cuda_program(
+             self.cygraph,
+-            target_cc=target_cc,
++            target_cc=codegen_cc,
+             input_strides=input_strides,
+             num_warp_groups=num_warp_groups,
+             pipeline_stages=pipeline_stages,
+@@ -603,7 +608,7 @@ class KNGraph:
+                 torch.cuda.get_device_properties(0).major * 10
+                 + torch.cuda.get_device_properties(0).minor
+             )
+-            if target_cc >= 90:
++            if target_cc in (90, 100):
+                 pipeline_stages_list = [2, 3, 4]
+                 num_warp_groups_list = [2, 3, 4]
+                 for idx, g in enumerate(all_graphs):
+diff --git a/python/mirage/utils.py b/python/mirage/utils.py
+index c89b6e7..281d549 100644
+--- a/python/mirage/utils.py
++++ b/python/mirage/utils.py
+@@ -9,8 +9,8 @@ def get_shared_memory_capacity(target_cc):
+     elif target_cc == 86:
+         # A5000 GPUs
+         return 99 * 1024
+-    elif target_cc == 89:
+-        # A6000 GPUs
++    elif target_cc in (89, 120):
++        # Ada and consumer Blackwell: 99 KiB per block (NVIDIA tuning guide).
+         return 99 * 1024
+     elif target_cc == 90:
+         # H100 GPUs
+diff --git a/setup.py b/setup.py
+index c5c75f8..51ecb9c 100644
+--- a/setup.py
++++ b/setup.py
+@@ -228,7 +228,7 @@ if os.environ.get("MIRAGE_SKIP_NATIVE_BUILD") != "1":
+             cwd=build_dir,
+             env=os.environ.copy(),
+         )
+-        subprocess.check_call(["make", "-j8"], cwd=build_dir, env=os.environ.copy())
++        subprocess.check_call(["make", "-j2"], cwd=build_dir, env=os.environ.copy())
+         print("Mirage runtime library built successfully.")
+     except subprocess.CalledProcessError as e:
+         print("Failed to build runtime library.")

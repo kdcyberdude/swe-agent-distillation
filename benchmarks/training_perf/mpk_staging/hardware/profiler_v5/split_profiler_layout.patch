@@ -1,0 +1,58 @@
+--- a/include/mirage/persistent_kernel/profiler.h
++++ b/include/mirage/persistent_kernel/profiler.h
+@@ -127,6 +127,20 @@
+       tb::encode_tag(tb::get_block_idx() * num_groups + group_idx, 0, 0);      \
+   profiler_write_thread_predicate = write_thread_predicate;
+ 
++
++// A global block namespace shared by split worker and scheduler launches.
++// Combined-mode callers retain their original grid/block identities.
++#define PROFILER_INIT_LOGICAL(buffer, logical_block, logical_blocks, group_idx, num_groups, pred) \
++  if ((logical_block) == 0 && tb::get_thread_idx() == 0) {                       \
++    entry.nblocks = (logical_blocks);                                          \
++    entry.ngroups = (num_groups);                                              \
++    (buffer)[0] = entry.raw;                                                    \
++  }                                                                            \
++  profiler_write_ptr = (buffer) + 1 + (logical_block) * (num_groups) + (group_idx); \
++  profiler_write_stride = (logical_blocks) * (num_groups);                      \
++  profiler_entry_tag_base = tb::encode_tag((logical_block) * (num_groups) + (group_idx), 0, 0); \
++  profiler_write_thread_predicate = (pred);
++
+ #define PROFILER_EVENT_START(event, event_no)                                  \
+   if (profiler_write_thread_predicate) {                                       \
+     entry.tag =                                                                \
+--- a/include/mirage/persistent_kernel/persistent_kernel.cuh
++++ b/include/mirage/persistent_kernel/persistent_kernel.cuh
+@@ -976,9 +976,11 @@
+ 
+ #ifdef MPK_ENABLE_PROFILING
+   PROFILER_CLOSURE_PARAMS_DECL;
+-  PROFILER_INIT(static_cast<uint64_t *>(config.profiler_buffer),
+-                0,
+-                1,
++  unsigned const profile_blocks = config.split_worker_scheduler
++      ? config.num_workers + (config.num_local_schedulers + config.num_remote_schedulers) / SCHEDULERS_PER_BLOCK
++      : tb::get_num_blocks();
++  PROFILER_INIT_LOGICAL(static_cast<uint64_t *>(config.profiler_buffer),
++                tb::get_block_idx(), profile_blocks, 0, 1,
+                 (threadIdx.x % WORKER_NUM_THREADS == 0));
+ 
+ #endif
+@@ -1281,8 +1283,15 @@
+     // Up to 4 scheduler warps share one block but the profiler has one
+     // slot per block (num_groups=1).  Only warp 0 writes so events from
+     // different warps don't interleave.
+-    PROFILER_INIT(
+-        static_cast<uint64_t *>(config.profiler_buffer), 0, 1, (warp_id == 0));
++    unsigned const profile_blocks = config.split_worker_scheduler
++        ? config.num_workers + (config.num_local_schedulers + config.num_remote_schedulers) / SCHEDULERS_PER_BLOCK
++        : tb::get_num_blocks();
++    unsigned const profile_block = config.split_worker_scheduler
++        ? config.num_workers + tb::get_block_idx() : tb::get_block_idx();
++    // Split scheduler block0 must not overwrite worker0's header/events.
++    // Only warp0 writes this block's scheduler stream, as before.
++    PROFILER_INIT_LOGICAL(static_cast<uint64_t *>(config.profiler_buffer),
++        profile_block, profile_blocks, 0, 1, (warp_id == 0));
+     uint32_t sched_profiling_cnt = 0;
+ #endif
+ 

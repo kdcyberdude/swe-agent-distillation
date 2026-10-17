@@ -1,0 +1,174 @@
+--- native/marlin_template.h
++++ native_cta_v10/original_CTA_partials.cuh
+@@ -20,7 +20,7 @@
+  */
+ 
+ #ifndef MARLIN_NAMESPACE_NAME
+-  #define MARLIN_NAMESPACE_NAME marlin
++  #define MARLIN_NAMESPACE_NAME gemma31b_native_cta_v10
+ #endif
+ 
+ #include "marlin.cuh"
+@@ -214,7 +214,7 @@
+                                    // with a separate quantization scale
+           const bool is_zp_float   // is zero point of float16 type?
+           >
+-__global__ void Marlin(
++__device__ __forceinline__ void original_CTA_partials(
+     const int4* __restrict__ A0,  // fp16 input matrix of shape mxk
+     const int4* __restrict__ B,   // 4bit quantized weight matrix of shape kxn
+     int4* __restrict__ C0,        // fp16 output buffer of shape mxn
+@@ -238,7 +238,19 @@
+     bool has_bias,
+     bool use_atomic_add,   // whether to use atomic add to reduce
+     bool use_fp32_reduce,  // whether to use fp32 global reduce
+-    int max_shared_mem) {
++    int max_shared_mem,
++    int virtual_CTA, int virtual_grid,
++    int const* __restrict__ tile_row_offsets,
++    int4* __restrict__ original_FP32_partials) {
++  static_assert(threads==128,"Native-selected256 variants remain unsupported");
++  static_assert(a_type_id==vllm::kBFloat16.id() && c_type_id==vllm::kBFloat16.id(),"OriginalBF16A/output");
++  static_assert(b_type_id==vllm::kU4B8.id() && s_type_id==vllm::kBFloat16.id(),"Originaloffset8/BF16scales");
++  static_assert(thread_m_blocks==1 && m_block_size_8 && stages==4 && group_blocks==2 && !is_zp_float,"ExactoriginalB1/group32/nativepipeline");
++  if(blockDim.x!=128 || blockDim.y!=1 || blockDim.z!=1 || prob_m!=1 ||
++     virtual_grid<1 || virtual_CTA<0 || virtual_CTA>=virtual_grid ||
++     has_bias || use_atomic_add || !use_fp32_reduce || lda!=prob_k) {
++    asm volatile("trap;" ::: "memory");return;
++  }
+   // Each threadblock processes one "stripe" of the B matrix with (roughly) the
+   // same size, which might involve multiple column "slices" (of width 16 *
+   // `thread_n_blocks`). Stripes are defined as shown in the 3x3 matrix 5 SM
+@@ -355,13 +367,13 @@
+   int part1_mn_iters = 0;
+   bool in_part2 = false;
+ 
+-  if (global_mn_tiles > gridDim.x) {
+-    part2_mn_tiles = global_mn_tiles % gridDim.x;
+-    if (part2_mn_tiles * 3 <= gridDim.x) part2_mn_tiles += gridDim.x;
+-    part1_mn_iters = (global_mn_tiles - part2_mn_tiles) / gridDim.x;
+-  }
+-
+-  int iters = div_ceil(k_tiles * part2_mn_tiles, gridDim.x);
++  if (global_mn_tiles > virtual_grid) {
++    part2_mn_tiles = global_mn_tiles % virtual_grid;
++    if (part2_mn_tiles * 3 <= virtual_grid) part2_mn_tiles += virtual_grid;
++    part1_mn_iters = (global_mn_tiles - part2_mn_tiles) / virtual_grid;
++  }
++
++  int iters = div_ceil(k_tiles * part2_mn_tiles, virtual_grid);
+ 
+   if constexpr (group_blocks != -1) {
+     if (group_blocks >= thread_k_blocks) {
+@@ -374,7 +386,7 @@
+   }
+ 
+   int slice_row = 0;
+-  int slice_col_par = blockIdx.x;
++  int slice_col_par = virtual_CTA;
+   int slice_col;
+   int slice_iters =
+       k_tiles;  // number of threadblock tiles in the current slice
+@@ -386,12 +398,12 @@
+   int par_id = 0;
+   int locks_off = 0;
+ 
+-  if (part2_mn_tiles >= gridDim.x) {
++  if (part2_mn_tiles >= virtual_grid) {
+     // when part2_mn_tiles >= sms
+     // then there are at most $sms$ conflict tile blocks
+-    locks_off = blockIdx.x;
++    locks_off = virtual_CTA;
+   } else {
+-    locks_off = (iters * blockIdx.x) / k_tiles - 1;
++    locks_off = (iters * virtual_CTA) / k_tiles - 1;
+   }
+ 
+   // Compute all information about the current slice which is required for
+@@ -399,7 +411,7 @@
+   bool first_init = true;
+   auto init_part2_slice = [&]() {
+     slice_iters =
+-        iters * (blockIdx.x + 1) - (k_tiles * slice_col_par + slice_row);
++        iters * (virtual_CTA + 1) - (k_tiles * slice_col_par + slice_row);
+     if (slice_iters < 0 || slice_col_par >= part2_mn_tiles) slice_iters = 0;
+     if (slice_iters == 0) return;
+     if (slice_row + slice_iters > k_tiles) slice_iters = k_tiles - slice_row;
+@@ -410,7 +422,7 @@
+       int col_off = col_first - k_tiles * slice_col_par;
+       slice_count = div_ceil(k_tiles - col_off, iters);
+       if (col_off > 0) slice_count++;
+-      int delta_first = iters * blockIdx.x - col_first;
++      int delta_first = iters * virtual_CTA - col_first;
+       if (delta_first < 0 || (col_off == 0 && delta_first == 0))
+         slice_idx = slice_count - 1;
+       else {
+@@ -418,7 +430,7 @@
+         if (col_off > 0) slice_idx--;
+       }
+     }
+-    if (part2_mn_tiles >= gridDim.x) {
++    if (part2_mn_tiles >= virtual_grid) {
+       if (slice_count > 1 && slice_idx == slice_count - 1) {
+         locks_off++;
+       }
+@@ -481,8 +493,8 @@
+   auto init_slice = [&]() {
+     if (!in_part2 && !part1_mn_iters) {
+       in_part2 = true;
+-      slice_col_par = (iters * blockIdx.x) / k_tiles;
+-      slice_row = (iters * blockIdx.x) % k_tiles;
++      slice_col_par = (iters * virtual_CTA) / k_tiles;
++      slice_row = (iters * virtual_CTA) % k_tiles;
+       slice_col = (slice_col_par + global_mn_tiles - part2_mn_tiles) % n_tiles;
+       par_id = (slice_col_par + global_mn_tiles - part2_mn_tiles) / n_tiles;
+       A = A0 + 16 * thread_m_blocks / (is_a_8bit ? 16 : 8) * par_id * lda;
+@@ -1760,34 +1772,22 @@
+         }
+       }
+ 
+-      if (slice_count > 1 && !use_atomic_add) {
+-        // only globally reduce if there is more than one block in a slice
+-        barrier_acquire(&locks[locks_off], slice_idx);
+-        if (use_fp32_reduce) {
+-          global_reduce_fp32(slice_idx == 0, last);
+-        } else {
+-          global_reduce_fp16(slice_idx == 0, last);
+-        }
+-        barrier_release(&locks[locks_off], last);
+-      }
+-
+-      if (has_bias && last) {
+-        cp_async_wait<0>();
+-        __syncthreads();
+-        reinterpret_cast<int4*>(&frag_bias)[0] = sh_bias[bias_sh_rd];
+-        if constexpr (!is_a_8bit)
+-          reinterpret_cast<int4*>(&frag_bias)[1] = sh_bias[bias_sh_rd + 4];
+-        __syncthreads();
+-      }
+-
+-      if (use_atomic_add && slice_count > 1 && slice_idx != 0)
+-        wait_negative_and_add(&locks[locks_off]);
+-      if (last || use_atomic_add)
+-        // only the last block in a slice actually writes the result
+-        write_result(last);
++      // Preserve post-native-CTA-reduction FP32 fragments before any global
++      // arithmetic. V9 orders these rows by the original native slice_idx.
++      constexpr int export_active_threads=32*tb_n_warps;
++      constexpr int export_capacity=thread_m_blocks*16*thread_n_blocks*16/4;
++      if(threadIdx.x<export_active_threads) {
++        int4 const* original_fragments=reinterpret_cast<int4 const*>(&frag_c);
++        int4* target=original_FP32_partials+
++            (tile_row_offsets[slice_col]+slice_idx)*export_capacity;
++        #pragma unroll
++        for(int group=0;group<8;group+=2)
++          target[export_active_threads*group+threadIdx.x]=original_fragments[group];
++      }
++      __syncthreads(); // All fragment exports complete before scratch/pipeline reuse.
+       slice_row = 0;
+       if (!in_part2) {
+-        slice_col_par += gridDim.x;
++        slice_col_par += virtual_grid;
+       } else {
+         slice_col_par++;
+         slice_col++;

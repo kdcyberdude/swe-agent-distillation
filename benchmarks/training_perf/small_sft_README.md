@@ -627,3 +627,643 @@ The `small_sft_util50_head_controller.py` queue manifest reserves all GPUs0–5,
 26 CPU threads,128 GiB RAM,980 seconds and4 GiB output, with the original23/30 GiB
 Torch caps and PMv5 collector prerequisites above. Freeze the actual provider,
 controller, observer, library and numerical-proof bytes before admission.
+
+## Experimental 70% investigation
+
+The fixed useful ledger and six-GPU BF16/F32 denominator require less than
+3.292 seconds per update for 70% MFU. The qualified recipe above remains the
+control. New diagnostic workers do not change its public entrypoint:
+
+- `small_sft_prefix_probe.py` screens `small_sft_prefix_forward.py` on the retained
+  global-attention capture. Bounded prefix GEMMs replace the streamed primal;
+  BF16 probabilities and different softmax reduction order require fresh
+  same-input forward/backward qualification before training integration.
+- `small_sft_mlp_layout_probe.py` compares contiguous physical transpose storage
+  for the three frozen MLP VJP operands. It retains native BF16 boundaries and
+  separate input-gradient products/sum, checks full captured inputs against
+  FP32, and reports warm and packing-inclusive timings separately.
+- `small_sft_embedding_run.py` screens a frozen PLE table on CPU with a bounded
+  GPU lookup cache. The tied token embedding/LM head stays on GPU. Input views,
+  versions, output aliases, table identity and restoration are checked;
+  `small_sft_embedding_verify_run.py` additionally compares every actual lookup
+  output coordinate with a fresh table lookup during genuine updates. This is
+  a capacity experiment for reducing recomputation, without a speed claim.
+- `small_sft_bf16_reduction_probe.py` screens reduced intermediate BF16 GEMM
+  accumulations only during the frozen MLP input VJP. This is a separate
+  precision candidate; the original FP32 error caps remain unchanged.
+- `small_sft_half_recompute_probe.py` instead changes only the two redundant
+  gate/up reconstruction products to FP16, retaining BF16 boundaries and the
+  three native BF16 input-gradient products. Recomputed work receives no useful
+  FLOP credit. This is a separate precision screen, without a training claim.
+- `small_sft_paired_recompute_probe.py` keeps BF16/F32 and batches the two
+  redundant gate/up reconstruction products with a shared input operand.
+  It preserves contiguous separate gate/up epilogue views, the three native
+  input-gradient products, their BF16 sum, and the useful forward. The retained
+  full-input FP32 dX probe measures warm prepacked weights and per-chunk packing
+  costs separately before any training integration.
+- `small_sft_cached_mlp.py` retains bounded, one-use BF16 gate/up values and
+  consumes them in the native frozen input VJP. CPU checks cover partial-budget
+  fallback, separate peer roles, strided/ragged inputs, mutation detection, and
+  nonreentrant checkpoint replay. `small_sft_cached_mlp_probe.py` reuses the
+  full-input FP32 dX gate and includes copies into owned GPU scratch in VJP
+  timing. Producing retained values is outside that component timing; actual
+  useful-forward integration, activation lifetimes, host prefetch and full-SFT
+  memory/time remain separate gates.
+- `small_sft_int8_cache_probe.py` screens lossy storage of gate/up reconstructions
+  using fixed 256-element absmax groups, signed INT8 and FP32 scales. Useful
+  forward values and all VJP GEMMs retain BF16/F32. The original full-input FP32
+  gradient limits apply. `small_sft_int8_cache.py` provides a fused codec, and
+  `small_sft_int8_cache_fused_probe.py` checks its decoded bytes and complete VJP.
+  CPU tests cover storage, graph release, rounding, owned outputs, ragged inputs,
+  independent BF16 autograd and scoped dispatch. Compression remains a separate
+  backward-precision candidate requiring actual-model and quality qualification.
+- `small_sft_norm_rope.py` fuses frozen Q/K normalization and rotary application
+  while retaining the native BF16 intermediate rounding points.
+  `small_sft_norm_rope_probe.py` compares forward/backward against FP64 on full
+  retained length and records bracketing native timings. Local/single-head
+  geometry proxies are explicitly separate from actual model-input evidence.
+- `small_sft_attention_schedule_probe.py` screens bounded 2048/3072/4096-query
+  schedules and larger head batches using `small_sft_attention_schedule.py`.
+  It keeps the BF16/F32 primal and packing geometry, compares every forward and
+  gradient coordinate with the retained-input FP32 reference, and measures
+  current and candidate schedules. Padding receives no useful-FLOP credit.
+- `small_sft_shared_kv_probe.py` screens direct FP32 accumulation into the
+  shared K/V gradients, avoiding repeated writes to eight separate gradient
+  buffers. `small_sft_shared_kv_attention.py` packs only the small Q/incoming
+  operands for these products; score buffers stay in place. Omitting the
+  native per-head BF16 cast changes rounding, so passing full-input FP32
+  gates is required before model timing or training-quality evaluation.
+- `small_sft_forward_resources_probe.py` screens longest-first/head-interleaved
+  forward scheduling, output-column splitting, and native 32/64-row, 8/16-warp
+  launches on the full retained capture.
+  `small_sft_forward_resources.py` keeps BF16/F32 online equations and records
+  actual compiled register, spill, and shared-memory requirements. Output
+  splitting repeats QK work without useful-FLOP credit. The cheap screen checks
+  raw output/LSE bytes and brackets timings with the selected streamed control;
+  full FP32 forward/backward qualification is required before training.
+- `small_sft_forward_qualify_probe.py --case ...` reuses the original full-input
+  FP32 Y/dQ/dK/dV gate for one measured forward winner. Its binding in
+  `small_sft_forward_candidate.py` changes only the primal and retains the current
+  head4/head1 backward and scratch schedule. Captured values are restored to
+  actual model storage layout. Twenty CPU checks cover dispatch, unchanged
+  backward code/schedule, admission, and exact layout conversion. GPU admission
+  depends on a material gain in the cheaper forward timing screen.
+- `small_sft_host_copy_probe.py` measures simultaneous pinned-host copies on
+  all six GPUs using 256 MiB device and 512 MiB host buffers per rank. Directional
+  phases and untimed byte checks are separated by barriers. Completed payload
+  counts, events, CPU enclosures, and full-byte checks establish application
+  copy rates; they do not establish PCIe wire traffic or training overlap.
+  This is an admission check for exact partial activation offload, before any
+  large host cache or SFT integration.
+- `small_sft_offload_mlp_probe.py` prepares the next one-layer gate: bounded
+  pinned gate/up stores, producer/D2H lifetime protection, and two owned GPU
+  staging slots with explicit consumer-completion fences before reuse. It
+  compares serial and overlapping H2D/VJP, verifies all transferred bytes, and
+  uses the retained full-length wide MLP's unchanged FP32/native gradient gates.
+  CPU checks cover ragged chunks, changed banks, native gradients and the fence
+  dependencies. The completed six-GPU copy and exact GPU-cache gates admitted
+  this bounded CUDA probe on both architectures; useful-forward integration and
+  whole-model overlap remain separate gates.
+
+Operation probes require queue-owned GPU UUIDs, pinned retained inputs, and
+explicit output directories. Use exclusive GPUs0–5 for complete-update timing;
+single-card operation screens may use disjoint leases. Compilation caches and
+receipts stay on `/alex`. Stop slower candidates before training or quality
+evaluation. A passing operation screen establishes neither a training speedup
+nor the 600-second MFU milestone. Investigation receipts are retained under
+`/alex/gemma_swe_artifacts/small_sft70_20261016/`.
+
+The retained physical-layout probes passed their captured-input FP32 gates but
+showed no material gain for the selected wide MLP geometry. Completed prefix
+GEMM forward cases were slower than the streamed control; no training
+integration or expensive quality qualification was performed. Partial and
+withdrawn attempts remain retained. Two unchanged three-update control
+profiles also failed exact endpoint repeatability; byte differences alone
+cannot identify a candidate arithmetic error. Direct operation proofs and the
+original numerical/held-out quality gates remain necessary.
+
+The PLE capacity screen subsequently completed three updates at 4.471 seconds
+per update with unchanged useful work and zero allocator retries. A separate
+diagnostic verified all 6,911,027,200 actual PLE output coordinates using raw
+byte comparisons. Peak allocation fell by about 3.84 GiB on every GPU; all 400
+adapter/Adam tensors were finite and identical across replicas within each
+cohort. This closes capacity/lookup integrity, without a new sustained-MFU or
+held-out-quality claim. See the local `PLE_capacity_closed_v1.json` receipt.
+
+The representative norm/rotary screen passed its full-length FP64 gates on both
+architectures and measured about 5.4–5.5x faster eight-head operations. Actual
+model-input verification through `small_sft_norm_rope_run.py --verify` then
+passed all 24 dimension/head cases across the six ranks: 1,332,840,960 output
+coordinates and the same number of input-gradient coordinates. Forward outputs
+were byte-exact with native; gradients passed the unchanged FP64 caps, with
+maximum relative L2 about 0.00172. All 400 adapter/Adam tensors were finite and
+identical across replicas, caches were consumed, and allocator retries/OOMs
+were zero. See `norm_rope_actual_closed_v1.json` in the investigation directory.
+The matched six-update pilot then measured 4.286 seconds per update versus
+4.471 for the unchanged PLE control, a 4.15% time reduction including inter-update
+checks. Its short-pilot useful MFU estimate is 53.77%; sustained qualification
+remains the earlier 50.72% result. All 400 state tensors were finite and
+byte-identical across replicas within each cohort, all caches drained, and
+allocator retries were zero. See `pilot6_closed_v1.json`; a fresh rank2 profile
+is queued to select the next bottleneck. Held-out quality remains unqualified
+for this candidate.
+
+The forward resource screen rejected all eight variants on each architecture:
+native 32-row/16-warp launches, longest-first scheduling and output-column
+splitting were all slower than both bracketing controls. Lower register/spill
+counts did not produce a speedup. Prepared forward numerical successors remain
+unlaunched. Batched MLP gate/up reconstruction passed full-input FP32 checks but
+showed no selected-wide gain and is not integrated.
+
+Exact retained gate/up values passed every captured-input FP32/native gradient
+check on both architectures and reduced the selected wide VJP component by
+about 27–29%, including copies into owned GPU scratch. Separate simultaneous
+six-GPU host copies passed all byte checks at 124–128 GB/s H2D and 110–112 GB/s
+D2H aggregate enclosed application payload rates. These results admit only the
+bounded one-layer offload/overlap gate, without a large host-cache allocation or
+training-speed claim. See `component_screens_closed_v1.json`; actual producer
+lifetime, model memory/time and quality gates remain required.
+
+The admitted two-slot BF16 offload screen passed all native-byte and FP32 gates
+but took about 65 ms for the selected wide VJP, versus 39 ms on SM89 and 29 ms on
+SM120 without offload. That integration is rejected; this does not establish a
+limit for every cross-layer prefetch policy. See `offload_component_closed_v1.json`.
+The fresh fused profile also closed its source/state/cache/allocator gates;
+`fused_profile_rank2_attribution_v1.json` records its overlapping scope costs.
+
+A storage-only compression screen, motivated by
+[activation-compressed training](https://proceedings.mlr.press/v162/liu22v.html),
+then passed all original FP32 gradient gates on both architectures. The fused
+codec stores 50.78125% of the original reconstruction bytes. Its maximum relative
+L2 gradient error was about 1.05%, below the unchanged 2% cap. Selected wide VJP
+time fell from 39.3 to 28.0 ms on SM89 and from 28.5 to 19.8 ms on SM120, including
+decompression. Pack time is measured separately; these component results do not
+establish whole-update speed, unbiased gradients, or training quality. Fused pack
+codes/scales differ from the earlier Torch implementation and were independently
+qualified; decoding is byte-exact against Torch for the fused representation.
+See `int8_fused_screen_closed_v1.json`.
+
+`small_sft_forward_cache_run.py --verify-cache --resident-cache` connects this
+codec to genuine frozen MLP forwards while retaining the original BF16 forward,
+checkpoint replay, peer transport, BF16/F32 VJP GEMMs and weighted objective.
+Encoded gate/up contexts share a 4 GiB budget on each SM89 card and a 10 GiB
+budget on each SM120 card; chunks beyond the budget use native recomputation.
+Per-module invocation queues distinguish peer and own-document calls, and every
+stored chunk must be consumed once. Seven CPU regressions cover checkpoint
+execution, ordering, partial budgets, mutation rejection and teardown.
+
+The three-update actual-input diagnostic passed all 1,712 retained-chunk FP32
+checks (maximum relative L2 0.01611), but incurred an allocator retry on each
+SM120 card while restoring the frozen PLE tables. It failed memory admission;
+see `resident_forward_rejected_v1.json`. Explicitly releasing unused allocator
+segments after dropping cache references, before table restoration, then passed
+a warmup/one-update recheck: 856 FP32 checks, maximum relative L2 0.01650, zero
+pre/post-restoration retries or OOMs, and all 400 finite state tensors identical
+across replicas. Counters are never reset. The one-time pool release took
+0.36–0.52 seconds and belongs in whole-job accounting. See
+`resident_restore_closed_v1.json`. These reference-heavy runs are diagnostic.
+The fresh six-update timing pair then passed the original state, source, cache,
+work and memory gates: 4.278 seconds/update for the norm/RoPE control versus
+4.199 for the resident cache, a 1.84% time reduction and a 54.88% short-pilot MFU
+estimate. See `resident_pilot6_closed_v1.json`. Both architectures are being
+profiled separately to identify the changed critical path. Sustained MFU and
+held-out quality remain unqualified for the cache candidate.
+
+The fixed R16384 rebalance passed its short FP32/transport check, but its
+six-update run took 4.387 seconds/update versus 4.199 for R12288 and recorded
+two allocator retries on ranks0 and5. It is rejected; the original caps and
+zero-retry criterion remain unchanged. See `cache16_pilot6_rejected_v1.json`.
+
+An observation-only run then measured all35 MLPs, peer/own calls and all six
+ranks over warmup plus one update. In the last20 shared-K/V layers, incoming
+MLP gradients were zero on every source4090 row; only0.23–3.24% of receiver5090
+rows were nonzero. The first15 layers use width6144; the shared last20 use
+width12288. All state, cache, source and memory checks passed. See
+`mlp_density_closed_v1.json`; the diagnostic does not prune computation.
+
+`small_sft_zero_reconstruction_probe.py` subsequently passed all16 original
+full-input FP32 cases. Wide VJP time fell30.1% on SM89 and32.3% on SM120,
+including row detection, gather, zero allocation and scatter. It omits only
+gate/up reconstruction for exactly zero incoming rows; all three original
+full-size BF16/F32 gradient GEMMs remain. Dense narrow cases were slower and
+are not selected. See `zero_reconstruction_screens_closed_v1.json`.
+
+The bounded `small_sft_zero_reconstruction_run.py --resident-cache` composition
+retains every first15-layer context under the same total4/10GiB budgets, with
+zero context storage for wide layers. Wide VJPs use the zero-row replay path.
+`--verify-cache` checks every actual chunk of the first full warmup against
+native and FP32 with the original caps, followed by a genuine Adam update;
+references are not repeated after the warmup reset. The expected945 checks
+cover all35 MLPs and peer/own contexts. The actual-model gate passed all945
+checks over10,366,540,800 input-gradient coordinates, with maximum relative L2
+0.01634 under the unchanged0.02 cap. All400 state tensors were finite and
+identical across replicas, all caches drained, and allocator retries/OOMs were
+zero before and after restoration. See `zero_reconstruction_actual_closed_v1.json`.
+The fresh six-update timing pair then passed every original source, work,
+cache, replica and pre/post-restoration memory gate: 4.203 seconds/update for
+the split-budget cache control versus4.039 for the narrow-cache/zero-wide-replay
+candidate, a3.89% time reduction and57.04% short-pilot MFU estimate. See
+`zero_reconstruction_pilot6_closed_v1.json`. Scoped rank0/rank2 profiles also
+passed their source, state, cache and memory gates. They distinguish peer/own
+work and receive waits; annotations add no copies or CUDA fences. Waits are not
+automatically recoverable runtime. See `zero_peer_scopes_v2.json`. Held-out
+quality was then checked separately; sustained MFU remains unqualified. No host
+activation bank is allocated.
+
+Both matched17 seed7/seed11 producers then passed their original initialization,
+400-replica-state, cache, transport and pre/post-restoration memory checks. The
+common-native external44-example/23-repository NLL checks passed with upper95%
+deltas of+0.00330 for seed7 and+0.00569 for seed11 under the original+0.01
+margin. Both archived-source bootstraps were independently recomputed. See
+`zero_two_seed_quality_closed_v1.json`. These checks exclude the protected129-task
+benchmark and do not establish repair quality or convergence, sustained MFU,
+or whole-job time/energy to equivalent quality.
+
+The original global-attention operands come from layer4. The bounded
+`small_sft_sparse_global_capture_run.py --resident-cache` diagnostic also passed
+all original source, replica-state, cache, work and pre/post-restoration memory
+gates, capturing actual layer34 operands within the original1GiB output bound.
+Layers14/19/24/29/34 each have47 nonzero incoming query rows and2 of504 active
+64-row tiles per head; layers4/9 are dense. See
+`sparse_global34_capture_closed_v1.json`. No primal-output copy is stored.
+
+`small_sft_sparse_score.py` is a separate operation-screen hypothesis: compute
+the full dP product, detect exactly zero incoming query tiles, and omit only
+their backward QK reconstruction. All full dQ/dK/dV products and the primal stay
+in the existing provider. Five CPU cases pass; explicit SM89/SM120 compilation
+and final SASS inspection retain the complete dP loop before the conditional
+QK loop for all16 actual full/ragged query chunks on both architectures with
+aligned pointers. See `sparse-score-offline-v3/gate.json`. The earlier v2 audit
+assumed identical compiler unrolling in both loops and failed its overly strict
+static-site assertion; its binaries and rejection receipt remain preserved.
+`small_sft_sparse_score_probe.py` restores captured tensor strides and reuses
+the original full-input FP32 gates for both current and candidate providers.
+All four dense/sparse SM89/SM120 GPU screens passed the original forward/VJP
+caps, with maximum relative L2 below0.00490. Sparse full-operation times fell
+from0.23138 to0.21378 seconds on SM89 and0.17034 to0.15535 on SM120; dense cases
+were2.6–3.4% slower. Weighting two dense and five sparse layers gives an estimated
+0.063–0.076 second component saving per update, before synchronization effects.
+See `sparse_score_screens_closed_v1.json`. The private
+`small_sft_sparse_score_run.py --resident-cache` composition passes two CPU
+ownership/source-inverse tests and records the exact kernel binding on each
+rank. Fresh adjacent six-update pilots then passed all original state, work,
+cache and pre/post-restoration memory gates:4.03288 seconds/update for control
+versus3.94631 for the candidate, a2.15% time reduction and58.39% short-pilot MFU.
+Both matched17 producers passed their original gates. Common-native external
+NLL checks passed with upper95% deltas of+0.00111 for seed7 and+0.00702 for
+seed11 under the unchanged+0.01 margin. See `sparse_score_pilot6_closed_v1.json`
+and `sparse_score_two_seed_quality_closed_v1.json`. Sustained qualification
+remains50.72%; the requested>70% and whole-job time/energy evidence remain open.
+
+`small_sft_shape_profile_run.py` adds operand-shape CPU annotations without
+retaining tensor references or changing operations. Both actual rank0/rank2
+profiles passed239-source,400-replica-state, cache and original memory gates.
+The SM89 trace attributes about0.764 seconds to other kernels, including34
+full `[1,32212,35,256]` gradient additions taking0.0633 seconds. Rank32-axis
+matrix products total only0.0455 seconds, so they are not the main target.
+See `shape_profile_attribution_rank2_v1.json` and the rank0 counterpart.
+
+`small_sft_unbind_inputs.py` changes only the native graph construction:
+one `unbind(dim=2)` and tuple indexing replace repeated per-layer slicing.
+Decorators remain intact and native code is restored on exit. Three CPU cases
+cover exact BF16 forward/gradients, unused layers, checkpointing and actual
+native-code restoration. Both GPU types then passed full32K,35-layer routing
+checks: all288,619,520 gradient coordinates were value- and byte-identical for
+full and partial layer use, with zero allocator retries/OOMs. The complete
+native routing component fell from85.81 to1.45ms on SM89 and50.33 to0.93ms on
+SM120. See `unbind_routing_closed_v1.json`. The bounded
+`small_sft_unbind_run.py` six-update model pilot then passed the original work,
+source,400-replica-state, cache and pre/post-restoration memory gates, including
+the restored native-code hashes on every rank. It measured3.85048 seconds/update
+versus the unchanged prior3.94631 control: a2.43% reduction and59.84% short-pilot
+MFU. This comparison is nonadjacent. See `unbind_pilot6_closed_v1.json`.
+Its longer quality and sustained qualification remain separate from the
+58.39% recipe's completed two-seed NLL checks.
+
+A new R16384 check is justified by the materially changed cache/replay regime:
+all narrow contexts now fit, wide reconstruction is mostly elided, and the
+latest profiles still show about0.4 seconds of compute imbalance. Moving4,096
+additional rows shifts about25.51TF of useful MLP work per pair, preserving the
+global work ledger. Predicted cache and peer-bank sizes fit existing quotas;
+traffic grows33%, so improvement is not assumed. The earlier slower R16 run
+with allocator retries remains rejected. See `unbind16_new_regime_admission_v1.json`.
+The new `small_sft_unbind_16k_run.py` passed795 actual FP32 checks over the
+unchanged10,366,540,800 input-gradient coordinates, with maximum relative L2
+0.01596. All247 source archives,400 replica-state tensors, caches, peer banks,
+native-code restoration and original pre/post-memory gates passed. See
+`unbind16_actual_closed_v1.json`. Its bounded six-update timing pilot passed
+every original gate but regressed to4.03279 seconds/update versus3.85048 for
+R12288, a4.73% slowdown. Both forward and backward added about0.09 seconds.
+See `unbind16_pilot6_closed_v1.json` and `unbind16_phase_rejection_v1.json`.
+R16384 is rejected in this new regime too. Aggregate compute imbalance did not
+predict the per-layer critical path. The separate R10240 composition reduces
+traffic16.67% and still fits all narrow contexts in the same4/10GiB budgets,
+including the32768-token upper bound. Its CPU gate and990 actual-model FP32
+checks passed over10,366,540,800 coordinates, with maximum relative L2 of
+0.016315 and all original state/cache/peer/memory gates. The fresh adjacent
+six-update comparison was flat:3.856934 seconds/update for R12288 versus
+3.857501 for R10240. See `unbind10_actual_closed_v1.json` and
+`unbind10_pilot6_closed_v1.json`. R12288 remains selected; no quality or sustained
+run is advanced for the smaller split.
+
+The separate `small_sft_local_gqa.py` prototype would pass shared K/V inputs
+directly to native local FlashAttention. Exact installed Torch revisioncf30153
+retains BF16 per-head gradients before summing groups. Six CPU cases pass;
+GPU qualification uses the fresh capture below. The historical early local fixture path is
+unavailable, so a fresh actual local1 capture is required. Its first reader
+assumed dense mask storage and failed on the current exact CSR mask; that
+archived error was reproduced on CPU and retained. The CSR-aware successor
+passes three CPU regressions and completed as `small-sft70-local1-capture-20261017-v2`.
+The fresh capture then passed240 source archives,400 replica-state tensors,
+all original work/cache/memory gates and20 exact mask-row checks. See
+`local1_capture_closed_v2.json`. The local GQA probe now takes this distinct
+cohort through an explicit `--capture` argument, preserves actual strides and
+the original full-input FP32 math/tolerances, and checks both native repeatability
+and cross-provider bytes. Both bounded SM89/SM120 screens passed the original
+full-input FP32 gates for native, current and direct-GQA providers, with maximum
+relative L2 below0.00570. Operation time fell6.139 to5.836ms on SM89 and4.134 to
+3.945ms on SM120. Y/dK/dV were byte-identical; dQ varied within both providers
+as well as between them. See `local_gqa_closed_v2.json`. This is a small
+component saving; no model integration, quality or MFU claim is made yet.
+
+The retained rank0/rank2 traces bound the large PLE normalization to only
+2.62/4.40ms for its two forward calls and one backward call. A new batched-row
+kernel is deferred on that evidence; see `ple_rms_cost_bound_v1.json`.
+The separate `small_sft_forward_width.py` component screen varies only the
+existing D512 primal's contraction width32/128 and query rows32/64, keeping
+eight warps,64 key columns and the same BF16/F32 online equations. Eleven CPU
+checks and ten explicit-target, device-hidden compilations passed. All four
+choices were slower on both GPU types, despite byte-identical Y/LSE and spill
+removal in some choices; bracketed control drift stayed below0.09%.
+See `forward_width_closed_v1.json`. No choice advances to training.
+The separate low-key-column prototype compiled with16.9KiB shared memory and
+122 registers in its smallest case, versus74KiB/255 for the current kernel.
+All three choices were20.6–194.3% slower on SM89 and22.9–187.3% slower on SM120,
+with bracketed drift below0.26%. See `forward_columns_closed_v1.json`.
+No choice advances to FP32 qualification or training.
+
+`small_sft_unbind_profile_run.py --profile --profile-all` captures the current
+R12288 recipe on all six ranks in one cohort, adding operand/peer/own CPU labels
+and bounded wall/monotonic CPU anchors. Two CPU tests and actual worker CLI
+restoration checks passed. The diagnostic completed with265 source archives,
+400 finite identical state tensors per rank, and all original work/cache/peer/
+memory gates. Its six traces total537.3MiB within the1GiB output budget. See
+`unbind_allrank_profile_closed_v1.json`. Unique launch correlations cover every
+non-NCCL kernel; existing device synchronizations give nonempty timing-offset
+constraints. Combined CPU/GPU intervals span13.9–21.7 microseconds under a
+constant-offset model for this capture. Four CPU causality regressions pass;
+the first contradiction fixture put its fence before its launch and is retained
+as a rejected fixture. See `unbind_profile_clock_bounds_closed_v2.json`.
+Cross-rank dependencies and clock-model limitations still need analysis before
+critical-path claims. No shape tensors or added CUDA fences are retained.
+`attention_memory_feasibility_v2.json` retains a separate, deferred
+backward-buffer traffic analysis and primary CUDA/cuBLAS sources; no memory
+aliasing model integration or bandwidth speedup is claimed.
+
+The same-cohort MLP/communication join matched all paired NCCL sequence numbers.
+Receiver idle gaps concentrate after global attention in forward and before it
+in backward; the backward receive enclosure also contains useful computation.
+`small_sft_selective_schedule.py` runs receiver own work before waiting only at
+those seven stages in each direction. Cached contexts match the unique whole
+input shape and chunk, since checkpoint replay recreates tensor storage. Ten
+CPU cases cover role order, rematerialized inputs, ambiguity rejection, weighted
+transport gradients and constructor restoration. The actual-model gate passed
+945 original FP32 comparisons over10,366,540,800 gradient coordinates, maximum
+relative L2 of0.01632, with unchanged0.02 cap. All259 source archives,400 replica
+state tensors, cache/stage counts and original pre/post-memory limits passed.
+See `selective_schedule_actual_closed_v1.json`. A fresh adjacent six-update
+pair measured3.846515 seconds/update for control and3.808164 for the candidate:
+0.997% less time and60.509% short-pilot useful MFU. See
+`selective_schedule_fresh_pair6_closed_v1.json`. Two more CPU composition cases
+cover the seed11 and all-rank profiling workers. Both matched17 producers passed
+all gates at3.83226 and3.83642 seconds/update. Common-native held-out NLL passed
+at both seeds: upper95% deltas+0.00551 and+0.00148 under the unchanged+0.01 margin.
+See `selective_schedule_two_seed_quality_closed_v1.json`. The new six-rank trace
+also passed288 source archives,400 replica-state tensors and all original
+cache/stage/memory limits. Its ordering-aware analysis confirms about9–11ms of
+own computation overlaps each selected forward receive and about13ms overlaps
+each selected backward receive; later layers absorb part of that benefit.
+These local overlaps cannot be added into an end-to-end gain. See
+`selective_schedule_receiver_idle_closed_v1.json`. Sustained qualification
+remains50.72%; the requested>70% still requires less than3.29184 seconds/update.
+
+`small_sft_alias_zero_probe.py` is a separate traffic-only experiment for three
+full gradient GEMMs on verified inactive prefixes from the actual global34
+capture. It compares strided and pointer-array cuBLAS calls using regular zeros
+and read-only virtual aliases of one initialized physical page. Nine CPU cases
+cover the installed ABI, initialization ordering, partial-map cleanup and full
+GEMM descriptors. Both GPU screens passed full output-coordinate identity,
+source, allocator, lifetime and output-bound checks. The longest-prefix strided
+alias gain was only0.93% on SM89 and0.02% on SM120; the small SM89 case was
+slower, and pointer arrays selected a much slower long-prefix SM120 kernel.
+This consumer-only route is rejected; see `alias_zero_closed_v1.json`. Avoiding
+producer stores remains a separate untested hypothesis. The complete attention
+VJP must retain full dP and all three remaining gradient products, then pass the
+original numerical and training-quality gates before promotion.
+
+The separate `small_sft_layer_rows.py` composition transfers R16384 rows at
+global-attention layers and their preceding layers, and R8192 elsewhere, with
+the same partition in both directions. Measured MLP service rates put a
+compute-only balance at6,834–8,180 rows; this omits communication and attention.
+Three CPU cases cover both actual transfer sizes across repeated layers/updates,
+weighted VJPs, retained buffers and original cache capacity. The actual-model
+gate passed939 FP32 checks over10,366,540,800 coordinates, maximum relative L2
+0.01640, with all original state/cache/transport/memory limits. Its fresh adjacent
+six-update pair was flat:3.80500 seconds/update for the unchanged qualified
+control versus3.81002 for the candidate. The per-layer split is rejected; see
+`layer_rows_actual_closed_v1.json` and `layer_rows_pilot6_closed_v1.json`.
+
+`small_sft_forward_state.py` tests FP16 storage of the online numerator between
+key blocks, retaining BF16/F32 matrix products and FP32 softmax/normalization.
+Three CPU sanity/source tests and six device-hidden SM89/SM120 compilations
+passed; inspected MMA instructions remained BF16/F32. Both32/64-row choices
+were6.7–37.2% slower than both bracketing controls on the actual full-length
+capture. Native Y relative L2 was about0.00323 and LSE was byte-identical; this
+does not substitute for the original FP32 gradient gates. Both choices are
+rejected before further numerical or training qualification. See
+`forward_state_closed_v1.json`. The qualified recipe keeps FP32 numerator state.
+
+`small_sft_gradient_layout.py` builds independent direct VJP callbacks for
+operation screens, avoiding global custom-op registration replacement. CPU
+ownership/source/ABI checks passed for both architectures. Transposed FP32
+dK/dV storage was8.6–13.4% slower on SM89 and3.5–4.1 times the control runtime on
+SM120. Aligning its physical leading dimension removed the large SM120 penalty,
+but remained1.5% slower there and13.1% slower on SM89. Both layouts are rejected;
+see `gradient_layout_closed_v1.json` and `gradient_layout_closed_v2.json`.
+The larger backward packing contraction BK64 retained full dP before conditional
+QK in all32 compiled captured prefix shapes. The original parser missed the
+positive-predicate branch on the ragged SM89 shape; that failure remains
+preserved, and five parser regressions cover both senses, loopback, ambiguity
+and missing boundaries. Sixteen unchanged binaries were reused byte-for-byte.
+The actual dense/sparse full-VJP screens passed native-difference and original
+memory limits, but the two-dense/five-sparse component estimate worsened0.54%
+on SM89 and1.93% on SM120. BK32 remains selected; see
+`gradient_pack64_compile_closed_v1.json` and `gradient_pack64_closed_v1.json`.
+
+`small_sft_forward_gqa_rows.py` groups eight shared-K/V query heads inside each
+64-row tile to make query loads contiguous. Three CPU cases verify address
+coverage, valid key-loop counts, causal outputs and weighted Q/K/V gradients.
+Actual full-length Y/LSE were byte-identical on both GPU types, but runtime was
+0.55% slower on SM89 and1.46% slower on SM120. This route is rejected before
+further numerical or training work; see `forward_gqa_rows_closed_v1.json`.
+
+Read-only CUDA capability queries confirm generic compute-data compression on
+both tested GPU types, without creating contexts or allocations. See
+`compression_capability_closed_v1.json`. `small_sft_compressible.py` prepares
+explicitly owned DLPack CUDA storage that requests and verifies that allocation
+flag. CPU build/import and representative raw-bit/view/stream/thread lifetime
+gates passed on both architectures, including every BF16 bit pattern, FP32
+special values and complete zero-buffer round trips. All handles received the
+requested flag and released without leaks or cleanup errors. See
+`compressible_gate_closed_v1.json`.
+
+The allocation-only full-attention VJP retained every gradient byte. Sparse
+backward improved12.75% on SM89 and6.63% on SM120 against the earlier bracket;
+dense backward was flat on SM89 and improved0.62% on SM120. These component
+times do not establish a training speedup; see `compressible_attention_closed_v1.json`.
+`small_sft_compressible_run.py` preserves the selected R12288 recipe and opaque
+operations while substituting only P/dS and FP32 dK/dV scratch. All matrix work,
+stores, geometry and dtypes remain. Nineteen CPU integration cases passed.
+The six-rank diagnostic passed945 original FP32 checks over10,366,540,800 MLP
+gradient coordinates, with maximum relative L2 of0.01642. All400 adapter/Adam
+tensors were finite and identical across replicas. Caches, native-code
+restoration, three verified handles per rank, zero cleanup errors and
+conservative combined Torch/external peaks passed the original23/30GiB limits;
+see `compressible_actual_closed_v1.json`.
+The fresh six-update pair then improved3.81019 to3.72362 seconds/update,
+including inter-update checks: **61.88293% useful MFU**, a2.2721% time reduction.
+Both cohorts passed the original state/cache/source/memory checks; see
+`compressible_pair_closed_v1.json`. Both original matched17 training runs for
+seeds7/11 completed and passed their state, source, cache, initialization and
+memory readouts. Both held-out NLL gates passed: upper95 deltas were
++0.00135 and+0.00776 against the unchanged+0.01 margin. The original common
+HF-SDPA scorer,44 examples,23 repositories,2,850 targets and10,000 repository
+bootstrap draws remain fixed; see `compressible_two_seed_quality_closed_v1.json`.
+The best short-pilot recipe with both quality seeds passed is now61.88293%.
+The sustained best remains50.72186%; there is no70% or new600-second qualification.
+
+`small_sft_partial_heads.py` prepares an independent H7/H1 component screen for
+the measured attention-service imbalance. Eight CPU cases cover both GPU
+architectures, ordinary/compressed storage, exact arithmetic-source inverses,
+three-head remainder batches and output addressing. The full dP/dQ/dK/dV
+products, per-head BF16 casts and primal math remain. All four GPU screens
+passed; the intended H7-on-SM89 and H1-on-SM120 configurations matched their
+own architecture's full-eight-head Y/LSE and all per-head gradient bytes.
+H7 reduced component time about12%; H1 costs about9ms forward and12–15ms
+backward on SM120. See `partial_heads_compute_closed_v1.json`. H7 keeps original
+input strides, while H1 represents packed received inputs; these compute-only
+times exclude packing and transfers. Mixing heads from different architectures
+still requires the original full FP32 gates, including the shared-K/V sum.
+
+`small_sft_head_pair_probe.py` queues a physical0/2 full-forward/VJP cost screen
+with packing, actual NCCL transfers, output assembly and one-use peer context.
+All six GPUs retain their original visibility and exclusive lease; four idle
+ranks wait through a CPU Gloo barrier outside timing. The transport CPU case
+passed repeated calls, two independent weighted documents, retained output
+bytes and native head-major gradient strides. This prototype supports one
+in-flight attention context and equal-length fixtures. It is not a training
+binding; heterogeneous document lengths and seven retained global contexts
+remain future requirements if paired timing succeeds.
+
+The first eager-group paired screen passed all bounds and native gross checks
+but was13.9% slower on dense and21.9% slower on sparse attention. Its runtime
+warned that eager unbatched P2P calls serialize on the group, while the actual
+SFT uses lazy group initialization. Matching that lazy setup improved the
+weighted median but worsened the weighted mean3.97%; it is rejected. Singleton
+batched P2P made dense timing stable and faster, but sparse samples still
+alternate by about60ms and its complete weighted mean fails the unchanged gate.
+See `head_pair_closed_v1.json`, `head_pair_lazy_closed_v1.json` and
+`head_pair_batched_closed_v1.json`. Every sample remains in the comparison;
+fast samples alone never qualify a gain. No head-transfer training integration
+or new numerical/quality qualification follows these failed cost screens.
+
+`small_sft_head_pair_profile_probe.py` completed one sparse CPU/CUDA diagnostic
+trace with provider/send/receive/wait scopes and calibrated GC timestamps.
+Two CPU cases verify async delegation and unchanged explicit CUDA fences.
+Shape recording is disabled to avoid profiler tensor retention. All six ranks
+exited successfully with the original numerical and allocation checks. The
+seven paired samples became consistently about176ms under profiling; the
+original60ms bimodality did not reproduce. Two generation2 GC collections per
+rank took49–61ms immediately before the trace anchor, suggesting a host-GC
+hypothesis without establishing its cause. These timings remain diagnostic.
+`small_sft_head_pair_timeline.py` correlates CPU launch scopes with GPU activity,
+reports overlapping spans as unions, and aligns GC timestamps to the CPU trace;
+its regression and readout passed for all 42 samples, with no unmapped GPU
+activity inside their spans. In the seven paired samples, source-rank NCCL
+activity lasted22.6–23.1ms and overlapped computation for22.3–22.9ms. The
+receiver had10.7–11.6ms of NCCL activity, including about5.15ms of overlap.
+GPU gaps totaled under0.52ms per sample; all recorded GC events preceded the
+trace anchor. This fast trace does not explain the unprofiled60ms stalls;
+see `head_pair_timeline_closed_v1.json`.
+`small_sft_head_pair_gc_v2_probe.py` prepares
+an unprofiled repeat with passive GC callbacks. Its windows use the original
+measured wall-time endpoints: event-record time is included and later event
+bookkeeping is excluded. A synthetic regression inserts60ms after the wall-time
+capture to check that boundary. Both source/fence and endpoint regressions
+passed, along with CLI help, before the corrected GPU diagnostic was queued.
+The earlier GC probe and CPU result are preserved, but its GPU preparation
+helper was superseded before GPU admission. Native collection, transport,
+tensor math, timing boundaries and explicit device fences remain unchanged.
+
+The bounded query/head schedules and shared-K/V gradient screens passed all
+full-length FP32 forward/gradient gates on both architectures. New query/head
+schedules showed no material SM89 gain and were slower on SM120. Shared-K/V
+accumulation showed no material SM89 gain and about 4.4% component improvement
+on SM120; training integration is deferred until a new profile demonstrates
+that it would improve the critical path. See `attention_screens_closed_v1.json`.
+
+```sh
+OMP_NUM_THREADS=2 MKL_NUM_THREADS=2 OPENBLAS_NUM_THREADS=2 \
+uv run --no-project --python benchmarks/.venv/bin/python --with pytest \
+  python -m pytest -q \
+    benchmarks/training_perf/test_small_sft_prefix_forward.py \
+    benchmarks/training_perf/test_small_sft_mlp_layout_probe.py \
+    benchmarks/training_perf/test_small_sft_frozen_embeddings.py \
+    benchmarks/training_perf/test_small_sft_bf16_reduction_probe.py \
+    benchmarks/training_perf/test_small_sft_half_recompute_probe.py \
+    benchmarks/training_perf/test_small_sft_norm_rope.py \
+    benchmarks/training_perf/test_small_sft_attention_schedule.py \
+    benchmarks/training_perf/test_small_sft_shared_kv_attention.py \
+    benchmarks/training_perf/test_small_sft_forward_resources.py \
+    benchmarks/training_perf/test_small_sft_paired_recompute_probe.py \
+    benchmarks/training_perf/test_small_sft_cached_mlp.py \
+    benchmarks/training_perf/test_small_sft_offload_mlp_probe.py \
+    benchmarks/training_perf/test_small_sft_forward_candidate.py \
+    benchmarks/training_perf/test_small_sft_forward_width.py \
+    benchmarks/training_perf/test_small_sft_int8_cache_probe.py \
+    benchmarks/training_perf/test_small_sft_int8_cache.py \
+    benchmarks/training_perf/test_small_sft_forward_cache.py \
+    benchmarks/training_perf/test_small_sft_forward_cache_16k.py \
+    benchmarks/training_perf/test_small_sft_mlp_density.py \
+    benchmarks/training_perf/test_small_sft_zero_reconstruction.py \
+    benchmarks/training_perf/test_small_sft_zero_reconstruction_binding.py \
+    benchmarks/training_perf/test_small_sft_zero_reconstruction_profile.py \
+    benchmarks/training_perf/test_small_sft_zero_reconstruction_seed11.py \
+    benchmarks/training_perf/test_small_sft_sparse_global_capture.py \
+    benchmarks/training_perf/test_small_sft_sparse_score.py \
+    benchmarks/training_perf/test_small_sft_sparse_score_run.py \
+    benchmarks/training_perf/test_small_sft_sparse_score_seed11.py \
+    benchmarks/training_perf/test_small_sft_shape_profile.py \
+    benchmarks/training_perf/test_small_sft_local_gqa.py \
+    benchmarks/training_perf/test_small_sft_local_capture.py \
+    benchmarks/training_perf/test_small_sft_unbind_inputs.py \
+    benchmarks/training_perf/test_small_sft_unbind_16k.py \
+    benchmarks/training_perf/test_small_sft_unbind_10k.py \
+    benchmarks/training_perf/test_small_sft_unbind_profile.py \
+    benchmarks/training_perf/test_small_sft_selective_schedule.py \
+    benchmarks/training_perf/test_small_sft_selective_schedule_workers.py \
+    benchmarks/training_perf/test_small_sft_alias_zero.py \
+    benchmarks/training_perf/test_small_sft_layer_rows.py \
+    benchmarks/training_perf/test_small_sft_forward_state.py \
+    benchmarks/training_perf/test_small_sft_gradient_layout.py \
+    benchmarks/training_perf/test_small_sft_compressible_binding.py \
+    benchmarks/training_perf/test_small_sft_compressible_seed11.py \
+    benchmarks/training_perf/test_small_sft_partial_heads.py \
+    benchmarks/training_perf/test_small_sft_head_pair.py \
+    benchmarks/training_perf/test_small_sft_head_pair_batched.py \
+    benchmarks/training_perf/test_small_sft_head_pair_profile.py \
+    benchmarks/training_perf/test_small_sft_head_pair_timeline.py \
+    benchmarks/training_perf/test_small_sft_head_pair_gc_probe.py \
+    benchmarks/training_perf/test_small_sft_head_pair_gc_v2_probe.py \
+    benchmarks/training_perf/test_small_sft_forward_gqa_rows.py
+```
