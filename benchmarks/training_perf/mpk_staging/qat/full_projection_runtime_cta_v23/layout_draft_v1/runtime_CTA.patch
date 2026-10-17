@@ -1,0 +1,51 @@
+--- a/include/mirage/kernel/graph.h
++++ b/include/mirage/kernel/graph.h
+@@ -231,6 +231,8 @@
+   std::unordered_map<mirage::kernel::KNOperator const *,
+                      std::tuple<int, int, runtime::TaskType, int>>
+       task_config;
++  // Filled only after native dispatch/operand validation in register_task.
++  std::unordered_map<mirage::kernel::KNOperator const *, int> native_CTA_task_offsets;
+ 
+   using OpType = KNOperator;
+   using TensorType = DTensor;
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -476,6 +476,7 @@
+   } else if(name=="gemma31b.native-CTA-partials/v1") {
+     int variant=task_register->register_gemma31b_native_CTA_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(4,params[7],TASK_GEMMA31B_NATIVE_CTA_PARTIALS,variant);
++    native_CTA_task_offsets[op]=params[4];
+   } else if(name=="gemma31b.native-BF16-epilogue/v1") {
+     int variant=task_register->register_gemma31b_native_BF16_epilogue_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(1,1,TASK_GEMMA31B_NATIVE_BF16_EPILOGUE,variant);
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -535,7 +535,7 @@
+   mirage::transpiler::CodeKeeper code;code.e("int4* original_rows[] = {");
+   for(int i=0;i<outputs;++i)code.e("static_cast<int4*>(task_desc->output_ptrs["+std::to_string(i)+"]),");code.e("};");
+   code.e("marlin::original_CTA_rows_v11<marlin::QAT_BF16_V11,marlin::QAT_U4B8_V11,marlin::QAT_BF16_V11,marlin::QAT_BF16_V11,128,1,"+std::to_string(tn/16)+","+std::to_string(tk/16)+",true,4,2,false>(");
+-  code.e("static_cast<int4 const*>(task_desc->input_ptrs[0]),static_cast<int4 const*>(task_desc->input_ptrs[1]),static_cast<int4*>(task_desc->input_ptrs[3]),nullptr,nullptr,nullptr,static_cast<int4 const*>(task_desc->input_ptrs[2]),nullptr,nullptr,1,"+std::to_string(n)+","+std::to_string(k)+","+std::to_string(k)+",nullptr,false,false,true,"+std::to_string(p[3])+","+std::to_string(p[4])+","+std::to_string(p[2])+",original_rows,"+std::to_string(outputs)+");");
++  code.e("static_cast<int4 const*>(task_desc->input_ptrs[0]),static_cast<int4 const*>(task_desc->input_ptrs[1]),static_cast<int4*>(task_desc->input_ptrs[3]),nullptr,nullptr,nullptr,static_cast<int4 const*>(task_desc->input_ptrs[2]),nullptr,nullptr,1,"+std::to_string(n)+","+std::to_string(k)+","+std::to_string(k)+",nullptr,false,false,true,"+std::to_string(p[3])+",task_desc->task_metadata.task_offset,"+std::to_string(p[2])+",original_rows,"+std::to_string(outputs)+");");
+   return register_task_variant(TASK_GEMMA31B_NATIVE_CTA_PARTIALS,code.to_string());
+ }
+ int TaskRegister::register_gemma31b_native_BF16_epilogue_task(threadblock::Graph const& g,std::vector<int> const& p) {
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -444,8 +444,15 @@
+                   bid.x + bid.y * bgraph.grid_dim.x +
+                   bid.z * bgraph.grid_dim.x * bgraph.grid_dim.y;
+             }
+-            // These primitive callbacks use compiled immutable parameters, not the metadata union.
++            // Fixed primitive metadata starts clean; native CTA carries only
++            // its host-validated original virtualCTA in the low int32 word.
+             if(task_type==TASK_GEMMA31B_NATIVE_ORDERED_FP32 || task_type==TASK_GEMMA31B_NATIVE_CTA_PARTIALS || task_type==TASK_GEMMA31B_NATIVE_BF16_EPILOGUE)task.task_metadata.raw_payload=0;
++            if(task_type==TASK_GEMMA31B_NATIVE_CTA_PARTIALS) {
++              auto native=graph.native_CTA_task_offsets.find(cur_op);
++              if(native==graph.native_CTA_task_offsets.end() || native->second<0 || native->second>=512)
++                throw std::runtime_error("Missing verified original native virtualCTA metadata");
++              task.task_metadata.task_offset=native->second;
++            }
+             // Initialize input tensors to the task
+             for (auto const &input : input_ops) {
+               task.inputs[task.num_inputs++] = get_tensor_desc(input);

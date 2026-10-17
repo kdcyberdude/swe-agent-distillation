@@ -1,0 +1,11 @@
+import datetime,hashlib,json,pathlib,shutil
+root=pathlib.Path('/home/kd/Desktop/proj/gemma_swe');q=root/'benchmarks/results/training_perf/gpu_queue';prep=root/'benchmarks/inference_records/performance/adk_inference_20m_20261016/preparation';read=lambda p:json.loads(p.read_text());sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();state=read(q/'status.json');assert not state['sensing_error'];labels=['adk-e2b-32k-native-state-control-native030-20261017-v1','adk-e2b-32k-native-state-audit-20261017-v1'];result=[]
+for label in labels:
+ job=q/'jobs'/label;assert label not in state['running'] and not (job/'launch.json').exists() and not (job/'receipt.json').exists()
+ ready=next(p for p in (q/'ready').glob('*.json') if read(p)['label']==label);target=job/'superseded_ready_manifest.json';assert not target.exists();ready.rename(target)
+ assert not (job/'launch.json').exists()
+ receipt=dict(label=label,finished_utc=datetime.datetime.now(datetime.timezone.utc).isoformat(),reason='superseded_before_launch',exit_code=None,timed_out=False,model_startups=0,HTTP_requests_sent=0,detail='CPU primarysource/log audit proves installedAPI uses V2ModelRunner with input_buffers/req_states and no input_batch/input_ids. V1-only read-onlyobserver would not capture state. Preserve job/sources/cache/inputs; replaceobserver only afteractual V2schema CPUchecks. No runningworkers interrupted or inferencepolicy changed.')
+ with (job/'receipt.json').open('x') as stream:stream.write(json.dumps(receipt,indent=2)+'\n')
+ result.append(receipt)
+evidence=dict(completed=True,promoted=False,model_startups=0,jobs=result,source_sha256={str(p):sha(p) for p in [root/'benchmarks/training_perf/inference_e2b_native_state.py',prep/'e2b_api_functional_v2_native.log',pathlib.Path(__file__)]},scope='Own pendingobservation jobs only supersededatomically beforelaunch; nativequalityreferences and allfailurebytes preserved. LiveQwen lease/source untouched. V1 code remains archived; no timing or causality credit.')
+(prep/'e2b_native_state_v1_superseded_before_launch.json').write_text(json.dumps(evidence,indent=2)+'\n');shutil.copyfile(pathlib.Path(__file__),prep/pathlib.Path(__file__).name);print(json.dumps(dict(superseded=labels,model_startups=0)))

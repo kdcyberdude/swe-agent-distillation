@@ -1,0 +1,12 @@
+import hashlib,json,pathlib,shutil,subprocess,sys
+root=pathlib.Path('/home/kd/Desktop/proj/gemma_swe');perf=root/'benchmarks/training_perf';q=root/'benchmarks/results/training_perf/gpu_queue';d=root/'benchmarks/inference_records/performance/adk_inference_20m_20261016/preparation';art=pathlib.Path('/alex/gemma_swe_artifacts/adk_inference_20m_20261016');sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();sys.path.insert(0,str(perf));from gpu_queue import validate
+base=q/'jobs/adk-e2b-32k-api-batch-control-native030-20261016-v1/job.json';job=json.loads(base.read_text());specpath=perf/'research/inference_adk_e2b_batch_control_20261016_v3.json';spec=json.loads(specpath.read_text());proof=d/'e2b_engine_seed_controller_CPU_v3.json';cpu=json.loads(proof.read_text());assert cpu['passed'] and cpu['spec_sha256']==sha(specpath) and cpu['controller_sha256']==spec['campaign_driver_sha256'];offline=json.loads((d/'e2b_offline_control_closed_audit_v1.json').read_text());assert offline['completed'] and offline['original_token_sequences_identical']==12 and not offline['native_correct_candidate_incorrect']
+job['label']='adk-e2b-32k-api-engine-seed-control-native030-20261016-v3';i=job['command'].index('--spec');job['command'][i+1]=str(specpath)
+copy=d/pathlib.Path(__file__).name;shutil.copyfile(pathlib.Path(__file__),copy)
+for p in [specpath,proof,copy,d/'prepare_e2b_engine_seed_control_v3.py',d/'e2b_offline_control_closed_audit_v1.json']:
+ job['source_sha256'][str(p)]=sha(p)
+job['decision']=spec['contract'];validate(job);state=json.loads(subprocess.check_output(['uv','run','--no-project','--python','benchmarks/.venv/bin/python',str(perf/'gpu_queue.py'),'status'],cwd=root,text=True));assert not state['sensing_error']
+manifest=art/'preparation/e2b_engine_seed_control_v3_job.json';manifest.write_text(json.dumps(job,indent=2)+'\n');shutil.copyfile(manifest,d/manifest.name)
+subprocess.run(['uv','run','--no-project','--python','benchmarks/.venv/bin/python',str(perf/'gpu_queue.py'),'enqueue',str(manifest)],cwd=root,capture_output=True,text=True,check=True)
+ready=next(p for p in (q/'ready').glob('*.json') if json.loads(p.read_text())['label']==job['label']);ready.rename(ready.with_name('0-a28-'+job['label']+'.json'))
+print(json.dumps(dict(admitted=job['label'],after_current_lease=state['running'],source_files=len(job['source_sha256']),queue_timeout_seconds=job['timeout_seconds'])))

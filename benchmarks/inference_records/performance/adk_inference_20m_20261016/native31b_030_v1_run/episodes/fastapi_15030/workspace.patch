@@ -1,0 +1,183 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index 25ffb0d2..ba01b2e4 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -132,7 +132,6 @@ class Dependant:
+     def is_async_gen_callable(self) -> bool:
+         if self.call is None:
+             return False  # pragma: no cover
+-        if inspect.isasyncgenfunction(
+             _impartial(self.call)
+         ) or inspect.isasyncgenfunction(_unwrapped_call(self.call)):
+             return True
+diff --git a/fastapi/responses.py b/fastapi/responses.py
+index 5b1154c0..2d5e5353 100644
+--- a/fastapi/responses.py
++++ b/fastapi/responses.py
+@@ -82,3 +82,25 @@ class ORJSONResponse(JSONResponse):
+         return orjson.dumps(
+             content, option=orjson.OPT_NON_STR_KEYS | orjson.OPT_SERIALIZE_NUMPY
+         )
++
++
++class EventSourceResponse(StreamingResponse):
++    """
++    Response class for Server-Sent Events (SSE).
++    """
++
++    def __init__(
++        self,
++        content,
++        status_code: int = 200,
++        headers: dict[str, str] | None = None,
++        background: Any = None,
++        media_type: str = "text/event-stream",
++    ):
++        if headers is None:
++            headers = {}
++        headers["Cache-Control"] = "no-cache"
++        headers["Connection"] = "keep-alive"
++        super().__init__(
++            content, status_code=status_code, headers=headers, background=background, media_type=media_type
++        )
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index f00cd2ca..57c4c77e 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -70,6 +70,7 @@ from starlette.concurrency import run_in_threadpool
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+ from starlette.responses import JSONResponse, Response, StreamingResponse
++from fastapi.responses import EventSourceResponse
+ from starlette.routing import (
+     BaseRoute,
+     Match,
+@@ -353,6 +354,7 @@ def get_request_handler(
+     strict_content_type: bool | DefaultPlaceholder = Default(True),
+     stream_item_field: ModelField | None = None,
+     is_json_stream: bool = False,
++    is_sse_stream: bool = False,
+ ) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+     assert dependant.call is not None, "dependant.call must be a function"
+     is_coroutine = dependant.is_coroutine_callable
+@@ -454,7 +456,14 @@ def get_request_handler(
+         if not errors:
+             if is_json_stream:
+                 # Generator endpoint: stream as JSONL
+-                gen = dependant.call(**solved_result.values)
++                if dependant.is_async_gen_callable or dependant.is_gen_callable:
++                    gen = dependant.call(**solved_result.values)
++                else:
++                    gen = await run_endpoint_function(
++                        dependant=dependant,
++                        values=solved_result.values,
++                        is_coroutine=is_coroutine,
++                    )
+ 
+                 def _serialize_item(item: Any) -> bytes:
+                     if stream_item_field:
+@@ -482,7 +491,7 @@ def get_request_handler(
+                         data = jsonable_encoder(item)
+                         return json.dumps(data).encode("utf-8") + b"\n"
+ 
+-                if dependant.is_async_gen_callable:
++                if inspect.isasyncgen(gen):
+ 
+                     async def _async_stream_jsonl() -> AsyncIterator[bytes]:
+                         async for item in gen:
+@@ -508,6 +517,68 @@ def get_request_handler(
+                     background=solved_result.background_tasks,
+                 )
+                 response.headers.raw.extend(solved_result.response.headers.raw)
++            elif is_sse_stream:
++                # Generator endpoint: stream as SSE
++                if dependant.is_async_gen_callable or dependant.is_gen_callable:
++                    gen = dependant.call(**solved_result.values)
++                else:
++                    gen = await run_endpoint_function(
++                        dependant=dependant,
++                        values=solved_result.values,
++                        is_coroutine=is_coroutine,
++                    )
++
++                def _serialize_sse_item(item: Any) -> bytes:
++                    if stream_item_field:
++                        value, errors = stream_item_field.validate(
++                            item, {}, loc=("response",)
++                        )
++                        if errors:
++                            ctx = endpoint_ctx or EndpointContext()
++                            raise ResponseValidationError(
++                                errors=errors,
++                                body=item,
++                                endpoint_ctx=ctx,
++                            )
++                        line = stream_item_field.serialize_json(
++                            value,
++                            include=response_model_include,
++                            exclude=response_model_exclude,
++                            by_alias=response_model_by_alias,
++                            exclude_unset=response_model_exclude_unset,
++                            exclude_defaults=response_model_exclude_defaults,
++                            exclude_none=response_model_exclude_none,
++                        )
++                        return b"data: " + line + b"\n\n"
++                    else:
++                        data = jsonable_encoder(item)
++                        return f"data: {json.dumps(data)}\n\n".encode("utf-8")
++
++                if inspect.isasyncgen(gen):
++
++                    async def _async_stream_sse() -> AsyncIterator[bytes]:
++                        async for item in gen:
++                            yield _serialize_sse_item(item)
++                            # To allow for cancellation to trigger
++                            # Ref: https://github.com/fastapi/fastapi/issues/14680
++                            await anyio.sleep(0)
++
++                    stream_content: AsyncIterator[bytes] | Iterator[bytes] = (
++                        _async_stream_sse()
++                    )
++                else:
++
++                    def _sync_stream_sse() -> Iterator[bytes]:
++                        for item in gen:
++                            yield _serialize_sse_item(item)
++
++                    stream_content = _sync_stream_sse()
++
++                response = EventSourceResponse(
++                    stream_content,
++                    background=solved_result.background_tasks,
++                )
++                response.headers.raw.extend(solved_result.response.headers.raw)
+             elif dependant.is_async_gen_callable or dependant.is_gen_callable:
+                 # Raw streaming with explicit response_class (e.g. StreamingResponse)
+                 gen = dependant.call(**solved_result.values)
+@@ -797,7 +868,7 @@ class APIRoute(routing.Route):
+             self.response_fields = {}
+ 
+         assert callable(endpoint), "An endpoint must be a callable"
+-        self.dependant = get_dependant(
++        self.dependant = Dependant(
+             path=self.path_format, call=self.endpoint, scope="function"
+         )
+         for depends in self.dependencies[::-1]:
+@@ -819,8 +890,8 @@ class APIRoute(routing.Route):
+         self.is_json_stream = isinstance(response_class, DefaultPlaceholder) and (
+             self.dependant.is_async_gen_callable or self.dependant.is_gen_callable
+         )
++        self.is_sse_stream = response_class is EventSourceResponse
+         self.app = request_response(self.get_route_handler())
+-
+     def get_route_handler(self) -> Callable[[Request], Coroutine[Any, Any, Response]]:
+         return get_request_handler(
+             dependant=self.dependant,
+@@ -839,6 +910,7 @@ class APIRoute(routing.Route):
+             strict_content_type=self.strict_content_type,
+             stream_item_field=self.stream_item_field,
+             is_json_stream=self.is_json_stream,
++            is_sse_stream=self.is_sse_stream,
+         )
+ 
+     def matches(self, scope: Scope) -> tuple[Match, Scope]:

@@ -49,7 +49,7 @@ def load(path, name):
 
 
 def validate_plan(plan):
-    assert plan["attention"] in ("native", "fused", "batched", "hybrid", "fast", "fast512", "batched_fused", "hybrid_fused512", "hybrid_fused1024", "joined", "fp16", "joined_pack", "joined_pack1024")
+    assert plan["attention"] in ("native", "fused", "batched", "hybrid", "fast", "fast512", "batched_fused", "hybrid_fused512", "hybrid_fused1024", "joined", "fp16", "joined_pack", "joined_pack1024", "fused_fp16_forward", "fused_fp16_forward256", "native_pack")
     assert plan["mode"] in ("pilot", "sustained")
     assert plan["operation"]["actual_tokens"] == [32140, 32101, 32212, 32142, 32078, 32157]
     assert plan["operation"]["global_target_tokens"] == 2027
@@ -58,6 +58,8 @@ def validate_plan(plan):
     assert plan["minimum_seconds"] == (600 if plan["mode"] == "sustained" else 0)
     assert 1 <= plan["updates"] <= 12
     assert plan["cost"]["worker_seconds"] < plan["cost"]["controller_seconds"] <= 3600
+    assert plan["mode"] != "sustained" or plan["cost"]["controller_seconds"] <= 1280, \
+        "Counter collector supports at most1280 sampling seconds"
     return plan
 
 
@@ -178,6 +180,9 @@ def rank_main(plan, output):
         "fp16": HERE / "large_sft_fp16_attention.py",
         "joined_pack": HERE / "large_sft_joined_pack_attention.py",
         "joined_pack1024": HERE / "large_sft_joined_pack1024_attention.py",
+        "fused_fp16_forward": HERE / "large_sft_fused_fp16_forward_attention.py",
+        "fused_fp16_forward256": HERE / "large_sft_fused_fp16_forward256_attention.py",
+        "native_pack": HERE / "large_sft_native_pack_attention.py",
     }
     provider = load(providers[plan["attention"]], "large_sft_selected_attention")
     bridge = Bridge(plan, output, rank)

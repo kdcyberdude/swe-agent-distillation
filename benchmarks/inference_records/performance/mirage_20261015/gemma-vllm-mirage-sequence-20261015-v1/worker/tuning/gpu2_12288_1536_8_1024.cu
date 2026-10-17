@@ -1,0 +1,115 @@
+#define NUM_GPUS 1
+#define USE_NVSHMEM false
+#include "runtime.h"
+using namespace cute;
+
+__global__ void __launch_bounds__(128) custom_kernel_31(bfloat16_t* __restrict__ dtensor10000191_ptr, bfloat16_t const* __restrict__ dtensor10000189_ptr, bfloat16_t const* __restrict__ dtensor10000190_ptr) {
+  int thread_idx = threadIdx.x;
+  static constexpr int NUM_THREADS = 128;
+  // STensors
+  extern __shared__ char buf[];
+  bfloat16_t *stensor20000511_ptr = (bfloat16_t*)(buf + 128);
+  bfloat16_t *stensor30000509_ptr = (bfloat16_t*)(buf + 20608);
+  bfloat16_t *stensor20000509_ptr = (bfloat16_t*)(buf + 4224);
+  bfloat16_t *stensor30000508_ptr = (bfloat16_t*)(buf + 2176);
+  bfloat16_t *stensor20000508_ptr = (bfloat16_t*)(buf + 128);
+  *((uint128_t*)buf) = 0ul;
+  
+  // G->S copy atoms
+  // Copy for G->S: dtensor 10000189 -> stensor 20000508
+  const bfloat16_t *dtensor10000189_tile_ptr = dtensor10000189_ptr ;
+  using DTensor10000189TileLayout = Layout<Shape<Int<1024>, Int<1>>, Stride<Int<1>, Int<12288>>>;
+  using STensor20000508InputAtom = tb::InputChunkedAsyncCopy<bfloat16_t, Layout<Shape<Int<1024>, Int<1>>, Stride<Int<1>, Int<1024>>>, DTensor10000189TileLayout, NUM_THREADS>;
+  bfloat16_t *stensor20000508_async_copy_buf = stensor30000508_ptr;
+  // Copy for G->S: dtensor 10000190 -> stensor 20000509
+  const bfloat16_t *dtensor10000190_tile_ptr = dtensor10000190_ptr  + blockIdx.x*8*12288;
+  using DTensor10000190TileLayout = Layout<Shape<Int<1024>, Int<8>>, Stride<Int<1>, Int<12288>>>;
+  using STensor20000509InputAtom = tb::InputChunkedAsyncCopy<bfloat16_t, decltype(composition(Swizzle<3, 3, 7>{}, Layout<Shape<Int<1024>, Int<8>>, Stride<Int<1>, Int<1024>>>{})), DTensor10000190TileLayout, NUM_THREADS>;
+  bfloat16_t *stensor20000509_async_copy_buf = stensor30000509_ptr;
+  
+  
+  // S->G copy atoms
+  // Copy for S->G: stensor 20000511 -> dtensor 10000191
+  bfloat16_t *dtensor10000191_tile_ptr = dtensor10000191_ptr  + blockIdx.x*8*1;
+  using DTensor10000191TileLayout = Layout<Shape<Int<8>, Int<1>>, Stride<Int<1>, Int<1536>>>;
+  using STensor20000511OutputAtom = tb::OutputChunkedSyncCopy<bfloat16_t, DTensor10000191TileLayout, Layout<Shape<Int<8>, Int<1>>, Stride<Int<1>, Int<8>>>, NUM_THREADS>;
+  
+  
+  
+  using Matmul20000511LayoutA = Layout<Shape<Int<1024>, Int<1>>, Stride<Int<1>, Int<1024>>>;
+  using Matmul20000511LayoutB = decltype(composition(Swizzle<3, 3, 7>{}, Layout<Shape<Int<8>, Int<1024>>, Stride<Int<1024>, Int<1>>>{}));
+  using Matmul20000511LayoutC = Layout<Shape<Int<8>, Int<1>>, Stride<Int<1>, Int<8>>>;
+  using Matmul20000511LayoutAAligned = Layout<Shape<Int<1024>, Int<16>>, Stride<Int<1>, Int<1024>>>;
+  using Matmul20000511LayoutBAligned = decltype(composition(Swizzle<3, 3, 7>{}, Layout<Shape<Int<16>, Int<1024>>, Stride<Int<1024>, Int<1>>>{}));
+  using Matmul20000511Kernel = tb::Matmul<bfloat16_t, SM80_16x8x16_F32BF16BF16F32_TN, Layout<Shape<Int<1>, Int<1>, _1>>, true, false, Matmul20000511LayoutA, Matmul20000511LayoutB, Matmul20000511LayoutC, Matmul20000511LayoutAAligned, Matmul20000511LayoutBAligned,NUM_THREADS, 0, false>;
+  auto matmul_20000511_accum = Matmul20000511Kernel::get_mma_rC(thread_idx);
+  
+  {
+    STensor20000509InputAtom::run(stensor20000509_async_copy_buf, dtensor10000190_tile_ptr, thread_idx);
+    STensor20000508InputAtom::run(stensor20000508_async_copy_buf, dtensor10000189_tile_ptr, thread_idx);
+    cute::cp_async_fence();
+  }
+  
+  // The main loop
+  for (int for_idx = 0; for_idx < 12; for_idx++) {
+    {
+      // Issue async copies for the next round
+      if (for_idx+1 != 12) {
+        STensor20000509InputAtom::run(stensor20000509_ptr, dtensor10000190_tile_ptr + 1024*(for_idx+1), thread_idx);
+        STensor20000508InputAtom::run(stensor20000508_ptr, dtensor10000189_tile_ptr + 1024*(for_idx+1), thread_idx);
+      }
+      cute::cp_async_fence();
+      // Wait for the async copies in the last round to finish
+      cute::cp_async_wait<1>();
+      // Switch buffers
+      SWAP(stensor20000509_ptr, stensor20000509_async_copy_buf);
+      SWAP(stensor20000508_ptr, stensor20000508_async_copy_buf);
+    }
+    __syncthreads();
+    {
+      // OP type: tb_matmul_op
+      Matmul20000511Kernel::run(matmul_20000511_accum, stensor20000508_ptr, stensor20000509_ptr, (char*)(buf+0), thread_idx);
+    }
+  }
+  
+  // Write back in-register accumulators
+  __syncthreads();
+  Matmul20000511Kernel::write_back_mma_rC(stensor20000511_ptr, matmul_20000511_accum, thread_idx);
+  // The epilogue (kernels outside the loop)
+  __syncthreads();
+  {
+    // OP type: tb_output_op
+    STensor20000511OutputAtom::run(dtensor10000191_tile_ptr, stensor20000511_ptr, thread_idx);
+  }
+}
+
+
+static void _init() {
+}
+
+
+static void _execute_mugraph(std::vector<void const *> input_tensors, std::vector<void*> output_tensors, void* buf, cudaStream_t stream, void * profiler_buffer){
+  {
+    // OP type: kn_input_op
+  }
+  {
+    // OP type: kn_input_op
+  }
+  {
+    // OP type: kn_customized_op
+    bfloat16_t *dtensor10000191 = (bfloat16_t*)output_tensors.at(0);
+    bfloat16_t *dtensor10000189 = (bfloat16_t*)input_tensors.at(0);
+    bfloat16_t *dtensor10000190 = (bfloat16_t*)input_tensors.at(1);
+    dim3 grid_dim(192, 1, 1);
+    dim3 block_dim(128, 1, 1);
+    size_t smem_size = 36992;
+    
+    // define tmas
+    cudaFuncSetAttribute(custom_kernel_31, cudaFuncAttributeMaxDynamicSharedMemorySize, 36992);
+    custom_kernel_31<<<grid_dim, block_dim, smem_size, stream>>>( dtensor10000191, dtensor10000189, dtensor10000190);
+  }
+  {
+    // OP type: kn_output_op
+  }
+}
+

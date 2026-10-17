@@ -41,6 +41,13 @@ def test_bad_seam_fails_closed():
     with pytest.raises(ValueError):diagnostic.render_binding('def binding():\n    pass')
 
 
+@pytest.mark.parametrize('admission', [{}, {'attempt_id': ''}])
+def test_missing_cohort_identity_rejected_before_runtime(admission):
+    plan = dict(mode='warmup_diagnostic', attention='dual_flash', root_admission=admission)
+    with pytest.raises(ValueError, match='Exact bounded warmup'):
+        diagnostic.validate_plan(plan)
+
+
 def test_capture_rank_layer_budget_and_same_represented_bytes(tmp_path):
     from safetensors.torch import load_file
     capture=diagnostic.Capture(tmp_path,2,'0'*64,{'source':'1'*64},maximum_bytes=1024)

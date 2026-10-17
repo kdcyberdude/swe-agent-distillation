@@ -1,0 +1,86 @@
+"""Bounded Qwen PP3/5090 comparison with the completed PP6 baseline and a fresh control."""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+
+from inference_bench import sha, write
+from inference_compare import compare
+from inference_pipeline_screen import layouts
+
+
+def matched_policy(left, right):
+    for key in ("repo", "revision", "weights", "model_config_sha256", "versions",
+                "chat_template_kwargs", "sampling_parameters"):
+        if left[key] != right[key]:
+            raise ValueError(f"Qwen policy/provenance differs: {key}")
+    configs = [dict(p["config"]) for p in (left, right)]
+    for config in configs:
+        if config["speculative_config"] != {"method": "mtp", "num_speculative_tokens": 4}:
+            raise ValueError("Keep native MTP k=4 verification")
+        if config.pop("tensor_parallel_size") != 1:
+            raise ValueError("This comparison keeps TP1 full-K operations")
+        config.pop("pipeline_parallel_size")
+    if configs[0] != configs[1]:
+        raise ValueError("Qwen precision, kernels or unrelated settings differ")
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--spec", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    spec = json.loads(args.spec.read_text())
+    audit = Path(spec["baseline_audit"])
+    if sha(audit) != spec["baseline_audit_sha256"]:
+        raise ValueError("Completed Qwen baseline audit changed")
+    baseline_job = Path(spec["baseline_job"])
+    for row in json.loads(audit.read_text())["audited_files"]:
+        if sha(baseline_job / row["path"]) != row["sha256"]:
+            raise ValueError("Audited baseline evidence changed")
+    devices = os.environ["CUDA_VISIBLE_DEVICES"].split(",")
+    runtime = json.loads(Path(spec["qwen_spec"]).read_text())
+    if devices != runtime["gpu_uuids"]:
+        raise ValueError("Reserve physical0–5 in their pinned UUID order")
+    args.output.mkdir(parents=True, exist_ok=False)
+    ipc = Path(tempfile.mkdtemp(prefix="qpp-", dir="/alex/gemma_swe_artifacts"))
+    write(args.output / "ipc.json", {"directory": str(ipc)})
+    selected = [layouts(devices)[1], ("stock_after", devices)]
+    for label, assigned in selected:
+        temporary = ipc / label
+        temporary.mkdir()
+        env = {**os.environ, "CUDA_VISIBLE_DEVICES": ",".join(assigned),
+            "TMPDIR": str(temporary), "VLLM_RPC_BASE_PATH": str(temporary),
+            "PYTHONDONTWRITEBYTECODE": "1", "HF_HUB_OFFLINE": "1",
+            "TRANSFORMERS_OFFLINE": "1", "VLLM_WORKER_MULTIPROC_METHOD": "spawn",
+            "OMP_NUM_THREADS": "1", "MKL_NUM_THREADS": "1", "OPENBLAS_NUM_THREADS": "1",
+            "MAX_JOBS": "1", "TORCHINDUCTOR_COMPILE_THREADS": "1",
+            "FLASHINFER_WORKSPACE_BASE": str(args.output / "cache/flashinfer")}
+        for key in ("VLLM_CACHE_ROOT", "TORCHINDUCTOR_CACHE_DIR", "TRITON_CACHE_DIR"):
+            env[key] = str(args.output / "cache" / label / key)
+        command = [sys.executable, str(Path(__file__).with_name("inference_qwen.py")),
+            "worker", "--spec", spec["qwen_spec"], "--tp", "1", "--pp", str(len(assigned)),
+            "--output", str(args.output / label)]
+        with (args.output / f"{label}.log").open("w") as log:
+            subprocess.run(command, env=env, stdout=log, stderr=subprocess.STDOUT,
+                           timeout=800, check=True)
+    results = {}
+    for label, _ in selected:
+        results[label] = {}
+        for mode in ("greedy", "sampled"):
+            suffix = "sampled" if mode == "sampled" else ""
+            left, right = baseline_job / "worker/model" / suffix, args.output / label / suffix
+            matched_policy(*(json.loads((p / "provenance.json").read_text()) for p in (left, right)))
+            results[label][mode] = compare(left, right)
+    write(args.output / "comparisons.json", results)
+    write(args.output / "completion.json", {"completed": True, "promoted": False,
+        "scope": "Matched native topology timings and frozen output screens; full quality remains separate."})
+
+
+if __name__ == "__main__":
+    main()

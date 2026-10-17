@@ -1,0 +1,19 @@
+import hashlib,json,pathlib,sys
+root=pathlib.Path('/home/kd/Desktop/proj/gemma_swe');d=root/'benchmarks/inference_records/performance/adk_inference_20m_20261016';read=lambda p:json.loads(p.read_text());sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();sys.path.insert(0,str(root/'benchmarks/training_perf'))
+from inference_adk_readout_10m import metric
+path=d/'ten_minute/readout10_31b_qualified_native_v1.json';result=read(path);run=pathlib.Path(result['run']);window=read(run/'performance/window.json');begin=window['start_monotonic'];end=begin+600;ids=read(root/'benchmarks/task_ids.json');sources=[path,run/'performance/window.json',run/'progress.jsonl',root/'benchmarks/task_ids.json',pathlib.Path(__file__)];previous=begin;parts={k:0. for k in ['provider','tokenization_dispatch','before_first_provider','after_last_provider','between_providers']};tasks=[]
+def clipped(a,b):return max(0.,min(b,end)-max(a,begin))
+for task in map(json.loads,(run/'progress.jsonl').read_text().splitlines()):
+ stop=begin+task['benchmark_elapsed_seconds'];folder=run/'episodes'/task['instance_id'];p=folder/'provider_calls.jsonl';sources.append(p);rows=list(map(json.loads,p.read_text().splitlines()));starts=sorted([r for r in rows if r['type']=='start'],key=lambda r:r['client_started_ns']);ends={r['call_id']:r for r in rows if r['type'] in ('finish','error')};segments=[]
+ for row in starts:
+  client=row['client_started_ns']/1e9;model=row['model_started_ns']/1e9;finish=ends[row['call_id']]['finished_ns']/1e9;assert previous-.1<=client<=model<=finish<=stop+.1
+  parts['provider']+=clipped(model,finish);parts['tokenization_dispatch']+=clipped(client,model);segments.append((client,finish))
+ if segments:
+  parts['before_first_provider']+=clipped(previous,segments[0][0]);parts['after_last_provider']+=clipped(segments[-1][1],stop)
+  for a,b in zip(segments,segments[1:]):assert a[1]<=b[0];parts['between_providers']+=clipped(a[1],b[0])
+ else:parts['before_first_provider']+=clipped(previous,stop)
+ number=ids.index(task['instance_id'])+1;assert task['task_number']==number;tasks.append(dict(task_number=number,instance_id=task['instance_id'],status=task['status'],provider_calls=len(starts)));previous=stop
+assert abs(sum(parts.values())-600)<.1
+samples=run/'performance/server_metrics.jsonl';first=next(r['metrics'] for r in map(json.loads,samples.read_text().splitlines()) if 'metrics' in r);last=result['request_metrics']['server_endpoint_before']['metrics'];delta=lambda k:metric(last,k)-metric(first,k);prefill=delta('request_prefill_time_seconds_sum');decode=delta('request_decode_time_seconds_sum');assert delta('request_prefill_time_seconds_count')==49
+proof=dict(completed=True,promoted=False,source_budget_minutes=10,actual_seconds=600,phase_seconds=parts,phase_percent={k:v/6 for k,v in parts.items()},provider_max_concurrency=1,completed_request_prefill_seconds=prefill,completed_request_decode_seconds=decode,completed_request_prefill_percent_of600=prefill/6,completed_request_decode_percent_of600=decode/6,tasks=tasks,source_sha256={str(p):sha(p) for p in sources+[samples]},scope='Actual qualifiednativePP6 B1 600s, not historicalTP2 timings. Disjointprovider/tokenization/before-after/between phases partition600s. Provider includes HTTP/server/compute; between-call gaps include tools andorchestration; before-after bounds include setup/grading/cleanup withoutindividualattribution. Serverprefill/decode latency sums cover49completedrequests only, are nestedwithin provider time andexclude lastinflightrequest. Their percentages mustnot beaddedtoouterphasepercentages. Decoderemainder islargestmeasuredphase, not proof of aGPUcommunication ormemorybandwidthlimit. No Mirage/fullpersistentmegakernel ornewpolicyqualification.')
+(d/'preparation/31b_qualified_native10m_phase_audit_v1.json').write_text(json.dumps(proof,indent=2)+'\n');print(json.dumps(proof,indent=2))

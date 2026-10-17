@@ -1,5 +1,13 @@
 # Local agent evaluation
 
+For competition work, use the [ADK-only workflow](official_adk/README.md). It prepares Gemma 4 31B on Kaggle's four L4 GPUs or locally on GPUs0–5 with `--local`. Select `--agent-profile mini-swe` for a Bash-focused agent implemented as declarative ADK configuration, `starter` for the organizer baseline, or provide your own YAML agent. Every profile uses the official evaluator. No standalone agent harness is dispatched by the competition launcher.
+
+The time-budgeted launcher defaults to all 129 tasks and accepts runtime overrides for minutes, model, agent generation and local context experiments. Use `--competition-settings` for organizer context/compaction behavior; the approved 24,576-token local override remains available separately. Preparation with the `mini-swe` profile also creates a declarative `submission.zip`.
+
+## Historical standalone experiments
+
+The runners below preserve earlier local experiments with different runtimes and a separate grader. They are outside the supported competition submission workflow.
+
 Run public Gemma SWE tasks with local model servers and mini-SWE-agent, live-SWE-agent, Codex, Claude Code, or Pi. `run_one.py` runs and grades one episode; `run_batch.py` resumes a selected batch; `analyze.py` summarizes retained results. Runtime outputs live under `benchmarks/results/` on `/alex`; durable inference records are copied into the Git-trackable `benchmarks/inference_records/` directory.
 
 Completed, failed, cached, and timed-out episodes automatically retain byte-exact trajectories, CLI events and session JSONL, request telemetry, context/training-call records, generated patches, serving metadata, and grading logs. Retried partial attempts are retained before replacement. Each snapshot has file hashes, source provenance, and the canonical task number; changed snapshots are kept separately. Files larger than 64 MiB are retained as ordered chunks listed in `stored_paths`; concatenate those chunks to recover the original bytes. Workspaces, credentials, model files, and reference/verifier patches are excluded. Keep these record copies out of acting agents' workspaces and treat them as retained evaluation evidence, not training data.

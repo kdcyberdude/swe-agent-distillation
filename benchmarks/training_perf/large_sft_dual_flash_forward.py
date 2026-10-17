@@ -11,7 +11,7 @@ from pathlib import Path
 from types import ModuleType, SimpleNamespace
 
 LENGTHS = (32078, 32101, 32140, 32142, 32157, 32212, 32768)
-BLOCK_M, BLOCK_N, NUM_WARPS = 32, 64, 8
+BLOCK_M, LOCAL_BLOCK_N, GLOBAL_BLOCK_N, NUM_WARPS = 32, 64, 32, 8
 PRIMARY_SOURCE = dict(
     commit='dc3101b3a6fe03f20fa7384c4d312ee17f160415',
     tutorial_url='https://raw.githubusercontent.com/triton-lang/triton/dc3101b3a6fe03f20fa7384c4d312ee17f160415/python/tutorials/06-fused-attention.py',
@@ -73,11 +73,16 @@ def _kernel(Q,K,V,O,T,QH:tl.constexpr,QT:tl.constexpr,QD:tl.constexpr,
 '''
 
 
+def block_n(window):
+    return GLOBAL_BLOCK_N if window is None else LOCAL_BLOCK_N
+
+
 def key_tiles(length, query_start, window):
     if not 1 <= length <= 32768 or query_start % BLOCK_M or not 0 <= query_start < length or window not in (None, 1024):
         raise ValueError('Exact bounded local/global query geometry required')
-    first = 0 if window is None else max(0, query_start-window+1)//BLOCK_N*BLOCK_N
-    return range(first, min(length, query_start+BLOCK_M), BLOCK_N)
+    width = block_n(window)
+    first = 0 if window is None else max(0, query_start-window+1)//width*width
+    return range(first, min(length, query_start+BLOCK_M), width)
 
 
 def allowed(query, key, length, window):
@@ -118,7 +123,7 @@ def create(torch, *, enabled=False):
             bind_kernel()[((length+BLOCK_M-1)//BLOCK_M, 32)](
                 q, k, v, out, length, *q.stride()[1:], *k.stride()[1:], *v.stride()[1:],
                 *out.stride()[1:], D=dimension, G=groups, W=0 if window is None else window,
-                M=BLOCK_M, N=BLOCK_N, num_warps=NUM_WARPS, num_stages=1,
+                M=BLOCK_M, N=block_n(window), num_warps=NUM_WARPS, num_stages=1,
                 enable_fp_fusion=False, enable_reflect_ftz=False)
         ledger['local_forward' if window is not None else 'global_forward'] += 1
         ledger['kernel_launches'] += 1

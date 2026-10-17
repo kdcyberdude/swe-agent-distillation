@@ -2,6 +2,19 @@
 
 Local tools for adapting Gemma into a software engineering agent for [Google's Gemma 4 Developer Agent Competition](https://www.kaggle.com/competitions/gemma-4-developer-agent/overview). The [official rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules) and downloaded `data/HARNESS_README.md` define the submission and evaluator contract.
 
+## Supported submission models
+
+The organizer announcement shared by the user on 2026-10-16 lists these supported [Gemma 4 variants](https://www.kaggle.com/models/google/gemma-4/other/):
+
+- `gemma-4-31b-it-qat-w4a16-ct`
+- `gemma-4-12b-it-qat-w4a16-ct`
+- `gemma-4-e4b-it-qat-w4a16-ct`
+- `gemma-4-e2b-it-qat-w4a16-ct`
+
+Every agent and subagent within a submission must use the same variant; different LoRA adapters are allowed. `ParallelAgent` supports concurrent LLM calls, while tool calls still execute sequentially.
+
+For future model selection, benchmark whether smaller variants improve task success within the inference budget through more reasoning turns or concurrent calls. Also consider faster LoRA experiments on consumer GPUs and more specialized adapters with a smaller storage footprint. The announcement reports L4×4 availability in interactive notebooks. These are options to evaluate, not measured improvements for this repository.
+
 ## Start with the workflow you need
 
 | Work | Entry point |

@@ -1,0 +1,62 @@
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -475,7 +475,13 @@
+     task_config[op]=std::make_tuple(1,1,TASK_GEMMA31B_NATIVE_ORDERED_FP32,variant);
+   } else if(name=="gemma31b.native-CTA-partials/v1") {
+     int variant=task_register->register_gemma31b_native_CTA_task(customized->bgraph,params);
+-    task_config[op]=std::make_tuple(4,params[7],TASK_GEMMA31B_NATIVE_CTA_PARTIALS,variant);
++    // Host-only encoding in the existing per-op variant slot: tag bit30,
++    // original virtualCTA bits16..24, actual shared code variant bits0..15.
++    // register_mugraph decodes before constructing any FullTaskDesc.
++    if(variant<0 || variant>=65536 || params[4]<0 || params[4]>=512)
++      throw std::runtime_error("Original native CTA host metadata range");
++    int packed_native_variant=static_cast<int>(0x40000000u | (uint32_t(params[4])<<16) | uint32_t(variant));
++    task_config[op]=std::make_tuple(4,params[7],TASK_GEMMA31B_NATIVE_CTA_PARTIALS,packed_native_variant);
+   } else if(name=="gemma31b.native-BF16-epilogue/v1") {
+     int variant=task_register->register_gemma31b_native_BF16_epilogue_task(customized->bgraph,params);
+     task_config[op]=std::make_tuple(1,1,TASK_GEMMA31B_NATIVE_BF16_EPILOGUE,variant);
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -535,7 +535,7 @@
+   mirage::transpiler::CodeKeeper code;code.e("int4* original_rows[] = {");
+   for(int i=0;i<outputs;++i)code.e("static_cast<int4*>(task_desc->output_ptrs["+std::to_string(i)+"]),");code.e("};");
+   code.e("marlin::original_CTA_rows_v11<marlin::QAT_BF16_V11,marlin::QAT_U4B8_V11,marlin::QAT_BF16_V11,marlin::QAT_BF16_V11,128,1,"+std::to_string(tn/16)+","+std::to_string(tk/16)+",true,4,2,false>(");
+-  code.e("static_cast<int4 const*>(task_desc->input_ptrs[0]),static_cast<int4 const*>(task_desc->input_ptrs[1]),static_cast<int4*>(task_desc->input_ptrs[3]),nullptr,nullptr,nullptr,static_cast<int4 const*>(task_desc->input_ptrs[2]),nullptr,nullptr,1,"+std::to_string(n)+","+std::to_string(k)+","+std::to_string(k)+",nullptr,false,false,true,"+std::to_string(p[3])+","+std::to_string(p[4])+","+std::to_string(p[2])+",original_rows,"+std::to_string(outputs)+");");
++  code.e("static_cast<int4 const*>(task_desc->input_ptrs[0]),static_cast<int4 const*>(task_desc->input_ptrs[1]),static_cast<int4*>(task_desc->input_ptrs[3]),nullptr,nullptr,nullptr,static_cast<int4 const*>(task_desc->input_ptrs[2]),nullptr,nullptr,1,"+std::to_string(n)+","+std::to_string(k)+","+std::to_string(k)+",nullptr,false,false,true,"+std::to_string(p[3])+",task_desc->task_metadata.task_offset,"+std::to_string(p[2])+",original_rows,"+std::to_string(outputs)+");");
+   return register_task_variant(TASK_GEMMA31B_NATIVE_CTA_PARTIALS,code.to_string());
+ }
+ int TaskRegister::register_gemma31b_native_BF16_epilogue_task(threadblock::Graph const& g,std::vector<int> const& p) {
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -319,6 +319,20 @@
+                                  std::vector<tb::TBInputOp *> const &input_ops,
+                                  std::vector<tb::TBInputOp *> const &output_ops)
+       -> std::vector<FullTaskDesc> {
++    // Existing task_config owns this per-op word; no Graph layout/global
++    // pointer map change. AnnotatedGraph forwards it without indexing it.
++    int native_CTA=-1;
++    if(task_type==TASK_GEMMA31B_NATIVE_CTA_PARTIALS) {
++      uint32_t packed=static_cast<uint32_t>(variant_id);
++      if((packed & 0xfe000000u)!=0x40000000u)
++        throw std::runtime_error("Missing tagged original native CTA host metadata");
++      native_CTA=static_cast<int>((packed>>16)&0x1ffu);
++      variant_id=static_cast<int>(packed&0xffffu);
++      auto const& variants=TaskRegister::get_instance()->all_task_variants;
++      auto entry=variants.find(TASK_GEMMA31B_NATIVE_CTA_PARTIALS);
++      if(entry==variants.end() || size_t(variant_id)>=entry->second.size())
++        throw std::runtime_error("Invalid shared original native CTA code variant");
++    }
+     std::vector<FullTaskDesc> tasks;
+     tb::Graph const &bgraph = cur_op->bgraph;
+     dim3 bid;
+@@ -444,8 +458,9 @@
+                   bid.x + bid.y * bgraph.grid_dim.x +
+                   bid.z * bgraph.grid_dim.x * bgraph.grid_dim.y;
+             }
+-            // These primitive callbacks use compiled immutable parameters, not the metadata union.
++            // Native CTA uses only the verified virtualCTA low int32 word.
+             if(task_type==TASK_GEMMA31B_NATIVE_ORDERED_FP32 || task_type==TASK_GEMMA31B_NATIVE_CTA_PARTIALS || task_type==TASK_GEMMA31B_NATIVE_BF16_EPILOGUE)task.task_metadata.raw_payload=0;
++            if(task_type==TASK_GEMMA31B_NATIVE_CTA_PARTIALS)task.task_metadata.task_offset=native_CTA;
+             // Initialize input tensors to the task
+             for (auto const &input : input_ops) {
+               task.inputs[task.num_inputs++] = get_tensor_desc(input);

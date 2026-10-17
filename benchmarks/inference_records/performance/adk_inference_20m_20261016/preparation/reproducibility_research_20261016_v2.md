@@ -1,0 +1,11 @@
+# Reproducibility hypotheses for the retained quality differences
+
+The installed vLLM is0.30.0 with CUDA13.0. The [actual32K native-log audit](serving_engine_seed_audit_32k_v1.json) finds matching engine0 within historical native/Mirage timing pairs, versus engine42 in original offline quality. Request seeds are separate. The E2B original offline B6 control reproduces all12 retained responses exactly; API controls remain failed pending the explicit engine42 canary. These are local observations, not proof of a seed or scheduling cause.
+
+[vLLM0.30 reproducibility documentation](https://docs.vllm.ai/en/v0.30.0/usage/reproducibility/) distinguishes global RNG state from scheduling. Offline MP0 fixes scheduling; online reproducibility is directed to batch invariance. Its guarantees also depend on hardware and version. This supports checking engine settings and scheduling independently instead of assuming a matching request seed establishes identical inference.
+
+[Batch invariance in0.30](https://docs.vllm.ai/en/v0.30.0/features/batch_invariance/) is beta, changes kernel/optimization choices, and may cost performance. Its explicit tested-model list does not establish support for these Gemma4 checkpoints or Qwen3.8 FP8/MTP4. The installed `UnquantizedLinearMethod.apply` routes to `linear_batch_invariant` under the flag; [source hashes](reproducibility_installed_source_hashes_v1.json) retain the inspected files. This is a backend change requiring its own represented-input and functional checks. It has not been enabled in this campaign.
+
+[NVIDIA cuBLAS13.0 reproducibility documentation](https://docs.nvidia.com/cuda/archive/13.0.2/cublas/index.html#results-reproducibility) limits reproducibility across versions/architectures and describes multi-stream workspace-dependent implementation choices. Separate workspaces/handles or specified workspace settings can control that library behavior. This does not prove a cuBLAS cause here, and it does not validate Triton, GDN or Marlin. No workspace/environment change is admitted from this reference.
+
+The next evidence comes from the already bounded E2B engine-seed and31B original-PP6 canaries. The frozen quality corpora, stopping limits, numerical tolerances and existing failed results remain binding. The original Qwen full-quality generator/bundle remains pinned and unchanged.

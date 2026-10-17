@@ -1,0 +1,37 @@
+    def run_onepass(self):
+        if os.environ.get('ADK_MPK_ADMITTED')!=self.spec['queue_label']:
+            raise PermissionError('GPU admission marker expired')
+        import torch
+        first_observation=not getattr(self,'_raw_trace_saved',False)
+        if first_observation:
+            import time
+            started=time.monotonic_ns()
+        # Existing launch and private-stream completion remain unchanged.
+        with torch.cuda.stream(self.stream):self.runtime(default_stream=self.stream)
+        self.stream.synchronize()
+        if first_observation:
+            completed=time.monotonic_ns()
+            trace=Path(self.runtime.trace_name).resolve()
+            if not trace.is_relative_to(Path(self.spec['output_dir']).resolve()):
+                raise ValueError('raw trace must remain inside admitted output directory')
+            raw_path=Path(str(trace)+'.profiler.bin')
+            metadata_path=Path(str(trace)+'.profiler.json')
+            if raw_path.exists() or metadata_path.exists():raise ValueError('never overwrite raw profiler evidence')
+            if str(self.profiler_tensor.dtype)!='torch.uint64':raise ValueError('raw profiler requires actual uint64 tensor')
+            # Copy only after existing completion; do not launch more kernels or
+            # export later model steps. Header entry remains verbatim.
+            raw=self.profiler_tensor.detach().cpu().contiguous().numpy().astype('<u8',copy=False).tobytes(order='C')
+            entries=self.profiler_tensor.numel()
+            if len(raw)!=entries*8 or entries<1:raise ValueError('raw profiler byte capacity mismatch')
+            metadata={'raw_sha256':hashlib.sha256(raw).hexdigest(),'header_word':int.from_bytes(raw[:8],'little'),
+                      'buffer_entries':entries,'shape':list(self.profiler_tensor.shape),'dtype':'uint64','byte_order':'little',
+                      'num_workers':self.spec['num_workers'],'num_local_schedulers':self.spec['num_local_schedulers'],
+                      'num_remote_schedulers':self.spec['num_remote_schedulers'],'num_groups':1,
+                      'profiler_events_per_block':self.spec['profiler_events_per_block'],'tracepath':str(trace),
+                      'launch_started_monotonic_ns':started,'launch_completed_monotonic_ns':completed,
+                      'wrap_bound_ns':2**32,'timestamp_wrap_bound_passed':0<=completed-started<2**32,
+                      'factory_sha256':sha(Path(__file__)),'source_sha256':self.spec['source_sha256'],
+                      'scope':'first completed actual runtime call; host bound includes existing first CSV/Perfetto export; no inferred GPU timing or wrap correction'}
+            raw_path.write_bytes(raw)
+            metadata_path.write_text(json.dumps(metadata,indent=2)+'\n')
+            self._raw_trace_saved=True

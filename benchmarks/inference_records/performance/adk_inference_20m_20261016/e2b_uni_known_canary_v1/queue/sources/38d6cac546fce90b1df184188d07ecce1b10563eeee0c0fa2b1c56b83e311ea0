@@ -1,0 +1,35 @@
+import copy,hashlib,importlib.util,json,pathlib,shutil,socket,subprocess,sys,tempfile
+from types import SimpleNamespace
+root=pathlib.Path('/home/kd/Desktop/proj/gemma_swe');perf=root/'benchmarks/training_perf';d=root/'benchmarks/inference_records/performance/adk_inference_20m_20261016/preparation';art=pathlib.Path('/alex/gemma_swe_artifacts/adk_inference_20m_20261016');sys.path.insert(0,str(perf))
+import inference_adk_e2b_uni_canary as policy
+read=lambda p:json.loads(p.read_text());sha=lambda p:hashlib.sha256(p.read_bytes()).hexdigest();base=perf/'research/inference_adk_e2b_eager_known_canary_20261017_v2.json';spec=read(base);prepared=art/'e2b32k_uni_known_canary_v1';prepared.mkdir(exist_ok=True)
+for name,digest in spec['prepared_sources_sha256'].items():
+ source=pathlib.Path(spec['prepared'])/name;assert sha(source)==digest;target=prepared/name;target.parent.mkdir(parents=True,exist_ok=True)
+ if target.exists():assert sha(target)==digest
+ else:shutil.copyfile(source,target)
+audit=d/'e2b_eager_known_canary_closed_audit_v2.json';spec.update(prepared=str(prepared),campaign_driver=str(perf/'inference_adk_e2b_uni_canary.py'),campaign_driver_sha256=sha(perf/'inference_adk_e2b_uni_canary.py'),executor_control_base=str(base),executor_control_base_sha256=sha(base),executor_control_audit=str(audit),executor_control_audit_sha256=sha(audit));spec['overrides']['port']=20328;spec['overrides']['vllm_extra_args']+=['--distributed-executor-backend','uni']
+spec['contract']='Atmost12response nativeE2B executor control, not another fullquality attempt. Closed eager42 control now verifiesactualGPUUUID/PID/globalDP routing andloses408/85 in6responses. Installedprimary ParallelConfig selectsmp whenworld_size_across_dp>1, while originalofflineDP1 selectsuni; workerinitdevice addsDP offsetsforbothmpanduni. Isolateonly explicituni within the SAME eager42/.8/BF16/KVauto/32K/DP6/APCoff/maxseq6/chunk2048/noFastprefill/unchangedAPI/outerMP setting. Do not disableAPImultiprocessing. Exactoriginalcanaries408/85/68/51/34/17/natural512/greedy42/noLP andstrongworkeridentity/RPC/hostNVML/NSpid/cgroup/physicalGPUroute gates reusedunchanged. Allotheroverride/reference/image/bundle/source settings boundtoactualfailedcontrol, originalfull1501/seeds/caps/gatesunchanged. Stopfirstcohortloss; bothroundsexact/noLossneeded. Distinguish testingexecutorhypothesis from provingcause orfullAPIquality; no automaticfullretry/speed/Mirage claim. SevennewCPU modeguards plus prior12identitychecks andactualcontroller/normalizer/Docker/primarysource checks first. All0-5exclusive/exclude6/22CPU195GiB/Docker16CPU64GiB/600sbound; currentQwenqualitylease/CPUaudit andalreadyqueued31B shortscreenpreserved. Selectednativeexecutoronly, no new kernel/precision/fullpersistentmegakernel.'
+path=perf/'research/inference_adk_e2b_uni_known_canary_20261017_v1.json'
+if path.exists():assert read(path)==spec
+else:path.write_text(json.dumps(spec,indent=2)+'\n')
+policy.contract(spec);context=policy.original.original.original.contract(spec);assert len(context[1])==1501
+checks=[];leaf=[];raw=read(prepared/'run-config.json');sys.path.insert(0,str(prepared))
+def fake(*a,**kw):assert len(kw['context'][1])==1501;leaf.append(True);return dict(CPU_only_leaf=True)
+def boundary(args,settings,configure):
+ loader=importlib.util.spec_from_file_location('e2b_uni_CPU',prepared/'benchmark.py');benchmark=importlib.util.module_from_spec(loader);loader.loader.exec_module(benchmark);configure(benchmark);c=benchmark.normalize(raw|settings['overrides'],prepared);command=benchmark.docker_command(c,prepared,pathlib.Path('/CPU_NO_ENGINE'),'CPU_NO_ENGINE');flags=c['vllm_extra_args']
+ assert (c['minutes'],c['context_length'],c['compaction_tokens'],c['tensor_parallel'],c['pipeline_parallel'],c['data_parallel'],c['gpu_memory_utilization'])==(10,32768,24576,1,1,6,.8)
+ assert flags[flags.index('--distributed-executor-backend')+1]=='uni' and '--enforce-eager' in flags and 'CUDA_VISIBLE_DEVICES='+','.join(spec['serving_gpu_uuids']) in command and c['native_vllm_python']=='/usr/bin/python3'
+ assert 'PYTHONPATH=/native_identity' in command and 'ADK_NATIVE_IDENTITY_DIR=/kaggle/working/e2b_identity' in command and 'VLLM_ENABLE_V1_MULTIPROCESSING=0' not in command
+ benchmark.campaign([],c,pathlib.Path('/CPU_NO_ENGINE'),None,clock=lambda:0.);checks.append(dict(actual_controller_normalizer_Docker_leaf=True,only_executor_setting_changed=True))
+policy.original.screen=fake;policy.original.original.original.native.run=boundary;policy.run(SimpleNamespace(spec=path,output=pathlib.Path(tempfile.mkdtemp(prefix='e2b-uni-CPU-',dir=art/'preparation'))),spec);assert len(checks)==len(leaf)==1
+program='''import hashlib,importlib.util,json,pathlib
+root=pathlib.Path(importlib.util.find_spec('vllm').origin).parent;names=['config/parallel.py','v1/executor/uniproc_executor.py','v1/executor/multiproc_executor.py','v1/worker/gpu_worker.py','v1/engine/core.py'];texts={n:(root/n).read_text() for n in names}
+assert 'self.distributed_executor_backend is None and self.world_size_across_dp > 1' in texts[names[0]] and 'backend: DistributedExecutorBackend = "mp"' in texts[names[0]] and 'self.distributed_executor_backend = "uni"' in texts[names[0]]
+worker=texts[names[3]];assert 'self.local_rank += dp_local_rank * tp_pp_world_size' in worker and 'not in ("ray", "external_launcher")' in worker
+assert 'return distributed_init_method, 0, local_rank' in texts[names[1]] and 'self.driver_worker.init_worker' in texts[names[1]]
+print(json.dumps(dict(model_startups=0,primary_source_sha256={n:hashlib.sha256(t.encode()).hexdigest() for n,t in texts.items()},default_DP6_executor='mp',default_DP1_executor='uni',explicit_uni_retains_DP_worker_device_offset=True,scope='Installedprimarysource decision/offset checks only. Both executors supportasync scheduling, so asyncdefaultmismatch was not established. Actualquality/DPdeviceidentity must stillpass theboundedGPUcontrol; noGPUcapability inference fromCPU sourcechecks.')))
+'''
+result=subprocess.run(['docker','run','--rm','-i','--network','none','--cpuset-cpus','30-31','--cpus','2','--memory','1g','--entrypoint','/usr/bin/python3',spec['image_id'],'-'],input=program,capture_output=True,text=True,check=True,timeout=30);source=json.loads(result.stdout);(d/'e2b_executor_primary_source_CPU_v1.json').write_text(json.dumps(source,indent=2)+'\n')
+with socket.socket() as port:assert port.connect_ex(('127.0.0.1',20328))!=0
+proof=dict(passed=True,model_startups=0,CPU_regression_cases=7,reused_identity_CPU_cases=12,spec_sha256=sha(path),driver_sha256=spec['campaign_driver_sha256'],checks=checks,source=source,scope='Fullactualref/controller/normalizer/Docker/leaf CPU replay, allotheroverridesboundto independentlyauditedfailedcontrol. SevennewCPUcases passed; unchangedidentitytests/source reused. Exact GPU executor/quality hypothesis untested; no fullqualification or automaticfullretry.')
+(d/'e2b_uni_known_canary_controller_CPU_v1.json').write_text(json.dumps(proof,indent=2)+'\n');shutil.copyfile(pathlib.Path(__file__),d/pathlib.Path(__file__).name);print(json.dumps(proof))

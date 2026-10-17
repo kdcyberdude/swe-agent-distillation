@@ -1,0 +1,134 @@
+--- a/src/threadblock/matmul.cc
++++ b/src/threadblock/matmul.cc
+@@ -78,7 +78,11 @@
+     C.dim[i] = A.dim[i];
+   }
+   C.dim[C.num_dims - 1] = B.dim[C.num_dims - 1];
+-  C.data_type = A.data_type;
++  C.data_type = ((A.data_type == type::DT_FLOAT8 && B.data_type == type::DT_FLOAT8) ||
++                     (A.data_type == type::DT_BFLOAT16 && B.data_type == type::DT_BFLOAT16 &&
++                      A.dim[A.num_dims - 2] == 1))
++                    ? type::DT_FLOAT32
++                    : A.data_type;
+   C.owner_op = this;
+   C.owner_ts_idx = 0;
+   C.guid = STensor::next_guid++;
+--- a/src/triton_transpiler/transpile_tb.cc
++++ b/src/triton_transpiler/transpile_tb.cc
+@@ -61,7 +61,12 @@
+ std::vector<int> adjust_tensor_dims(tb::STensor const &stensor) {
+   std::vector<int> adjusted_dims;
+   for (int i = 0; i < stensor.num_dims; i++) {
+-    adjusted_dims.push_back(round_up_to_power_of_2(stensor.dim[i]));
++    // FP32 scale inputs broadcast over an FP8 tile; scalar dimensions stay 1.
++    bool scalar_scale = (stensor.data_type == type::DT_FLOAT32 ||
++                         stensor.data_type == type::DT_BFLOAT16) &&
++                        stensor.owner_op->op_type == type::TB_INPUT_OP &&
++                        stensor.dim[i] == 1;
++    adjusted_dims.push_back(scalar_scale ? 1 : round_up_to_power_of_2(stensor.dim[i]));
+   }
+   return adjusted_dims;
+ }
+@@ -148,7 +153,8 @@
+                                int3 const &imap,
+                                int forloop_dim,
+                                int forloop_range,
+-                               int block_size) {
++                               int block_size,
++                               int adjusted_size) {
+   std::string base_expr = "tl.arange(0, $)";
+   std::vector<std::string> offset_terms;
+ 
+@@ -166,7 +172,7 @@
+     offset_terms.push_back(fmt("i * $", block_size));
+   }
+ 
+-  std::string result = fmt(base_expr, round_up_to_power_of_2(block_size));
++  std::string result = fmt(base_expr, adjusted_size);
+   if (!offset_terms.empty()) {
+     std::string offset = offset_terms[0];
+     for (size_t i = 1; i < offset_terms.size(); i++) {
+@@ -279,11 +285,15 @@
+         for (int i = dtensor.num_dims - 2; i >= 0; i--) {
+           stride[i] = stride[i + 1] * dtensor.dim[i + 1];
+         }
++        if (dtensor.owner_op->op_type == type::KN_INPUT_OP) {
++          auto const *source_op = static_cast<kn::KNInputOp const *>(dtensor.owner_op);
++          stride.assign(source_op->input_strides.begin(), source_op->input_strides.end());
++        }
+ 
+         std::vector<std::string> dim_exprs;
+         for (int i = 0; i < stensor.num_dims; i++) {
+           dim_exprs.push_back(get_input_dim_expr(
+-              i, imap, forloop_dim, g.forloop_range, stensor.dim[i]));
++              i, imap, forloop_dim, g.forloop_range, stensor.dim[i], adjusted_dims[i]));
+         }
+         std::string ptr_expr = dim_exprs[0];
+         if (stensor.num_dims > 1) {
+@@ -323,10 +333,21 @@
+         std::string mask1 =
+             generate_mask_expr(input1, adjusted_dims1, {-1, -1, -1});
+ 
++        if (input0.data_type == type::DT_BFLOAT16 &&
++            input1.data_type == type::DT_BFLOAT16 && input0.dim[input0.num_dims - 2] == 1) {
++          code.e("$ = tl.sum(tl.trans($.to(tl.float32)) * $.to(tl.float32), axis=1)[None, :]",
++                 fmt("stensor$", output.guid), fmt("stensor$", input1.guid),
++                 fmt("stensor$", input0.guid));
++        } else {
+         code.e("$ = tl.dot($, $)",
+                fmt("stensor$", output.guid),
+-               fmt("stensor$.to(tl.float32)", input0.guid),
+-               fmt("stensor$.to(tl.float32)", input1.guid));
++               input0.data_type == type::DT_FLOAT8
++                   ? fmt("stensor$", input0.guid)
++                   : fmt("stensor$.to(tl.float32)", input0.guid),
++               input1.data_type == type::DT_FLOAT8
++                   ? fmt("stensor$", input1.guid)
++                   : fmt("stensor$.to(tl.float32)", input1.guid));
++        }
+         break;
+       }
+ 
+@@ -388,6 +409,7 @@
+                fmt("stensor$", input0.guid),
+                op_str,
+                fmt("stensor$", input1.guid));
++        break;
+       }
+       case type::TB_DIV_OP: {
+         tb::STensor const &input0 = tb_op->input_tensors.at(0);
+@@ -478,6 +500,10 @@
+         std::vector<int> stride(dtensor.num_dims, 1);
+         for (int i = dtensor.num_dims - 2; i >= 0; i--) {
+           stride[i] = stride[i + 1] * dtensor.dim[i + 1];
++        }
++        if (dtensor.owner_op->op_type == type::KN_INPUT_OP) {
++          auto const *source_op = static_cast<kn::KNInputOp const *>(dtensor.owner_op);
++          stride.assign(source_op->input_strides.begin(), source_op->input_strides.end());
+         }
+ 
+         std::vector<std::string> dim_exprs;
+@@ -626,10 +652,21 @@
+         std::string mask1 =
+             generate_mask_expr(input1, adjusted_dims1, {-1, -1, -1});
+ 
++        if (input0.data_type == type::DT_BFLOAT16 &&
++            input1.data_type == type::DT_BFLOAT16 && input0.dim[input0.num_dims - 2] == 1) {
++          code.e("$ = tl.sum(tl.trans($.to(tl.float32)) * $.to(tl.float32), axis=1)[None, :]",
++                 fmt("stensor$", output.guid), fmt("stensor$", input1.guid),
++                 fmt("stensor$", input0.guid));
++        } else {
+         code.e("$ = tl.dot($, $)",
+                fmt("stensor$", output.guid),
+-               fmt("stensor$.to(tl.float32)", input0.guid),
+-               fmt("stensor$.to(tl.float32)", input1.guid));
++               input0.data_type == type::DT_FLOAT8
++                   ? fmt("stensor$", input0.guid)
++                   : fmt("stensor$.to(tl.float32)", input0.guid),
++               input1.data_type == type::DT_FLOAT8
++                   ? fmt("stensor$", input1.guid)
++                   : fmt("stensor$.to(tl.float32)", input1.guid));
++        }
+         break;
+       }
+       default: {

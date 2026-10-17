@@ -1,0 +1,394 @@
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -28,6 +28,10 @@
+ 
+ public:
+   static TaskRegister *get_instance();
++  int register_gemma4_attention_task(threadblock::Graph const &bgraph,
++                                     std::vector<int> const &params);
++  int register_gemma4_owner_task(threadblock::Graph const &bgraph,
++                                std::vector<int> const &params);
+   int register_embedding_task(threadblock::Graph const &bgraph,
+                               std::vector<int> const &params);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+--- a/include/mirage/persistent_kernel/persistent_kernel.cuh
++++ b/include/mirage/persistent_kernel/persistent_kernel.cuh
+@@ -20,6 +20,7 @@
+ #endif
+ #include "mpk_atoms.cuh"
+ #include "runtime_header.h"
++#include "tasks/gemma4/gemma4_attention.cuh"
+ #ifdef USE_NVSHMEM
+ #include <mpi.h>
+ #if defined(MIRAGE_GRACE_BLACKWELL)
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -109,6 +109,8 @@
+   TASK_RMS_NORM = 119,
+   TASK_LINEAR = 120,
+   TASK_IDENTITY = 121,
++  TASK_GEMMA4_ATTENTION = 124,
++  TASK_GEMMA4_KV_OWNER = 127,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/gemma4/gemma4_attention.cuh
+@@ -0,0 +1,100 @@
++#pragma once
++#include <cassert>
++#include <cmath>
++#include <cstdint>
++#include "tasks/common/bfloat16.h"
++
++// One persistent task per Q head. Original E2B: eight Q heads / one KV head.
++// Cache is a contiguous offline import, not a vLLM paged-cache reinterpretation.
++// Only the separate owner task writes KV. This callback takes const cache pointers.
++// FP32 reduction/order differs from native FlashAttention: numerical qualification
++// and exact generation gates remain mandatory; this is not a proven fast path.
++namespace gemma4_mpk {
++template<int D, int WINDOW, int NQ=8, int NK=1>
++__device__ __forceinline__ void decode_attention(
++    void const* query, void const* keys, void const* values,
++    int64_t const* position, void* output, int query_head) {
++  static_assert(D == 256 || D == 512);
++  static_assert((D == 256 && WINDOW == 512) || (D == 512 && WINDOW == 0));
++  static_assert(NQ == 8 && NK == 1);
++  if (!(blockDim.x==128 && blockDim.y==1 && blockDim.z==1 && query_head>=0 && query_head<NQ)) {
++    asm volatile("trap;" ::: "memory"); return;
++  }
++  int const tid = threadIdx.x;
++  int64_t const p = *position;
++  if (!(p>=0 && p<32768)) { asm volatile("trap;" ::: "memory"); return; }
++  int64_t const first = WINDOW ? (p >= WINDOW ? p-WINDOW+1 : 0) : 0;
++  int const kv_head = query_head / (NQ/NK);
++  auto const* q = static_cast<type::bfloat16_t const*>(query) + query_head*D;
++  auto const* k = static_cast<type::bfloat16_t const*>(keys);
++  auto const* v = static_cast<type::bfloat16_t const*>(values);
++  auto* out = static_cast<type::bfloat16_t*>(output) + query_head*D;
++  __shared__ float dot[128];
++  __shared__ float max_score;
++  __shared__ float denominator;
++  __shared__ float probability;
++  if (tid == 0) { max_score = -INFINITY; denominator = 0.0f; }
++  __syncthreads();
++  // Pass 1: maximum of represented-input FP32 dot products, scale exactly1.
++  for (int64_t t = first; t <= p; ++t) {
++    float sum = 0.0f;
++    for (int d=tid; d<D; d+=128)
++      sum += float(q[d]) * float(k[(t*NK+kv_head)*D+d]);
++    dot[tid] = sum;
++    __syncthreads();
++    for (int n=64; n; n/=2) {
++      if (tid<n) dot[tid] += dot[tid+n];
++      __syncthreads();
++    }
++    if (tid==0) max_score=fmaxf(max_score,dot[0]);
++    __syncthreads();
++  }
++  float accumulator[D/128] = {};
++  // Pass 2: stable softmax and FP32 value accumulation; one final BF16 cast.
++  for (int64_t t = first; t <= p; ++t) {
++    float sum=0.0f;
++    for (int d=tid; d<D; d+=128)
++      sum += float(q[d]) * float(k[(t*NK+kv_head)*D+d]);
++    dot[tid]=sum;
++    __syncthreads();
++    for (int n=64; n; n/=2) {
++      if (tid<n) dot[tid]+=dot[tid+n];
++      __syncthreads();
++    }
++    if (tid==0) {
++      probability=expf(dot[0]-max_score);
++      denominator+=probability;
++    }
++    __syncthreads();
++    for (int j=0;j<D/128;++j) {
++      int const d=tid+j*128;
++      accumulator[j]+=probability*float(v[(t*NK+kv_head)*D+d]);
++    }
++    __syncthreads();
++  }
++  for (int j=0;j<D/128;++j)
++    out[tid+j*128]=type::bfloat16_t(accumulator[j]/denominator);
++  __syncthreads();
++}
++
++// Explicit separate owner write. Shared reader layers never call this callback.
++template<int D>
++__device__ __forceinline__ void owner_store(
++    void const* key, void const* value, int64_t const* position,
++    void* keys, void* values) {
++  static_assert(D==256 || D==512);
++  if (!(blockDim.x==128 && blockDim.y==1 && blockDim.z==1)) {
++    asm volatile("trap;" ::: "memory"); return;
++  }
++  int64_t const p=*position;
++  if (!(p>=0 && p<32768)) { asm volatile("trap;" ::: "memory"); return; }
++  auto const* src_k=static_cast<type::bfloat16_t const*>(key);
++  auto const* src_v=static_cast<type::bfloat16_t const*>(value);
++  auto* dst_k=static_cast<type::bfloat16_t*>(keys)+p*D;
++  auto* dst_v=static_cast<type::bfloat16_t*>(values)+p*D;
++  for (int d=threadIdx.x;d<D;d+=blockDim.x) {
++    dst_k[d]=src_k[d]; dst_v[d]=src_v[d];
++  }
++  __syncthreads();
++}
++}
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -2411,6 +2411,77 @@
+             self.kn_graph.register_task(tb_graph, "splitk_linear_swapAB_hopper")
+         else:
+             assert False
++
++    # Insert in PersistentKernel; globals use its actual imported TBGraph/CyTBGraph
++    # and bfloat16/int64 type objects. No CUDA action occurs while building the graph.
++    def _gemma4_byte_span(self, tensor):
++        if tensor.dtype not in (bfloat16,int64):
++            raise ValueError('Gemma4 memory-span dtype')
++        width=2 if tensor.dtype==bfloat16 else 8
++        if len(tensor.shape)<1 or len(tensor.shape)!=len(tensor.stride):
++            raise ValueError('Gemma4 memory-span rank')
++        offset=tensor.view_offset
++        root=tensor.base_guid or tensor.guid
++        if not isinstance(root,int) or root<=0 or not isinstance(offset,int) or offset<0 or offset%width or (not tensor.base_guid and offset):
++            raise ValueError('Gemma4 memory-span storage metadata')
++        count=1
++        for size,stride in zip(tensor.shape,tensor.stride):
++            if type(size) is not int or size<1 or type(stride) is not int or stride<1:
++                raise ValueError('Gemma4 memory-span dimensions/strides')
++            count+=(size-1)*stride
++        end=offset+count*width
++        if end>2**63-1:
++            raise ValueError('Gemma4 memory-span overflow')
++        return root,offset,end
++
++    def _gemma4_disjoint(self, a, b):
++        ar,ab,ae=self._gemma4_byte_span(a)
++        br,bb,be=self._gemma4_byte_span(b)
++        if ar==br and ab<be and bb<ae:
++            raise ValueError('Gemma4 overlapping tensor views')
++
++    def gemma4_kv_store_layer(self, key, value, position, keys, values, head_dim):
++        if self.target_cc not in (89,120) or head_dim not in (256,512):
++            raise ValueError('original E2B owner target/head required')
++        for x,shape,stride,dtype in [(key,(1,head_dim),(head_dim,1),bfloat16),
++            (value,(1,head_dim),(head_dim,1),bfloat16),
++            (position,(1,),(1,),int64),
++            (keys,(32768,head_dim),(head_dim,1),bfloat16),
++            (values,(32768,head_dim),(head_dim,1),bfloat16)]:
++            if x.shape!=shape or x.stride!=stride or x.dtype!=dtype:
++                raise ValueError('Gemma4 original owner KV dtype/layout required')
++        for x in (key,value,position,keys,values): self._gemma4_byte_span(x)
++        self._gemma4_disjoint(keys,values)
++        for x in (key,value,position):
++            for y in (keys,values): self._gemma4_disjoint(x,y)
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (key,value,position,keys,values):
++            tb.new_input(tensor,(-1,-1,-1),0 if tensor is position else 1,True)
++        self.kn_graph.customized([key,value,position,keys,values],tb)
++        self.kn_graph.register_task(tb,'gemma4_kv_store',[head_dim])
++
++    def gemma4_attention_layer(self, query, keys, values, position, output, head_dim, window):
++        if self.target_cc not in (89,120) or (head_dim,window) not in ((256,512),(512,0)):
++            raise ValueError('original E2B target/head/window required')
++        for x,shape,stride,dtype in [(query,(8,head_dim),(head_dim,1),bfloat16),
++            (keys,(32768,head_dim),(head_dim,1),bfloat16),
++            (values,(32768,head_dim),(head_dim,1),bfloat16),
++            (position,(1,),(1,),int64),
++            (output,(8,head_dim),(head_dim,1),bfloat16)]:
++            if x.shape!=shape or x.stride!=stride or x.dtype!=dtype:
++                raise ValueError('Gemma4 attention requires original contiguous offline KV ABI')
++        for x in (query,keys,values,position,output): self._gemma4_byte_span(x)
++        for x in (query,keys,values,position): self._gemma4_disjoint(output,x)
++        self._gemma4_disjoint(keys,values)
++        for x in (query,keys,values): self._gemma4_disjoint(position,x)
++        tb=TBGraph(CyTBGraph((8,1,1),(128,1,1),1,64))
++        tb.new_input(query,(0,-1,-1),1,True)
++        tb.new_input(keys,(-1,-1,-1),1,True)
++        tb.new_input(values,(-1,-1,-1),1,True)
++        tb.new_input(position,(-1,-1,-1),0,True)
++        tb.new_input(output,(0,-1,-1),1,True)
++        self.kn_graph.customized([query,keys,values,position,output],tb)
++        self.kn_graph.register_task(tb,'gemma4_attention',[head_dim,window])
+ 
+     def linear_layer(
+         self,
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -442,7 +442,13 @@
+   assert(op->op_type == type::KN_CUSTOMIZED_OP);
+   KNCustomizedOp const *customized = static_cast<KNCustomizedOp const *>(op);
+   TaskRegister *task_register = TaskRegister::get_instance();
+-  if (name == "embedding") {
++  if (name == "gemma4_kv_store") {
++    int variant_id=task_register->register_gemma4_owner_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(3,2,TASK_GEMMA4_KV_OWNER,variant_id);
++  } else if (name == "gemma4_attention") {
++    int variant_id=task_register->register_gemma4_attention_task(customized->bgraph,params);
++    task_config[op]=std::make_tuple(4,1,TASK_GEMMA4_ATTENTION,variant_id);
++  } else if (name == "embedding") {
+     int variant_id =
+         task_register->register_embedding_task(customized->bgraph, params);
+     task_config[op] = std::make_tuple(2, 1, TASK_EMBEDDING, variant_id);
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -1762,6 +1762,8 @@
+   std::map<TaskType, std::string> task_type_to_name;
+   task_type_to_name[TASK_EMBEDDING] = "TASK_EMBEDDING";
+   task_type_to_name[TASK_RMS_NORM] = "TASK_RMS_NORM";
++  task_type_to_name[TASK_GEMMA4_ATTENTION] = "TASK_GEMMA4_ATTENTION";
++  task_type_to_name[TASK_GEMMA4_KV_OWNER] = "TASK_GEMMA4_KV_OWNER";
+   task_type_to_name[TASK_RMS_NORM_LINEAR] = "TASK_RMS_NORM_LINEAR";
+   task_type_to_name[TASK_ATTENTION_1] = "TASK_ATTENTION_1";
+   task_type_to_name[TASK_SILU_MUL] = "TASK_SILU_MUL";
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ #include "mirage/kernel/task_register.h"
++#include <stdexcept>
+ #include "mirage/kernel/operator.h"
+ #include "mirage/transpiler/utils.h"
+ 
+@@ -86,6 +87,138 @@
+   code.e("    task_desc->input_ptrs[1],");
+   code.e("    task_desc->output_ptrs[0]);");
+   return register_task_variant(TASK_EMBEDDING, code.to_string());
++}
++
++// Insert inside mirage::runtime namespace in src/kernel/task_register.cc.
++// Host graph validation plus generated callback body for the real task ABI.
++// All byte ranges are relative to actual DTensor root storage, never GUID-only.
++struct Gemma4Span { type::GuidType root; uint64_t begin,end; };
++static Gemma4Span gemma4_span(kn::DTensor const& x) {
++  auto require=[](bool ok){ if(!ok) throw std::runtime_error("Gemma4 tensor memory span rejected"); };
++  require(x.num_dims>=1 && x.num_dims<=mirage::config::MAX_TENSOR_DIMS);
++  require(x.view_offset>=0 && (x.base_guid!=0 || x.view_offset==0));
++  auto const root=x.resolve_base_guid();require(root>0);
++  uint64_t const limit=uint64_t(INT64_MAX);
++  uint64_t const bytes=type::get_datatype_size(x.data_type);
++  require(bytes>0 && uint64_t(x.view_offset)%bytes==0);
++  uint64_t elements=1;
++  for(int i=0;i<x.num_dims;++i) {
++    require(x.dim[i]>0 && x.stride[i]>0);
++    uint64_t n=uint64_t(x.dim[i]-1),stride=uint64_t(x.stride[i]);
++    require(n==0 || stride<=(limit-elements)/n);
++    elements+=n*stride;
++  }
++  require(elements<=limit/bytes);
++  uint64_t const span=elements*bytes,begin=uint64_t(x.view_offset);
++  require(begin<=limit-span);
++  return {root,begin,begin+span};
++}
++static void gemma4_disjoint(kn::DTensor const& a,kn::DTensor const& b) {
++  auto const x=gemma4_span(a),y=gemma4_span(b);
++  if(x.root==y.root && x.begin<y.end && y.begin<x.end)
++    throw std::runtime_error("Gemma4 overlapping tensor views rejected");
++}
++
++// OriginalBF16 KV append as explicit persistent owner task; shared readers omit it.
++int TaskRegister::register_gemma4_owner_task(threadblock::Graph const &bgraph,
++                                          std::vector<int> const &params) {
++  auto require=[](bool ok) { if (!ok) throw std::runtime_error("Gemma4 KV owner ABI rejected"); };
++  require(params.size()==1);
++  int const d=params[0];require(d==256 || d==512);
++  require(bgraph.operators.size()==5);
++  require(bgraph.grid_dim.x==1 && bgraph.grid_dim.y==1 && bgraph.grid_dim.z==1);
++  require(bgraph.block_dim.x==128 && bgraph.block_dim.y==1 && bgraph.block_dim.z==1);
++  if(bgraph.forloop_range!=1) throw std::runtime_error("Gemma4 no task forloop allowed");
++  std::vector<tb::TBInputOp*> ops;
++  for (auto const& op:bgraph.operators) {
++    require(op->op_type==mirage::type::TB_INPUT_OP);
++    auto* input=static_cast<tb::TBInputOp*>(op);
++    if(input->output_tensors.size()!=1) throw std::runtime_error("Gemma4 exactly one task tensor required");
++    ops.push_back(input);
++  }
++  for (int i:{0,1,3,4}) {
++    auto const& x=ops[i]->dtensor;
++    require(x.data_type==type::DT_BFLOAT16 && x.num_dims==2);
++    require(x.dim[0]==(i<2 ? 1:32768) && x.dim[1]==d);
++    require(x.stride[0]==d && x.stride[1]==1);
++  }
++  auto const& p=ops[2]->dtensor;
++  require(p.data_type==type::DT_INT64 && p.num_dims==1 && p.dim[0]==1 && p.stride[0]==1);
++  for (int i=0;i<5;++i)
++    require(ops[i]->input_map.x==-1 && ops[i]->input_map.y==-1 && ops[i]->input_map.z==-1);
++  for(auto* op:ops) gemma4_span(op->dtensor);
++  gemma4_disjoint(ops[3]->dtensor,ops[4]->dtensor);
++  for (int i:{0,1,2}) for(int j:{3,4})
++    gemma4_disjoint(ops[i]->dtensor,ops[j]->dtensor);
++  for(int i=0;i<5;++i) {
++    require(ops[i]->forloop_dim==(i==2 ? 0:1));
++    auto const& task=ops[i]->output_tensors[0];
++    auto const& global=ops[i]->dtensor;
++    require(task.num_dims==global.num_dims);
++    for(int j=0;j<global.num_dims;++j) require(task.dim[j]==global.dim[j]);
++  }
++  mirage::transpiler::CodeKeeper code;
++  code.e("gemma4_mpk::owner_store<$>(",d);
++  code.e(" task_desc->input_ptrs[0],task_desc->input_ptrs[1],");
++  code.e(" static_cast<int64_t const*>(task_desc->input_ptrs[2]),task_desc->output_ptrs[0],task_desc->output_ptrs[1]);");
++  return register_task_variant(TASK_GEMMA4_KV_OWNER,code.to_string());
++}
++
++int TaskRegister::register_gemma4_attention_task(threadblock::Graph const &bgraph,
++                                               std::vector<int> const &params) {
++  if (!(params.size() == 2)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  int const d=params[0], window=params[1];
++  if (!((d==256 && window==512) || (d==512 && window==0))) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(bgraph.grid_dim.x==8 && bgraph.grid_dim.y==1 && bgraph.grid_dim.z==1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(bgraph.block_dim.x==128 && bgraph.block_dim.y==1 && bgraph.block_dim.z==1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(bgraph.operators.size()==5)) throw std::runtime_error("Gemma4 attention ABI rejected"); // Q, K, V, int64 position, output
++  if(bgraph.forloop_range!=1) throw std::runtime_error("Gemma4 no task forloop allowed");
++  std::vector<tb::TBInputOp*> ops;
++  for (auto const& op:bgraph.operators) {
++    if (!(op->op_type==mirage::type::TB_INPUT_OP)) throw std::runtime_error("Gemma4 attention ABI rejected");
++    auto* input=static_cast<tb::TBInputOp*>(op);
++    if(input->output_tensors.size()!=1) throw std::runtime_error("Gemma4 exactly one task tensor required");
++    ops.push_back(input);
++  }
++  for (int i: {0,1,2,4}) if (!(ops[i]->dtensor.data_type==type::DT_BFLOAT16)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(ops[3]->dtensor.data_type==type::DT_INT64)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(ops[0]->dtensor.num_dims==2 && ops[0]->dtensor.dim[0]==8 && ops[0]->dtensor.dim[1]==d)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(ops[4]->dtensor.num_dims==2 && ops[4]->dtensor.dim[0]==8 && ops[4]->dtensor.dim[1]==d)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  // Each CTA receives exactly one disjoint Q/output head slice.
++  if (!(ops[0]->output_tensors[0].dim[0]==1 && ops[0]->output_tensors[0].dim[1]==d)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(ops[4]->output_tensors[0].dim[0]==1 && ops[4]->output_tensors[0].dim[1]==d)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  for (int i:{1,2}) {
++    if (!(ops[i]->dtensor.num_dims==2 && ops[i]->dtensor.dim[0]==32768 && ops[i]->dtensor.dim[1]==d)) throw std::runtime_error("Gemma4 attention ABI rejected");
++    if (!(ops[i]->output_tensors[0].dim[0]==32768)) throw std::runtime_error("Gemma4 attention ABI rejected");
++    if (!(ops[i]->dtensor.stride[0]==d && ops[i]->dtensor.stride[1]==1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++    if (!(ops[i]->input_map.x==-1 && ops[i]->input_map.y==-1 && ops[i]->input_map.z==-1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  }
++  for (int i:{0,4}) {
++    if (!(ops[i]->dtensor.stride[0]==d && ops[i]->dtensor.stride[1]==1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++    if (!(ops[i]->input_map.x==0 && ops[i]->input_map.y==-1 && ops[i]->input_map.z==-1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  }
++  if (!(ops[3]->input_map.x==-1 && ops[3]->input_map.y==-1 && ops[3]->input_map.z==-1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if (!(ops[3]->dtensor.num_dims==1 && ops[3]->dtensor.dim[0]==1)) throw std::runtime_error("Gemma4 attention ABI rejected");
++  if(ops[3]->dtensor.stride[0]!=1) throw std::runtime_error("Gemma4 position stride rejected");
++  for(int i=0;i<5;++i) {
++    if(ops[i]->forloop_dim!=(i==3 ? 0:1)) throw std::runtime_error("Gemma4 task forloop dim rejected");
++    auto const& task=ops[i]->output_tensors[0];
++    auto const& global=ops[i]->dtensor;
++    if(task.num_dims!=global.num_dims) throw std::runtime_error("Gemma4 task rank rejected");
++    for(int j=0;j<global.num_dims;++j) {
++      int expected=(i==0 || i==4) && j==0 ? 1:global.dim[j];
++      if(task.dim[j]!=expected) throw std::runtime_error("Gemma4 task partition rejected");
++    }
++    gemma4_span(global);
++  }
++  for(int i=0;i<4;++i) gemma4_disjoint(ops[4]->dtensor,ops[i]->dtensor);
++  gemma4_disjoint(ops[1]->dtensor,ops[2]->dtensor);
++  for(int i=0;i<3;++i) gemma4_disjoint(ops[3]->dtensor,ops[i]->dtensor);
++  mirage::transpiler::CodeKeeper code;
++  code.e("gemma4_mpk::decode_attention<$,$>(",d,window);
++  code.e(" task_desc->input_ptrs[0],task_desc->input_ptrs[1],task_desc->input_ptrs[2],");
++  code.e(" static_cast<int64_t const*>(task_desc->input_ptrs[3]),task_desc->output_ptrs[0],0);");
++  return register_task_variant(TASK_GEMMA4_ATTENTION,code.to_string());
+ }
+ 
+ int TaskRegister::register_rmsnorm_task(threadblock::Graph const &bgraph,

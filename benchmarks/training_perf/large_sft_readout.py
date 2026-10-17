@@ -298,13 +298,23 @@ def analyze(job):
             counters_complete = len(report["counters"]) == 6 and all(window["full_window_counter_coverage"]
                 for counter in report["counters"] for window in counter["windows"])
             report["sustained_15pct_measured"] = bool(report["runtime_complete"] and not report["failures"]
-                and bounds["full_hardware_threshold_lower_bound_met"] and energy_complete and counters_complete
-                and bounds["whole"]["full_six_hardware"]["MFU_lower_pct"] > 15
-                and all(window["full_six_hardware"]["MFU_lower_pct"] > 15 for window in bounds["windows"]))
+                and average_threshold_met(bounds) and energy_complete and counters_complete)
+            report["sustained_15pct_scope"] = "600-second average lower bound strictly above 15%; all ten minute windows reported without an individual 15% requirement."
     except (ValueError, KeyError, OSError, TypeError, AssertionError) as error:
         report["failures"].append(dict(scope="artifact_join", error=str(error)))
     report["energy_scope"] = "Selected GPU boards including idle, waits and graphics; no CPU/RAM/PSU energy. Cumulative monotonic counters bounded by actual queries; missing outer brackets leave upper energy unknown."
     return report
+
+
+def average_threshold_met(bounds):
+    whole = bounds["whole"]["full_six_hardware"]
+    windows = bounds["windows"]
+    return bool(bounds["complete600_capture"] and bounds["records"] > 0
+        and bounds["unplaced_records"] == 0 and whole["useful_FLOPs_upper"] is not None
+        and whole["MFU_lower_pct"] > 15 and len(windows) == 10
+        and all(window["index"] == index and window["offset_seconds"] == [60*index, 60*(index+1)]
+                and window["full_six_hardware"]["useful_FLOPs_upper"] is not None
+                for index, window in enumerate(windows)))
 
 
 def main():

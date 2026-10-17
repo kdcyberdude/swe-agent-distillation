@@ -1,0 +1,95 @@
+--- a/include/mirage/persistent_kernel/tasks/ampere/gemma4_elementwise.cuh
++++ b/include/mirage/persistent_kernel/tasks/ampere/gemma4_elementwise.cuh
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: Apache-2.0
+ #pragma once
+ #include "tasks/common/common_header.cuh"
++#include "gemma4_compiled_gelu.cuh"
+ namespace kernel {
+ // MODE0 add,1mul,2divide30,3tanh,4multiply30,5GELUtanh,6GELUtanh*up,
+ // MODE7 embeddinglookup (A=int64token[1],B=BF16[V,N]),8slice(A[width],offsetAUX).
+@@ -17,7 +18,8 @@
+ __device__ __forceinline__ void gemma4_elementwise_task_impl(
+     void const *a_ptr,void const *b_ptr,void *out_ptr) {
+   static_assert(NUM_THREADS==128);
+-  static_assert(MODE>=0 && MODE<=9 && N>0);
++  static_assert(MODE>=0 && MODE<=10 && N>0);
++  static_assert(MODE!=10 || ((N==6144 || N==12288) && AUX==0));
+   T const *a=static_cast<T const *>(a_ptr);
+   T const *b=static_cast<T const *>(b_ptr);
+   T *out=static_cast<T *>(out_ptr);
+@@ -40,6 +42,7 @@
+         T gate=gemma4_gelu_tanh(a[i]);
+         out[i]=T(__fmul_rn(float(gate),float(a[N+i])));
+       }
++      if constexpr(MODE==10) out[i]=T(__fmul_rn(gemma4_compiled_gelu(float(a[i])),float(a[N+i])));
+       if constexpr(MODE==8) out[i]=a[AUX+i];
+       if constexpr(MODE==9) {
+         float scalar;
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -150,8 +150,10 @@
+     threadblock::Graph const &bgraph,std::vector<int> const &params) {
+   if(params.size()!=3) throw std::runtime_error("Gemma4 elementwise params ABI");
+   int mode=params[0],n=params[1],aux=params[2];
++  if(mode==10 && ((n!=6144 && n!=12288) || aux!=0))
++    throw std::runtime_error("Compiled E2B GELU exact dimensions");
+   int ni=(mode==0 || mode==1 || mode==7 || mode==9)?2:1;
+-  if(mode<0 || mode>9 || n<1 || bgraph.operators.size()!=size_t(ni+1))
++  if(mode<0 || mode>10 || n<1 || bgraph.operators.size()!=size_t(ni+1))
+     throw std::runtime_error("Gemma4 elementwise mode/arity/length");
+   std::vector<tb::TBInputOp *> ops;
+   for(auto const &op:bgraph.operators) {
+@@ -178,7 +180,7 @@
+       throw std::runtime_error("Gemma4 elementwise original input row");
+     if(mode==8) {
+       if(aux<0 || aux+n>a.dim[1]) throw std::runtime_error("Gemma4 slice bounds");
+-    } else if(a.dim[1]!=(mode==6?2*n:n)) {
++    } else if(a.dim[1]!=((mode==6 || mode==10)?2*n:n)) {
+       throw std::runtime_error("Gemma4 elementwise original input width");
+     }
+     if(mode==0 || mode==1) {
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -933,13 +933,15 @@
+         self.kn_graph.register_task(tb,'gemma4_rope',[2,head_dim,width//head_dim])
+ 
+     def gemma4_elementwise_layer(self, mode, input, output, other=None, aux=0):
+-        if self.target_cc not in (89,120) or mode not in range(10):
++        if self.target_cc not in (89,120) or mode not in range(11):
+             raise ValueError('Gemma4 elementwise target/mode')
+         if output.num_dims!=2 or output.shape[0]!=1 or output.dtype!=bfloat16 or output.stride!=(output.shape[1],1):
+             raise ValueError('Gemma4 elementwise requires contiguous BF16 B1 output')
+         n=output.shape[1]
+         if n<1 or input.num_dims!=2 and mode!=7:
+             raise ValueError('Gemma4 elementwise input shape')
++        if mode==10 and (n not in (6144,12288) or aux!=0):
++            raise ValueError("Compiled E2B GELU exact dimensions")
+         binary=mode in (0,1,7,9)
+         if (other is not None)!=binary:
+             raise ValueError('Gemma4 elementwise operand arity')
+@@ -954,7 +956,7 @@
+             width=input.shape[1]
+             if input.dtype!=bfloat16 or input.shape[0]!=1 or input.stride!=(width,1):
+                 raise ValueError('Gemma4 elementwise contiguous BF16 input')
+-            expected=2*n if mode==6 else n
++            expected=2*n if mode in (6,10) else n
+             if mode==8:
+                 if aux<0 or aux+n>width:raise ValueError('Gemma4 slice bounds')
+             elif width!=expected:raise ValueError('Gemma4 elementwise width')
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/gemma4_compiled_gelu.cuh
+@@ -0,0 +1,13 @@
++// SPDX-License-Identifier: Apache-2.0
++#pragma once
++namespace kernel {
++// Pinned compiled native GELU keeps FP32 through the up multiplication.
++// The caller casts only the final product to BF16. Use without fast-math:
++// native Triton uses libdevice tanh, rather than tanh.approx.f32.
++__device__ __forceinline__ float gemma4_compiled_gelu(float x) {
++  float cube = __fmul_rn(__fmul_rn(x, x), x);
++  float inner = __fmul_rn(0.7978845608028654f,
++                          __fmaf_rn(cube, 0.044715f, x));
++  return __fmul_rn(__fmul_rn(0.5f, x), __fadd_rn(1.0f, tanhf(inner)));
++}
++} // namespace kernel

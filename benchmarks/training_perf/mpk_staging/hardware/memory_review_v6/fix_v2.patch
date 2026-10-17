@@ -1,0 +1,132 @@
+--- a/src/kernel/runtime.cc
++++ b/src/kernel/runtime.cc
+@@ -1259,6 +1259,9 @@
+           size *= desc.tensor.dim[i];
+         }
+         code.e("CUDA_CHECK(cudaMalloc(&$, $));", desc.name, size);
++        code.e("#ifdef MODE_ONEPASS");
++        code.e("generated_owned_cuda_allocations.push_back($);", desc.name);
++        code.e("#endif");
+         if (use_json_format) {
+           code.e("all_tensors[\"$\"] = $;", desc.name, desc.name);
+         }
+@@ -1285,6 +1288,9 @@
+           size *= desc.tensor.dim[i];
+         }
+         code.e("CUDA_CHECK(cudaMalloc(&$, $));", desc.name, size);
++        code.e("#ifdef MODE_ONEPASS");
++        code.e("generated_owned_cuda_allocations.push_back($);", desc.name);
++        code.e("#endif");
+ 
+         size_t bytes_per_row = size / desc.tensor.dim[0];
+         size_t bytes_per_group = 0;
+--- a/include/mirage/persistent_kernel/persistent_kernel.cuh
++++ b/include/mirage/persistent_kernel/persistent_kernel.cuh
+@@ -1594,6 +1594,11 @@
+                             std::map<std::string, void *> const &model_tensors);
+ 
+ static RuntimeConfig global_runtime_config;
++#if defined(MODE_ONEPASS)
++// Only generated cudaMalloc/reshuffle buffers are owned here. Attached Torch
++// tensors (original model weights, KV, controls, outputs) are never registered.
++static std::vector<void *> generated_owned_cuda_allocations;
++#endif
+ 
+ // Global model tensors map for runtime tensor lookup
+ static std::map<std::string, void *> global_model_tensors;
+@@ -2079,7 +2084,26 @@
+   return worker_err != cudaSuccess ? worker_err : scheduler_err;
+ }
+ 
+-extern "C" void finalize_persistent_kernel() {
++extern "C" cudaError_t finalize_persistent_kernel() {
++#if defined(MODE_ONEPASS)
++  // Never free task pointers or scratch while a persistent graph is running.
++  // Nonblocking queries fail closed; caller must explicitly complete its work.
++  if (global_runtime_config.split_worker_scheduler) {
++    cudaError_t worker_status =
++        cudaStreamQuery(global_runtime_config.worker_stream);
++    if (worker_status != cudaSuccess) return worker_status;
++    cudaError_t scheduler_status =
++        cudaStreamQuery(global_runtime_config.scheduler_stream);
++    if (scheduler_status != cudaSuccess) return scheduler_status;
++  }
++  // The nonsplit launch synchronizes the device before returning. All generated
++  // allocations are local to this module; never free external model pointers.
++  while (!generated_owned_cuda_allocations.empty()) {
++    cudaError_t status = cudaFree(generated_owned_cuda_allocations.back());
++    if (status != cudaSuccess) return status;
++    generated_owned_cuda_allocations.pop_back();
++  }
++#endif
+   gpu_free(global_runtime_config.worker_queue_last_ready_task_id);
+   gpu_free(global_runtime_config.sched_queue_last_ready_event_id);
+   gpu_free(global_runtime_config.sched_queue_next_free_event_id);
+@@ -2138,4 +2162,5 @@
+ #endif
+   cudaStreamDestroy(global_runtime_config.worker_stream);
+   cudaStreamDestroy(global_runtime_config.scheduler_stream);
+-}
++  return cudaSuccess;
++}
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -18,6 +18,11 @@
+ )
+ from typing import Optional
+ from .kv_planner import KVGroupSpec
++
++# Failed destructor completion retains the runtime, its extension functions and
++# all external tensor references until process exit. Never retry GPU work from
++# an unraisable destructor. Explicit finalize() remains nonblocking.
++_finalization_quarantine = []
+ 
+ HARD_CODE = """
+ #include <Python.h>
+@@ -158,8 +163,13 @@
+ }
+ 
+ static PyObject *finalize_func(PyObject *self, PyObject *args) {
+-  finalize_persistent_kernel();
+-
++  cudaError_t err = finalize_persistent_kernel();
++  if (err != cudaSuccess) {
++    PyErr_Format(PyExc_RuntimeError,
++                 "cannot finalize persistent kernel: %s (complete outstanding work first)",
++                 cudaGetErrorString(err));
++    return NULL;
++  }
+   Py_RETURN_NONE;
+ }
+ 
+@@ -3814,6 +3824,8 @@
+         self._is_compiled = True
+ 
+     def __call__(self, **kwargs):
++        if self.__finalized__:
++            raise RuntimeError("cannot launch a finalized persistent kernel")
+         stream = kwargs.get("default_stream", None)
+         if stream is None:
+            stream = torch.cuda.current_stream()
+@@ -3845,9 +3857,19 @@
+             )
+             export_to_csv(self.profiler_tensor, stem + ".csv")
+ 
+-    def __del__(self):
+-        if not self.__finalized__:
++    def __del__(self, _quarantine=_finalization_quarantine):
++        if getattr(self, "__finalized__", True):
++            return
++        try:
++            if getattr(self, "_is_compiled", False) and getattr(self, "mode", None) == "onepass":
++                # ONEPASS private streams can still reference Python-owned
++                # native tensors. Complete both before releasing this owner.
++                self.wait()
+             self.finalize()
++        except BaseException as error:
++            # Keep ownership even during interpreter shutdown (default captures
++            # the list). A CUDA failure must not become a dangling GPU pointer.
++            _quarantine.append((self, error))
+ 
+     def wait(self) -> None:
+         """Block until both persistent GPU streams have exited."""

@@ -1,0 +1,260 @@
+--- a/include/mirage/persistent_kernel/runtime_header.h
++++ b/include/mirage/persistent_kernel/runtime_header.h
+@@ -109,6 +109,8 @@
+   TASK_RMS_NORM = 119,
+   TASK_LINEAR = 120,
+   TASK_IDENTITY = 121,
++  TASK_GEMMA4_RMSNORM = 122,
++  TASK_GEMMA4_ROPE = 123,
+   // Hopper Tasks
+   TASK_HOPPER_TASK_BEGIN = 150, // Hopper start placeholder, not a real task
+   TASK_LINEAR_WITH_RESIDUAL_HOPPER = 151,
+--- a/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
++++ b/include/mirage/persistent_kernel/tasks/ampere/task_header.cuh
+@@ -11,6 +11,7 @@
+ #include "multitoken_paged_attention.cuh"
+ #include "reduction.cuh"
+ #include "rmsnorm.cuh"
++#include "gemma4_primitives.cuh"
+ #include "rotary_embedding.cuh"
+ #include "silu_mul.cuh"
+ 
+--- a/include/mirage/kernel/task_register.h
++++ b/include/mirage/kernel/task_register.h
+@@ -30,6 +30,7 @@
+   static TaskRegister *get_instance();
+   int register_embedding_task(threadblock::Graph const &bgraph,
+                               std::vector<int> const &params);
++  int register_gemma4_primitive_task(threadblock::Graph const &, std::vector<int> const &);
+   int register_rmsnorm_task(threadblock::Graph const &bgraph,
+                             std::vector<int> const &params);
+   int register_rmsnorm_linear_task(threadblock::Graph const &bgraph,
+--- a/src/kernel/task_register.cc
++++ b/src/kernel/task_register.cc
+@@ -13,6 +13,7 @@
+  * limitations under the License.
+  */
+ #include "mirage/kernel/task_register.h"
++#include <stdexcept>
+ #include "mirage/kernel/operator.h"
+ #include "mirage/transpiler/utils.h"
+ 
+@@ -23,6 +24,69 @@
+ namespace tb = mirage::threadblock;
+ 
+ TaskRegister *TaskRegister::singleton = nullptr;
++
++// Insert into src/kernel/task_register.cc, inside mirage::runtime.
++// Params:[mode,width,heads], modes0weightednorm/1weightlessnorm/2RoPE.
++int TaskRegister::register_gemma4_primitive_task(
++    threadblock::Graph const &bgraph, std::vector<int> const &params) {
++  if (params.size() != 3) throw std::runtime_error("Gemma4 primitive params ABI");
++  int mode=params[0], width=params[1], heads=params[2];
++  int ni = mode == 0 ? 2 : (mode == 1 ? 1 : 3);
++  if (mode < 0 || mode > 2 || width <= 0 || width % 128 || heads < 1)
++    throw std::runtime_error("Gemma4 primitive shape/mode");
++  if (mode == 2 && width != 256 && width != 512)
++    throw std::runtime_error("Gemma4 RoPE head dimension");
++  if (bgraph.operators.size() != size_t(ni+1))
++    throw std::runtime_error("Gemma4 primitive arity");
++  std::vector<tb::TBInputOp *> ops;
++  for (auto const &op : bgraph.operators) {
++    if (op->op_type != mirage::type::TB_INPUT_OP)
++      throw std::runtime_error("Gemma4 primitive requires input descriptors");
++    ops.push_back(static_cast<tb::TBInputOp *>(op));
++  }
++  auto const &x=ops[0]->output_tensors[0];
++  auto const &y=ops[ni]->output_tensors[0];
++  if (x.num_dims != 2 || y.num_dims != 2 || x.dim[0] != 1 || y.dim[0] != 1
++      || x.dim[1] != heads*width || y.dim[1] != heads*width)
++    throw std::runtime_error("Gemma4 primitive requires one contiguous task row");
++  if (mode != 2 && heads != 1)
++    throw std::runtime_error("Gemma4 norm requires one head per task");
++  for (int i=0;i<=ni;i++) {
++    auto const &d=ops[i]->dtensor;
++    bool position = mode==2 && i==2;
++    if (d.data_type != (position ? type::DT_INT64 : type::DT_BFLOAT16))
++      throw std::runtime_error("Gemma4 primitive original dtype required");
++    if (d.stride[d.num_dims-1] != 1)
++      throw std::runtime_error("Gemma4 primitive contiguous innermost stride required");
++  }
++  if (mode==0 && (ops[1]->dtensor.num_dims!=1 || ops[1]->dtensor.dim[0]!=width))
++    throw std::runtime_error("Gemma4 norm learned-weight shape");
++  if (mode==2) {
++    auto const &cache=ops[1]->dtensor;
++    auto const &pos=ops[2]->dtensor;
++    if (cache.num_dims!=2 || cache.dim[0]<32768 || cache.dim[1]!=width || cache.stride[0]!=width
++        || pos.num_dims!=1 || pos.dim[0]!=1)
++      throw std::runtime_error("Gemma4 RoPE cache/position shape");
++    auto const &di=ops[0]->dtensor;
++    auto const &dout=ops[ni]->dtensor;
++    if ((di.base_guid ? di.base_guid : di.guid) == (dout.base_guid ? dout.base_guid : dout.guid))
++      throw std::runtime_error("Gemma4 RoPE input/output storage must be disjoint");
++  }
++  mirage::transpiler::CodeKeeper code;
++  code.inc_indent();
++  if (mode < 2) {
++    code.e("kernel::gemma4_rmsnorm_task_impl<bfloat16, $, $>(",width,mode==0 ? "true" : "false");
++    code.e(" task_desc->input_ptrs[0],");
++    code.e(mode==0 ? " task_desc->input_ptrs[1]," : " nullptr,");
++    code.e(" task_desc->output_ptrs[0]);");
++    return register_task_variant(TASK_GEMMA4_RMSNORM,code.to_string());
++  }
++  code.e("kernel::gemma4_rope_task_impl<bfloat16, $, $>(",heads,width);
++  code.e(" task_desc->input_ptrs[0], task_desc->input_ptrs[1],");
++  code.e(" task_desc->input_ptrs[2], task_desc->output_ptrs[0]);");
++  return register_task_variant(TASK_GEMMA4_ROPE,code.to_string());
++}
++
+ 
+ TaskRegister::TaskRegister() {}
+ 
+--- a/src/kernel/graph.cc
++++ b/src/kernel/graph.cc
+@@ -446,6 +446,10 @@
+     int variant_id =
+         task_register->register_embedding_task(customized->bgraph, params);
+     task_config[op] = std::make_tuple(2, 1, TASK_EMBEDDING, variant_id);
++  } else if (name == "gemma4_rmsnorm" || name == "gemma4_rope") {
++    int variant_id = task_register->register_gemma4_primitive_task(customized->bgraph, params);
++    int ni = name == "gemma4_rope" ? 3 : (params[0] == 0 ? 2 : 1);
++    task_config[op] = std::make_tuple(ni, 1, name == "gemma4_rope" ? TASK_GEMMA4_ROPE : TASK_GEMMA4_RMSNORM, variant_id);
+   } else if (name == "rmsnorm") {
+     int variant_id =
+         task_register->register_rmsnorm_task(customized->bgraph, params);
+--- a/python/mirage/mpk/persistent_kernel.py
++++ b/python/mirage/mpk/persistent_kernel.py
+@@ -838,6 +838,55 @@
+         sizes_or_chunks may be an int (equal-size chunk count) or a list of
+         explicit sizes summing to `input.dim[dim]`."""
+         return self.kn_graph.split(input, sizes_or_chunks, dim)
++
++    def gemma4_rmsnorm_layer(self, input, weight, output):
++        # Ordinary vLLM RMSNorm, with explicit BF16 normalized intermediate.
++        if self.target_cc not in (89, 120):
++            raise ValueError('Gemma4 primitive target must be SM89/SM120')
++        if input.num_dims != 2 or output.shape != input.shape:
++            raise ValueError('Gemma4 norm requires matching row matrices')
++        rows, width = input.shape
++        if rows < 1 or width < 1 or width % 128:
++            raise ValueError('Gemma4 norm width must be positive/multiple128')
++        if input.dtype != bfloat16 or output.dtype != bfloat16:
++            raise ValueError('Gemma4 norm requires BF16')
++        if input.stride != (width,1) or output.stride != (width,1):
++            raise ValueError('Gemma4 norm requires contiguous rows')
++        if weight is not None and (weight.shape != (width,) or weight.dtype != bfloat16 or weight.stride != (1,)):
++            raise ValueError('Gemma4 learned weight must be contiguous BF16[width]')
++        tb = TBGraph(CyTBGraph((rows,1,1),(128,1,1),1,64))
++        tb.new_input(input,(0,-1,-1),1,True)
++        tensors=[input]
++        if weight is not None:
++            tb.new_input(weight,(-1,-1,-1),0,True)
++            tensors.append(weight)
++        tb.new_input(output,(0,-1,-1),1,True)
++        self.kn_graph.customized(tensors+[output],tb)
++        self.kn_graph.register_task(tb,'gemma4_rmsnorm',[0 if weight is not None else 1,width,1])
++
++    def gemma4_rope_layer(self, input, cos_sin, position, output, head_dim):
++        if self.target_cc not in (89,120) or head_dim not in (256,512):
++            raise ValueError('Gemma4 RoPE requires SM89/120 and head256/512')
++        if input.num_dims != 2 or input.shape[0] != 1 or output.shape != input.shape:
++            raise ValueError('Gemma4 RoPE supports one current token')
++        width=input.shape[1]
++        if width < head_dim or width % head_dim:
++            raise ValueError('Gemma4 RoPE requires whole heads')
++        if input.dtype != bfloat16 or output.dtype != bfloat16 or cos_sin.dtype != bfloat16:
++            raise ValueError('Gemma4 RoPE requires original BF16 cache and activations')
++        if input.stride != (width,1) or output.stride != (width,1):
++            raise ValueError('Gemma4 RoPE requires contiguous rows')
++        if cos_sin.num_dims != 2 or cos_sin.shape[1] != head_dim or cos_sin.shape[0] < 32768 or cos_sin.stride != (head_dim,1):
++            raise ValueError('Gemma4 RoPE requires original complete32K cache')
++        if position.shape != (1,) or position.dtype != int64 or position.stride != (1,):
++            raise ValueError('Gemma4 RoPE requires validated device int64 position')
++        if input.guid == output.guid:
++            raise ValueError('Gemma4 RoPE requires disjoint input/output')
++        tb=TBGraph(CyTBGraph((1,1,1),(128,1,1),1,64))
++        for tensor in (input,cos_sin,position,output):
++            tb.new_input(tensor,(-1,-1,-1),-1,True)
++        self.kn_graph.customized([input,cos_sin,position,output],tb)
++        self.kn_graph.register_task(tb,'gemma4_rope',[2,head_dim,width//head_dim])
+ 
+     def embed_layer(
+         self,
+--- /dev/null
++++ b/include/mirage/persistent_kernel/tasks/ampere/gemma4_primitives.cuh
+@@ -0,0 +1,75 @@
++// SPDX-License-Identifier: Apache-2.0
++// Candidate MPK worker callbacks: no __global__ launch or host fallback.
++#pragma once
++#include "tasks/common/common_header.cuh"
++
++namespace kernel {
++// All128 worker threads participate. One row per task. No persistent state or
++// scheduler barrier is modified; the scheduler supplies inter-task dependencies.
++template <typename T, int WIDTH, bool WEIGHTED>
++__device__ __forceinline__ void gemma4_rmsnorm_task_impl(
++    void const *input_ptr, void const *weight_ptr, void *output_ptr) {
++  static_assert(WIDTH > 0 && WIDTH % 128 == 0);
++  static_assert(NUM_THREADS == 128);
++  extern __shared__ char smem[];
++  float *partial = reinterpret_cast<float *>(smem);
++  T const *x = static_cast<T const *>(input_ptr);
++  T const *w = static_cast<T const *>(weight_ptr);
++  T *y = static_cast<T *>(output_ptr);
++  float sum = 0.0f;
++  for (int i = threadIdx.x; i < WIDTH; i += 128) {
++    float v = static_cast<float>(x[i]);
++    // Keep FP32 multiply and addition boundaries explicit (no FMA contraction).
++    sum = __fadd_rn(sum, __fmul_rn(v, v));
++  }
++  for (int delta = 16; delta; delta >>= 1)
++    sum = __fadd_rn(sum, __shfl_down_sync(0xffffffffu, sum, delta));
++  if ((threadIdx.x & 31) == 0) partial[threadIdx.x >> 5] = sum;
++  __syncthreads();
++  if (threadIdx.x == 0) {
++    float total = __fadd_rn(__fadd_rn(partial[0], partial[1]),
++                          __fadd_rn(partial[2], partial[3]));
++    partial[0] = rsqrtf(__fadd_rn(__fdiv_rn(total, float(WIDTH)), 1e-6f));
++  }
++  __syncthreads();
++  float inverse_rms = partial[0];
++  for (int i = threadIdx.x; i < WIDTH; i += 128) {
++    // Native ordinary RMSNorm: normalizeFP32 -> BF16 -> learnedBF16 multiply.
++    // No weight+1 and no combined normalization/weight multiplication.
++    T normalized = T(__fmul_rn(static_cast<float>(x[i]), inverse_rms));
++    if constexpr (WEIGHTED)
++      y[i] = T(__fmul_rn(static_cast<float>(normalized), static_cast<float>(w[i])));
++    else
++      y[i] = normalized;
++  }
++  __syncthreads();
++}
++
++// cos_sin contains the ORIGINAL native BF16 cache [max_position, HEAD_DIM].
++// FirstHEAD_DIM/2 entries arecos; remaining half aresin. Fullproportional cache
++// contains64 activepairs then192identitypairs forD512, preserving NeoX pairing.
++// Position is a device int64 scalar. Q/K input and output MUST NOT alias.
++template <typename T, int HEADS, int HEAD_DIM>
++__device__ __forceinline__ void gemma4_rope_task_impl(
++    void const *input_ptr, void const *cos_sin_ptr, void const *position_ptr,
++    void *output_ptr) {
++  static_assert(NUM_THREADS == 128);
++  static_assert(HEADS > 0 && (HEAD_DIM == 256 || HEAD_DIM == 512));
++  T const *x = static_cast<T const *>(input_ptr);
++  T const *cache = static_cast<T const *>(cos_sin_ptr);
++  T *y = static_cast<T *>(output_ptr);
++  int64_t position = *static_cast<int64_t const *>(position_ptr);
++  assert(position >= 0 && position < 32768);
++  T const *cosine = cache + position * HEAD_DIM;
++  T const *sine = cosine + HEAD_DIM / 2;
++  for (int i = threadIdx.x; i < HEADS * HEAD_DIM / 2; i += 128) {
++    int head = i / (HEAD_DIM / 2), pair = i % (HEAD_DIM / 2);
++    int left = head * HEAD_DIM + pair, right = left + HEAD_DIM / 2;
++    float a = static_cast<float>(x[left]), b = static_cast<float>(x[right]);
++    float c = static_cast<float>(cosine[pair]), s = static_cast<float>(sine[pair]);
++    y[left] = T(__fsub_rn(__fmul_rn(a, c), __fmul_rn(b, s)));
++    y[right] = T(__fadd_rn(__fmul_rn(b, c), __fmul_rn(a, s)));
++  }
++  __syncthreads();
++}
++} // namespace kernel
