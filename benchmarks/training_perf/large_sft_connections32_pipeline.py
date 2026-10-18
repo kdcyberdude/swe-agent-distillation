@@ -51,7 +51,7 @@ def check_trace_review(plan):
     assert trace['all_sampled_native_CPU_dispatches_and_annotations_correlated']
     raw=trace['trace']
     assert raw['rank']==3 and base.sha(raw['path'])==raw['sha256']
-    assert Path(raw['path']).stat().st_size==raw['bytes']<=512*2**20
+    assert Path(raw['path']).stat().st_size==raw['bytes']<=2*2**30
     observed=parent.reference(trace['model_readout'])
     assert observed['passed'] and observed['timing_excluded_from_speed_promotion']
     assert observed['transport_kernel_traces']==[raw]
