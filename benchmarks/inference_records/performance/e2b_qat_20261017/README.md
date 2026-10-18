@@ -13,17 +13,22 @@ identifies the native randomized suffix. The correction passes11 CPU checks,
 and [native V110 revalidation passed](runs_spec_positions_witness_v110/closed_audit.json):
 four calls,148 emitted tokens and12,192 uncached prompt tokens reconcile with
 the useful-work ledger. This is accounting evidence, not performance or
-accuracy qualification. V101 remains held for cleanup.
+accuracy qualification. V101 has started after cleanup completed.
 
 The human authorized generated artifacts only, keeping QAT weights. The
 [committed cleanup plan](preparation/cleanup_verified_plan_v109.json) selects
 24 private workspace/cache directories in12 completed zero-task-error runs,
 after retaining their inference evidence. Failed/interrupted runs, numeric
 inputs, controls, result bytes, pending sources/inputs and the compiler seed
-remain protected. CPU cleanup is queued behind existing owners and blocks
-our next performance run until it completes. Source and cleanup recipes were
+remain protected. [Cleanup completed](runs_generated_cleanup_v111/closed_audit.json):
+all24 selected directories were removed,9,700 direct temporary files were
+preserved, and net available disk space increased426.57GiB. The first256MiB
+cleanup worker hit a confirmed cgroup OOM after four targets; its failure is
+retained, and the8GiB continuation completed the exact same scope. Source and cleanup recipes were
 committed on a separate local branch without changing the shared checkout or
-index. Sustained50% MFU with preserved accuracy remains unproven.
+index. [The evidence checkpoint](preparation/evidence_checkpoint_v112.json)
+preserves11,008 selected episode snapshots and the pinned maintained source
+closure. Sustained50% MFU with preserved accuracy remains unproven.
 
 The [recovered compaction state](preparation/compaction_recovered_state_v111.json)
 has threshold16,000 after eight automatic1,000-token backoffs from24,000, with

@@ -40,7 +40,9 @@ The human authorized deleting generated artifacts while keeping QAT weights.
 Downloaded weights/data, retained benchmark evidence and inputs/snapshots
 required by pending tests stay protected. The committed cleanup plan selects
 24 private workspace/cache directories from 12 completed zero-task-error runs,
-after verifying retained inference evidence. Cleanup uses the local CPU queue;
-our next performance run is held until cleanup completes. The
+after verifying retained inference evidence. Cleanup completed through the
+local CPU queue; net available space increased426.57GiB and V101 has started.
+The original256MiB cleanup worker's cgroup OOM and the successful8GiB
+continuation are retained. The
 [failure diagnostics](../inference_records/performance/e2b_qat_20261017/preparation/storage_failure_v103/README.md)
 are preserved on the healthy repository disk.
