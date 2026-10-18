@@ -81,10 +81,18 @@ if __name__=='__main__':
     assert result.returncode==0,result.stderr[-3000:]
     reports = sorted(args.output.glob('report*.csv'))
     assert len(reports)==4 and all(p.stat().st_size for p in reports)
+    prerequisite = Q/'small-sft70-operator-shapes-summary-CPU-20261018-v1'
+    assert read(prerequisite/'receipt.json')['exit_code']==0
+    assert read(O/'operator-shapes-summary-CPU-v1/result.json')['passed']
+    from small_sft_operator_shapes_summary import summarize
+    summary = summarize(args.output,require_shapes=True)
+    summary_path = O/'operator_shapes_nsys_summary_v1.json'
+    with summary_path.open('x') as stream:stream.write(json.dumps(summary,indent=2)+'\n')
     assert all(sha(Path(p))==digest for p,digest in digests.items())
     import torch
     assert not torch.cuda.is_initialized()
     (args.output/'result.json').write_text(json.dumps(dict(passed=True,command=command,
         original_model_integrity=str(O/'operator_shapes_model_integrity_closed_v1.json'),observer_ranks=6,
+        operator_summary=str(summary_path),operator_summary_sha256=sha(summary_path),
         inputs_unchanged=True,reports={str(p):dict(bytes=p.stat().st_size,sha256=sha(p)) for p in reports},
         scope='Original400finite/equalreplica/cache/PLE/work/source/30-23GiB/8compressedstore gates plus six observer lifecycle/source proofs. Vendor reports on analysiscopy, inclusive scopes overlap. Diagnostic only; no MFU, numerical-reference, quality or cross-device critical-path qualification.'),indent=2)+'\n')
