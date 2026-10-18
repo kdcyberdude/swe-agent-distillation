@@ -159,9 +159,23 @@ Further bounded screens preserve the original quality budget:
   block packing passes all65,536 bit patterns, signed-zero/nonfinite controls,
   and all32,240,640 original K/V values. Prospective KV load bytes fall24.01%,
   assuming masked coalesced loads. Native allocation strides remain, plus
-  metadata: this saves no allocated VRAM. GPU unpacking and attention cost
-  remain unmeasured. V143 prepares a bounded exact GPU load/checksum proxy
-  before any attention integration or model-performance claim.
+  metadata: this saves no allocated VRAM.
+
+[V143's exact GPU load/checksum proxy](runs_kv_lossless_load_sm120_v143/closed_audit.json)
+passes all BF16 patterns and every original KV bit on5090 and4090. Median
+native/packed ratios are1.286–1.297 and1.309–1.315 across K/V, eager/graph and
+warm/evicted cases. These isolated reads justify an attention screen only.
+[V145](runs_kv_lossless_attention_sm120_v145/closed_audit.json) then replaces
+only the two pinned native K/V loads and metadata wiring; the complete
+original arithmetic/control AST is recoverable. Its first near32K q1 case
+fails the declared native-output bit-equality gate on both architectures,
+although both outputs pass the unchanged FP64 budget. Of524,288 BF16 outputs,
+484 differ on5090 and542 on4090. Cold graph attention takes30.40 versus4.97ms
+on5090 and34.89 versus8.82ms on4090. Compiled candidate resources reach255
+registers/thread and920/648 bytes of stack versus184/178 registers and zero
+stack in controls; these resource declarations are not spill-traffic counters.
+The screen stops before q2/3/5 and boundary controls. No GPU writer, serving
+integration or model-quality/performance promotion follows this slower result.
 
 The [research receipt](preparation/inference_research_v142.md) records the
 primary-source constraints and why these screens do not qualify task accuracy.

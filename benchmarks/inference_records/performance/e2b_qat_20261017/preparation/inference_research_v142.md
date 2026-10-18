@@ -42,3 +42,20 @@ packing writes and cache behavior; allocation increases slightly because the
 native stride is retained. V143 must measure exact GPU decode plus a fused
 load/checksum proxy on both architectures before attention integration. This
 is independent of task-level statistical non-inferiority and sustained MFU.
+
+V143 subsequently passes its exact GPU gate and improves the read/checksum
+proxy about1.29/1.31x. V145's native-attention derivative instead slows q1 by
+about6.1/4.0x and misses its additional bit-equality gate. Both FP64 computation
+budgets still pass. Compiled resource receipts expose255 registers and
+nonzero stack versus178–184/zero in controls. A coalesced streaming checksum
+does not predict the register and load-layout costs of fused attention. This
+candidate stops without a writer or model integration.
+
+[vLLM's CUDA Graphs design](https://docs.vllm.ai/en/v0.30.0/design/cuda_graphs/)
+uses token count and uniform-query shape for dispatch and falls back when a
+matching captured key is absent. Installed0.30 source confirms the default
+512-token cap on these GPUs and the separate addition of speculative uniform
+sizes. V120 actually retains57 capture sizes. V148 checks an explicit union
+with520/560/600/640; a max-only override would suppress the default uniform
+additions. This motivates V149's original four-draft/B128 screen, not a speed
+prediction. Capture configuration is not proof of actual graph replay.

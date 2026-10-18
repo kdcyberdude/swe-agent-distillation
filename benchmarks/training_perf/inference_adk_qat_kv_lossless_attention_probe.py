@@ -42,7 +42,6 @@ def calls(q,k,v,packed_k,packed_v,k_meta,v_meta,table,lengths,counts,metadata,na
 
 
 def worker(capture,reference,output):
-    import numpy as np
     import torch
     from safetensors import safe_open
     from safetensors.torch import save_file
