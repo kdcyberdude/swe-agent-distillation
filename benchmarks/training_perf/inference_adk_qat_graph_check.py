@@ -8,6 +8,11 @@ import subprocess
 
 def worker(output):
     import torch
+    import vllm.platforms as platforms
+    from vllm.platforms.cpu import CpuPlatform
+    # CLI default factories need a device even though no engine is created.
+    # This check covers parsing only; actual GPU graph capture is separate.
+    platforms.current_platform=CpuPlatform()
     from vllm.engine.arg_utils import EngineArgs
     from vllm.utils.argparse_utils import FlexibleArgumentParser
     config=json.loads(Path('/config/compilation_config.json').read_text())
@@ -25,7 +30,7 @@ def worker(output):
     assert sorted(compilation.cudagraph_capture_sizes)==sorted(config['cudagraph_capture_sizes'])
     assert args.max_model_len==32768 and args.max_num_seqs==128 and args.max_num_batched_tokens==8192
     assert not torch.cuda.is_initialized()
-    result=dict(passed=True,native_CLI_parsed=True,GPU_initialized=False,
+    result=dict(passed=True,native_CLI_parsed=True,GPU_initialized=False,parser_platform='explicit native CPU',
         preserved_control_sizes=len(control),additional_sizes=[520,560,600,640],compilation_config=config,
         native_source_sha256={name:hashlib.sha256(Path('/usr/local/lib/python3.12/dist-packages/vllm/config',name).read_bytes()).hexdigest() for name in ['compilation.py','vllm.py']},
         scope='CLI/schema-only CPU check. No model load, actual CUDAgraph capture/dispatch, output quality or performance qualification.')
@@ -39,6 +44,7 @@ def main(preparation,output):
         '--cpus','1','--cpuset-cpus','30','--memory','4g','--memory-swap','4g','--pids-limit','128',
         '--mount',f'type=bind,src={source},dst=/code,readonly','--mount',f'type=bind,src={output},dst=/out',
         '--mount',f'type=bind,src={preparation},dst=/config,readonly',
+        '--mount','type=bind,src=/alex/gemma_swe_artifacts/models/gemma-4-e2b-it-qat-w4a16-ct,dst=/model,readonly',
         '--mount',f'type=bind,src={output}/cache,dst=/cache','--env','XDG_CACHE_HOME=/cache',
         '--env','PYTHONDONTWRITEBYTECODE=1','--env','OMP_NUM_THREADS=1','--env','HF_HUB_OFFLINE=1',
         '--env','TRANSFORMERS_OFFLINE=1','--entrypoint','/usr/bin/python3',

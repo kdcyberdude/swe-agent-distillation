@@ -22,7 +22,7 @@ def main():
     spec,job=[json.loads((prior/name).read_text()) for name in ['run_spec.json','job.json']]
     observer=ROOT/'benchmarks/training_perf/inference_adk_qat_spec_scheduler.py'
     assert all(Path(p)==observer or sha(p)==digest for p,digest in job['source_sha256'].items())
-    proof_dir=BASE/'runs_graph640_native_CPU_v148'
+    proof_dir=BASE/'runs_graph640_native_CPU_v153'
     assert json.loads((proof_dir/'receipt.json').read_text())['exit_code']==0
     proof=json.loads((proof_dir/'worker/completion.json').read_text())
     assert proof['passed'] and proof['native_CLI_parsed'] and not proof['GPU_initialized']
