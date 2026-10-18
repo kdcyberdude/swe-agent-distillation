@@ -1626,9 +1626,11 @@ subject to the original error and combined memory caps. This check passes all945
 same-input FP32 checks with the pool active, all400 finite replica states,
 exactly-once caches, eight stores, both phase memory caps and final cleanup.
 See `native_add_actual_closed_v4.json`. A fresh six-update control passes at
-3.66644 seconds/update. The allocator candidate's raw timing is3.68668 seconds;
-the strict paired readout must close before any performance decision. Neither
-diagnostic establishes a new quality or sustained MFU result.
+3.66644 seconds/update. The allocator candidate takes3.68668 seconds and is
+0.55% slower by mean and0.11% slower by median. The strict paired readout passes
+the original integrity gates and fails the prospective improvement gate. This
+version stops before after-control, longer training, quality or sustained runs;
+see `native_add_pair_closed_v1.json`.
 
 `small_sft_receiver_heads.py` separately tests four local heads per VJP batch
 on SM120, retaining SM89's four heads, query2048, all gradient products,
