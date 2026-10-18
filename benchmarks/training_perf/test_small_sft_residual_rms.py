@@ -35,7 +35,8 @@ def operation(monkeypatch):
 
 
 def native(x,w):
-    return (x.float()*(x.float().square().mean(-1,keepdim=True)+1e-6).pow(-.5)*w.float()).to(x.dtype)
+    values = x.float()
+    return (values*(values.square().mean(-1,keepdim=True)+1e-6).pow(-.5)*w.float()).to(x.dtype)
 
 
 @pytest.mark.parametrize('post,branches',[(True,'both'),(False,'both'),(False,'normalized_only'),(False,'skip_only')])

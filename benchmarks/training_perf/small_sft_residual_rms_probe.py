@@ -131,7 +131,7 @@ if __name__=='__main__':
     from gpu_queue import UUIDS as QUEUE_UUIDS
     assert os.environ.get('CUDA_VISIBLE_DEVICES','').split(',')==[QUEUE_UUIDS[i] for i in range(6)]
     root = Path(__file__).resolve().parents[2]
-    receipt = root/'benchmarks/results/training_perf/gpu_queue/jobs/small-sft70-residual-rms-CPU-20261018-v1/receipt.json'
+    receipt = root/'benchmarks/results/training_perf/gpu_queue/jobs/small-sft70-residual-rms-CPU-20261018-v2/receipt.json'
     assert json.loads(receipt.read_text())['exit_code']==0
     torch.set_num_threads(2)
     args.output.mkdir(parents=True,exist_ok=False)
