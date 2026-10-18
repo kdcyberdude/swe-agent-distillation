@@ -195,8 +195,12 @@ The wide provider-only MFU bound is not achieved utilization; the quoted
 finds only485 of768 V120 lanes had offered their first inference at the
 240-second warm-up boundary:128/127/121/84/21/4 by rank. First submission is
 not continuous readiness, and missing submissions do not identify the cause.
-[V161](preparation/native_mmap_local2d_setup8_b128_w480_m120_v161/admission_decision.json)
-prepares the unchanged non-speculative V101 control with480s warm-up and120s
+[V161](runs_initial_load_control_launch_failure_v161/closed_audit.json)
+stops before inference because the launcher only admitted warm-ups through240s.
+The controller now also admits480 explicitly;29 CPU campaign/readout tests
+pass, including admission and measurement-boundary/cleanup cases. The corrected
+[V165 control](preparation/native_mmap_local2d_setup8_b128_w480_m120_v165/admission_decision.json)
+preserves non-speculative V101 inference settings with480s warm-up and120s
 measured; this is a measurement-protocol control, not a claimed speedup.
 
 V154/V157 preserve failed larger-prefill-tile attempts: M64/8warps requires
@@ -214,7 +218,7 @@ native/candidate ratios across both real8192-query shapes, eager/graph and
 warm/evicted cases are1.5799–1.5844 on5090 and1.5505–1.5542 on4090. These are
 operation gains only. Mixed query groups, native model/server integration and
 task accuracy still need qualification; the maintained serving policy is
-unchanged. The longer-warm-up V161 control is queued separately.
+unchanged. The corrected longer-warm-up V165 control is submitted separately.
 
 The [research receipt](preparation/inference_research_v142.md) records the
 primary-source constraints and why these screens do not qualify task accuracy.

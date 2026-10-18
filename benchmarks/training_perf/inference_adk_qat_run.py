@@ -259,8 +259,8 @@ def run(args, *, functional_campaign=None):
     warmup = spec.get('warmup_seconds', 0)
     if seconds not in (120, 600):
         raise ValueError('Require a bounded120second diagnostic or600second measurement')
-    if warmup not in (0, 120, 240):
-        raise ValueError('Require either no warm-up,120 or240seconds of explicit warm-up')
+    if warmup not in (0, 120, 240, 480):
+        raise ValueError('Require either no warm-up,120,240 or480seconds of explicit warm-up')
     if (config['model'] != MODEL or config['minutes'] * 60 != seconds + warmup or config['competition_settings']
             or config['context_length'] != 32768 or config['compaction_tokens'] != 24000
             or not config.get('adaptive_compaction')

@@ -8,14 +8,15 @@ from benchmarks.training_perf import inference_adk_qat_run as qat
 
 
 @pytest.mark.parametrize('layout', [[1]*5,[1]*7,[193]*6,[0]*6,[True]*6,'192'])
-def test_invalid_heterogeneous_layout_fails_before_loading_checkpoint_or_GPU(tmp_path,monkeypatch,layout):
+@pytest.mark.parametrize('warmup', [240,480])
+def test_invalid_heterogeneous_layout_fails_before_loading_checkpoint_or_GPU(tmp_path,monkeypatch,layout,warmup):
     from types import SimpleNamespace
-    config=dict(model=MODEL,minutes=6,competition_settings=False,context_length=32768,
+    config=dict(model=MODEL,minutes=(warmup+120)//60,competition_settings=False,context_length=32768,
         compaction_tokens=24000,adaptive_compaction=True,tensor_parallel=1,pipeline_parallel=1,
         data_parallel=6,vllm_extra_args=['--max-num-seqs','192'])
     (tmp_path/'run-config.json').write_text(json.dumps(config))
     spec=dict(prepared=str(tmp_path),prepared_sources_sha256={},image='fixture',image_id='fixture-id',
-        measurement_seconds=120,warmup_seconds=240,batch_size_per_gpu=192,batch_sizes_per_gpu=layout)
+        measurement_seconds=120,warmup_seconds=warmup,batch_size_per_gpu=192,batch_sizes_per_gpu=layout)
     path=tmp_path/'spec.json';path.write_text(json.dumps(spec))
     monkeypatch.setenv('CUDA_VISIBLE_DEVICES',','.join(qat.UUIDS))
     monkeypatch.setattr(qat.subprocess,'check_output',lambda *a,**k:'fixture-id')
@@ -214,7 +215,8 @@ def test_replicated_lanes_supply_more_sessions_than_tasks_with_separate_workspac
 
 
 @pytest.mark.parametrize('failed_cleanup', [False, True])
-def test_warmup_clock_keeps_workers_running_across_the_measurement_boundary(tmp_path, monkeypatch, failed_cleanup):
+@pytest.mark.parametrize('warmup', [120,480])
+def test_warmup_clock_keeps_workers_running_across_the_measurement_boundary(tmp_path, monkeypatch, failed_cleanup,warmup):
     from benchmarks.training_perf import inference_adk_metrics_10m as metrics
     durations = []
     class Collector:
@@ -233,13 +235,13 @@ def test_warmup_clock_keeps_workers_running_across_the_measurement_boundary(tmp_
     monkeypatch.setattr(metrics.time, 'monotonic', lambda: now[0])
     def campaign(selected, config, directory, worker, clock):
         assert clock() == 1000  # Campaign deadline includes warm-up; no worker restart.
-        now[0] += 720
-        summary = dict(measured_minutes=12, budget_exhausted=True)
+        now[0] += warmup+600
+        summary = dict(measured_minutes=(warmup+600)/60, budget_exhausted=True)
         if failed_cleanup:
             (directory / 'summary.json').write_text(json.dumps(summary))
             raise RuntimeError('worker deadline cleanup failed')
         return summary
-    args = (campaign, [], dict(minutes=12, port=8000, measurement_warmup_seconds=120), tmp_path, None, [])
+    args = (campaign, [], dict(minutes=(warmup+600)/60, port=8000, measurement_warmup_seconds=warmup), tmp_path, None, [])
     if failed_cleanup:
         with pytest.raises(RuntimeError, match='deadline cleanup failed'):
             metrics.observe_campaign(*args)
@@ -247,9 +249,9 @@ def test_warmup_clock_keeps_workers_running_across_the_measurement_boundary(tmp_
         metrics.observe_campaign(*args)
     window = json.loads((tmp_path / 'performance/window.json').read_text())
     assert window['campaign_start_monotonic'] == 1000
-    assert window['start_monotonic'] == 1120 and window['end_monotonic'] == 1720
-    assert window['measured_seconds'] == 600 and window['campaign_seconds'] == 720
-    assert durations == [780]
+    assert window['start_monotonic'] == 1000+warmup and window['end_monotonic'] == 1600+warmup
+    assert window['measured_seconds'] == 600 and window['campaign_seconds'] == 600+warmup
+    assert durations == [660+warmup]
     assert bool(window.get('campaign_error')) == failed_cleanup
 
 
