@@ -1603,16 +1603,23 @@ preserving the allocator's strict concurrency/API-error guard. The CPU view
 cases stay at depth1, except the separately recorded vmap case at depth4.
 The first replay diagnostic incorrectly counted only replay additions and
 failed its total-count assertion; its dependent build stopped before setup.
-The corrected version compares with the measured ordinary accumulation count.
-A sequenced gate reuses a successful build or retries only a proven missing
-prerequisite race. Replay/filter checks remain pending; no new CUDA/model
-performance or MFU qualification follows.
+The corrected replay proof measures55 native additions versus97 records with
+the cache modes, exactly42 extra records at depth3. Primitive filtering keeps55
+at depth1 in both cases, with exact gradients and all seven cache entries
+consumed. A sequenced gate fixes the missing-prerequisite admission race.
+After correcting a CLI source marker, both GPU architectures pass the original
+native-worker/raw-BF16/exception/checkpoint/cross-stream checks plus both cache
+modes, with4MiB private peaks and zero errors or final mappings. See
+`native_add_primitive_capability_closed_v1.json`. The same model worker is
+queued with only the new library argument; its original full numerical/state
+closure is still required before model timing.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
 process-wide BLAS preference on every exit and is restricted to a standalone
 single-worker component; it is not admitted for the concurrent training worker.
-Its CPU factory/restoration checks are queued. A conditional work calculation
+All seven CPU factory/restoration checks pass using the established isolated
+pytest runner; the first missing-pytest harness failure is retained. A conditional work calculation
 matches168 profile calls to twelve full2048-query prefixes per head group and
 global layer. If that attribution is correct, the family is already near the
 nominal BF16/F32 reference peak. This is not a hardware ceiling or a confirmed
