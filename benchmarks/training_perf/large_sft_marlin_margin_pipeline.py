@@ -89,6 +89,7 @@ def validate_results(plan,results):
         assert proof['active'] and proof['SM_count']==124 and proof['original_SM_count']==128
         assert proof['complete'] and proof['restored'] and proof['scratch_retired'] and not proof['failed']
         assert proof['scratch_bytes']==margin.candidate.SCRATCH*4 and proof['calls']==23040
+        assert proof['workspace_bytes']==2048 and proof['workspace_retired']
         assert proof['actual_input_FP64_rows']==16 and proof['all_output_columns_checked']
         expected={(m,n,k) for m in margin.candidate.ROWS for n,k in margin.candidate.SHAPES}
         assert len(proof['checked_cases'])==42 and {tuple(r['shape']) for r in proof['checked_cases']}==expected

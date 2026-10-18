@@ -44,9 +44,11 @@ class Binding:
         self.original=marlin.apply_gptq_marlin_linear;self.generation=cache.owner.generation
         self.groups={};self.checked=set();self.warmup=True
         self.temporary=torch.empty(candidate.SCRATCH,device=cache.owner.device,dtype=torch.float32)
+        self.locks=torch.zeros(128*4,device=cache.owner.device,dtype=torch.int32)
         self.stats=dict(active=True,physical_gpu=3,SM_count=124,original_SM_count=128,arithmetic_partition_changed=True,
             calls=0,checked_cases=[],complete=False,restored=False,failed=False,scratch_bytes=candidate.SCRATCH*4,
-            scratch_retired=False,actual_input_FP64_rows=16,all_output_columns_checked=True,full_model_or_quality_qualified=False)
+            scratch_retired=False,workspace_bytes=128*4*4,workspace_retired=False,
+            actual_input_FP64_rows=16,all_output_columns_checked=True,full_model_or_quality_qualified=False)
 
     def group(self,weight,scale):
         assert not self.cache.closed and not self.cache.failed and self.cache.owner.active
@@ -78,7 +80,7 @@ class Binding:
             assert self.warmup,'New numerical geometry first encountered after warmup'
             native=self.original(input,weight,weight_scale,weight_zp,workspace,wtype,n,k,
                 input_global_scale=input_global_scale,bias=bias,use_fp32_reduce=use_fp32_reduce,input_dtype=input_dtype).reshape(m,n)
-            default=self.adapter.run(torch,matrix,weight,weight_scale,workspace,output,self.temporary,128)
+            default=self.adapter.run(torch,matrix,weight,weight_scale,self.locks,output,self.temporary,128)
             if not torch.equal(default.view(torch.int16),native.view(torch.int16)):
                 from safetensors.torch import save_file
                 path=self.output/'first_SM_margin_actual_ABI_difference.safetensors'
@@ -86,7 +88,7 @@ class Binding:
                     native=native.detach().cpu().contiguous()),str(path))
                 self.stats['ABI_failure_tensors']=dict(path=str(path),sha256=base.sha(path))
                 raise AssertionError('Default128 ABI changed actual native output')
-            value=self.adapter.run(torch,matrix,weight,weight_scale,workspace,output,self.temporary,124)
+            value=self.adapter.run(torch,matrix,weight,weight_scale,self.locks,output,self.temporary,124)
             selected,reference=actual_reference(torch,matrix,weight,weight_scale,self.cache.indices,n=n,k=k)
             checks={name:metrics.metric(torch,actual.index_select(0,selected),reference)
                 for name,actual in (('native_FP64',native),('candidate_FP64',value))}
@@ -102,7 +104,7 @@ class Binding:
                 row['failure_tensors']=dict(path=str(path),sha256=base.sha(path))
                 raise AssertionError('Original actual-input FP64/excess/finite/outlier gate')
             self.checked.add(key);self.stats['complete']=len(self.checked)==42
-        else:value=self.adapter.run(torch,matrix,weight,weight_scale,workspace,output,self.temporary,124)
+        else:value=self.adapter.run(torch,matrix,weight,weight_scale,self.locks,output,self.temporary,124)
         self.stats['calls']+=1
         return value.reshape(*input.shape[:-1],n)
 
@@ -135,8 +137,8 @@ def binding(torch,marlin,policy,cache,*,rank,operation,output):
         assert marlin.apply_gptq_marlin_linear is observed
         guard.begin_measured_updates()
         torch.cuda.current_stream(3).synchronize()
-        marlin.apply_gptq_marlin_linear=guard.original;guard.temporary=None
-        guard.stats.update(restored=True,scratch_retired=True)
+        marlin.apply_gptq_marlin_linear=guard.original;guard.temporary=guard.locks=None
+        guard.stats.update(restored=True,scratch_retired=True,workspace_retired=True)
     except BaseException:
         guard.stats['failed']=True
         if marlin.apply_gptq_marlin_linear is observed:marlin.apply_gptq_marlin_linear=guard.original

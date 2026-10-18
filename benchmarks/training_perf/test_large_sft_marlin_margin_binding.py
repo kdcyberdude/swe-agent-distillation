@@ -1,3 +1,5 @@
+import ctypes
+import math
 from types import SimpleNamespace
 
 import pytest
@@ -70,3 +72,34 @@ def test_other_ranks_never_load_or_patch_private_adapter(rank,monkeypatch):
 def test_excluded_gpu_cannot_enter_binding():
     with pytest.raises(AssertionError):
         with worker.binding(None,None,None,None,rank=6,operation=None,output=None):pytest.fail('GPU6 entered binding')
+
+
+@pytest.mark.parametrize('public_locks',(128,512))
+def test_normal_native_workspace_never_reaches_private_adapter(public_locks):
+    class Tensor:
+        def __init__(self,shape,dtype,device=None):
+            self.shape=(shape,) if isinstance(shape,int) else tuple(shape);self.dtype=dtype
+            self.device=torch.device('cuda',3);self.is_cuda=True
+        def numel(self):return math.prod(self.shape)
+        def is_contiguous(self):return True
+        def data_ptr(self):return id(self)
+        def reshape(self,*shape):
+            if -1 in shape:shape=tuple(self.numel()//math.prod(s for s in shape if s!=-1) if s==-1 else s for s in shape)
+            return Tensor(shape,self.dtype)
+    cuda=SimpleNamespace(current_device=lambda:3,current_stream=lambda card:SimpleNamespace(cuda_stream=71))
+    fake=SimpleNamespace(cuda=cuda,empty=Tensor,zeros=Tensor,bfloat16=torch.bfloat16,float32=torch.float32,int32=torch.int32)
+    marlin=SimpleNamespace(apply_gptq_marlin_linear=object(),should_use_atomic_add_reduce=lambda *args:False)
+    cache=SimpleNamespace(closed=False,failed=False,owner=SimpleNamespace(active=True,generation=1,device=torch.device('cuda',3),native=SimpleNamespace()))
+    cache.owner.native._native_prepared=cache
+    adapter=object.__new__(worker.candidate.Adapter);calls=[];adapter.error=ctypes.create_string_buffer(64)
+    adapter.library=SimpleNamespace(margin_run=lambda *args:calls.append(args) or 0)
+    guard=worker.Binding(fake,marlin,None,cache,adapter,'/tmp')
+    guard.marlin_scalar=object();guard.checked={(468,16384,5376)}
+    guard.group=lambda weight,scale:dict(group_shape=(16384,5376))
+    original_workspace=Tensor(public_locks,torch.int32)
+    result=guard.apply(Tensor((1,468,5376),torch.bfloat16),Tensor((336,32768),torch.int32),
+        Tensor((168,16384),torch.bfloat16),Tensor(0,torch.int32),original_workspace,guard.marlin_scalar,
+        16384,5376,input_dtype=torch.bfloat16)
+    assert result.shape==(1,468,16384) and guard.stats['calls']==1
+    assert len(calls)==1 and calls[0][5]==guard.locks.data_ptr()!=original_workspace.data_ptr()
+    assert guard.locks.numel()==512 and guard.stats['workspace_bytes']==2048
