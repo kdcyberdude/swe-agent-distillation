@@ -5,10 +5,10 @@ from types import FunctionType,SimpleNamespace
 
 try:
     from . import large_sft_resident_transport_profile as parent
-    from . import large_sft_bounded_transport_capture as bounded
+    from . import large_sft_prepared_transport_capture as bounded
 except ImportError:
     import large_sft_resident_transport_profile as parent
-    import large_sft_bounded_transport_capture as bounded
+    import large_sft_prepared_transport_capture as bounded
 
 base=parent.base
 CARDS=(3,)
@@ -27,15 +27,26 @@ class Overlap(training.Overlap):
 
 def begin(scope):
     if scope['rank']==3 and scope['repetition']==1:
+        from vllm.model_executor.layers.quantization.utils import marlin_utils
+        scope={**scope,'marlin':marlin_utils,
+            'prepared_projection_groups':bounded.prepared_groups(scope['policy'],scope['weight_cache'])}
         capture=bounded.Capture(scope);scope['execution'].bounded_capture=capture;return capture
     return None
+
+
+def retain_failure(scope):
+    capture=scope.get('_transport_profile')
+    if capture is not None and not capture.restored:
+        if capture.marlin.apply_gptq_marlin_linear is capture.observed_apply and capture.native._native_forward is capture.original:
+            capture.restore()
+    parent.retain_failure(scope)
 
 
 _training=SimpleNamespace(**{**vars(training),'Overlap':Overlap})
 make_execution=FunctionType(parent.parent.make_execution.__code__,
     {**parent.parent.make_execution.__globals__,'training':_training},'make_execution')
 _worker=FunctionType(parent._worker.__code__,{**parent._worker.__globals__,
-    '_make_execution':make_execution,'_trace_begin':begin,'__doc__':__doc__},'rank_main')
+    '_make_execution':make_execution,'_trace_begin':begin,'_retain_failure_snapshot':retain_failure,'__doc__':__doc__},'rank_main')
 rank_main=FunctionType(parent.rank_main.__code__,{**parent.rank_main.__globals__,'_worker':_worker},'rank_main')
 
 
@@ -45,6 +56,7 @@ def validate_capture_proof(record):
     assert tested['sha256']==base.sha(bounded.__file__)
     assert proof['admitted_for_bounded_CPU_window_model_profile']
     assert proof['all14_native_outputs_exact'] and proof['all8_tagged_dispatches_and6_outside_window_kernels_accounted']
+    assert proof['actual_shared_apply_boundary_qualified']
     return proof
 
 
@@ -80,6 +92,7 @@ def validate_results(plan,results):
     report=validate(plan,results);trace=results[3]['transport_kernel_trace']
     assert trace['bounded_CPU_annotations'] and trace['CUDA_continuous_for_entire_capture']
     assert trace['CPU_annotation_windows']==8 and trace['native_calls_outside_CPU_windows']>0
+    assert trace['actual_apply_hook_restored'] and trace['native_forward_unmodified']
     return {**report,'CPU_annotation_document':DOCUMENT,'CPU_backward_packet_starts':list(STARTS),
         'shape_qualification_scope':'Only native calls inside eight CPU-annotated backward packets. CUDA outside the CPU window supplies NCCL/other-kernel activity, not full-update shape qualification.'}
 

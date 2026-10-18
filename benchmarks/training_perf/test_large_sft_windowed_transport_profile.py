@@ -24,8 +24,12 @@ def test_exact_eight_backward_packets_and_unchanged_operation_returns(monkeypatc
 
 
 def test_capture_only_attaches_to_actual_GPU3_measured_execution(monkeypatch):
+    import sys
     capture=object();monkeypatch.setattr(worker.bounded,'Capture',lambda scope:capture)
-    execution=SimpleNamespace();scope=dict(rank=3,repetition=1,execution=execution)
+    module='vllm.model_executor.layers.quantization.utils'
+    monkeypatch.setitem(sys.modules,module,SimpleNamespace(marlin_utils=object()))
+    monkeypatch.setattr(worker.bounded,'prepared_groups',lambda policy,cache:{})
+    execution=SimpleNamespace();scope=dict(rank=3,repetition=1,execution=execution,policy=object(),weight_cache=object())
     assert worker.begin(scope) is capture and execution.bounded_capture is capture
     for rank,repetition in ((1,1),(0,1),(3,0),(3,2)):
         assert worker.begin(dict(rank=rank,repetition=repetition)) is None
@@ -42,6 +46,7 @@ def test_actual_rank_keeps_native_update_source_and_root_owner_bindings():
     assert worker._worker.__code__ is worker.parent._worker.__code__
     assert worker._worker.__globals__['_trace_begin'] is worker.begin
     assert worker._worker.__globals__['_make_execution'] is worker.make_execution
+    assert worker._worker.__globals__['_retain_failure_snapshot'] is worker.retain_failure
     assert worker.make_execution.__globals__['training'].Overlap is worker.Overlap
     assert worker._worker.__globals__['_resident'] is worker.parent.parent.resident
     assert worker.rank_main.__code__ is worker.parent.rank_main.__code__
@@ -50,3 +55,14 @@ def test_actual_rank_keeps_native_update_source_and_root_owner_bindings():
 def test_ancestor_capture_pin_cannot_admit_unproven_collector(monkeypatch):
     monkeypatch.setattr(worker.parent.parent,'reference',lambda record:dict(tested_capture_source=dict(path='/tmp/another_capture.py',sha256='other')))
     with pytest.raises(AssertionError,match='another implementation'):worker.validate_capture_proof({})
+
+
+def test_failed_model_restores_only_owned_shared_apply_hook(monkeypatch):
+    calls=[];hook=object();original=object()
+    capture=SimpleNamespace(restored=False,marlin=SimpleNamespace(apply_gptq_marlin_linear=hook),
+        observed_apply=hook,native=SimpleNamespace(_native_forward=original),original=original,restore=lambda:calls.append('restore'))
+    monkeypatch.setattr(worker.parent,'retain_failure',lambda scope:calls.append('retain'))
+    worker.retain_failure(dict(_transport_profile=capture))
+    assert calls==['restore','retain']
+    calls.clear();capture.marlin.apply_gptq_marlin_linear=object()
+    worker.retain_failure(dict(_transport_profile=capture));assert calls==['retain']
