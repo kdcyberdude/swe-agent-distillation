@@ -1572,7 +1572,14 @@ reuse checks, with4MiB private peaks and zero final live mappings. See
 MFU evidence. `small_sft_native_add_cost_probe.py` retains the original native-add
 arithmetic and tests output allocation with native inputs and one compressed
 carry input separately; callback costs stay in the timing bracket. Its CPU
-entry/source-inverse checks pass; actual costs remain to be measured.
+entry/source-inverse checks pass. The first completed cost bracket preserves
+native bytes and FP32 caps, but its dense/sparse left-compressed comparisons
+also changed operand aliasing: controls read one tensor twice, while the
+candidate reads separate copies. Those combined effects cannot qualify a
+placement-only gain. See `native_add_cost_alias_audit_v1.json`.
+`small_sft_native_add_distinct_probe.py` corrects that control with separate
+left/right buffers on both sides of the comparison; the original arithmetic,
+sample counts, memory and numerical gates remain fixed.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
