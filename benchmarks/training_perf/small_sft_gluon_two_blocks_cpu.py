@@ -27,7 +27,8 @@ assert inverse==original
 before = "        row['eligible_for_GPU'] &= row['original_MMA_work_preserved']"
 after = before+'''
         actual_ptx=(output/f"sm{row['arch']}"/'forward.ptx').read_text()
-        assert re.search(r'\\.(?:maxntid|reqntid)\\s+128,\\s*1,\\s*1',actual_ptx)
+        from small_sft_ptx_launch import block_shape
+        assert block_shape(actual_ptx)==('reqntid',(128,1,1))
         row['threads_per_CTA']=128
         row['normalized_warp_MMA_per64query64keys']=row['static_MMA_sites']*4*2*2
         row['two_blocks_register_bytes_bound']=2*((row['registers']+7)//8*8)*128*4
