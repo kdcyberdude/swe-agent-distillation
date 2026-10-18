@@ -32,6 +32,7 @@ if __name__=='__main__':
     pool = torch.cuda.MemPool(allocation.allocator(),use_on_oom=False)
     pool_id = pool.id
     rows = []
+    callbacks = []
 
     def segments():return pool.snapshot(include_traces=False)
 
@@ -58,7 +59,7 @@ if __name__=='__main__':
                          pool_bytes_already_in_native=covered,physical_combined_upper_bytes=combined,
                          external=external,pool_segments=private))
         (args.output/'partial.json').write_text(json.dumps(dict(
-            completed_phase=phase,accounting=rows),indent=2)+'\n')
+            completed_phase=phase,accounting=rows,autograd_callbacks=callbacks),indent=2)+'\n')
 
     host = torch.arange(65536,dtype=torch.int32).to(torch.uint16).view(torch.bfloat16)
     fbits = torch.tensor([0,1,0x80000000,0x7f800000,0xff800000,0x7fc01234,
@@ -98,7 +99,6 @@ if __name__=='__main__':
     assert bool((copied==3.5).all()) and bool((replacement==7.).all())
     account('cross_stream_early_reference_drop')
 
-    callbacks = []
     class Twice(torch.autograd.Function):
         @staticmethod
         def forward(ctx,x,local_pool):
@@ -118,9 +118,13 @@ if __name__=='__main__':
     for explicit in (False,True):
         x = torch.ones(65536,device='cuda',requires_grad=True)
         y = Twice.apply(x,explicit)
-        with torch.cuda.use_mem_pool(pool):y.sum().backward()
+        # Test caller-only and callback-only routing independently. Recording
+        # the same pool twice, including from different threads, is forbidden.
+        with nullcontext() if explicit else torch.cuda.use_mem_pool(pool):
+            y.sum().backward()
         assert bool((x.grad==2).all())
         del x,y
+        account('autograd_callback_scope' if explicit else 'autograd_caller_scope')
     assert callbacks[1]['allocated_in_pool']
     account('autograd_worker_explicit_callback_routing')
     # Standard Torch storage ownership, rather than persistent scratch aliases,
