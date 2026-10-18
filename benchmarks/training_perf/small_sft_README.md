@@ -1658,9 +1658,20 @@ ambiguous source marker before compilation; the corrected marker addresses
 only key/value rows. Both offline targets then pass at254 registers, zero
 stack/spills and72KiB shared memory, separately counting64 QK plus64 PV MMA sites
 per32 keys. This excludes the duplicated QK work found in the earlier full-query
-N32 implementation. Two launch tests and both CLI checks pass; the original
-native–candidate–native primal timing gate is queued. See
-`gluon_shared_n32_CPU_closed_v2.json`.
+N32 implementation. Two launch tests and both CLI checks pass. The GPU screen
+passes native-difference, actual-JIT resource and memory checks, with raw gains
+of about1% on SM89 and3.7% on SM120. A seven-call projection is only5–14ms, below
+the original37.3ms benefit floor; this is not measured model savings. The strict
+CPU closure is queued. See `gluon_shared_n32_CPU_closed_v2.json` and
+`gluon_n32_cost_attribution_limits_v1.json`.
+
+`small_sft_gluon_shared_key_first.py` preserves M64N64 equations but stages each
+key fragment before its query operand. Both compile and preserve full matrix
+work, but spill/stack caps still fail; it stops before GPU timing. The distinct
+`small_sft_gluon_two_blocks.py` keeps full D512 and QK once, using M32N32W4 to
+test conditional capacity for two independent blocks. Its queued CPU gate
+requires original spill/shared-memory caps and2048 warp MMA instructions per
+64-query/64-key region. Capacity alone does not prove occupancy or speed.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
