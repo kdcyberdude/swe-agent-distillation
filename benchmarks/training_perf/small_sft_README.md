@@ -1622,8 +1622,21 @@ Before timing, a new bounded diagnostic uses the existing original worker with
 the pool active during both warmup and measurement. The primitive filter now
 supports those observer modes, so the workaround is unnecessary. This lets the
 same945 FP32 checks exercise candidate allocations, with both backward phases
-subject to the original error and combined memory caps. This check is queued;
-no new performance, quality or MFU result is qualified.
+subject to the original error and combined memory caps. This check passes all945
+same-input FP32 checks with the pool active, all400 finite replica states,
+exactly-once caches, eight stores, both phase memory caps and final cleanup.
+See `native_add_actual_closed_v4.json`. A fresh six-update control passes at
+3.66644 seconds/update. The allocator candidate's raw timing is3.68668 seconds;
+the strict paired readout must close before any performance decision. Neither
+diagnostic establishes a new quality or sustained MFU result.
+
+`small_sft_receiver_heads.py` separately tests four local heads per VJP batch
+on SM120, retaining SM89's four heads, query2048, all gradient products,
+per-head casts and compressed stores. Five CPU ownership/source/closure tests
+pass. The queued isolated dense/sparse retained-input screen compares complete
+VJPs against native before and after, including both arenas in the operation
+memory cap. A material component gain would still require full FP32 gates,
+unaligned document geometry and the original model memory/time checks.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
