@@ -1645,17 +1645,22 @@ heads and one receiver head. It halves the number of FP32 prefix updates while
 adding5.879% padded dense work on the retained32212-token capture. Five CPU
 factory/source/product/coverage checks pass. The four-case component passes
 native-difference and12GiB combined-memory checks, but raw VJP timing regresses
-3.56–7.26% across both architectures and dense/sparse inputs. The strict source
-and timing closure is queued; no model or FP32 evaluation is admitted.
+3.56–7.26% across both architectures and dense/sparse inputs. The strict readout
+verifies450 source archives and all four failures of the benefit gate; no model
+or FP32 evaluation is admitted. See `query4096_closed_v1.json`.
 
 `small_sft_gluon_shared_n32.py` prepares one offline resource hypothesis with
 shared M64 queries, N32 key tiles and QK4x2/PV1x8 warps. Retained IR and PTX
 place shared-query loads inside the key loop, so this experiment does not rely
 on a hoisting claim. Smaller operands may reduce register replication, at the
-cost of twice as many online-softmax steps. Before GPU timing, the queued CPU
-gate requires the original spill/stack/shared-memory bounds and separately
-counts64 QK plus64 PV MMA sites per32 keys. This excludes the duplicated QK
-work found in the earlier full-query N32 implementation.
+cost of twice as many online-softmax steps. Its first CPU attempt stops on an
+ambiguous source marker before compilation; the corrected marker addresses
+only key/value rows. Both offline targets then pass at254 registers, zero
+stack/spills and72KiB shared memory, separately counting64 QK plus64 PV MMA sites
+per32 keys. This excludes the duplicated QK work found in the earlier full-query
+N32 implementation. Two launch tests and both CLI checks pass; the original
+native–candidate–native primal timing gate is queued. See
+`gluon_shared_n32_CPU_closed_v2.json`.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the

@@ -11,8 +11,8 @@ original = parent.source()
 edits = [
     ('gl.NVMMADistributedLayout([2,0],[2,4],[16,8])',
      'gl.NVMMADistributedLayout([2,0],[4,2],[16,8])',3),
-    ('gl.arange(0,64,layout=gl.SliceLayout(1,load))',
-     'gl.arange(0,32,layout=gl.SliceLayout(1,load))',2),
+    ('keys = start+gl.arange(0,64,layout=gl.SliceLayout(1,load))',
+     'keys = start+gl.arange(0,32,layout=gl.SliceLayout(1,load))',2),
     ('columns = gl.arange(0,64,layout=gl.SliceLayout(0,mma))',
      'columns = gl.arange(0,32,layout=gl.SliceLayout(0,mma))',1),
     ('for start in range(0,gl.minimum(T,(block+1)*64),64):',
