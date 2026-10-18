@@ -35,3 +35,28 @@ def test_no_resource_or_training_recipe_changes_pass_before_operation_proof(monk
     monkeypatch.setattr(worker.parent,'reference',lambda record:control)
     plan={**control,'SM_margin_control_plan':{},'SM_margin_operation':{},field:value}
     with pytest.raises(AssertionError,match='Unapproved recipe or resource change'):worker.validate_plan(plan)
+
+
+def valid_plan(monkeypatch):
+    control=dict(updates=2,job_label='old',artifact_directory='/tmp/old')
+    proof=dict(all42_fixed_FP64_and_semantic_cases_passed=True,missing_group_geometries_cost_passed=True,
+        tested_adapter_source_sha256='hash',tested_binding_geometry_CPP_sha256='hash',
+        tested_adapter_library_sha256='hash',tested_vllm_library_sha256='hash',adapter_library='adapter.so',vllm_library='vllm.so')
+    control_ref=object()
+    monkeypatch.setattr(worker.parent,'reference',lambda record:control if record is control_ref else proof)
+    monkeypatch.setattr(worker.base,'sha',lambda path:'hash')
+    return {**control,'job_label':'new','artifact_directory':'/tmp/new','SM_margin_control_plan':control_ref,'SM_margin_operation':{}}
+
+
+def test_verified_checkpoint_identity_is_forwarded_to_actual_rank_worker(monkeypatch):
+    plan=valid_plan(monkeypatch);verified=object();received=[]
+    monkeypatch.setattr(worker.parent,'validate_plan',lambda core:received.append(core) or {**core,'_checkpoint_identity_verified':verified})
+    result=worker.validate_plan(plan)
+    assert result['_checkpoint_identity_verified'] is verified
+    assert received==[worker.core_plan(plan)] and worker.EXTRA.isdisjoint(received[0])
+
+
+def test_artifact_directory_must_match_new_label_before_delegation(monkeypatch):
+    plan=valid_plan(monkeypatch);plan['artifact_directory']='/tmp/old'
+    monkeypatch.setattr(worker.parent,'validate_plan',lambda core:pytest.fail('Mismatched artifact directory delegated'))
+    with pytest.raises(AssertionError,match='Per-run artifact directory required'):worker.validate_plan(plan)

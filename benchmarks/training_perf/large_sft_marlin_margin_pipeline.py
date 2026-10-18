@@ -28,14 +28,15 @@ def validate_plan(plan):
     allowed=METADATA|EXTRA
     assert set(plan)-set(control)<=allowed
     assert all(plan.get(k)==value for k,value in control.items() if k not in allowed),'Unapproved recipe or resource change'
-    parent.validate_plan(core_plan(plan))
+    assert Path(plan['artifact_directory']).name==plan['job_label'],'Per-run artifact directory required'
+    checked=parent.validate_plan(core_plan(plan))
     proof=parent.reference(plan['SM_margin_operation'])
     assert proof['all42_fixed_FP64_and_semantic_cases_passed'] and proof['missing_group_geometries_cost_passed']
     assert proof['tested_adapter_source_sha256']==base.sha(margin.candidate.__file__)
     assert proof['tested_binding_geometry_CPP_sha256']==base.sha(Path(margin.candidate.__file__).with_suffix('.cpp'))
     assert proof['tested_adapter_library_sha256']==base.sha(proof['adapter_library'])
     assert proof['tested_vllm_library_sha256']==base.sha(proof['vllm_library'])
-    return plan
+    return {**plan,'_checkpoint_identity_verified':checked['_checkpoint_identity_verified']}
 
 
 SEAMS=[
