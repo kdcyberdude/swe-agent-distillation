@@ -1544,13 +1544,43 @@ teardown are retained in `compressed_pool_actual_failed_v1.json`. A successor
 releases inactive native forward cache before backward and drops each phase
 pool handle afterward; surviving tensors retain their mappings. Both release
 costs remain in backward timing, and the4GiB pool and23/30GiB combined caps
-are unchanged. This successor is not yet model-qualified.
+are unchanged. That successor also failed during its first warmup backward.
+Source allocation warnings preceded private-pool OOMs on all six ranks;
+cleanup inventory assertions prevented complete final accounting. No update
+completed. See `compressed_pool_actual_failed_v2.json`; this route stops before
+model timing without widening the original limits.
+
+The retained trace audit assigns89.63ms of source2's123.44ms full-hidden BF16
+addition activity to the backward worker, and52.55ms of receiver0's72.27ms.
+Exact grids,128-thread blocks, counts and clipped durations reconcile to the
+original geometry. Both earlier parser failures remain preserved. This is a
+local activity budget, not a critical-path saving; see
+`hidden_add_launch_phase_audit_v3.json`.
+
+`small_sft_native_add_observer.py` tests native operation callbacks while
+preserving engine storage reuse. The first build mismatched Torch's release
+ABI; the corrected CPU proof preserves both stealable and retained branch sums,
+exact addition counts, filtering, native exception unwinding and callback
+removal. `small_sft_native_add_pool.py` then builds a selective out-of-place
+BF16-add allocator scope using the existing pool's thread-filtered native API.
+Its CPU build, source inverse, configuration guards and CPU-device exclusion
+pass without initializing CUDA. GPU worker, lifetime and cleanup qualification
+remain separate; this provides no model timing or MFU evidence.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
 and both no-CUDA compilations passed, with the full BF16/F32 work ledger.
 Both targets exceeded the original spill/stack caps, so this version stops
 before GPU evaluation; see `gluon_native_PV_CPU_closed_v1.json`.
+
+`small_sft_gluon_shared_native_pv.py` combines shared M32 queries with the native
+PV layout. Both CPU launch/resource gates pass and the full32K GPU bracket is
+byte-identical to native Y/LSE, but costs about17% more on SM120 and23% more on
+SM89. The unchanged event/wall cost gates reject both; see
+`gluon_shared_native_PV_GPU_closed_v1.json`. One native64-row combination tests
+the doubled-CTA hypothesis with the same shared Q and corrected PV layout.
+It compiles the full256 MMA sites but exceeds both original spill/stack limits,
+so receives no GPU run; see `gluon_shared_native_rows_CPU_closed_v1.json`.
 
 `small_sft_flashinfer_forward.py` adapts the pinned installed FlashInfer
 FA2 D512 primal, preserving BF16 Q/K/V/output, F32 accumulation, causal scale1,

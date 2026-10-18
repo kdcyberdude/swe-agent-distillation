@@ -119,7 +119,8 @@ if __name__=='__main__':
     root = Path(torch.__file__).parent
     cpp, library = args.output/'observer.cpp', args.output/'observer.so'
     cpp.write_text(SOURCE)
-    command = ['c++','-std=c++17','-shared','-fPIC','-O2',
+    assert torch.version.debug is False
+    command = ['c++','-std=c++17','-shared','-fPIC','-O2','-DNDEBUG',
         '-D_GLIBCXX_USE_CXX11_ABI='+str(int(torch.compiled_with_cxx11_abi())),
         '-I'+str(root/'include'), str(cpp), '-o', str(library),
         '-L'+str(root/'lib'), '-Wl,-rpath,'+str(root/'lib'), '-ltorch_cpu','-lc10']
@@ -143,7 +144,7 @@ if __name__=='__main__':
         finally:
             assert native.native_add_observer_disable()==0
         counts = stats()
-        assert observed==before and counts[3]==counts[4]==2
+        assert observed==before and counts[3]==counts[4]==2, (retain,before,observed,counts)
         assert counts[5]==counts[7]==0 and counts[6]==1
         graph(torch, retain=retain)
         assert stats()==counts
@@ -165,6 +166,7 @@ if __name__=='__main__':
     assert not torch.cuda.is_initialized()
     result = dict(passed=True, rows=rows, exception_counters=counts,
         build_command=command, torch=torch.__version__, torch_git=torch.version.git_version,
+        torch_debug=torch.version.debug,
         source_sha256=hashlib.sha256(SOURCE.encode()).hexdigest(),
         library_sha256=hashlib.sha256(library.read_bytes()).hexdigest(),
         scope='CPU native callback feasibility only: independent engine sums, native branch-storage reuse, exact shape/dtype filtering, callback removal and native exception unwinding. No dispatch mode, replacement autograd node, CUDA allocation, timing, model or MFU qualification.')
