@@ -77,7 +77,15 @@ def main():
     from vllm import _custom_ops as ops
     from vllm.model_executor.layers.quantization.utils import marlin_utils as marlin
     from vllm.scalar_type import scalar_types
+    import pynvml as nv
+    nv.nvmlInit();handle=nv.nvmlDeviceGetHandleByUUID(plan['GPU_UUIDs'][card])
+    def hardware():
+        return dict(sm_clock_mhz=nv.nvmlDeviceGetClockInfo(handle,nv.NVML_CLOCK_SM),
+            temperature_C=nv.nvmlDeviceGetTemperature(handle,nv.NVML_TEMPERATURE_GPU),
+            board_power_mW=nv.nvmlDeviceGetPowerUsage(handle))
     blocker=torch.cuda.Stream(device=card);assert blocker.cuda_stream!=torch.cuda.current_stream().cuda_stream
+    with torch.cuda.stream(blocker):torch.cuda._sleep(1)
+    torch.cuda.synchronize(card)
     args.output.mkdir(parents=True,exist_ok=False)
     report=dict(complete=False,passed=False,cases=[],physical_gpu=card,runtime_uuid=str(props.uuid),SMs=props.multi_processor_count,
         actual_SFT_FLOPs_credited=0,NCCL_executed=False,arithmetic_changed=False,scope=__doc__,source_sha256=plan['source_sha256'])
@@ -105,9 +113,12 @@ def main():
             rows=[]
             for repetition in range(12):
                 for blocked in ((False,True) if repetition%2==0 else (True,False)):
+                    before=hardware()
                     actual,ms,witness=measure(torch,operation,blocker,blocked,plan['sleep_cycles'])
+                    after=hardware()
                     assert torch.equal(actual.view(torch.int16),reference.view(torch.int16)) and bool(torch.isfinite(actual).all())
-                    rows.append(dict(repetition=repetition,blocked=blocked,milliseconds=ms,finite_holder_window=witness,all_output_bytes_exact=True));del actual
+                    rows.append(dict(repetition=repetition,blocked=blocked,milliseconds=ms,finite_holder_window=witness,
+                        hardware_before=before,hardware_after=after,all_output_bytes_exact=True));del actual
             case=dict(name=label,shape=[1024,columns,inner],rows=rows,all24_outputs_exact=True)
             if label=='gate':
                 with torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,torch.profiler.ProfilerActivity.CUDA],record_shapes=False,profile_memory=False,with_stack=False) as capture:
@@ -123,7 +134,7 @@ def main():
     except BaseException as error:
         report['error']=dict(type=type(error).__name__,message=str(error));raise
     finally:
-        signal.alarm(0);publish()
+        signal.alarm(0);publish();nv.nvmlShutdown()
 
 
 if __name__=='__main__':main()
