@@ -1643,9 +1643,19 @@ see `receiver_heads_closed_v1.json`.
 `small_sft_query4096.py` tests a different tradeoff: query4096 with two source
 heads and one receiver head. It halves the number of FP32 prefix updates while
 adding5.879% padded dense work on the retained32212-token capture. Five CPU
-factory/source/product/coverage checks pass. The queued four-case component
-compares both architectures and dense/sparse inputs with the same numerical,
-event/wall and12GiB combined operation-memory gates. No model gain is assumed.
+factory/source/product/coverage checks pass. The four-case component passes
+native-difference and12GiB combined-memory checks, but raw VJP timing regresses
+3.56–7.26% across both architectures and dense/sparse inputs. The strict source
+and timing closure is queued; no model or FP32 evaluation is admitted.
+
+`small_sft_gluon_shared_n32.py` prepares one offline resource hypothesis with
+shared M64 queries, N32 key tiles and QK4x2/PV1x8 warps. Retained IR and PTX
+place shared-query loads inside the key loop, so this experiment does not rely
+on a hoisting claim. Smaller operands may reduce register replication, at the
+cost of twice as many online-softmax steps. Before GPU timing, the queued CPU
+gate requires the original spill/stack/shared-memory bounds and separately
+counts64 QK plus64 PV MMA sites per32 keys. This excludes the duplicated QK
+work found in the earlier full-query N32 implementation.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
