@@ -1521,6 +1521,31 @@ NCCL waits are not additive critical-path savings. See
 `compressed_MLP_scratch_kernel_geometry_v1.json`; the final geometry wrapper
 failure and its read-only completion receipt are preserved.
 
+`small_sft_compressed_pool.py` supplies a private Torch MemPool backed by
+verified lossless CUDA compression. Both architectures passed all65536 BF16
+bit patterns, F32 payloads, views, cross-stream lifetimes, pool-handle deletion
+and zero-leak accounting. The default caller scope misses backward workers.
+With documented caller-thread backward, repeated independent engine sums,
+nonreentrant checkpoint replay and exception restoration passed on both cards;
+see `compressed_pool_capability_closed_v2.json` and
+`compressed_pool_backward_coverage_closed_v1.json`.
+
+The controlled retained-operand add screen was byte-identical to native.
+Sparse additions saved78–81%; dense additions were unchanged and mixed inputs
+improved only on SM89. These component timings have no layer-count or MFU
+projection; see `compressed_pool_add_cost_closed_v1.json`. The backward-only
+model wrapper passed three CPU regressions and the complete no-CUDA worker
+CLI. Its separate actual-update diagnostic must retain the original combined
+memory,945 FP32 and400-state replica gates before any timing promotion.
+The first attempt failed on all three source ranks during the first backward:
+external scratch reported CUDA allocation failure while the private pool held
+about3GiB with zero rejections. Its partial inventories and verified early
+teardown are retained in `compressed_pool_actual_failed_v1.json`. A successor
+releases inactive native forward cache before backward and drops each phase
+pool handle afterward; surviving tensors retain their mappings. Both release
+costs remain in backward timing, and the4GiB pool and23/30GiB combined caps
+are unchanged. This successor is not yet model-qualified.
+
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
 and both no-CUDA compilations passed, with the full BF16/F32 work ledger.
