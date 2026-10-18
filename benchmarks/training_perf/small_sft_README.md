@@ -1610,9 +1610,20 @@ consumed. A sequenced gate fixes the missing-prerequisite admission race.
 After correcting a CLI source marker, both GPU architectures pass the original
 native-worker/raw-BF16/exception/checkpoint/cross-stream checks plus both cache
 modes, with4MiB private peaks and zero errors or final mappings. See
-`native_add_primitive_capability_closed_v1.json`. The same model worker is
-queued with only the new library argument; its original full numerical/state
-closure is still required before model timing.
+`native_add_primitive_capability_closed_v1.json`. The retried model completes a
+genuine update with140 selected/closed additions and zero callback errors on
+every rank; all final private mappings are released. Its CPU readout passes
+the400 finite, identical replica states, source/cache/PLE/eight-store and memory
+gates. The945 FP32 checks are warmup evidence: this version deliberately leaves
+the pool inactive during warmup. Reduced-gradient hashes differ from warmup and
+the retained control; that alone does not establish an error. See
+`native_add_actual_execution_phase_audit_v3.json`.
+Before timing, a new bounded diagnostic uses the existing original worker with
+the pool active during both warmup and measurement. The primitive filter now
+supports those observer modes, so the workaround is unnecessary. This lets the
+same945 FP32 checks exercise candidate allocations, with both backward phases
+subject to the original error and combined memory caps. This check is queued;
+no new performance, quality or MFU result is qualified.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
