@@ -47,7 +47,9 @@ def codec_identity(module, plan):
 
 
 def logical_bytes(torch, buffer):
-    view = torch.from_dlpack(buffer).view(torch.uint8).reshape(-1)
+    # Use the CUDA array interface explicitly. This nvCOMP build can export a
+    # different pointer/extent through DLPack after resizing compressed output.
+    view = torch.as_tensor(buffer).view(torch.uint8).reshape(-1)
     logical = buffer.size*buffer.item_size
     pointer = buffer.__cuda_array_interface__['data'][0]
     assert view.data_ptr() == pointer and 0 < logical <= view.numel()
@@ -164,7 +166,7 @@ def run(plan, output):
                     views = [pair[0] for pair in exported]
                     extents = [dict(shape=list(buffer.shape), item_size=buffer.item_size,
                         size=buffer.size, buffer_size=buffer.buffer_size, capacity=buffer.capacity,
-                        dlpack_view_bytes=pair[1]) for pair, buffer in zip(exported, buffers)]
+                        array_interface_view_bytes=pair[1]) for pair, buffer in zip(exported, buffers)]
                     return dict(buffers=[view.clone() for view in views],
                         original_exported_extent_bytes=sum(pair[1] for pair in exported),
                         native_array_extents=extents,
