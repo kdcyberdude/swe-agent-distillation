@@ -5,6 +5,7 @@ import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 
@@ -25,8 +26,9 @@ def offline(output):
     from small_sft_flashinfer_single_vo import rewrite
     installed=Path(flashinfer.__file__).parent/'data/include/flashinfer/attention/prefill.cuh'
     before=installed.read_bytes()
+    # Retain the header's relative include tree in the private artifact copy.
+    shutil.copytree(installed.parents[2],output/'include')
     header=output/'include/flashinfer/attention/prefill.cuh'
-    header.parent.mkdir(parents=True)
     header.write_text(rewrite(before.decode()))
     assert installed.read_bytes()==before
     spec.extra_include_dirs=[output/'include',*(spec.extra_include_dirs or [])]

@@ -1527,6 +1527,26 @@ and both no-CUDA compilations passed, with the full BF16/F32 work ledger.
 Both targets exceeded the original spill/stack caps, so this version stops
 before GPU evaluation; see `gluon_native_PV_CPU_closed_v1.json`.
 
+`small_sft_flashinfer_forward.py` adapts the pinned installed FlashInfer
+FA2 D512 primal, preserving BF16 Q/K/V/output, F32 accumulation, causal scale1,
+shared K/V strides and natural-log LSE for the unchanged backward. Four CPU
+adapter checks and both probe/controller CLIs passed. The stock single-prefill
+path uses a512-byte addressable accumulator frame and repeats QK across two
+output halves; its original resource gate failed, so it received no GPU run.
+
+`small_sft_flashinfer_single_vo.py` privately enables the existing BF16 VO-split
+helpers for single requests with two paired guards. Three regressions verify
+unchanged helper bodies, inverse source mapping and stale-guard rejection.
+The installed package remains intact. After a retained missing-relative-include
+failure, the corrected private build passed both targets: registers236/250,
+zero stack/local storage and conservative total shared-memory bounds70144/
+71168 bytes, within the original limits. The full32212-token seven-sample
+before/candidate/after bracket nevertheless measured about15% slower on SM120
+and13% slower on SM89. This route stops before full FP32, model or quality
+qualification. Raw results and strict cost readout are retained under
+`flashinfer-single-VO-GPU-v1/` and `flashinfer_single_VO_GPU_closed_v1.json`.
+Compiler resources alone do not establish throughput.
+
 The user-authorized checkpoint cleanup removed48 adapter/Adam binaries from
 eight completed rejected candidate/verification cohorts, totaling1,544,641,920
 logical bytes. Six guard regressions passed before the exact SHA256 deletion
