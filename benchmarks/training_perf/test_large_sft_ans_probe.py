@@ -1,6 +1,8 @@
 import pytest
 
-from benchmarks.training_perf.large_sft_ans_probe import validate
+from types import SimpleNamespace
+
+from benchmarks.training_perf.large_sft_ans_probe import codec_identity, validate
 
 
 def test_screen_rejects_unbounded_resources_and_changed_inputs():
@@ -15,3 +17,18 @@ def test_screen_rejects_unbounded_resources_and_changed_inputs():
                    dict(cases=[dict(rows=1024, gate_up={}, down={})]*3)):
         with pytest.raises(AssertionError):
             validate({**plan, **change})
+
+
+def test_codec_identity_uses_pinned_distribution_build_and_local_module(tmp_path):
+    directory = tmp_path/'codec'
+    directory.mkdir()
+    metadata = directory/'nvidia_nvcomp_cu13-6.0.0.12.dist-info'
+    metadata.mkdir()
+    (metadata/'METADATA').write_text('Name: nvidia-nvcomp-cu13\nVersion: 6.0.0.12\n')
+    module = SimpleNamespace(__file__=str(directory/'module.py'), __version__='6.0.0')
+    plan = dict(codec_directory=str(directory), nvcomp_version='6.0.0.12')
+    assert codec_identity(module, plan) == dict(nvcomp_version='6.0.0.12', nvcomp_binary_version='6.0.0')
+    with pytest.raises(AssertionError):
+        codec_identity(module, {**plan, 'nvcomp_version':'6.0.0.13'})
+    with pytest.raises(AssertionError):
+        codec_identity(SimpleNamespace(__file__=str(tmp_path/'foreign.py')), plan)

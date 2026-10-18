@@ -7,6 +7,7 @@ operation probe does not implement a cache or earn useful SFT work.
 import argparse
 import gc
 import hashlib
+import importlib.metadata
 import json
 import os
 from pathlib import Path
@@ -35,6 +36,16 @@ def write(path, report):
     path.write_text(json.dumps(report, indent=2, allow_nan=False)+'\n')
 
 
+def codec_identity(module, plan):
+    directory = Path(plan['codec_directory']).resolve()
+    assert Path(module.__file__).resolve().is_relative_to(directory)
+    metadata = list(directory.glob('nvidia_nvcomp_cu13-*.dist-info'))
+    assert len(metadata) == 1
+    version = importlib.metadata.Distribution.at(metadata[0]).version
+    assert version == plan['nvcomp_version']
+    return dict(nvcomp_version=version, nvcomp_binary_version=module.__version__)
+
+
 def run(plan, output):
     import torch
     from safetensors import safe_open
@@ -46,12 +57,12 @@ def run(plan, output):
     assert os.environ['CUDA_VISIBLE_DEVICES'].split(',') == plan['GPU_UUIDs']
     sys.path.insert(0, plan['codec_directory'])
     from nvidia import nvcomp
-    assert nvcomp.__version__ == plan['nvcomp_version']
+    identity = codec_identity(nvcomp, plan)
     signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(TimeoutError('180s ANS screen')))
     signal.alarm(plan['worker_seconds'])
     output.mkdir(parents=True, exist_ok=True)
     report = dict(schema='large_sft_lossless_ANS_operation_v1', complete=False,
-        nvcomp_version=nvcomp.__version__, nvcomp_CUDA_version=nvcomp.__cuda_version__,
+        **identity, nvcomp_CUDA_version=nvcomp.__cuda_version__,
         torch_version=torch.__version__, scope=__doc__, records=[], all_word_controls=[],
         actual_SFT_FLOPs_credited=0, cache_implemented=False, MFU_qualified=False,
         training_quality_qualified=False, full_model_memory_admitted=False)
