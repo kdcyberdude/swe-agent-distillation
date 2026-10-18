@@ -71,6 +71,9 @@ def main():
     for _ in range(3):check()
     torch.cuda.synchronize(3);proof=capture.finish();signal.alarm(0)
     assert native._native_forward is operation and proof['bytes']<8*2**20
+    peak=torch.cuda.max_memory_reserved(3);assert peak<=2**30
+    base.write(args.output/'GPU_checks.json',dict(all14_native_outputs_exact=True,
+        trace=proof,peak_GPU_reserved_bytes=peak,native_forward_restored=True))
     parsed=analysis.analyze(base.read(proof['path']),3,range(20,21),8)
     assert parsed['CUDA_Marlin_kernels']==14 and parsed['native_CPU_dispatches']==8
     assert parsed['matched_CUDA_Marlin_kernels']==8 and len(parsed['unmatched_CUDA_Marlin_kernels'])==6
@@ -78,7 +81,7 @@ def main():
     report=dict(complete=True,passed=True,all14_native_outputs_exact=True,
         all8_tagged_dispatches_and6_outside_window_kernels_accounted=True,trace=proof,
         parsed={k:parsed[k] for k in ('CUDA_Marlin_kernels','native_CPU_dispatches','matched_CUDA_Marlin_kernels','native_annotations_without_CPU_dispatch')},
-        peak_GPU_reserved_bytes=torch.cuda.max_memory_reserved(3),actual_SFT_FLOPs_credited=0,model_profile_admitted=False,MFU_qualified=False)
+        peak_GPU_reserved_bytes=peak,actual_SFT_FLOPs_credited=0,model_profile_admitted=False,MFU_qualified=False)
     assert report['peak_GPU_reserved_bytes']<=2**30;base.write(args.output/'result.json',report)
 
 

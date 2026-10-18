@@ -13,6 +13,7 @@ def trace():
     events=[cpu(label,1,3,101),cpu('_C::marlin_gemm',2,1,1),cpu(label,5,3,102),cpu('_C::marlin_gemm',6,1,2),
         kernel('void marlin::Marlin<test>()',10,10,1,7,256,255),kernel('void marlin::Marlin<test>()',30,5,2,7,256,255),
         kernel('ncclDevKernel_SendRecv',8,20,10,9,512,20)]
+    events[0]['cat']=events[2]['cat']='user_annotation'
     events.extend(dict(ph='X',cat='gpu_memcpy',name='Memcpy',ts=first,dur=last-first,args={'device':3,'stream':10})
         for first,last in ((9,12),(11,13),(17,21)))
     return dict(deviceProperties=[dict(id=3,name='mock4090',numSms=128,regsPerMultiprocessor=65536)],traceEvents=events)
@@ -79,3 +80,18 @@ def test_activity_budget_exposes_other_kernels_without_counting_overlaps_twice()
     assert budget['kernel_and_memcpy_union_seconds']==pytest.approx(25e-6)
     assert budget['summed_kernel_seconds_overlaps_are_not_additive']==pytest.approx(35e-6)
     assert budget['top_non_NCCL_launch_strata'][0]['calls']==2
+
+
+def test_gpu_mirror_annotations_do_not_double_cpu_shape_receipt():
+    value=trace()
+    mirrors=[{**value['traceEvents'][i],'cat':'gpu_user_annotation','pid':3,'tid':7} for i in (0,2)]
+    value['traceEvents'].extend(mirrors)
+    result=worker.analyze(value,3,range(21,29),2)
+    assert result['native_annotation_calls']==result['matched_CUDA_Marlin_kernels']==2
+    assert result['native_annotations_without_CPU_dispatch']==0
+
+
+def test_label_like_cpu_operators_are_not_user_annotations():
+    value=trace();value['traceEvents'].append({**value['traceEvents'][0],'cat':'cpu_op'})
+    result=worker.analyze(value,3,range(21,29),2)
+    assert result['native_annotation_calls']==2 and result['all_Marlin_shapes_correlated']

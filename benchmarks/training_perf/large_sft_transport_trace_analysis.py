@@ -77,6 +77,7 @@ def analyze(trace,rank,layers,expected_annotations=None):
     assert kernels and all(row['args']['device']==rank for row in kernels),'Foreign device in rank trace'
     annotations=defaultdict(list);annotation_count=0
     for row in events:
+        if row.get('cat')!='user_annotation':continue
         match=LABEL.fullmatch(row.get('name',''))
         if not match:continue
         layer,m,n,k=map(int,match.groups()[:4]);stem=match.group(5)
