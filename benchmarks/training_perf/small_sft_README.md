@@ -1580,6 +1580,21 @@ placement-only gain. See `native_add_cost_alias_audit_v1.json`.
 `small_sft_native_add_distinct_probe.py` corrects that control with separate
 left/right buffers on both sides of the comparison; the original arithmetic,
 sample counts, memory and numerical gates remain fixed.
+The corrected four brackets pass native bytes, FP32 and cleanup gates. Sparse
+additions improve about37% on SM120 and35–67% on SM89 depending on input
+placement; dense/mixed cases stay within1%. See
+`native_add_distinct_closed_v1.json`. This remains a primitive result.
+
+The first selective model check completes its warmup backward with about0.4GiB
+private storage and zero allocator OOM/retry, but the callback error gate stops
+all ranks before Adam. CPU reproduction confirms that the existing warmup FLOP
+observer nests native addition records; ordinary execution has depth1.
+`small_sft_native_add_model_warm.py` leaves that original instrumented warmup on
+native allocation, then selects output storage only for uninstrumented measured
+backward. Eleven CPU regressions and its complete CLI pass. Pool setup remains
+inside the first measured update, with unchanged zero-error and original
+numerical/memory gates. The retried actual-model diagnostic remains unqualified
+until the full945-check/400-state closure passes.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
