@@ -35,6 +35,44 @@ has threshold16,000 after eight automatic1,000-token backoffs from24,000, with
 32 successful summaries since the latest backoff. The combined ceiling remains
 32,768. These cumulative counters do not qualify V91's interrupted window.
 
+## Latest short screen and command
+
+[V101](runs_mmap_ledger_local2d_setup8_w240_m120_v101/20261018T025523Z-ee24d79f/closed_audit.json)
+closed successfully after240s warm-up and120s measured at batch128 per GPU.
+All187 source pins, six mmap observer headers and six-board hardware/power
+coverage passed. It completed80 measured summaries with zero task/context
+errors; the learned threshold stayed16,000 under the32,768 ceiling.
+
+| Measurement | Result |
+| --- | ---: |
+| Useful BF16-reference MFU, all observed steps | 18.5282–18.5447% |
+| Uncached prefill, all observed steps | 30,524.99 tokens/s |
+| Sampled output, including ongoing calls | 11,267.69 tokens/s |
+| Output from calls completed within the interval | 5,806.77 tokens/s |
+| Mean six-board power | 2,058.26 W |
+| Board energy over120s | 246.99 kJ |
+| Aggregate DRAM read/write | 2,279.87 /227.12 GB/s |
+
+This is a provisional short screen. Storage recovery, compaction and dynamic
+trajectories differ from V87, so it does not isolate a logging-only speedup.
+It establishes neither600-second performance nor unchanged task accuracy.
+The actual submission command was:
+
+```sh
+uv run --no-project --python benchmarks/.venv/bin/python python \
+  benchmarks/training_perf/gpu_queue.py enqueue \
+  benchmarks/inference_records/performance/e2b_qat_20261017/preparation/mmap_ledger_local2d_setup8_w240_m120_v101/job.json
+```
+
+V115 is queued as the next bounded screen: native GPU-ngram4 with the validated
+committed-position observer and mmap storage, retaining original sampling,
+QAT/BF16,32K,local2D/global-native attention,setup8,B128x6 andAPI6. Its selected
+observer source is explicitly pinned; the existing measurement source guard
+continues to apply. The native request validator rejects unsupported
+`min_p`/`logit_bias` values; no redundant guard was added. Relevant CPU checks
+pass60 cases. HTTP/CUDAgraph compatibility, real sampling and throughput remain
+pending, with no speculative quality or50% MFU claim.
+
 The fixed-batch run `20261017T123348Z-2e715187` completed a 600-second
 measurement on GPUs 0–5 using the competition-permitted
 `gemma-4-e2b-it-qat-w4a16-ct` checkpoint. It used six independent vLLM 0.30.0

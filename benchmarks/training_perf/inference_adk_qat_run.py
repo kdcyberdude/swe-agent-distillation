@@ -305,7 +305,8 @@ def run(args, *, functional_campaign=None):
         settings['refill_tasks'] = spec.get('refill_tasks', False)
         settings['replicated_lanes'] = spec.get('replicated_lanes', False)
         if spec.get('step_observer'):
-            settings['step_observer_source_sha256'] = spec['prepared_sources_sha256']['inference_adk_qat_scheduler.py']
+            observer = spec.get('step_observer_source', 'inference_adk_qat_scheduler.py')
+            settings['step_observer_source_sha256'] = spec['prepared_sources_sha256'][observer]
         config['selected_batches'] = settings['selected_batches']
         write(directory / 'config.json', settings)
         stopped = threading.Event()
