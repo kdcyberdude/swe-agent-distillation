@@ -206,6 +206,15 @@ because the bundled capture fails. The known feasible M32/4warps/native-stage
 kernel uses100,608 bytes. V159 isolates it behind the same FP64/causal/page
 gates; the rejected M64 implementation is removed from maintained candidate
 code, with its complete sources, partial inputs and compiler resources retained.
+Both [5090](runs_prefill_query_reuse_sm120_v159/closed_audit.json) and
+[4090](runs_prefill_query_reuse_sm89_v159/closed_audit.json) V159 screens pass
+all four declared cases in25.71/27.90 seconds. All sampled native/candidate
+outputs are bit-identical and pass the original FP64 budget. Median
+native/candidate ratios across both real8192-query shapes, eager/graph and
+warm/evicted cases are1.5799–1.5844 on5090 and1.5505–1.5542 on4090. These are
+operation gains only. Mixed query groups, native model/server integration and
+task accuracy still need qualification; the maintained serving policy is
+unchanged. The longer-warm-up V161 control is queued separately.
 
 The [research receipt](preparation/inference_research_v142.md) records the
 primary-source constraints and why these screens do not qualify task accuracy.
