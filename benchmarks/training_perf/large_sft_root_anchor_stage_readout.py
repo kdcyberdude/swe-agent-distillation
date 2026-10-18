@@ -10,6 +10,13 @@ def sha(path):
     with Path(path).open('rb') as file:return hashlib.file_digest(file,'sha256').hexdigest()
 
 
+def matched_environment(job,launch,control):
+    expected=control['environment']
+    assert job['environment']==expected,'Allocator/launch configuration differs from control'
+    assert all(launch['environment'].get(k)==v for k,v in expected.items()),'Launched environment differs from manifest'
+    return dict(expected)
+
+
 def readout(directory):
     read=lambda p:json.loads(Path(p).read_text())
     receipt=read(directory/'receipt.json')
@@ -61,6 +68,7 @@ def readout(directory):
     assert layer_scopes==108 and host_bytes==result['unique_host_pool_bytes']
     reference=result['root_anchor_gradient_control'];assert sha(reference['path'])==reference['sha256']
     control=read(reference['path']);assert control['complete'] and control['passed']
+    environment=matched_environment(job,launch,read(Path(reference['path']).parent.parent/'job.json'))
     assert result['inputs']['sha256']==control['inputs']['sha256'] and result['factory']==control['factory']
     assert result['checkpoint_layer_scalars']['sha256']==control['checkpoint_layer_scalars']['sha256']
     saved=6*plan['mixed_case']['host_slots']*1024*5376*2
@@ -81,7 +89,7 @@ def readout(directory):
     assert result['peak_Torch_reserved_plus_external_bytes']<=22*2**30
     return dict(source_sha256=sha(__file__),job_sha256=sha(directory/'job.json'),result_sha256=sha(directory/'worker/result.json'),
         actual_forward_root_hashes_exact=3456,per_document_BF16_gradient_tensors_exact=checks,
-        unique_host_pool_bytes=host_bytes,host_pool_bytes_saved=saved,cache_H2D_bytes_by_field=dict(copied),
+        unique_host_pool_bytes=host_bytes,host_pool_bytes_saved=saved,cache_H2D_bytes_by_field=dict(copied),matched_control_environment=environment,
         non_record_allocated_upper_bound_bytes=meter['non_record_allocated_upper_bound_bytes'],
         peak_Torch_reserved_plus_external_bytes=result['peak_Torch_reserved_plus_external_bytes'],
         admitted_for_unhashed_stage_screen=True,full_model_memory_admitted=False,model_integration_admitted=False,
