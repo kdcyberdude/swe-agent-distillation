@@ -46,6 +46,15 @@ def codec_identity(module, plan):
     return dict(nvcomp_version=version, nvcomp_binary_version=module.__version__)
 
 
+def logical_bytes(torch, buffer):
+    view = torch.from_dlpack(buffer).view(torch.uint8).reshape(-1)
+    logical = buffer.size*buffer.item_size
+    pointer = buffer.__cuda_array_interface__['data'][0]
+    assert view.data_ptr() == pointer and 0 < logical <= view.numel()
+    assert logical == buffer.buffer_size
+    return view[:logical], view.numel()
+
+
 def run(plan, output):
     import torch
     from safetensors import safe_open
@@ -105,7 +114,7 @@ def run(plan, output):
         encoded = codec.encode(source, compression_config=config)
         decoded = codec.decode(encoded, data_type='<i2',
             decompression_config=codec.decompression_config(config))
-        actual = torch.from_dlpack(decoded).reshape(-1)
+        actual = logical_bytes(torch, decoded)[0].view(torch.int16)
         torch.cuda.synchronize(card)
         assert torch.equal(actual, words), 'ANS changed a BF16 word or NaN payload'
         report['all_word_controls'].append(dict(physical_gpu=card, exact_words=65536,
@@ -151,13 +160,13 @@ def run(plan, output):
                 def encode():
                     encoded = codec.encode(source, compression_config=cc)
                     buffers = [encoded] if layout == 'whole' else [encoded[i] for i in range(3)]
-                    views = [torch.from_dlpack(buffer).view(torch.uint8) for buffer in buffers]
+                    exported = [logical_bytes(torch, buffer) for buffer in buffers]
+                    views = [pair[0] for pair in exported]
                     extents = [dict(shape=list(buffer.shape), item_size=buffer.item_size,
                         size=buffer.size, buffer_size=buffer.buffer_size, capacity=buffer.capacity,
-                        dlpack_view_bytes=view.numel()) for view, buffer in zip(views, buffers)]
-                    assert all(view.numel() == buffer.size*buffer.item_size for view, buffer in zip(views, buffers)), extents
+                        dlpack_view_bytes=pair[1]) for pair, buffer in zip(exported, buffers)]
                     return dict(buffers=[view.clone() for view in views],
-                        original_capacity_bytes=sum(buffer.capacity for buffer in buffers),
+                        original_exported_extent_bytes=sum(pair[1] for pair in exported),
                         native_array_extents=extents,
                         temporaries=(encoded, buffers, views))
 
@@ -171,7 +180,7 @@ def run(plan, output):
                 def decode():
                     decoded = codec.decode(packed, data_type='<i2', decompression_config=dc)
                     buffers = [decoded] if layout == 'whole' else [decoded[i] for i in range(3)]
-                    return dict(tensors=[torch.from_dlpack(buffer).reshape(-1) for buffer in buffers],
+                    return dict(tensors=[logical_bytes(torch, buffer)[0].view(torch.int16) for buffer in buffers],
                         temporaries=(decoded, buffers))
 
                 decoded, timing_decode = measure(decode, device)
@@ -179,7 +188,7 @@ def run(plan, output):
                 retained = sum(buffer.numel() for buffer in compact['buffers'])
                 free, total = torch.cuda.mem_get_info(device)
                 row['candidates'].append(dict(layout=layout, exact_words=value.numel(),
-                    compact_retained_bytes=retained, native_max_capacity_bytes=compact['original_capacity_bytes'],
+                    compact_retained_bytes=retained, native_exported_extent_bytes=compact['original_exported_extent_bytes'],
                     native_array_extents=compact['native_array_extents'],
                     ratio_to_current_integer_codec=retained/baseline_bytes,
                     encode_including_compaction=timing_encode, decode=timing_decode,

@@ -2,7 +2,7 @@ import pytest
 
 from types import SimpleNamespace
 
-from benchmarks.training_perf.large_sft_ans_probe import codec_identity, validate
+from benchmarks.training_perf.large_sft_ans_probe import codec_identity, logical_bytes, validate
 
 
 def test_screen_rejects_unbounded_resources_and_changed_inputs():
@@ -32,3 +32,28 @@ def test_codec_identity_uses_pinned_distribution_build_and_local_module(tmp_path
         codec_identity(module, {**plan, 'nvcomp_version':'6.0.0.13'})
     with pytest.raises(AssertionError):
         codec_identity(SimpleNamespace(__file__=str(tmp_path/'foreign.py')), plan)
+
+
+def test_logical_byte_view_trims_exported_slack_and_rejects_wrong_pointer_or_short_view():
+    import torch
+
+    class Buffer:
+        def __init__(self, length=8, pointer_offset=0):
+            self.tensor = torch.arange(32, dtype=torch.uint8)
+            self.size = self.buffer_size = length
+            self.item_size = 1
+            self.__cuda_array_interface__ = dict(data=(self.tensor.data_ptr()+pointer_offset, False))
+
+        def __dlpack__(self, stream=None):
+            return self.tensor.__dlpack__()
+
+        def __dlpack_device__(self):
+            return self.tensor.__dlpack_device__()
+
+    buffer = Buffer()
+    result, exported = logical_bytes(torch, buffer)
+    assert exported == 32 and result.tolist() == list(range(8))
+    assert result.data_ptr() == buffer.tensor.data_ptr()
+    for bad in (Buffer(length=33), Buffer(pointer_offset=1)):
+        with pytest.raises(AssertionError):
+            logical_bytes(torch, bad)
