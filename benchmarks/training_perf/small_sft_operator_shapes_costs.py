@@ -25,7 +25,8 @@ def summarize(stats,reference):
     for row,old in zip(actual['rows'],reference['rows']):
         for key in ('device','window_ns','local_GPU','MLP','legacy_MLP','recovered_nested_MLP',
                     'phase_activity','shape_annotated_kernel_count'):
-            assert row[key]==old[key],(row['device'],key)
+            value = list(row[key]) if key=='window_ns' else row[key]
+            assert value==old[key],(row['device'],key)
         for key in ('count','summed_ms'):
             assert abs(sum(g[key] for g in row['operator_kernels'])-sum(g[key] for g in old['operator_kernels']))<1e-6
     actual['scope'] += ' Graph bookkeeping seq/op_id/input_op_ids removed only from grouping labels; tensor sizes and kernel names retained. Parent physical joins, windows, phase counts/sums/unions and shape coverage reproduce exactly. These are kernel activity costs, not recoverable critical-path savings or per-GEMM FLOP rates.'
