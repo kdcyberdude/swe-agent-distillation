@@ -1635,10 +1635,17 @@ see `native_add_pair_closed_v1.json`.
 `small_sft_receiver_heads.py` separately tests four local heads per VJP batch
 on SM120, retaining SM89's four heads, query2048, all gradient products,
 per-head casts and compressed stores. Five CPU ownership/source/closure tests
-pass. The queued isolated dense/sparse retained-input screen compares complete
-VJPs against native before and after, including both arenas in the operation
-memory cap. A material component gain would still require full FP32 gates,
-unaligned document geometry and the original model memory/time checks.
+pass. Its isolated retained-input screen passes native-difference and combined
+memory checks, but dense VJP time regresses1.47% against both controls; sparse
+time improves3.16%. The source-pinned readout rejects promotion to the model;
+see `receiver_heads_closed_v1.json`.
+
+`small_sft_query4096.py` tests a different tradeoff: query4096 with two source
+heads and one receiver head. It halves the number of FP32 prefix updates while
+adding5.879% padded dense work on the retained32212-token capture. Five CPU
+factory/source/product/coverage checks pass. The queued four-case component
+compares both architectures and dense/sparse inputs with the same numerical,
+event/wall and12GiB combined operation-memory gates. No model gain is assumed.
 
 `small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
 current full-VJP schedule and optional compressed scratch. It restores the
