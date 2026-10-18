@@ -57,6 +57,7 @@ if __name__=='__main__':
     files = [p for p in profile.iterdir() if p.is_file()]
     files += [job/n for n in ('job.json','launch.json','receipt.json')]
     digests = {str(p):sha(p) for p in files}
+    assert digests==read(O/'operator_shapes_nsys_inputs_v1.json')['files']
     (args.output/'inputs.json').write_text(json.dumps(dict(files=digests,scope='Final files hashed after terminal0; rawtrace/modelstates not copied into source archives.'),indent=2)+'\n')
     exec(compile(integrity_source(),__file__+':original-integrity','exec'),dict(__name__='__main__',__file__=__file__))
     native = (R/'benchmarks/training_perf/sft.py').read_text()
