@@ -1,6 +1,23 @@
 # E2B QAT: concurrent official ADK inference
 
-Current status (2026-10-18): `/alex` recovered after another external host restart.
+Current status (2026-10-18): `/alex` failed again at07:17:18UTC despite the
+current boot's disabled PCIe power management. The controller was disabled;
+ext4 aborted its journal and remounted read-only. The
+[third failure audit](preparation/storage_failure_v168/audit.json) retains the
+kernel/service logs, empty live worker/container/GPU process snapshots and
+explicit EIO gaps. V165 has no verified completed measurement; the queued
+V167 mixed-query probes have no verified result. No restart, reset, remount,
+service change or additional artifact deletion was performed. Original QAT
+weights were not deleted, but reads currently fail. Storage recovery and hash
+verification are prerequisites for further GPU work.
+
+The guarded M32 prefill worker and matched native-model witness are implemented;
+[23 CPU tests pass](preparation/prefill_native_integration_CPU_v169/regression.json).
+They do not establish native-model compatibility, task accuracy or MFU. The
+previous1.55–1.58x attention operation gain remains provisional. The goal stays
+active, with sustained50% MFU and unchanged accuracy unproven.
+
+Before this third failure, `/alex` recovered after another external host restart.
 The [full checkpoint verification](preparation/model_recovery_verification_v119.json)
 matches the original QAT weights, config and tokenizer hashes. No repair or
 reboot was performed by this inference agent. The
