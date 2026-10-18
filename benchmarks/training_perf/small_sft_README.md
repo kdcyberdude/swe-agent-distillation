@@ -1593,8 +1593,14 @@ observer nests native addition records; ordinary execution has depth1.
 native allocation, then selects output storage only for uninstrumented measured
 backward. Eleven CPU regressions and its complete CLI pass. Pool setup remains
 inside the first measured update, with unchanged zero-error and original
-numerical/memory gates. The retried actual-model diagnostic remains unqualified
-until the full945-check/400-state closure passes.
+numerical/memory gates. The retry completes native warmup and measured backward,
+but exactly42 callback errors per rank stop it before the measured Adam step;
+allocator OOM/retry/backend counters stay zero. See
+`native_add_actual_failed_v2.json`. The original attention cache also keeps two
+dispatch modes active during replay. New bounded CPU tests isolate that path
+and compare a native primitive filter that skips Python-wrapper records while
+preserving the allocator's strict concurrency/API-error guard. These checks
+are pending; no new CUDA/model performance or MFU qualification follows.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
