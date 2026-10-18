@@ -1496,6 +1496,37 @@ retained32K GPU bracket produced byte-identical native Y/LSE, but ran about28%
 slower on SM120 and20% slower on SM89. This route stops before FP32, model or
 quality evaluation; see `gluon_shared_query_GPU_closed_v1.json`.
 
+`small_sft_compressed_mlp_scratch.py` adds five owned losslessly compressed
+BF16 scratch stores to the selected R12288 recipe. All three full dense MLP
+VJP products remain; gate/up replay, precision, masks, global weighting and
+optimizer are unchanged. The actual-model check passed945 FP32 gradient
+comparisons across10,366,540,800 coordinates, all400 finite byte-equal state
+tensors on six ranks, and the original combined30/23GiB memory limits.
+
+The six-update bracket measured3.677683s/update against3.719870 before and
+3.740059 after; mean and median gains exceed1% and the control drift. This is
+about62.65% useful MFU. Matched17 runs on seeds7/11 measured3.667746/3.672781s
+and passed the original44-example,23-repository,2850-target-token HF-SDPA
+quality check. Their10000-draw repository bootstrap upper95 delta-NLL bounds
+were+.00477277/+.00580832, within the unchanged+.01 margin. See
+`compressed_MLP_scratch_two_seed_quality_closed_v1.json`. This qualifies short
+performance and held-out NLL only. Sustained best remains50.72186%; a new
+600-second result, whole-job time/energy improvement and70% are unproven.
+
+The new recipe's CUDA/NVTX timeline retains all six400-tensor replicas and
+original cache, memory and cleanup checks. Source2 MLP backward activity fell
+from534.88 to471.16ms; receiver0 own backward fell from542.73 to485.84ms.
+Global primal remains521.55/381.12ms respectively. Local activity totals and
+NCCL waits are not additive critical-path savings. See
+`compressed_MLP_scratch_kernel_geometry_v1.json`; the final geometry wrapper
+failure and its read-only completion receipt are preserved.
+
+`small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
+native streamed64-feature QK and four PV128 fragments. Its two launch checks
+and both no-CUDA compilations passed, with the full BF16/F32 work ledger.
+Both targets exceeded the original spill/stack caps, so this version stops
+before GPU evaluation; see `gluon_native_PV_CPU_closed_v1.json`.
+
 The user-authorized checkpoint cleanup removed48 adapter/Adam binaries from
 eight completed rejected candidate/verification cohorts, totaling1,544,641,920
 logical bytes. Six guard regressions passed before the exact SHA256 deletion
