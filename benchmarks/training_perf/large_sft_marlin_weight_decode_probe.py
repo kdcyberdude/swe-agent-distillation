@@ -10,9 +10,11 @@ import sys
 try:
     from . import large_sft_run as base
     from . import large_sft_marlin_weight_decode as candidate
+    from .large_sft_marlin_resource_prepare import identity
 except ImportError:
     import large_sft_run as base
     import large_sft_marlin_weight_decode as candidate
+    from large_sft_marlin_resource_prepare import identity
 
 
 def validate_plan(plan):
@@ -22,6 +24,8 @@ def validate_plan(plan):
         row=plan[key];assert base.sha(row['path'])==row['sha256']
         proof=base.read(row['path']);assert proof['GPU_stage_or_model_admitted'] is False
     assert base.read(plan['marlin_CPU_geometry']['path'])['all_65536_scale_storage_words_exact']
+    assert identity(plan['checkpoint_identity'])==plan['checkpoint_identity']
+    assert plan['checkpoint']==plan['checkpoint_identity']['path']
     return plan
 
 
@@ -43,7 +47,8 @@ def main():
     original=base.load(base.RESEARCH/'sft31_w4_input_vjp_v1.py','marlin_inverse_original_decode')
     args.output.mkdir(parents=True,exist_ok=False)
     report=dict(complete=False,passed=False,records=[],updates=0,GPU_stage_or_model_admitted=False,
-        model_integration_admitted=False,MFU_qualified=False,training_quality_qualified=False,scope=__doc__)
+        model_integration_admitted=False,MFU_qualified=False,training_quality_qualified=False,
+        checkpoint_identity=plan['checkpoint_identity'],scope=__doc__)
     def publish():base.write(args.output/'result.json',report)
     publish()
     def packed_input(words):
