@@ -110,6 +110,7 @@ def run(plan, output):
         assert torch.equal(actual, words), 'ANS changed a BF16 word or NaN payload'
         report['all_word_controls'].append(dict(physical_gpu=card, exact_words=65536,
             includes_all_NaN_payloads_and_signed_zero=True))
+        write(output/'result.json', report)
         del words, source, config, encoded, decoded, actual, codec
         gc.collect()
         torch.cuda.synchronize(card)
@@ -151,9 +152,13 @@ def run(plan, output):
                     encoded = codec.encode(source, compression_config=cc)
                     buffers = [encoded] if layout == 'whole' else [encoded[i] for i in range(3)]
                     views = [torch.from_dlpack(buffer).view(torch.uint8) for buffer in buffers]
-                    assert all(view.numel() == buffer.buffer_size for view, buffer in zip(views, buffers))
+                    extents = [dict(shape=list(buffer.shape), item_size=buffer.item_size,
+                        size=buffer.size, buffer_size=buffer.buffer_size, capacity=buffer.capacity,
+                        dlpack_view_bytes=view.numel()) for view, buffer in zip(views, buffers)]
+                    assert all(view.numel() == buffer.size*buffer.item_size for view, buffer in zip(views, buffers)), extents
                     return dict(buffers=[view.clone() for view in views],
                         original_capacity_bytes=sum(buffer.capacity for buffer in buffers),
+                        native_array_extents=extents,
                         temporaries=(encoded, buffers, views))
 
                 compact, timing_encode = measure(encode, device)
@@ -175,6 +180,7 @@ def run(plan, output):
                 free, total = torch.cuda.mem_get_info(device)
                 row['candidates'].append(dict(layout=layout, exact_words=value.numel(),
                     compact_retained_bytes=retained, native_max_capacity_bytes=compact['original_capacity_bytes'],
+                    native_array_extents=compact['native_array_extents'],
                     ratio_to_current_integer_codec=retained/baseline_bytes,
                     encode_including_compaction=timing_encode, decode=timing_decode,
                     global_device_used_bytes=total-free,
