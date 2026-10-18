@@ -59,3 +59,42 @@ sizes. V120 actually retains57 capture sizes. V148 checks an explicit union
 with520/560/600/640; a max-only override would suppress the default uniform
 additions. This motivates V149's original four-draft/B128 screen, not a speed
 prediction. Capture configuration is not proof of actual graph replay.
+
+[FlashAttention-2](https://arxiv.org/abs/2307.08691) motivates examining attention
+work partitioning and occupancy alongside memory traffic. Its A100 results
+are not performance evidence for Gemma/global512 on SM89 or SM120. V154 tests
+only the pinned native host query tile and warp count, with unchanged kernels
+and BF16 arithmetic. Four2048-query or eight1024-query groups use separate31K
+KV contexts and exactly8192 actual target queries. The earlier slow q2..5
+experiment does not cover these fully occupied prefill tiles. CPU source and
+AST-inversion checks pass before GPU admission; task quality and whole-model
+speed remain separate requirements.
+
+V154/V157 subsequently expose a hardware resource limit before numerical
+checks: M64/8warps needs135,424 shared bytes with the native three-stage
+pipeline and131,072 with one stage. Both exceed101,376 bytes. M32/4warps
+already compiles and warms at100,608 bytes and is isolated inV159. Changing
+pipeline depth does not remove the larger tile's shared-memory floor; no
+numeric tolerance is relaxed to work around a resource failure.
+
+The V149640-token graph screen closes below its short reference and is
+unpromoted. Its4090 PCIe observations are higher than its5090 observations,
+but device-level counters do not identify a transfer's endpoints or cause.
+Installed `gemma4.py`SHA256
+`16ac0a67dcf5dd695a59edb177f20e1e69d9c3ec45c5883744470c7c06c516a3`
+has no model-specific CPU/offload path; this does not rule out generic
+offloading or other transfers. Native GPU-ngram sourceSHA256
+`6b304fb5a2b7a2e4b6ac05c90c49d228975a7b1f7d566dc1445f048992163b72`
+copies full histories for new/resumed requests and updates resident histories
+incrementally. Neither source read establishes the observed PCIe cause or
+peer-to-peer traffic. A bounded transfer trace is needed before a layout fix.
+
+[vLLM0.30 FastPrefillHelper](https://docs.vllm.ai/en/v0.30.0/api/vllm/v1/worker/gpu/attn_utils/)
+exposes per-step logits-only metadata for KV-sharing fast prefill. Installed
+Gemma4 source includes a reduced cross-decoder path. This is a prospective
+opportunity only: current observers explicitly reject fast-prefill skipping.
+It cannot be enabled while crediting every scheduled query through all35
+layers. A future witness must verify actual self/cross-layer query positions,
+exclude padded/skipped cross work and qualify native logits/quality before
+any MFU or throughput promotion. The flag remains disabled in every current
+control/candidate described here.

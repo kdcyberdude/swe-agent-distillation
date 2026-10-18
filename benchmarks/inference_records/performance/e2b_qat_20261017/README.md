@@ -177,6 +177,36 @@ stack in controls; these resource declarations are not spill-traffic counters.
 The screen stops before q2/3/5 and boundary controls. No GPU writer, serving
 integration or model-quality/performance promotion follows this slower result.
 
+[V149](runs_spec4_graph640_mmap_local2d_setup8_b128_w240_m120_v149/20261018T061046Z-6ac5260e/closure_verification.json)
+preserves the57 native control graph sizes and adds520/560/600/640. Native
+CLI validation passes inV153 after retained CPU packaging failuresV148/V152;
+the actual server log confirms all61 sizes and the640-token ceiling. The
+120-second screen closes at16.2469–16.3027% useful MFU,25,948.33 all-step
+uncached prefill tokens/s,10,425.09 sampled tokens/s and4,402.29 completed-call
+output tokens/s. Six boards use1,912.54W/229.51kJ; DRAM read/write aggregate
+1,104.60/339.90GB/s. All287 source pins, six headers and hardware coverage
+pass.44 measured summaries complete at16K with zero task/context failures.
+This slower candidate stays unpromoted. All975 attempts are retained in1,950
+snapshots; contained calls reach25,042 combined tokens, with none at31K.
+The wide provider-only MFU bound is not achieved utilization; the quoted
+16.25% result uses the tight committed-position step ledger.
+
+[V156's original-record audit](runs_initial_actor_load_CPU_v156/worker/completion.json)
+finds only485 of768 V120 lanes had offered their first inference at the
+240-second warm-up boundary:128/127/121/84/21/4 by rank. First submission is
+not continuous readiness, and missing submissions do not identify the cause.
+[V161](preparation/native_mmap_local2d_setup8_b128_w480_m120_v161/admission_decision.json)
+prepares the unchanged non-speculative V101 control with480s warm-up and120s
+measured; this is a measurement-protocol control, not a claimed speedup.
+
+V154/V157 preserve failed larger-prefill-tile attempts: M64/8warps requires
+135,424 shared bytes with three stages and131,072 with one, exceeding the
+101,376-byte hardware limit on both cards. No numerical/timing case completes
+because the bundled capture fails. The known feasible M32/4warps/native-stage
+kernel uses100,608 bytes. V159 isolates it behind the same FP64/causal/page
+gates; the rejected M64 implementation is removed from maintained candidate
+code, with its complete sources, partial inputs and compiler resources retained.
+
 The [research receipt](preparation/inference_research_v142.md) records the
 primary-source constraints and why these screens do not qualify task accuracy.
 

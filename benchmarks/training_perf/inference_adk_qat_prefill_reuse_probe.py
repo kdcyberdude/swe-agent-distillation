@@ -32,7 +32,7 @@ def worker(capture,reference,output):
     n=len(k0)
     if n!=31485 or tuple(k0.shape)!=(31485,512):raise ValueError('Require original31485x512 global KV')
     output.mkdir(exist_ok=False)
-    backends=dict(native=unified_attention,tile32_w4=build(unified_attention,32,4),tile64_w8=build(unified_attention,64,8))
+    backends=dict(native=unified_attention,tile32_w4_s3=build(unified_attention))
     sample_rows=torch.linspace(n-2048,n-1,64,dtype=torch.float64).round().long()
     exact=fp64_reference(q0,k0,v0,sample_rows,metadata)
     save_file({'rows':sample_rows,'FP64':exact},output/'prefill_FP64.safetensors')
@@ -92,7 +92,7 @@ def worker(capture,reference,output):
         scope='Forward global prefill operation only, not ADK/full-model performance. '
         'Original controlled-retrieval Q/K/V and31485-token contexts;4x2048 or8x1024 real consecutive tail queries, '
         '8192 queries total and physically separate BF16 KV pages, no padded-query work credit. '
-        'Native JIT kernels/FP32 accumulations/masks/softmax unchanged; only host query tile32/4warps or64/8warps '
+        'Native JIT kernels/FP32 accumulations/masks/softmax unchanged; only host query tile32/4warps/native stages '
         'when max_query>=64 and global512. CPU FP64 original sampled rows/all original keys, unchanged V31 budget. '
         '64-token causal/page boundaries, NaNs in unused tail slots. Eager/graph10 alternating warm/evicted calls. '
         'Byte differences are diagnostic; no precision change, quality, MFU, serving or hardware-ceiling qualification.')
