@@ -1599,8 +1599,24 @@ allocator OOM/retry/backend counters stay zero. See
 `native_add_actual_failed_v2.json`. The original attention cache also keeps two
 dispatch modes active during replay. New bounded CPU tests isolate that path
 and compare a native primitive filter that skips Python-wrapper records while
-preserving the allocator's strict concurrency/API-error guard. These checks
-are pending; no new CUDA/model performance or MFU qualification follows.
+preserving the allocator's strict concurrency/API-error guard. The CPU view
+cases stay at depth1, except the separately recorded vmap case at depth4.
+The first replay diagnostic incorrectly counted only replay additions and
+failed its total-count assertion; its dependent build stopped before setup.
+The corrected version compares with the measured ordinary accumulation count.
+A sequenced gate reuses a successful build or retries only a proven missing
+prerequisite race. Replay/filter checks remain pending; no new CUDA/model
+performance or MFU qualification follows.
+
+`small_sft_dq_lt.py` prepares an independent dQ-only GEMM comparator with the
+current full-VJP schedule and optional compressed scratch. It restores the
+process-wide BLAS preference on every exit and is restricted to a standalone
+single-worker component; it is not admitted for the concurrent training worker.
+Its CPU factory/restoration checks are queued. A conditional work calculation
+matches168 profile calls to twelve full2048-query prefixes per head group and
+global layer. If that attribution is correct, the family is already near the
+nominal BF16/F32 reference peak. This is not a hardware ceiling or a confirmed
+operation mapping; see `attention_dQ_conditional_work_bound_v1.json`.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
