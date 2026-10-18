@@ -63,6 +63,7 @@ def check_trace_review(plan):
 
 
 def validate_plan(plan):
+    assert Path(plan['artifact_directory']).name==plan['job_label'],'Per-run artifact directory required'
     previous=parent.reference(plan['connections_control_plan']);parent.validate_plan(previous)
     changed={'schema','status','job_label','plan_path','artifact_directory','queue_directory','source_sha256',
         'decision','scope','entry_script','readout_script','connections_control_plan','connections_control_readout',

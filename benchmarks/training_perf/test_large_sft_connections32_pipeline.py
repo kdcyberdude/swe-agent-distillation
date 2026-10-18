@@ -30,15 +30,22 @@ def test_changed_objective_cannot_hide_behind_connection_trial_metadata(monkeypa
     monkeypatch.setattr(worker.parent,'reference',lambda record:previous)
     monkeypatch.setattr(worker.parent,'validate_plan',lambda plan:plan)
     with pytest.raises(AssertionError,match='preserve recipe'):
-        worker.validate_plan(dict(connections_control_plan={},operation={'global_target_tokens':2028}))
+        worker.validate_plan(dict(artifact_directory='/tmp/trial',job_label='trial',
+            connections_control_plan={},operation={'global_target_tokens':2028}))
 
 
 def test_wrong_connection_count_fails_before_any_trace_review(monkeypatch):
     previous=dict(operation={'global_target_tokens':2027})
     monkeypatch.setattr(worker.parent,'reference',lambda record:previous)
     monkeypatch.setattr(worker.parent,'validate_plan',lambda plan:plan)
-    plan=dict(previous,connections_control_plan={},CUDA_DEVICE_MAX_CONNECTIONS=32,CUDA_DEVICE_MAX_COPY_CONNECTIONS=8)
+    plan=dict(previous,artifact_directory='/tmp/trial',job_label='trial',
+        connections_control_plan={},CUDA_DEVICE_MAX_CONNECTIONS=32,CUDA_DEVICE_MAX_COPY_CONNECTIONS=8)
     with pytest.raises(AssertionError):worker.validate_plan(plan)
+
+
+def test_artifact_root_is_rejected_before_control_validation(tmp_path):
+    with pytest.raises(AssertionError,match='Per-run artifact'):
+        worker.validate_plan(dict(artifact_directory=str(tmp_path),job_label='trial'))
 
 
 @pytest.mark.parametrize('mutation',(None,'other_control','unqualified_trace'))
