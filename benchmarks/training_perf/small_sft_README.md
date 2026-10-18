@@ -1471,8 +1471,38 @@ both architectures. A single N16 fit correction uses83968 bytes, with no
 increased stack/spills against the original control and no spills on SM120;
 both reassembled binaries match the actual compiler output. The separate ABI
 regression and both probe/controller CLI checks pass. Its seven-sample original
-full-length GPU timing bracket is queued; no accuracy, speed or MFU promotion
-follows from compiler resources alone.
+full-length GPU bracket completed about2.2 times slower on both architectures,
+so it stops before FP32 or model testing. The original native absolute-error
+screen also failed; this does not establish failure against the separate FP32
+reference. See `query_resident_fit_GPU_closed_v1.json`.
+
+`small_sft_source_chunks.py` tested16384-row source MLP chunks against the
+current2048/8192 policy, including the actual narrow INT8 producer/cache and
+all three full BF16/F32 VJP products. Three CPU regressions and CLI passed.
+Both widths passed the original represented-input FP32 forward/gradient caps,
+full19924-row product coverage and cache-drain checks. The weighted15-narrow,
+20-wide service estimate showed no material gain against the timing bracket;
+the candidate stops before full-model admission. See
+`source_chunks_operation_closed_v1.json`; the estimate is not update MFU.
+
+`small_sft_gluon_query.py` makes the MMA layouts explicit for one M32/N64
+primal, staging four128-feature QK/PV fragments within the same CTA. Compiled
+MMA work per query row matches the original full512-wide products. Keeping all
+query fragments as register operands increased spills and failed the CPU
+resource gate. `small_sft_gluon_shared_query.py` instead retains those fragments
+in49,152-byte shared storage, passing both launch regressions, both CLI checks
+and the two-target compile gate with fewer spills than the controls. The
+retained32K GPU bracket produced byte-identical native Y/LSE, but ran about28%
+slower on SM120 and20% slower on SM89. This route stops before FP32, model or
+quality evaluation; see `gluon_shared_query_GPU_closed_v1.json`.
+
+The user-authorized checkpoint cleanup removed48 adapter/Adam binaries from
+eight completed rejected candidate/verification cohorts, totaling1,544,641,920
+logical bytes. Six guard regressions passed before the exact SHA256 deletion
+plan; all48 paths are absent and their metadata JSON remains. Measurement
+records, controls, promoted states and base models remain available. The
+deletion manifest and incremental receipt are under
+`checkpoint-cleanup-CPU-v1/plan/` and `checkpoint-delete-v1/`.
 
 `small_sft_sparse_wire.py` is a storage-only backward-packet prototype carrying
 up to64 raw BF16 rows, indices and every negative-zero bit. Nine CPU regressions
