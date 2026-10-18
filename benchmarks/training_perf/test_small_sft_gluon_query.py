@@ -7,7 +7,7 @@ except ImportError:
     import small_sft_gluon_query as candidate
 
 
-def test_ragged_shared_key_launch_preserves_strides(monkeypatch):
+def test_ragged_shared_key_launch_preserves_strides(monkeypatch,expected_grid=(1007,8)):
     calls = []
     class Launch:
         def __getitem__(self,grid):
@@ -27,7 +27,7 @@ def test_ragged_shared_key_launch_preserves_strides(monkeypatch):
     q,k,v = Tensor((131940352,4096,512,1)),Tensor((16492544,512,0,1)),Tensor((16492544,512,0,1))
     output,lse,compiled = candidate.forward(torch,q,k,v)
     grid,args,options = calls[0]
-    assert grid==(1007,8) and args[:3]==(q,k,v)
+    assert grid==expected_grid and args[:3]==(q,k,v)
     assert args[5:]==(32212,4096,512,512,0,512,0)
     assert output[0]==q.shape and lse[0]==(1,8,32212) and compiled=='compiled'
     assert options==dict(num_warps=8,num_stages=1,enable_fp_fusion=False)
