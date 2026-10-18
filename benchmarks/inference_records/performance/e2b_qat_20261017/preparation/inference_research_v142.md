@@ -1,0 +1,44 @@
+# Inference hypotheses and decisions — 2026-10-18
+
+These sources were consulted while preparing V130–V143. They motivate bounded
+experiments; none establishes accuracy or speed on this workstation. Official
+QAT checkpoint hashes, BF16 activations and the32,768 ceiling remain unchanged.
+
+- [vLLM0.30 speculative decoding](https://docs.vllm.ai/en/v0.30.0/features/speculative_decoding/)
+  and the [original speculative sampling paper](https://proceedings.mlr.press/v202/leviathan23a.html)
+  distinguish distribution-preserving verification from its workload-dependent
+  performance. Numerical differences still need qualification. V130 validates
+  committed-position accounting for one draft; V132's slower short ADK result
+  stops its promotion. Native acceptance counters cannot replace useful work.
+- [vLLM0.30 dynamic speculation](https://docs.vllm.ai/en/v0.30.0/features/speculative_decoding/dynamic_speculative_decoding/)
+  describes effective verification batch growth and disables batch-dependent
+  draft counts for data-parallel size greater than one. Do not enable its
+  adaptive table on the current DP6 layout without a new verified design.
+- [SparQ](https://arxiv.org/abs/2312.04985) motivates selective KV reads, while
+  [TaylorShift](https://arxiv.org/abs/2403.02920) studies polynomial attention.
+  Their experimental quality results do not establish drop-in compatibility
+  with this Gemma checkpoint. V138 tests simpler oracle-top128 renormalization
+  and centered first-order approximations; both fail. It does not evaluate
+  the complete algorithms or rule out every sparse/polynomial approach.
+- [vLLM0.30 quantized KV cache](https://docs.vllm.ai/en/v0.30.0/features/quantization/quantized_kvcache/)
+  documents FP8 scaling/calibration and backend restrictions. V139 compares
+  unit and frozen past-prefix-amax scales using the original represented
+  global14 capture. All six K/V precision combinations fail the previously
+  declared FP64 representation budget. No FP8 serving change follows.
+- [vLLM0.30 b12x support](https://docs.vllm.ai/en/v0.30.0/features/quantization/b12x/)
+  does not include the selected dense W4A16 configuration. Do not change the
+  checkpoint or install that backend on this basis.
+- [Kaggle rules](https://www.kaggle.com/competitions/gemma-4-developer-agent/rules)
+  returned no readable contents in the browser. The repository README and
+  retained official harness remain the local evidence for permitted variants.
+  The six-GPU workstation experiments do not establish exportable competition
+  runtime support.
+
+The next hypothesis is lossless storage rather than approximation. V141 retains
+sign/mantissa bits and encodes a per64-value exponent range, with full raw BF16
+fallback for wide ranges, subnormals and nonfinite values. Every original KV
+bit round-trips. The24.01% prospective read-byte reduction excludes unpacking,
+packing writes and cache behavior; allocation increases slightly because the
+native stride is retained. V143 must measure exact GPU decode plus a fused
+load/checksum proxy on both architectures before attention integration. This
+is independent of task-level statistical non-inferiority and sustained MFU.

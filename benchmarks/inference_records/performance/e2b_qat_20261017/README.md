@@ -120,8 +120,51 @@ witness and capture-launch checks pass, including one-draft rejection and two
 optimistic callbacks. V129 stopped before inference because the packaging
 wrapper ran again under multiprocessing spawn. Its failed source/logs are
 retained. V130 adds a main guard, passes an actual child-import/no-side-effect
-CPU check and is queued as a four-call native accounting witness, before any
-full ADK performance or quality claim.
+CPU check and [passes the native four-call accounting witness](runs_spec1_positions_witness_v130/closed_audit.json).
+It reconciles148 emitted tokens,12,192 uncached prompt tokens and12,336 useful
+target queries; this establishes accounting only.
+
+[V132](preparation/spec1_mmap_local2d_setup8_b128_w240_m120_v132/closed_audit.json)
+then screens one draft with the original rank-grouped B128x6 controller,
+240s warm-up and120s measured. It closes at15.2228–15.2703% useful MFU,
+25,908.16 uncached prefill tokens/s,8,745.48 sampled tokens/s and4,290.48
+completed-call output tokens/s, using1,775.97W/213.12kJ. All six native
+one-draft headers and hardware coverage pass.61 measured summaries complete
+at16K with zero task/context failures. The candidate is slower and remains
+unpromoted; no600s run follows. Dynamic trajectories prevent a causal
+equal-work speedup claim. All1,001 attempts remain in2,002 retained snapshots.
+Its actual contained calls reach at most20,502 combined tokens, so this is
+also not uniform full32K performance.
+
+The [graph-size audit](runs_spec_mmap_local2d_setup8_b128_w240_m120_v120/20261018T034444Z-ce585455/scheduled_graph_size_audit.json)
+finds native capture capped at512 tokens. Some V120 decode-like steps on
+GPUs2/3 exceed that scheduled size. These are scheduled-size observations,
+not physical graph-dispatch or rejected-work timings. One draft fits that
+cap but still lowers observed throughput.
+
+Further bounded screens preserve the original quality budget:
+
+- [V135](runs_atomic_down_GPU_v135/closed_audit.json): optional native Marlin
+  atomics pass all six represented-input cases on5090, with identical sampled
+  outputs but no consistent timing gain. Native BF16 dispatch disables this
+  option on4090. No serving change is promoted.
+- [V138](runs_attention_geometry_v138/worker/result/completion.json): an oracle
+  top128 renormalized approximation and centered first-order attention fail
+  the original FP64 budget on the controlled31K capture. These are not full
+  SparQ or TaylorShift implementations. No GPU implementation follows.
+- [V139](runs_kv_precision_CPU_v139/worker/result/completion.json): all six
+  FP8-E4M3 K-only/V-only/KV, unit/past-prefix-amax cases fail that same budget,
+  even with ideal FP64 attention after dequantization. BF16 cache remains.
+- [V141](runs_kv_lossless_CPU_v141/worker/result/completion.json): exact BF16
+  block packing passes all65,536 bit patterns, signed-zero/nonfinite controls,
+  and all32,240,640 original K/V values. Prospective KV load bytes fall24.01%,
+  assuming masked coalesced loads. Native allocation strides remain, plus
+  metadata: this saves no allocated VRAM. GPU unpacking and attention cost
+  remain unmeasured. V143 prepares a bounded exact GPU load/checksum proxy
+  before any attention integration or model-performance claim.
+
+The [research receipt](preparation/inference_research_v142.md) records the
+primary-source constraints and why these screens do not qualify task accuracy.
 
 The fixed-batch run `20261017T123348Z-2e715187` completed a 600-second
 measurement on GPUs 0–5 using the competition-permitted

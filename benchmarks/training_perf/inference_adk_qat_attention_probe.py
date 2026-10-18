@@ -174,8 +174,8 @@ def run(spec, output, *, projection=False, decode=False, worker_script=None):
         XDG_CACHE_HOME='/work/cache', FLASHINFER_WORKSPACE_BASE='/work/cache/flashinfer')
     for key, value in env.items():
         command += ['--env', key + '=' + value]
-    script = ('inference_adk_qat_projection_probe.py' if projection else
-              'inference_adk_qat_decode_probe.py' if decode else worker_script or Path(__file__).name)
+    script = worker_script or ('inference_adk_qat_projection_probe.py' if projection else
+              'inference_adk_qat_decode_probe.py' if decode else Path(__file__).name)
     command += ['--entrypoint', '/usr/bin/python3', IMAGE,
         '/code/' + script, '--worker', '--capture', '/capture',
         '--reference', '/reference', '--output', '/work/results']
