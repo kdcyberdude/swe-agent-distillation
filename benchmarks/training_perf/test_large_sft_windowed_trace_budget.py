@@ -19,7 +19,7 @@ def test_plan_and_readout_use_same_transient_artifact_budget(monkeypatch):
     def validate(plan):assert worker.parent.parent.TRACE_LIMIT==2*2**30;return plan
     def readout(directory):assert worker.parent.parent.TRACE_LIMIT==2*2**30;return {'passed':True}
     monkeypatch.setattr(worker.parent,'validate_plan',validate);monkeypatch.setattr(worker.parent,'readout',readout)
-    value=object();assert worker.validate_plan(value) is value
+    value=dict(artifact_directory='/tmp/trace-job',job_label='trace-job');assert worker.validate_plan(value) is value
     assert worker.readout(value)['transport_trace_artifact_budget_bytes']==2*2**30
     assert worker.parent.parent.TRACE_LIMIT==original
 
@@ -29,3 +29,9 @@ def test_controller_and_owned_cleanup_use_new_entry_but_same_worker():
     assert worker._main.__globals__['rank_main'] is worker.parent.rank_main
     assert worker._main.__globals__['__file__']==worker.__file__
     assert worker.cleanup_ranks.__globals__['__file__']==worker.__file__
+
+
+def test_artifact_root_fails_before_source_hashing_or_gpu_admission(monkeypatch):
+    monkeypatch.setattr(worker.parent,'validate_plan',lambda plan:pytest.fail('Bad output path must fail first'))
+    with pytest.raises(AssertionError,match='per-run directory'):
+        worker.validate_plan(dict(artifact_directory='/tmp/artifacts',job_label='trace-job'))

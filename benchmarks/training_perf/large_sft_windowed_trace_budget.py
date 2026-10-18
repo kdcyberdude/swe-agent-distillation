@@ -26,6 +26,7 @@ def artifact_budget():
 
 
 def validate_plan(plan):
+    assert Path(plan['artifact_directory']).name==plan['job_label'],'Trace artifacts require a per-run directory named after the job'
     with artifact_budget():return parent.validate_plan(plan)
 
 
