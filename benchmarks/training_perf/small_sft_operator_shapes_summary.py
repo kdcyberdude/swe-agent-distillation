@@ -28,7 +28,8 @@ def join_launches(projections,launches):
         if parsed is None:continue
         frame = dict(name=parsed[0],phase=parsed[1],tokens=parsed[2],PID=int(row['PID']),TID=int(row['TID']),
             cpu_start=int(row['Orig Start (ns)']),cpu_end=int(row['Orig Start (ns)'])+int(row['Orig Duration (ns)']),
-            projected_ns=[int(row['Projected Start (ns)']),int(row['Projected Start (ns)'])+int(row['Projected Duration (ns)'])],kernels=[])
+            projected_ns=[int(row['Projected Start (ns)']),int(row['Projected Start (ns)'])+int(row['Projected Duration (ns)'])],
+            kernels=[],legacy_kernels=[],nested_kernels=[])
         threads[frame['PID'],frame['TID']].append(frame);frames.append(frame)
     for values in threads.values():
         values.sort(key=lambda f:f['cpu_start'])
@@ -39,17 +40,29 @@ def join_launches(projections,launches):
         pid,tid,device = (int(row[k]) for k in ('PID','TID','DevId'))
         assert pid not in devices or devices[pid]==device
         devices[pid] = device
+        parsed = scope(row['Kernel Name'])
         key = kernel_key(device,row['Kernel Start (ns)'],row['Kernel Dur (ns)'],row['Kernel Name'])
         assert key not in joined,('Ambiguous kernel identity',key)
         joined[key] = None
         thread = pid,tid
-        if thread not in threads:continue
+        if thread not in threads:
+            assert parsed is None
+            continue
         at = int(row['API Start (ns)']);index = bisect_right(starts[thread],at)-1
-        if index<0:continue
+        if index<0:
+            assert parsed is None
+            continue
         frame = threads[thread][index]
-        if at>=frame['cpu_end']:continue
+        if at>=frame['cpu_end']:
+            assert parsed is None
+            continue
         assert at+int(row['API Dur (ns)'])<=frame['cpu_end']
-        frame['kernels'].append((key[1],key[1]+key[2]));joined[key] = frame
+        span = key[1],key[1]+key[2]
+        frame['kernels'].append(span);joined[key] = frame
+        if parsed:
+            assert parsed[0]==frame['name']
+            frame['legacy_kernels'].append(span)
+        else:frame['nested_kernels'].append(span)
     for frame in frames:
         frame['device'] = devices[frame['PID']]
         assert frame['kernels'],('No vendor-correlated MLP launches',frame['name'])
@@ -96,14 +109,18 @@ def summarize(stats,*,require_shapes=False):
     rows = []
     for device in range(6):
         if require_shapes:assert shape_counts[device]>0,('No operator input shapes',device)
-        metrics = {}
+        metrics,legacy,nested = {},{},{}
         for phase,role in (('forward','own'),('forward','peer'),('backward','own'),('backward','peer')):
             values = [f for f in frames if f['device']==device and f['cycle']==1 and f['phase']==phase and f['role']==role]
             spans = [s for f in values for s in f['kernels']]
             metrics[phase+'/'+role] = dict(frames=len(values),**describe(spans))
+            legacy[phase+'/'+role] = dict(frames=len(values),**describe([s for f in values for s in f['legacy_kernels']]))
+            nested[phase+'/'+role] = describe([s for f in values for s in f['nested_kernels']])
+            assert metrics[phase+'/'+role]['count']==legacy[phase+'/'+role]['count']+nested[phase+'/'+role]['count']
         top = sorted([dict(phase=phase,operator=operator,kernel=kernel,**describe(spans))
             for (d,phase,operator,kernel),spans in groups.items() if d==device],key=lambda r:r['summed_ms'],reverse=True)
         rows.append(dict(device=device,window_ns=windows[device],local_GPU=describe(activities[device]),MLP=metrics,
+            legacy_MLP=legacy,recovered_nested_MLP=nested,
             phase_activity={phase:describe(spans) for (d,phase),spans in phases.items() if d==device},
             shape_annotated_kernel_count=shape_counts[device],operator_kernels=top))
     return dict(passed=True,rows=rows,evidence_sha256={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths},

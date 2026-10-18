@@ -37,3 +37,20 @@ def test_ambiguous_or_cross_boundary_launch_stops(rows):
 def test_unannotated_kernel_is_not_given_an_operator():
     assert summary.operator_name('forward')==('(unannotated)','forward')
     assert summary.operator_name('MmBackward0, stashed seq = 43/kernel')==('MmBackward0','kernel')
+
+
+def test_legacy_subset_and_recovered_nested_kernel_are_disjoint():
+    outer = launch(name='MLP_forward/tokens=12288/chunk=0/gemm')
+    inner = launch(name='cub::DeviceReduce::Sum/reduce')
+    inner['Kernel Start (ns)'] = '340'
+    inner['Kernel Dur (ns)'] = '5'
+    frames,joined = summary.join_launches([projection()],[outer,inner])
+    assert frames[0]['kernels']==[(300,330),(340,345)]
+    assert frames[0]['legacy_kernels']==[(300,330)]
+    assert frames[0]['nested_kernels']==[(340,345)]
+    assert all(frame is frames[0] for frame in joined.values())
+
+
+def test_legacy_label_outside_cpu_enclosure_stops():
+    row = launch(at=201,name='MLP_forward/tokens=12288/chunk=0/gemm')
+    with pytest.raises(AssertionError):summary.join_launches([projection()],[row])

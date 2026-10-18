@@ -82,9 +82,9 @@ if __name__=='__main__':
     assert result.returncode==0,result.stderr[-3000:]
     reports = sorted(args.output.glob('report*.csv'))
     assert len(reports)==4 and all(p.stat().st_size for p in reports)
-    prerequisite = Q/'small-sft70-operator-shapes-summary-CPU-20261018-v1'
+    prerequisite = Q/'small-sft70-operator-shapes-summary-CPU-20261018-v2'
     assert read(prerequisite/'receipt.json')['exit_code']==0
-    assert read(O/'operator-shapes-summary-CPU-v1/result.json')['passed']
+    assert read(O/'operator-shapes-summary-CPU-v2/result.json')['passed']
     from small_sft_operator_shapes_summary import summarize
     summary = summarize(args.output,require_shapes=True)
     summary_path = O/'operator_shapes_nsys_summary_v1.json'
