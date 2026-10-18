@@ -1,0 +1,164 @@
+v1/attention/backends/triton_attn.py sha256 1057663d110e1d5229495a799027b27277c1eca325d5b6780fa2259afbf58a1a
+53: MIN_LAUNCH_GRID_SIZE_2D = 128  # Minimum launch grid size of 2D kernel
+54: NUM_PAR_SOFTMAX_SEGMENTS = 16  # Number of parallel tiled softmax segments
+55: 
+56: 
+57: @dataclass
+58: class TritonAttentionMetadata:
+59:     # NOTE(sang): Definition of context_len, query_len, and seq_len.
+60:     # |---------- N-1 iteration --------|
+61:     # |---------------- N iteration ---------------------|
+62:     # |- tokenA -|......................|-- newTokens ---|
+63:     # |---------- context_len ----------|
+64:     # |-------------------- seq_len ---------------------|
+65:     #                                   |-- query_len ---|
+54: NUM_PAR_SOFTMAX_SEGMENTS = 16  # Number of parallel tiled softmax segments
+55: 
+56: 
+57: @dataclass
+58: class TritonAttentionMetadata:
+59:     # NOTE(sang): Definition of context_len, query_len, and seq_len.
+60:     # |---------- N-1 iteration --------|
+61:     # |---------------- N iteration ---------------------|
+62:     # |- tokenA -|......................|-- newTokens ---|
+63:     # |---------- context_len ----------|
+64:     # |-------------------- seq_len ---------------------|
+65:     #                                   |-- query_len ---|
+66: 
+121:         self.headdim = model_config.get_head_size()
+122: 
+123:         # Check if CUDA Graphs are enabled for decode
+124:         self.decode_cudagraph_enabled = (
+125:             self.vllm_config.compilation_config.cudagraph_mode
+126:             in (
+127:                 CUDAGraphMode.FULL_AND_PIECEWISE,
+128:                 CUDAGraphMode.FULL_DECODE_ONLY,
+129:                 CUDAGraphMode.FULL,
+130:             )
+131:         )
+132: 
+133:         # The launch grid for the 2D kernel is defined as (num_q_blocks, num_heads_kv).
+134:         # A lower bound for num_q_blocks is the number of sequences.
+135:         # To ensure the minimum launch grid size is achieved, the number of sequences
+136:         # must be at least equal to the threshold below.
+137:         # If this threshold is not reached (i.e., the batch size is not large enough),
+138:         # the 3D kernel will be selected instead.
+139:         self.seq_threshold_3D = MIN_LAUNCH_GRID_SIZE_2D // self.num_heads_kv
+140: 
+141:         # Modify the threshold if needed.
+142:         if self.decode_cudagraph_enabled:
+143:             capture_sizes = self.vllm_config.compilation_config.cudagraph_capture_sizes
+144:             assert capture_sizes, "CUDA Graphs enabled but no capture sizes specified."
+145: 
+146:             # Select the CUDA Graph capture size closest to self.seq_threshold_3D
+147:             # as threshold. This ensures that each captured graph covers the
+148:             # correct execution path.
+149:             self.seq_threshold_3D = min(
+150:                 capture_sizes,
+151:                 key=lambda x: abs(x - self.seq_threshold_3D),
+152:             )
+153: 
+154:         self.num_par_softmax_segments = NUM_PAR_SOFTMAX_SEGMENTS
+155:         headdim_padded = next_power_of_2(self.headdim)
+156:         self.softmax_segm_output = torch.empty(
+157:             (
+158:                 self.seq_threshold_3D,
+159:                 self.num_heads_q,
+160:                 self.num_par_softmax_segments,
+161:                 headdim_padded,
+162:             ),
+163:             dtype=torch.float32,
+164:             device=device,
+165:         )
+166:         self.softmax_segm_max = torch.empty(
+167:             (self.seq_threshold_3D, self.num_heads_q, self.num_par_softmax_segments),
+168:             dtype=torch.float32,
+139:         self.seq_threshold_3D = MIN_LAUNCH_GRID_SIZE_2D // self.num_heads_kv
+140: 
+141:         # Modify the threshold if needed.
+142:         if self.decode_cudagraph_enabled:
+143:             capture_sizes = self.vllm_config.compilation_config.cudagraph_capture_sizes
+144:             assert capture_sizes, "CUDA Graphs enabled but no capture sizes specified."
+145: 
+146:             # Select the CUDA Graph capture size closest to self.seq_threshold_3D
+147:             # as threshold. This ensures that each captured graph covers the
+148:             # correct execution path.
+149:             self.seq_threshold_3D = min(
+150:                 capture_sizes,
+151:                 key=lambda x: abs(x - self.seq_threshold_3D),
+149:             self.seq_threshold_3D = min(
+150:                 capture_sizes,
+151:                 key=lambda x: abs(x - self.seq_threshold_3D),
+152:             )
+153: 
+154:         self.num_par_softmax_segments = NUM_PAR_SOFTMAX_SEGMENTS
+155:         headdim_padded = next_power_of_2(self.headdim)
+156:         self.softmax_segm_output = torch.empty(
+157:             (
+158:                 self.seq_threshold_3D,
+159:                 self.num_heads_q,
+160:                 self.num_par_softmax_segments,
+161:                 headdim_padded,
+v1/attention/ops/triton_unified_attention.py sha256 65d0fbcf33d00789df8ca688c0a1c908e710cfaef53471178747ecae11f05829
+1046:     use_3d = not (
+1047:         seq_threshold_3D is None
+1048:         or num_par_softmax_segments is None
+1049:         or softmax_segm_output is None
+1050:         or softmax_segm_max is None
+1051:         or softmax_segm_expsum is None
+1052:         or max_seqlen_q > 1
+1053:         or num_seqs > seq_threshold_3D
+1054:         or is_batch_invariant
+1055:     )
+1056: 
+1057:     # The kernel signature is the same for 2D and 3D — only the launch
+1058:     # grid + a handful of constexpr toggles differ.  Per-token-head scale
+config/model.py sha256 f4168b67cc93ce72ff2a6d4c66974223e32fd0f1fab4c05e44bd68a275e18d69
+1523:     def get_head_size(self) -> int:
+1524:         return self.model_arch_config.head_size
+1525: 
+1526:     def get_total_num_kv_heads(self) -> int:
+1527:         """Returns the total number of KV heads."""
+1528:         return self.model_arch_config.total_num_kv_heads
+1529: 
+1530:     def get_num_kv_heads(
+1531:         self,
+1532:         parallel_config: ParallelConfig,
+1533:         arch_config: ModelArchitectureConfig | None = None,
+1534:     ) -> int:
+1535:         """Returns the number of KV heads per GPU.
+1536: 
+1537:         Pass ``arch_config`` (from ``model_arch_config[layer_idx]``) to size a
+1538:         single layer of a heterogeneous model rather than the model as a whole.
+1539:         """
+1540:         if self.use_mla:
+1541:             # When using MLA during decode it becomes MQA
+1542:             return 1
+1543: 
+1544:         arch_config = arch_config or self.model_arch_config
+1545:         total_num_kv_heads = arch_config.total_num_kv_heads
+1546:         # If tensor parallelism is used, we divide the number of KV heads by
+1547:         # the tensor parallel size. We will replicate the KV heads in the
+1548:         # case where the number of KV heads is smaller than the tensor
+1549:         # parallel size so each GPU has at least one KV head.
+1550:         return max(1, total_num_kv_heads // parallel_config.tensor_parallel_size)
+1551: 
+1552:     def get_num_attention_heads(
+1553:         self,
+1554:         parallel_config: ParallelConfig,
+1555:         arch_config: ModelArchitectureConfig | None = None,
+1556:     ) -> int:
+1557:         """Returns the number of attention heads per GPU.
+1558: 
+1559:         Pass ``arch_config`` (from ``model_arch_config[layer_idx]``) to size a
+1560:         single layer of a heterogeneous model rather than the model as a whole.
+1561:         """
+1562:         arch_config = arch_config or self.model_arch_config
+1563:         num_heads = arch_config.total_num_attention_heads
+1564:         return num_heads // parallel_config.tensor_parallel_size
+1565: 
+1566:     def get_num_experts(self) -> int:
+1567:         return self.model_arch_config.num_experts
+1568: 
+1569:     def get_num_experts_per_tok(self) -> int:
+1570:         return self.model_arch_config.num_experts_per_token

@@ -1,0 +1,820 @@
+
+FILE config/speculative.py 9c642a87264339c0dbc1d0b57330572149df0f9d5e16c6893b9895e50a619e19
+59:     "step3p5_mtp",
+60:     "hy_v3_mtp",
+61:     "hy_v4_mtp",
+62:     "gemma4_mtp",
+63:     "inkling_mtp",
+64:     "glm5_next_mtp",
+65: ]
+66: NgramGPUTypes = Literal["ngram_gpu"]
+67: DFlashModelTypes = Literal["dflash"]
+68: DSparkModelTypes = Literal["dspark"]
+69: EagleModelTypes = Literal[
+70:     "eagle", "eagle3", "extract_hidden_states", MTPModelTypes, DFlashModelTypes
+71: ]
+72: SpeculativeMethod = Literal[
+73:     "ngram",
+77:     "suffix",
+78:     "custom_class",
+79:     EagleModelTypes,
+80:     NgramGPUTypes,
+81:     DSparkModelTypes,
+82: ]
+83: RejectionSampleMethod = Literal["standard", "synthetic", "block"]
+84: DraftSampleMethod = Literal["greedy", "probabilistic"]
+85: 
+86: _QWEN3_OMNI_TARGET_ARCHITECTURES = frozenset(
+87:     {
+146: def _validate_qwen3_omni_dspark(
+147:     target_model_config: ModelConfig,
+148:     draft_model_config: ModelConfig,
+149:     num_speculative_tokens: int,
+150: ) -> None:
+151:     """Validate the standalone Qwen3-Omni DSpark checkpoint contract."""
+152:     if not _is_qwen3_omni_target(target_model_config):
+153:         return
+154: 
+155:     draft_hf_config = draft_model_config.hf_config
+156:     draft_architectures = set(getattr(draft_model_config, "architectures", ()) or ())
+174:             "Qwen3-Omni DSpark requires a positive integer block_size in the "
+175:             "draft config."
+176:         )
+177:     if num_speculative_tokens != block_size:
+178:         raise ValueError(
+179:             "Qwen3-Omni DSpark requires num_speculative_tokens to match the "
+180:             f"trained block_size ({block_size}); got {num_speculative_tokens}."
+181:         )
+182: 
+183:     target_text_config = _get_qwen3_omni_text_config(target_model_config)
+184:     if target_text_config is None:
+185:         raise ValueError(
+186:             "Qwen3-Omni DSpark could not resolve the target thinker text_config."
+187:         )
+378:     enforce_eager: bool | None = None
+379:     """Override the default enforce_eager from model_config"""
+380:     # General speculative decoding control
+381:     num_speculative_tokens: int = Field(default=None, gt=0)  # type: ignore[assignment]
+382:     """The number of speculative tokens, if provided. It will default to the
+383:     number in the draft model config if present, otherwise, it is required."""
+384:     model: str | None = None
+385:     """The name of the draft model, eagle head, or additional weights, if
+386:     provided."""
+387:     method: SpeculativeMethod | None = None
+388:     """The name of the speculative method to use. If users provide and set the
+390:     if possible, if `model` param is not provided, the method name must be
+391:     provided.
+392: 
+393:     If using `ngram` method, the related configuration `prompt_lookup_max` and
+394:     `prompt_lookup_min` should be considered."""
+395:     draft_tensor_parallel_size: int | None = Field(default=None, ge=1)
+396:     """The degree of the tensor parallelism for the draft model. Can only be 1
+397:     or the same as the target model's tensor parallel size."""
+398:     tensor_parallel_size: int | None = None
+399:     """Users should pass "draft_tensor_parallel_size". This parameter's purpose is to
+400:     warn users when they mistakenly provide the wrong argument."""
+401: 
+455:     method='draft_model'."""
+456: 
+457:     # Ngram proposer configuration
+458:     prompt_lookup_max: int | None = Field(default=None, ge=1)
+459:     """Maximum size of ngram token window when using Ngram proposer, required
+460:     when method is set to ngram."""
+461:     prompt_lookup_min: int | None = Field(default=None, ge=1)
+462:     """Minimum size of ngram token window when using Ngram proposer, if
+463:     provided. Defaults to 1."""
+464: 
+465:     # Alternative drafting strategies
+466:     parallel_drafting: bool = False
+467:     """Enable parallel drafting, where all speculative tokens are generated
+468:     in parallel rather than sequentially. This can improve performance but
+476:     """The parallel configuration for the target model."""
+477: 
+478:     # dynamic speculative decoding control
+479:     num_speculative_tokens_per_batch_size: list[tuple[int, int, int]] | None = None
+480:     """Batch-size schedule used to dynamically choose speculative-token count.
+481: 
+482:     Each entry is ``(range_start, range_end, num_speculative_tokens)`` with an
+483:     inclusive batch-size range.
+484:     """
+485: 
+486:     # params generated in the post-init stage
+487:     draft_model_config: SkipValidation[ModelConfig] = None  # type: ignore
+488:     """The configuration of the draft model initialized internal."""
+489:     draft_parallel_config: SkipValidation[ParallelConfig] = None  # type: ignore
+526:     """Per-position *unconditional* acceptance rates for synthetic rejection
+527:     sampling. Position i's entry is the marginal probability that the first
+528:     i+1 draft tokens are all accepted; the list must have length
+529:     num_speculative_tokens, each entry in [0, 1], and be monotonically
+530:     non-increasing. Only valid when rejection_sample_method is 'synthetic'.
+531:     Mutually exclusive with synthetic_acceptance_length."""
+532: 
+533:     synthetic_acceptance_length: float | None = None
+534:     """Target mean acceptance length for synthetic rejection sampling, in
+535:     [1, num_speculative_tokens + 1]. Resolved internally to
+536:     synthetic_acceptance_rates. Only valid when rejection_sample_method is 'synthetic'.
+537:     Mutually exclusive with synthetic_acceptance_rates."""
+538: 
+539:     enable_adaptive_verification: bool = False
+540:     """Whether to adaptively size the draft-verification budget from per-request
+541:     confidence. Currently only supported for method="dspark"."""
+542: 
+1003:                 }
+1004:             )
+1005: 
+1006:         if hf_config.model_type in ("gemma4_assistant", "gemma4_unified_assistant"):
+1007:             hf_config.model_type = "gemma4_mtp"
+1008:             text_config = getattr(hf_config, "text_config", hf_config)
+1009:             # The assistant runs all decoder layers in a single forward
+1010:             # call to produce one draft token, so n_predict=1.
+1011:             # num_kv_shared_layers must be 0: cross-model KV sharing is
+1012:             # set up by the proposer after model construction.
+1013:             if hasattr(text_config, "num_kv_shared_layers"):
+1014:                 text_config.num_kv_shared_layers = 0
+1124:             )
+1125:             self.method = "mtp"
+1126: 
+1127:         if self.model is None and self.num_speculative_tokens is not None:
+1128:             if self.method == "mtp":
+1129:                 if self.target_model_config is None:
+1130:                     raise ValueError("target_model_config must be present for mtp")
+1131:                 # use the draft model from the same model:
+1132:                 # Use model_weights if set (e.g. runai_streamer replaces
+1133:                 # model with a local cache dir but keeps the original path
+1134:                 # in model_weights), so the draft model can load weights
+1150:                     self.quantization = self.target_model_config.quantization
+1151:             elif self.method in ("ngram", "[ngram]"):
+1152:                 self.model = "ngram"
+1153:             elif self.method == "ngram_gpu":
+1154:                 self.model = "ngram_gpu"
+1155:             elif self.method == "suffix":
+1156:                 self.model = "suffix"
+1157:             elif self.method == "extract_hidden_states":
+1158:                 self.model = "extract_hidden_states"
+1159:             elif self.method == "custom_class":
+1160:                 # method was set explicitly, but model should already contain the
+1161:                 # custom module path. If not, this is a configuration error.
+1166:                     )
+1167:             else:
+1168:                 raise ValueError(
+1169:                     "num_speculative_tokens was provided but without speculative model."
+1170:                 )
+1171: 
+1172:         if self.method in ("ngram", "[ngram]"):
+1173:             self.method = "ngram"
+1174: 
+1175:         if self.method in ("ngram", "ngram_gpu"):
+1176:             # Set default values if not provided
+1177:             if self.prompt_lookup_min is None and self.prompt_lookup_max is None:
+1178:                 # TODO(woosuk): Tune these values. They are arbitrarily chosen.
+1179:                 self.prompt_lookup_min = 5
+1180:                 self.prompt_lookup_max = 5
+1181:             elif self.prompt_lookup_min is None:
+1182:                 if self.prompt_lookup_max is None:
+1183:                     raise ValueError(
+1184:                         "Either prompt_lookup_max or prompt_lookup_min must be "
+1185:                         "provided when using the ngram method."
+1186:                     )
+1187:                 self.prompt_lookup_min = self.prompt_lookup_max
+1188:             elif self.prompt_lookup_max is None:
+1189:                 if self.prompt_lookup_min is None:
+1190:                     raise ValueError(
+1191:                         "Either prompt_lookup_max or prompt_lookup_min must be "
+1192:                         "provided when using the ngram method."
+1193:                     )
+1194:                 self.prompt_lookup_max = self.prompt_lookup_min
+1195: 
+1196:             # Validate values
+1197:             if self.prompt_lookup_min > self.prompt_lookup_max:
+1198:                 raise ValueError(
+1199:                     f"prompt_lookup_min={self.prompt_lookup_min} must "
+1200:                     f"be <= prompt_lookup_max={self.prompt_lookup_max}"
+1201:                 )
+1202: 
+1203:             # TODO: current we still need extract vocab_size from target model
+1204:             # config, in future, we may try refactor it out, and set
+1205:             # draft related config as None here.
+1206:             self.draft_model_config = self.target_model_config
+1207:             self.draft_parallel_config = self.target_parallel_config
+1215:                 "experimental feature and the proposer interface is subject to "
+1216:                 "breaking changes in future vLLM releases."
+1217:             )
+1218:             self.prompt_lookup_max = 0
+1219:             self.prompt_lookup_min = 0
+1220:             self.draft_model_config = self.target_model_config
+1221:             self.draft_parallel_config = self.target_parallel_config
+1222:         elif self.method == "extract_hidden_states":
+1223:             from vllm.transformers_utils.configs.extract_hidden_states import (
+1224:                 ExtractHiddenStatesConfig,
+1225:             )
+1226: 
+1227:             # ExtractHiddenStatesModel is instantiated manually in load_model()
+1228:             # We just need to store the target model config for KV cache shape info
+1229:             self.model = "extract_hidden_states"
+1230:             self.prompt_lookup_max = 0
+1231:             self.prompt_lookup_min = 0
+1232: 
+1233:             if hasattr(self.draft_model_config, "hf_config"):
+1234:                 hf_config = self.draft_model_config.hf_config.to_dict()
+1235:             elif (
+1236:                 isinstance(self.draft_model_config, dict)
+1237:                 and "hf_config" in self.draft_model_config
+1238:             ):
+1248:             self.draft_parallel_config = self.target_parallel_config
+1249: 
+1250:         else:
+1251:             self.prompt_lookup_max = 0
+1252:             self.prompt_lookup_min = 0
+1253: 
+1254:             if self.model is not None:
+1255:                 # Old-format Medusa checkpoints (e.g. FasterDecoding/medusa-*)
+1256:                 # lack a model_type key in config.json, so AutoConfig cannot
+1257:                 # detect them. When the method is explicitly "medusa", inject
+1258:                 # model_type so MedusaConfig.from_pretrained is used instead.
+1259:                 draft_hf_overrides: HfOverrides
+1354:                             "speculative method 'dspark' instead of 'mtp'."
+1355:                         )
+1356:                     if (
+1357:                         self.num_speculative_tokens > 1
+1358:                         and self.draft_model_config.hf_config.model_type
+1359:                         not in ("step3p5_mtp", "inkling_mtp")
+1360:                     ):
+1361:                         logger.warning(
+1362:                             "Enabling num_speculative_tokens > 1 will run "
+1363:                             "multiple times of forward on same MTP layer"
+1364:                             ",which may result in lower acceptance rate"
+1365:                         )
+1366:                 elif self.method == "draft_model":
+1367:                     pass
+1368:                 else:
+1369:                     raise NotImplementedError(
+1431:                     if is_v41:
+1432:                         # hf_config_override set n_predict to the number of
+1433:                         # MTP stages (3), but one DSpark round drafts
+1434:                         # dspark_block_size tokens; num_speculative_tokens
+1435:                         # divisibility is checked against n_predict below.
+1436:                         draft_hf_config.n_predict = getattr(
+1437:                             draft_hf_config, "dspark_block_size", None
+1438:                         ) or getattr(draft_hf_config, "n_predict", None)
+1439:                     self.draft_model_config.quantization = (
+1440:                         self.target_model_config.quantization
+1441:                     )
+1461:                 if self.method in ("dflash", "dspark"):
+1462:                     self.parallel_drafting = True
+1463: 
+1464:                 if self.num_speculative_tokens is not None and hasattr(
+1465:                     self.draft_model_config.hf_config, "num_lookahead_tokens"
+1466:                 ):
+1467:                     self.draft_model_config.hf_config.num_lookahead_tokens = (
+1468:                         self.num_speculative_tokens
+1469:                     )
+1470: 
+1471:                 n_predict = getattr(
+1472:                     self.draft_model_config.hf_config, "n_predict", None
+1473:                 )
+1474:                 if n_predict is not None:
+1475:                     if self.num_speculative_tokens is None:
+1476:                         # Default to max value defined in draft model config.
+1477:                         self.num_speculative_tokens = n_predict
+1478:                     elif (
+1479:                         self.num_speculative_tokens > n_predict
+1480:                         and self.num_speculative_tokens % n_predict != 0
+1481:                     ):
+1482:                         # Ensure divisibility for MTP module reuse.
+1483:                         raise ValueError(
+1484:                             f"num_speculative_tokens:{self.num_speculative_tokens}"
+1485:                             f" must be divisible by {n_predict=}"
+1486:                         )
+1487: 
+1488:                 if self.num_speculative_tokens is None:
+1489:                     raise ValueError(
+1490:                         "A speculative model was provided, but "
+1491:                         "`num_speculative_tokens` was not provided"
+1492:                     )
+1493: 
+1494:                 if self.dspark_draft_topk is not None and self.method != "dspark":
+1495:                     raise ValueError("dspark_draft_topk is only supported by DSpark")
+1496: 
+1497:                 dspark_draft_topk = None
+1498:                 if self.method == "dspark":
+1528:                     _validate_qwen3_omni_dspark(
+1529:                         self.target_model_config,
+1530:                         self.draft_model_config,
+1531:                         self.num_speculative_tokens,
+1532:                     )
+1533: 
+1534:                 self.draft_tensor_parallel_size = (
+1535:                     SpeculativeConfig._verify_and_get_draft_tp(
+1536:                         self.target_parallel_config,
+1537:                         self.draft_tensor_parallel_size,
+1538:                         self.draft_model_config.hf_config,
+1580:                 "Arctic Inference is required for suffix decoding. "
+1581:                 "Install via `pip install arctic-inference==0.1.1`."
+1582:             )
+1583:         if self.num_speculative_tokens is None:
+1584:             # Suffix decoding decides the actual number of speculative tokens
+1585:             # dynamically and treats num_speculative_tokens as a maximum limit.
+1586:             self.num_speculative_tokens = self.suffix_decoding_max_tree_depth
+1587:             logger.warning(
+1588:                 "Defaulted num_speculative_tokens to %s for suffix decoding.",
+1589:                 self.num_speculative_tokens,
+1590:             )
+1591:         # Validate values
+1592:         if self.suffix_decoding_max_tree_depth < 1:
+1593:             raise ValueError(
+1594:                 f"suffix_decoding_max_tree_depth="
+1595:                 f"{self.suffix_decoding_max_tree_depth} must be >= 1"
+1596:             )
+1781:                 "speculative_config. Please pass 'draft_tensor_parallel_size' instead."
+1782:             )
+1783: 
+1784:         if self.num_speculative_tokens is None:
+1785:             raise ValueError(
+1786:                 "num_speculative_tokens must be provided with "
+1787:                 "speculative model unless the draft model config contains an "
+1788:                 "n_predict parameter."
+1789:             )
+1790: 
+1791:         if self.num_speculative_tokens <= 0:
+1792:             raise ValueError(
+1793:                 "Expected num_speculative_tokens to be greater "
+1794:                 f"than zero ({self.num_speculative_tokens})."
+1795:             )
+1796: 
+1797:         if self.rejection_sample_method == "synthetic":
+1798:             # Consolidate to per-position rates
+1799:             self.synthetic_acceptance_rates = self._resolve_synthetic_acceptance_rates(
+1800:                 self.num_speculative_tokens,
+1801:                 self.synthetic_acceptance_rates,
+1802:                 self.synthetic_acceptance_length,
+1803:             )
+1804:             self.synthetic_acceptance_length = None
+1805:         elif (
+1806:             self.synthetic_acceptance_rates is not None
+1807:             or self.synthetic_acceptance_length is not None
+1854:         """Return the maximum additional drafting slots per request.
+1855: 
+1856:         The scheduler budget already includes one query slot per decoding request.
+1857:         Let K be ``num_speculative_tokens``. Standard configurations require:
+1858: 
+1859:         ==================== ============= ======== ================
+1860:         Algorithm            Method        Parallel Additional slots
+1861:         ==================== ============= ======== ================
+1862:         EAGLE3               eagle3        No       0
+1863:         P-EAGLE              eagle3        Yes      K - 1
+1864:         DFlash               dflash        Yes      K
+1869:         PARD                 draft_model   Yes      K
+1870:         ==================== ============= ======== ================
+1871:         """
+1872:         num_draft_tokens = self.num_speculative_tokens
+1873: 
+1874:         if self.use_dflash():
+1875:             # DFlash uses one bonus query followed by K mask queries.
+1876:             return num_draft_tokens
+1877: 
+1878:         if self.parallel_drafting:
+1879:             if self.uses_draft_model():
+1890: 
+1891:         return 0
+1892: 
+1893:     def use_gemma4_mtp(self) -> bool:
+1894:         return (
+1895:             self.method == "mtp"
+1896:             and self.draft_model_config is not None
+1897:             and getattr(self.draft_model_config.hf_config, "model_type", None)
+1898:             == "gemma4_mtp"
+1899:         )
+1900: 
+1901:     def use_step3p5_mtp(self) -> bool:
+1902:         return (
+1903:             self.method == "mtp"
+1904:             and self.draft_model_config is not None
+1905:             and getattr(self.draft_model_config.hf_config, "model_type", None)
+1923:         return self.method == "dspark"
+1924: 
+1925:     def uses_dynamic_speculative_decoding(self) -> bool:
+1926:         return self.num_speculative_tokens_per_batch_size is not None
+1927: 
+1928:     def uses_draft_model(self) -> bool:
+1929:         return self.method == "draft_model"
+1930: 
+1931:     def uses_draft_kv_cache(self) -> bool:
+1932:         return (
+1933:             self.use_eagle()
+1938:     def uses_extract_hidden_states(self) -> bool:
+1939:         return self.method == "extract_hidden_states"
+1940: 
+1941:     def use_ngram_gpu(self) -> bool:
+1942:         return self.method == "ngram_gpu"
+1943: 
+1944:     def use_multi_module_mtp(self) -> bool:
+1945:         if self.method != "mtp" or self.draft_model_config is None:
+1946:             return False
+1947:         num_mtp_layers = getattr(
+1948:             self.draft_model_config.hf_config, "num_nextn_predict_layers", 1
+1949:         )
+1950:         return min(num_mtp_layers, self.num_speculative_tokens) > 1
+1951: 
+1952:     def __repr__(self) -> str:
+1953:         method = self.method
+1954:         model = (
+1955:             None
+1956:             if method
+1957:             in (
+1962:             )
+1963:             else self.draft_model_config.model
+1964:         )
+1965:         num_spec_tokens = self.num_speculative_tokens
+1966:         return f"SpeculativeConfig({method=}, {model=}, {num_spec_tokens=})"
+
+FILE v1/worker/gpu_model_runner.py 87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51
+195: from vllm.v1.spec_decode.draft_model import DraftModelProposer
+196: from vllm.v1.spec_decode.eagle import EagleProposer
+197: from vllm.v1.spec_decode.extract_hidden_states import ExtractHiddenStatesProposer
+198: from vllm.v1.spec_decode.gemma4 import Gemma4Proposer
+199: from vllm.v1.spec_decode.medusa import MedusaProposer
+200: from vllm.v1.spec_decode.metadata import SpecDecodeMetadata
+201: from vllm.v1.spec_decode.ngram_proposer_gpu import (
+202:     NgramProposerGPU,
+203:     copy_num_valid_draft_tokens,
+204:     update_ngram_gpu_tensors_incremental,
+205:     update_scheduler_for_invalid_drafts,
+206: )
+207: from vllm.v1.spec_decode.step3p5 import Step3p5MTPProposer
+208: from vllm.v1.spec_decode.suffix_decoding import SuffixDecodingProposer
+209: from vllm.v1.spec_decode.utils import update_num_computed_tokens_for_batch_change
+210: from vllm.v1.structured_output.utils import apply_grammar_bitmask
+211: from vllm.v1.utils import CpuGpuBuffer, record_function_or_nullcontext
+652:                     device=self.device,
+653:                     runner=self,
+654:                 )
+655:             elif self.speculative_config.use_ngram_gpu():
+656:                 self.drafter = NgramProposerGPU(self.vllm_config, self.device, self)
+657:                 self.num_tokens_no_spec_gpu = torch.zeros(
+658:                     self.max_num_reqs, dtype=torch.int32, device=device
+659:                 )
+660:                 self.token_ids_gpu_tensor = torch.zeros(
+661:                     self.max_num_reqs,
+662:                     self.max_model_len,
+669:                 self._ngram_pinned_val_buf = torch.zeros(
+670:                     self.max_num_reqs, dtype=torch.int32, pin_memory=True
+671:                 )
+672:             elif self.speculative_config.use_gemma4_mtp():
+673:                 self.drafter = Gemma4Proposer(self.vllm_config, self.device, self)
+674:             elif self.speculative_config.use_step3p5_mtp():
+675:                 self.drafter = Step3p5MTPProposer(self.vllm_config, self.device, self)
+676:             elif self.speculative_config.use_dflash():
+677:                 self.drafter = DFlashProposer(self.vllm_config, self.device, self)
+678:                 self.use_aux_hidden_state_outputs = True
+679:             elif self.speculative_config.method == "suffix":
+706:         self.prev_num_spec_tokens = 0
+707:         self.valid_sampled_token_count_gpu: torch.Tensor | None = None
+708:         if self.speculative_config:
+709:             self.num_spec_tokens = self.speculative_config.num_speculative_tokens
+710:             self.prev_num_spec_tokens = self.num_spec_tokens
+711:             draft_config = self.speculative_config.draft_model_config
+712:             if draft_config is not None and draft_config.max_model_len is not None:
+713:                 self.effective_drafter_max_model_len = draft_config.max_model_len
+714:             else:
+715:                 self.effective_drafter_max_model_len = self.max_model_len
+716:         self.use_async_spec_decode = (
+930:         self._num_valid_draft_tokens_copy_stream: torch.cuda.Stream | None = None
+931:         if (
+932:             self.speculative_config is not None
+933:             and self.speculative_config.use_ngram_gpu()
+934:         ):
+935:             self._num_valid_draft_tokens_cpu = torch.empty(
+936:                 self.max_num_reqs, dtype=torch.int32, pin_memory=PIN_MEMORY
+937:             )
+938:             self._num_valid_draft_tokens_event = torch.cuda.Event()
+939:             self._num_valid_draft_tokens_copy_stream = torch.cuda.Stream()
+940: 
+1275:         for req_id in unscheduled_req_ids:
+1276:             self.input_batch.remove_request(req_id)
+1277: 
+1278:         is_ngram_gpu = (
+1279:             self.speculative_config is not None
+1280:             and self.speculative_config.use_ngram_gpu()
+1281:         )
+1282:         if is_ngram_gpu:
+1283:             ngram_gpu_new_reqs: list[CachedRequestState] = []
+1284: 
+1285:         reqs_to_add: list[CachedRequestState] = []
+1286:         deferred_spec_decode_corrections = []
+1287: 
+1288:         # Add new requests to the cached states.
+1289:         for new_req_data in scheduler_output.scheduled_new_reqs:
+1290:             req_id = new_req_data.req_id
+1344:                 self._init_mrope_positions(req_state)
+1345: 
+1346:             reqs_to_add.append(req_state)
+1347:             # Track new requests for ngram_gpu full tensor copy
+1348:             if is_ngram_gpu:
+1349:                 ngram_gpu_new_reqs.append(req_state)
+1350: 
+1351:         # Update the states of the running/resumed requests.
+1352:         is_last_rank = get_pp_group().is_last_rank
+1353:         req_data = scheduler_output.scheduled_cached_reqs
+1354:         scheduled_spec_tokens = scheduler_output.scheduled_spec_decode_tokens
+1355: 
+1356:         # Save scheduler-allocated spec lengths before trimming so
+1358:         original_num_spec_per_req: dict[str, int] = {}
+1359:         if (
+1360:             self.speculative_config is not None
+1361:             and self.speculative_config.use_ngram_gpu()
+1362:         ):
+1363:             for req_id, toks in scheduled_spec_tokens.items():
+1364:                 original_num_spec_per_req[req_id] = len(toks)
+1365:             update_scheduler_for_invalid_drafts(
+1366:                 self._num_valid_draft_tokens_event,
+1367:                 self._num_valid_draft_tokens_cpu,
+1368:                 scheduler_output,
+1416:                             optimistic_num_accepted
+1417:                         )
+1418: 
+1419:                     if is_ngram_gpu and optimistic_num_accepted > 0:
+1420:                         self.input_batch.num_tokens_no_spec[req_index] += (
+1421:                             optimistic_num_accepted
+1422:                         )
+1423: 
+1424:             # Update the cached states.
+1425:             req_state.num_computed_tokens = num_computed_tokens
+1426: 
+1482:                     req_state.output_token_ids = resumed_token_ids[-num_output_tokens:]
+1483: 
+1484:                 reqs_to_add.append(req_state)
+1485:                 # Track resumed requests for ngram_gpu full tensor copy
+1486:                 if is_ngram_gpu:
+1487:                     ngram_gpu_new_reqs.append(req_state)
+1488:                 continue
+1489: 
+1490:             # Update the persistent batch.
+1491:             self.input_batch.num_computed_tokens_cpu[req_index] = num_computed_tokens
+1492:             if new_block_ids is not None:
+1493:                 self.input_batch.block_table.append_row(new_block_ids, req_index)
+1494: 
+1538:         # Refresh batch metadata with any pending updates.
+1539:         self.input_batch.refresh_metadata()
+1540: 
+1541:         # Incrementally update ngram_gpu tensors after batch is stable
+1542:         if is_ngram_gpu:
+1543:             update_ngram_gpu_tensors_incremental(
+1544:                 self.input_batch,
+1545:                 self.token_ids_gpu_tensor,
+1546:                 self.num_tokens_no_spec_gpu,
+1547:                 ngram_gpu_new_reqs,
+1548:                 self.device,
+1549:                 _pinned_idx_buf=self._ngram_pinned_idx_buf,
+1550:                 _pinned_val_buf=self._ngram_pinned_val_buf,
+1551:             )
+1552: 
+1553:         if deferred_spec_decode_corrections:
+1554: 
+1576:                     self.input_batch.num_computed_tokens_cpu[cur_req_index] -= (
+1577:                         correction
+1578:                     )
+1579:                     if is_ngram_gpu and correction > 0:
+1580:                         self.input_batch.num_tokens_no_spec[cur_req_index] -= correction
+1581:                         self.num_tokens_no_spec_gpu[cur_req_index] -= correction
+1582: 
+1583:             return correct_spec_decode_token_counts
+1584:         else:
+1585:             return None
+1586: 
+4195:                 "after execute_model() returns None."
+4196:             )
+4197: 
+4198:         # If ngram_gpu is used, we need to copy the scheduler_output to avoid
+4199:         # the modification has influence on the scheduler_output in engine core process.
+4200:         # The replace is much faster than deepcopy.
+4201:         if (
+4202:             self.speculative_config is not None
+4203:             and self.speculative_config.use_ngram_gpu()
+4204:         ):
+4205:             num_scheduled_tokens_copy = scheduler_output.num_scheduled_tokens.copy()
+4206:             spec_decode_tokens_copy = (
+4207:                 scheduler_output.scheduled_spec_decode_tokens.copy()
+4208:             )
+4209:             scheduler_output = replace(
+4210:                 scheduler_output,
+4687:                         # Prevent hang when DP ranks disagree on input_fits_in_drafter
+4688:                         self.drafter.dummy_run(num_tokens=1)
+4689:             elif (
+4690:                 spec_config.use_ngram_gpu()
+4691:                 and not spec_config.disable_padded_drafter_batch
+4692:             ):
+4693:                 assert isinstance(self.drafter, NgramProposerGPU)
+4694:                 sampled_token_ids = sampler_output.sampled_token_ids
+4695:                 if input_fits_in_drafter:
+4696:                     propose_draft_token_ids(sampled_token_ids)
+4697:                 elif self.valid_sampled_token_count_event is not None:
+5054:                 self.input_batch.token_ids_cpu,
+5055:                 slot_mappings=slot_mappings,
+5056:             )
+5057:         elif spec_config.use_ngram_gpu():
+5058:             assert isinstance(self.drafter, NgramProposerGPU)
+5059:             (
+5060:                 next_token_ids,
+5061:                 valid_sampled_tokens_count,
+5062:                 valid_sampled_token_ids_gpu,
+5063:             ) = self.drafter.update_token_ids_ngram(
+5064:                 sampled_token_ids,
+5123:                 hidden_states = sample_hidden_states[indices]
+5124: 
+5125:             draft_token_ids = self.drafter.propose(
+5126:                 num_speculative_tokens=num_spec_tokens_to_schedule,
+5127:                 target_hidden_states=hidden_states,
+5128:                 sampling_metadata=sampling_metadata,
+5129:                 slot_mappings=slot_mappings,
+5130:             )
+5131:         elif spec_config.uses_extract_hidden_states():
+5132:             assert isinstance(self.drafter, ExtractHiddenStatesProposer)
+5133:             assert isinstance(sampled_token_ids, torch.Tensor), (
+5141:             target_hidden_states = [h[:num_scheduled_tokens] for h in aux_hidden_states]
+5142: 
+5143:             draft_token_ids = self.drafter.propose(
+5144:                 num_speculative_tokens=num_spec_tokens_to_schedule,
+5145:                 sampled_token_ids=sampled_token_ids,
+5146:                 target_hidden_states=target_hidden_states,
+5147:                 common_attn_metadata=common_attn_metadata,
+5148:                 slot_mappings=slot_mappings,
+5149:             )
+5150:             next_token_ids, valid_sampled_tokens_count = (
+5151:                 self.drafter.prepare_next_token_ids_padded(
+5275:                 mm_embed_inputs = None
+5276: 
+5277:             draft_token_ids = self.drafter.propose(
+5278:                 num_speculative_tokens=num_spec_tokens_to_schedule,
+5279:                 target_token_ids=target_token_ids,
+5280:                 target_positions=target_positions,
+5281:                 target_hidden_states=target_hidden_states,
+5282:                 next_token_ids=next_token_ids,
+5283:                 token_indices_to_sample=token_indices_to_sample,
+5284:                 sampling_metadata=sampling_metadata,
+5285:                 common_attn_metadata=common_attn_metadata,
+
+FILE v1/spec_decode/ngram_proposer.py 5051e1bca645fe4befec0a6340f0dfc169fbcbe070ac1da508b72f8ee9c91736
+12: class NgramProposer:
+13:     def __init__(self, vllm_config: VllmConfig):
+14:         assert vllm_config.speculative_config is not None
+15:         assert vllm_config.speculative_config.prompt_lookup_min is not None
+16:         assert vllm_config.speculative_config.prompt_lookup_max is not None
+17: 
+18:         # Minimum length of the n-gram to match.
+19:         self.min_n = vllm_config.speculative_config.prompt_lookup_min
+20:         # Maximum length of the n-gram to match.
+21:         self.max_n = vllm_config.speculative_config.prompt_lookup_max
+22:         # Number of tokens follow the match. If there are less than k
+23:         # tokens follow the match, we will return the maximum amount of
+24:         # tokens until the end.
+25:         self.k = vllm_config.speculative_config.num_speculative_tokens
+26:         # Maximum length of the model.
+27:         self.max_model_len = vllm_config.model_config.max_model_len
+28: 
+29:         # Pre-allocate buffers for numba batch propose.
+30:         max_num_seqs = vllm_config.scheduler_config.max_num_seqs
+31:         self.valid_ngram_draft = np.zeros((max_num_seqs, self.k), dtype=np.int32)
+32:         self.valid_ngram_num_drafts = np.zeros((max_num_seqs), dtype=np.int32)
+134: 
+135:     def propose(
+136:         self,
+137:         num_speculative_tokens: int,
+138:         sampled_token_ids: list[list[int]],
+139:         num_tokens_no_spec: np.ndarray,
+140:         token_ids_cpu: np.ndarray,
+141:         slot_mappings: dict[str, torch.Tensor]
+142:         | list[dict[str, torch.Tensor]]
+143:         | None = None,  # unused
+144:     ) -> list[list[int]]:
+145:         assert num_speculative_tokens <= self.k
+146: 
+147:         # find which requests need ngram proposals
+148:         valid_ngram_requests = []
+149:         for i, sampled_ids in enumerate(sampled_token_ids):
+150:             num_sampled_ids = len(sampled_ids)
+151:             if not num_sampled_ids:
+152:                 # Skip speculative decoding.
+164:             valid_ngram_requests,
+165:             num_tokens_no_spec,
+166:             token_ids_cpu,
+167:             num_speculative_tokens,
+168:         )
+169: 
+170:         return draft_token_ids
+171: 
+172:     def load_model(self, *args, **kwargs):
+173:         # No model to load.
+174:         pass
+
+FILE v1/spec_decode/ngram_proposer_gpu.py 6b304fb5a2b7a2e4b6ac05c90c49d228975a7b1f7d566dc1445f048992163b72
+25: 
+26: 
+27: @support_torch_compile()
+28: class NgramGPUKernel(nn.Module):
+29:     """GPU-accelerated N-gram proposer using fully async tensor operations."""
+30: 
+31:     def __init__(
+32:         self, vllm_config: VllmConfig, prefix: str = "", device: torch.device = "cuda"
+33:     ):
+34:         super().__init__()
+35: 
+36:         assert vllm_config.speculative_config is not None
+37:         assert vllm_config.speculative_config.prompt_lookup_min is not None
+38:         assert vllm_config.speculative_config.prompt_lookup_max is not None
+39: 
+40:         self.min_n = vllm_config.speculative_config.prompt_lookup_min
+41:         self.max_n = vllm_config.speculative_config.prompt_lookup_max
+42:         self.k = vllm_config.speculative_config.num_speculative_tokens
+43:         self.max_model_len = vllm_config.model_config.max_model_len
+44:         self.max_num_seqs = vllm_config.scheduler_config.max_num_seqs
+45:         self.device = device
+46: 
+47:     def _find_first_and_extract_all_n_parallel(
+48:         self,
+49:         token_ids: torch.Tensor,
+217: class NgramProposerGPU:
+218:     def __init__(self, vllm_config: VllmConfig, device: torch.device, runner=None):
+219:         assert vllm_config.speculative_config is not None
+220:         assert vllm_config.speculative_config.prompt_lookup_min is not None
+221:         assert vllm_config.speculative_config.prompt_lookup_max is not None
+222: 
+223:         compilation_config = CompilationConfig(
+224:             mode=CompilationMode.VLLM_COMPILE,
+225:             custom_ops=["none"],
+226:             splitting_ops=[],
+227:             compile_sizes=[],
+228:             inductor_compile_config={
+246:             scheduler_config=scheduler_config,
+247:         )
+248: 
+249:         self.min_n = vllm_config.speculative_config.prompt_lookup_min
+250:         self.max_n = vllm_config.speculative_config.prompt_lookup_max
+251:         self.k = vllm_config.speculative_config.num_speculative_tokens
+252:         self.max_model_len = vllm_config.model_config.max_model_len
+253:         self.max_num_seqs = vllm_config.scheduler_config.max_num_seqs
+254:         self.device = device
+255: 
+256:         self.kernel = NgramGPUKernel(
+257:             vllm_config=self.vllm_config, prefix="ngram_gpu_kernel", device=device
+258:         )
+259:         self.kernel.to(device)
+260:         self.kernel.eval()
+261: 
+262:         self._dummy_run()
+263: 
+264:     def _dummy_run(self):
+315: 
+316:     def propose(
+317:         self,
+318:         num_speculative_tokens: int,
+319:         num_tokens_no_spec: torch.Tensor,  # [batch_size]
+320:         token_ids_gpu: torch.Tensor,  # [batch_size, max_len]
+321:         valid_sampled_token_ids_gpu: torch.Tensor,  # [batch_size, num_spec_tokens + 1]
+322:         valid_sampled_tokens_count: torch.Tensor,  # [batch_size]
+323:     ) -> tuple[torch.Tensor, torch.Tensor]:
+324:         """
+325:         Propose draft tokens using GPU-accelerated n-gram matching.
+328:         updated lengths, then run the kernel.
+329: 
+330:         Args:
+331:             num_speculative_tokens: Number of speculative tokens to propose.
+332:             num_tokens_no_spec: Number of tokens per sequence (read-only)
+333:             token_ids_gpu: Token IDs tensor (modified in-place with new tokens)
+334:             valid_sampled_token_ids_gpu: Newly sampled tokens to scatter
+335:             valid_sampled_tokens_count: Count of valid tokens per sequence
+336: 
+337:         Returns:
+338:             draft_tokens: Proposed draft token IDs [batch_size, k]
+339:             num_valid_draft_tokens: Count of leading valid draft tokens
+340:                 per request [batch_size]
+341:         """
+342:         assert num_speculative_tokens == self.k
+343:         assert token_ids_gpu.device == self.device
+344:         assert num_tokens_no_spec.device == self.device
+345: 
+346:         batch_size = num_tokens_no_spec.shape[0]
+347:         max_seq_len = token_ids_gpu.shape[1]
+348:         max_new_tokens = valid_sampled_token_ids_gpu.shape[1]  # num_spec_tokens + 1
+349: 
+425:                 padded_list, dtype=torch.int32, device=self.device
+426:             )
+427:         assert isinstance(sampled_token_ids, torch.Tensor), (
+428:             "sampled_token_ids should be a torch.Tensor for ngram_gpu"
+429:         )
+430: 
+431:         # Backup last valid token before speculative tokens.
+432:         backup_indices = num_tokens_no_spec[:num_reqs] - 1
+433:         backup_indices.clamp_(min=0)
+434:         backup_indices = backup_indices.long()
+435:         backup_next_token_ids = torch.gather(
+515:             ]
+516: 
+517: 
+518: def update_ngram_gpu_tensors_incremental(
+519:     input_batch: InputBatch,
+520:     token_ids_gpu_tensor: torch.Tensor,
+521:     num_tokens_no_spec_gpu: torch.Tensor,
+522:     new_reqs: list[CachedRequestState],
+523:     device: torch.device,
+524:     _pinned_idx_buf: torch.Tensor,
+525:     _pinned_val_buf: torch.Tensor,

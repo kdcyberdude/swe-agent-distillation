@@ -1,0 +1,57 @@
+from pathlib import Path
+import json
+from types import SimpleNamespace
+import threading
+import pytest
+
+from benchmarks.training_perf import inference_adk_qat_fork_run as driver
+
+
+def test_fork_client_receives_the_canonical_task_and_absolute_shared_deadline(monkeypatch):
+    monkeypatch.setattr(driver.time, 'monotonic', lambda: 1000.)
+    task = dict(instance_id='fastapi_5077', number=21, episode_key='fastapi_5077--r2-lane3')
+    command = driver.episode_command(Path('/prepared/fork_worker.py'), Path('/run'), task, 6.5)
+    assert command[1:3] == ['/prepared/fork_worker.py', 'task']
+    assert command[command.index('--instance') + 1] == 'fastapi_5077'
+    assert command[command.index('--episode-key') + 1] == task['episode_key']
+    assert float(command[command.index('--deadline') + 1]) == 1006.5
+
+
+@pytest.mark.parametrize('free_GiB', [15,16])
+def test_memory_stalls_are_recorded_and_only_disk_exhaustion_stops_the_owned_parent(tmp_path, monkeypatch, free_GiB):
+    group = tmp_path / 'groups/owned'
+    group.mkdir(parents=True)
+    cgroup = tmp_path / 'cgroup'
+    cgroup.write_text('0::/owned\n')
+    for name, content in dict(**{'cpu.stat':'usage_usec 1\n', 'cpu.max':'2400000 100000\n'},
+            **{'cpuset.cpus.effective': '0-23\n', 'memory.current': '123', 'memory.peak': '456', 'memory.stat': 'anon 123\n',
+               'memory.max': '171798691840\n', 'memory.events': 'max 9\noom 0\noom_kill 0\n',
+               'memory.pressure': 'some avg10=1.00 avg60=0.10 avg300=0.02 total=1200\n',
+               'io.pressure': 'some avg10=2.00 avg60=0.20 avg300=0.04 total=2400\n'}).items():
+        (group / name).write_text(content)
+    directory = tmp_path / 'run'
+    (directory / 'performance').mkdir(parents=True)
+    (directory / 'fork_ready.json').write_text('{"pid":321}')
+    def path(value):
+        if str(value) == '/proc/999/cgroup': return cgroup
+        if str(value) == '/sys/fs/cgroup': return tmp_path / 'groups'
+        return Path(value)
+    monkeypatch.setattr(driver, 'Path', path)
+    monkeypatch.setattr(driver.subprocess, 'check_output', lambda command, **kwargs: '999')
+    monkeypatch.setattr(driver.shutil, 'disk_usage', lambda _: SimpleNamespace(free=free_GiB * 2**30))
+    requests = []
+    monkeypatch.setattr(driver.subprocess, 'run', lambda command, **kwargs: requests.append((command, kwargs)))
+    limited = threading.Event()
+    stop=threading.Event()
+    monkeypatch.setattr(stop,'wait',lambda seconds:stop.set())
+    driver.host_resources('owned-container', directory, stop, limited)
+    assert limited.is_set() == (free_GiB<16)
+    assert requests == ([(['docker', 'exec', 'owned-container', 'kill', '-TERM', '321'],
+                         dict(check=True, timeout=5))] if free_GiB<16 else [])
+    row=json.loads((directory/'performance/host_resources.jsonl').read_text())
+    assert row['memory_max']=='171798691840'
+    assert row['memory_events']=='max 9\noom 0\noom_kill 0\n'
+    assert row['memory_pressure'].endswith('total=1200\n') and row['io_pressure'].endswith('total=2400\n')
+    if free_GiB<16:
+        row = json.loads((directory / 'resource_stop.json').read_text())
+        assert row['free_disk_bytes'] == 15 * 2**30 and row['reason'].startswith('Scratch disk')

@@ -1,0 +1,239 @@
+scheduler.py 822179da62be4bca0619c8590082ae09123f5c4415f9cc2037be673748239edb
+180:     admitting waiting or preempted requests into the running queue. This headroom
+181:     helps avoid frequent KV cache eviction and the resulting repeated preemption
+182:     of requests when GPU memory is scarce. Must be in the range [0.0, 1.0); 0.0
+183:     (the default) disables the watermark."""
+184: 
+185:     prefill_schedule_interval: int = Field(default=1, ge=1)
+186:     """For data-parallel deployments, only admit new prefill requests
+187:     once every N engine steps, aligned across DP ranks, to better balance
+188:     per-step forward-pass times."""
+189: 
+190:     async_scheduling: bool | None = None
+191:     """If set to False, disable async scheduling. Async scheduling helps to
+192:     avoid gaps in GPU utilization, leading to better latency and throughput.
+193:     """
+194: 
+195:     stream_interval: int = Field(default=1, ge=1)
+196:     """The interval (or buffer size) for streaming in terms of token length.
+197:     A smaller value (1) makes streaming smoother by sending each token immediately,
+198:     while a larger value (e.g., 10) reduces host overhead and may increase throughput
+199:     by batching multiple tokens before sending."""
+200: 
+201:     @staticmethod
+202:     def default_factory(**kwargs):
+203:         """
+204:         Factory method to create `SchedulerConfig` with default values for `InitVar`s.
+205:         """
+206:         if "max_model_len" not in kwargs:
+207:             kwargs["max_model_len"] = 8192
+208:         if "is_encoder_decoder" not in kwargs:
+209:             kwargs["is_encoder_decoder"] = False
+210:         return SchedulerConfig(**kwargs)
+211: 
+212:     def get_scheduler_cls(self) -> type["SchedulerInterface"]:
+213:         if self.scheduler_cls is None:
+214:             if self.async_scheduling:
+215:                 from vllm.v1.core.sched.async_scheduler import AsyncScheduler
+216: 
+217:                 return AsyncScheduler
+218:             from vllm.v1.core.sched.scheduler import Scheduler
+219: 
+220:             return Scheduler
+221: 
+222:         # The first half of this warning can be removed once the Scheduler interface is
+223:         # finalized and we can maintain support for scheduler classes that implement it
+224:         logger.warning_once(
+225:             "Using custom scheduler class %s. This scheduler interface is not public "
+226:             "and compatibility may not be maintained. If you have subclassed Scheduler "
+227:             "instead of AsyncScheduler, you will see degraded performance due to async "
+228:             "scheduling being disabled.",
+229:             self.scheduler_cls,  # type: ignore[arg-type]
+230:         )
+231:         if not isinstance(self.scheduler_cls, str):
+257:         #   https://github.com/vllm-project/vllm/issues/29585
+258:         factors.append(self.max_num_batched_tokens)
+259: 
+260:         # PLE and other model components allocate static per-request buffers.
+261:         # Their shapes are captured in compiled graphs.
+262:         factors.append(self.max_num_seqs)
+263: 
+264:         hash_str = safe_hash(str(factors).encode(), usedforsecurity=False).hexdigest()
+265:         return hash_str
+266: 
+267:     @field_validator("scheduler_cls", "async_scheduling", mode="wrap")
+268:     @classmethod
+269:     def _skip_none_validation(cls, value: Any, handler: Callable) -> Any:
+270:         """Skip validation if the value is `None` when initialisation is delayed."""
+271:         return None if value is None else handler(value)
+272: 
+273:     def __post_init__(self, max_model_len: int, is_encoder_decoder: bool) -> None:
+274:         if is_encoder_decoder:
+275:             # Chunked prefill should be disabled for encoder-decoder models.
+276:             self.disable_chunked_mm_input = True
+277:             self.enable_chunked_prefill = False
+278:             self.long_prefill_token_threshold = 0
+279:             logger.info(
+280:                 "Encoder-decoder models do not support chunked prefill nor"
+281:                 " prefix caching; disabling both."
+282:             )
+283: 
+284:         self.max_num_encoder_input_tokens = self.max_num_batched_tokens
+vllm.py 956b812e5a719bcbfa3a3958801361b38b9c928c96b8c073311bbb96376dfb7a
+583:             if self.model_config is not None
+584:             else None
+585:         )
+586:         return bool(mm_config and mm_config.mm_encoder_only)
+587: 
+588:     @property
+589:     def max_concurrent_batches(self) -> int:
+590:         # PP requires PP-size concurrent batches to fill the pipeline.
+591:         # Async scheduling requires 2 concurrent batches to overlap.
+592:         pp_size = self.parallel_config.pipeline_parallel_size
+593:         if self.scheduler_config.async_scheduling:
+594:             if self.use_v2_model_runner:
+595:                 return pp_size + 1
+596:             # V1 Model Runner does not fully support async scheduling with PP.
+597:             if pp_size <= 1:
+598:                 return 2
+599:         return pp_size
+600: 
+601:     @property
+602:     def max_in_flight_tokens(self) -> int:
+603:         # Upper bound on tokens that are scheduled but not yet settled (freed):
+604:         # every concurrent batch may hold up to a full `max_num_batched_tokens`.
+605:         # Recycling-aware KV cache specs (sliding-window, chunked-local) reserve
+606:         # for this because out-of-window blocks are freed on the processed-token
+607:         # basis, so in-flight steps transiently keep their blocks.
+608:         return (
+609:             self.max_concurrent_batches * self.scheduler_config.max_num_batched_tokens
+610:         )
+1390:                     "for this architecture. Falling back to CUTLASS. "
+1391:                     "To disable DeepGemm globally, set VLLM_USE_DEEP_GEMM=0.",
+1392:                     model_type,
+1393:                 )
+1394: 
+1395:         from vllm.platforms import current_platform
+1396:         from vllm.v1.executor.abstract import Executor
+1397: 
+1398:         executor_backend = self.parallel_config.distributed_executor_backend
+1399:         executor_class = Executor.get_class(self)
+1400:         executor_supports_async_sched = executor_class.supports_async_scheduling()
+1401:         uses_rocm_deepep_ht_dbo = (
+1402:             current_platform.is_rocm()
+1403:             and self.parallel_config.enable_dbo
+1404:             and self.parallel_config.all2all_backend == "deepep_high_throughput"
+1405:         )
+1406: 
+1407:         if self.scheduler_config.async_scheduling:
+1408:             # Async scheduling explicitly enabled, hard fail any incompatibilities.
+1409:             # Currently, async scheduling only support eagle speculative
+1410:             # decoding.
+1411:             if uses_rocm_deepep_ht_dbo:
+1412:                 raise ValueError(
+1413:                     "Async scheduling is not compatible with ROCm DeepEP "
+1414:                     "high-throughput DBO. Please use --no-async-scheduling or "
+1415:                     "select a different all2all backend."
+1416:                 )
+1417:             if self.speculative_config is not None:
+1418:                 if (
+1419:                     self.speculative_config.method not in get_args(EagleModelTypes)
+1420:                     and self.speculative_config.method not in get_args(NgramGPUTypes)
+1421:                     and self.speculative_config.method != "draft_model"
+1422:                     and self.speculative_config.method != "dspark"
+1423:                 ):
+1424:                     raise ValueError(
+1428:                     )
+1429:                 if self.speculative_config.disable_padded_drafter_batch:
+1430:                     raise ValueError(
+1431:                         "Async scheduling is not compatible with "
+1432:                         "disable_padded_drafter_batch=True."
+1433:                     )
+1434:             if not executor_supports_async_sched:
+1435:                 raise ValueError(
+1436:                     f"`{executor_backend}` does not support async scheduling yet."
+1437:                 )
+1438:         elif self.scheduler_config.async_scheduling is None:
+1439:             # Enable async scheduling unless there is an incompatible option.
+1440:             if (
+1441:                 self.model_config is not None
+1442:                 and self.model_config.runner_type == "pooling"
+1443:             ):
+1444:                 # The current implementation of asynchronous scheduling negatively
+1445:                 # impacts performance of pooling models, so we disable by default.
+1446:                 logger.debug(
+1447:                     "Disabling asynchronous scheduling by default for pooling model."
+1448:                 )
+1449:                 self.scheduler_config.async_scheduling = False
+1450:             elif (
+1451:                 self.speculative_config is not None
+1452:                 and self.speculative_config.method not in get_args(EagleModelTypes)
+1453:                 and self.speculative_config.method not in get_args(NgramGPUTypes)
+1454:                 and self.speculative_config.method != "draft_model"
+1455:                 and self.speculative_config.method != "dspark"
+1456:             ):
+1457:                 logger.warning_once(
+1458:                     "Async scheduling not supported with %s-based "
+1459:                     "speculative decoding and will be disabled.",
+1460:                     self.speculative_config.method,
+1461:                 )
+1462:                 self.scheduler_config.async_scheduling = False
+1463:             elif (
+1464:                 self.speculative_config is not None
+1465:                 and self.speculative_config.disable_padded_drafter_batch
+1466:             ):
+1467:                 logger.warning_once(
+1468:                     "Async scheduling is not compatible with "
+1469:                     "disable_padded_drafter_batch=True and will be disabled.",
+1470:                 )
+1471:                 self.scheduler_config.async_scheduling = False
+1472:             elif not executor_supports_async_sched:
+1473:                 logger.warning_once(
+1474:                     "Async scheduling will be disabled because it is not supported "
+1475:                     "with the `%s` distributed executor backend. ",
+1476:                     executor_backend,
+1477:                 )
+1478:                 self.scheduler_config.async_scheduling = False
+1479:             elif uses_rocm_deepep_ht_dbo:
+1480:                 logger.warning_once(
+1481:                     "Async scheduling is disabled for ROCm DeepEP "
+1482:                     "high-throughput DBO because that combination can corrupt "
+1483:                     "DP+EP generation accuracy."
+1484:                 )
+1485:                 self.scheduler_config.async_scheduling = False
+1486:             else:
+1487:                 self.scheduler_config.async_scheduling = True
+1488: 
+1489:         if self.parallel_config.disable_nccl_for_dp_synchronization is None:
+1490:             if self.scheduler_config.async_scheduling:
+1491:                 if self.parallel_config.data_parallel_size > 1 and (
+1492:                     self.model_config is None or self.model_config.is_moe
+1493:                 ):
+1494:                     logger.info_once(
+1495:                         "Disabling NCCL for DP synchronization "
+1496:                         "when using async scheduling.",
+1497:                     )
+1498:                 self.parallel_config.disable_nccl_for_dp_synchronization = True
+1499:             else:
+1500:                 self.parallel_config.disable_nccl_for_dp_synchronization = False
+1501: 
+1502:         if (
+1503:             self.speculative_config is not None
+1504:             and self.scheduler_config.async_scheduling
+1505:             and self.model_config is not None
+1506:             and not self.model_config.disable_cascade_attn
+1507:         ):
+1508:             logger.warning_once(
+1509:                 "Disabling cascade attention (not yet compatible with "
+1510:                 "async speculative decoding).",
+1511:             )
+1512:             self.model_config.disable_cascade_attn = True
+1513: 
+1514:         if (
+1515:             self.observability_config.per_request_spec_decode_metrics != "none"
+1516:             and self.speculative_config is None
+1517:         ):
+1518:             raise ValueError(
+1519:                 "--per-request-spec-decode-metrics requires speculative decoding "
+1520:                 "to be enabled (via --speculative-config)."
+1521:             )

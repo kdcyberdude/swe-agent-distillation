@@ -1,0 +1,190 @@
+
+FILE /usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/model_runner.py 174c93db921c23cf0396eee4764be25b2bd2d4b6a06e9fa41ce3598b884ce8ce
+95:     FastPrefillHelper,
+96:     build_slot_mappings_by_layer,
+97:     get_kv_cache_spec,
+98:     init_attn_backend,
+99:     init_kv_cache,
+100: )
+101: from vllm.v1.worker.gpu.block_table import BlockTables
+102: from vllm.v1.worker.gpu.buffer_utils import set_default_max_concurrency
+103: from vllm.v1.worker.gpu.cp_utils import maybe_prepare_dcp_local_seq_lens
+104: from vllm.v1.worker.gpu.cudagraph_utils import (
+105:     BatchExecutionDescriptor,
+635:                 self.attn_groups,
+636:                 attn_cg_support,
+637:                 self.kernel_block_sizes,
+638:             ) = init_attn_backend(
+639:                 self.kv_cache_config,
+640:                 self.vllm_config,
+641:                 self.device,
+642:                 draft_layer_names=draft_attn_layer_names,
+643:             )
+644:         additional_attn_cg_support = self.model_state.get_additional_cg_support()
+645:         attn_cg_support = attn_cg_support.narrow(*additional_attn_cg_support)
+704:             )
+705:         cudagraph_mode = self.compilation_config.resolve_cudagraph_mode_and_sizes(
+706:             attn_cg_support.min_cg_support,
+707:             attn_cg_support.min_cg_attn_backend,
+708:             self.decode_query_len,
+709:             use_v2_model_runner=True,
+710:             tensor_parallel_size=self.parallel_config.tensor_parallel_size,
+711:             kv_cache_config=self.kv_cache_config,
+712:             max_num_reqs=self.max_num_reqs,
+713:             is_profiling=is_profiling,
+714:             piecewise_capture_available=piecewise_capture_available,
+
+FILE /usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/attn_utils.py b9b81e59dda2720b1f9c434471381f879228832443e52756e469b4ad4905888f
+18: from vllm.multimodal.inputs import MultiModalFeatureSpec
+19: from vllm.v1.attention.backend import (
+20:     AttentionCGSupport,
+21:     CommonAttentionMetadata,
+22: )
+23: from vllm.v1.attention.backends.utils import create_fast_prefill_custom_backend
+24: from vllm.v1.hisparse.binding import (
+25:     init_hisparse_kv_cache,
+26:     resolve_hisparse_block_size,
+27: )
+28: from vllm.v1.kv_cache_interface import (
+52: @dataclass(frozen=True)
+53: class AttentionCGSupportInfo:
+54:     min_cg_support: AttentionCGSupport = AttentionCGSupport.ALWAYS
+55:     min_cg_attn_backend: str | None = None
+56: 
+57:     def narrow(
+58:         self, support: AttentionCGSupport, backend: str | None
+59:     ) -> "AttentionCGSupportInfo":
+60:         """Return an info tightened by ``support`` if it is more restrictive.
+61: 
+62:         Lets attention groups built outside ``init_attn_backend`` (e.g.
+63:         encoder-only layers) contribute to the runner's cudagraph decision.
+64:         """
+65:         if support.value < self.min_cg_support.value:
+66:             return AttentionCGSupportInfo(support, backend)
+67:         return self
+68: 
+69: 
+138:         # Skip modules that don't need KV cache (eg encoder-only attention)
+139:         if spec := attn_module.get_kv_cache_spec(vllm_config):
+140:             if isinstance(spec, AttentionSpec):
+141:                 spec = attn_module.get_attn_backend().customize_spec(spec)
+142:             kv_cache_spec[layer_name] = spec
+143:     resolve_hisparse_block_size(vllm_config, kv_cache_spec, attn_layers)
+144:     return kv_cache_spec
+145: 
+146: 
+147: def get_shared_kv_cache_layers(vllm_config: VllmConfig):
+148:     attn_layers = get_layers_from_vllm_config(vllm_config, Attention)
+183:     return eligible_layers
+184: 
+185: 
+186: def init_attn_backend(
+187:     kv_cache_config: KVCacheConfig,
+188:     vllm_config: VllmConfig,
+189:     device: torch.device,
+190:     active_layer_names: set[str] | None = None,
+191:     draft_layer_names: set[str] | None = None,
+192: ) -> tuple[list[list[AttentionGroup]], AttentionCGSupportInfo, list[int]]:
+193:     # Phase 1: discover attention groups for each kv cache group.
+220:         group_order: list[tuple[tuple[str, str], KVCacheSpec, int]] = []
+221: 
+222:         for layer_name in layer_names:
+223:             attn_backend = attn_layers[layer_name].get_attn_backend()
+224:             if layer_name in fast_prefill_eligible_layers:
+225:                 attn_backend = create_fast_prefill_custom_backend(
+226:                     "FastPrefill", attn_backend
+227:                 )
+228: 
+229:             layer_kv_cache_spec: KVCacheSpec = kv_cache_group_spec.kv_cache_spec
+230:             if isinstance(layer_kv_cache_spec, UniformTypeKVCacheSpecs):
+231:                 layer_kv_cache_spec = layer_kv_cache_spec.kv_cache_specs[layer_name]
+232: 
+233:             # Split on per-rank num_heads_q so layers with different Q-head
+234:             # counts (e.g. a spec-decode draft head and its target) get separate
+235:             # metadata builders.
+236:             num_heads_q = getattr(attn_layers[layer_name], "num_heads", 0)
+237:             key = (attn_backend.full_cls_name(), layer_kv_cache_spec, num_heads_q)
+238:             if key not in group_map:
+239:                 group_map[key] = AttentionGroup(
+240:                     attn_backend, [layer_name], layer_kv_cache_spec, kv_cache_group_id
+241:                 )
+242:                 group_order.append(key)
+243:             else:
+244:                 group_map[key].layer_names.append(layer_name)
+245: 
+246:         attn_groups.append([group_map[key] for key in group_order])
+247: 
+250:     kernel_block_sizes = prepare_kernel_block_sizes(kv_cache_config, attn_groups)
+251: 
+252:     # Phase 3: create metadata builders and determine cudagraph support.
+253:     attn_backend_workspace: torch.Tensor | None = None
+254:     for kv_cache_group_id, groups in enumerate(attn_groups):
+255:         kernel_block_size = None
+256:         if kv_cache_group_id < len(kernel_block_sizes):
+257:             kernel_block_size = kernel_block_sizes[kv_cache_group_id]
+258:         for group in groups:
+259:             group.create_metadata_builders(
+260:                 vllm_config=vllm_config,
+269:             # attention on the one compute stream the threads hand off, so the
+270:             # buffer is written serially, as it already is across steps.
+271:             for builder in group.metadata_builders:
+272:                 if attn_backend_workspace is None:
+273:                     if hasattr(builder, "_get_workspace_buffer"):
+274:                         attn_backend_workspace = builder._get_workspace_buffer()
+275:                 elif hasattr(builder, "set_workspace_buffer"):
+276:                     builder.set_workspace_buffer(attn_backend_workspace)
+277:     attn_cg_support_info = get_attn_cg_support(attn_groups, vllm_config)
+278:     return attn_groups, attn_cg_support_info, kernel_block_sizes
+279: 
+280: 
+281: def get_attn_cg_support(
+282:     attn_groups: list[list[AttentionGroup]],
+283:     vllm_config: VllmConfig,
+285: ) -> AttentionCGSupportInfo:
+286:     """Return the weakest CUDA graph support among the checked layers."""
+287:     min_cg_support = AttentionCGSupport.ALWAYS
+288:     min_cg_attn_backend = None
+289:     for groups in attn_groups:
+290:         for group in groups:
+291:             if checked_layer_names is not None and checked_layer_names.isdisjoint(
+292:                 group.layer_names
+293:             ):
+294:                 continue
+295:             builder = group.get_metadata_builder(0)
+299:             )
+300:             if cg_support.value < min_cg_support.value:
+301:                 min_cg_support = cg_support
+302:                 min_cg_attn_backend = group.backend.__name__
+303:     return AttentionCGSupportInfo(
+304:         min_cg_support=min_cg_support,
+305:         min_cg_attn_backend=min_cg_attn_backend,
+306:     )
+307: 
+308: 
+309: def get_query_lens_mismatch_unsupported_backend(
+310:     attn_groups: list[list[AttentionGroup]],
+311:     checked_layer_names: set[str] | None = None,
+312: ) -> str | None:
+363:     num_attn_module = (
+364:         2
+365:         if vllm_config.model_config.hf_config.model_type
+366:         in ("longcat_flash", "longcat_flash_ngram")
+367:         else 1
+368:     )
+369:     bindable_caches = {
+370:         name: cache for name, cache in kv_caches.items() if name in forward_context
+371:     }
+372:     bind_kv_cache_to_layers(
+373:         bindable_caches,
+453:                 num_logits_indices=fast_prefill.num_logits_indices,
+454:                 max_logits_per_req=fast_prefill.max_logits_per_req,
+455:             )
+456:         common_attn_metadata = CommonAttentionMetadata(
+457:             query_start_loc=query_start_loc_gpu,
+458:             query_start_loc_cpu=query_start_loc_cpu,
+459:             seq_lens=seq_lens,
+460:             seq_lens_cpu_upper_bound=seq_lens_cpu_upper_bound,
+461:             max_seq_len=max_seq_len,
+462:             num_reqs=num_reqs,
+463:             num_actual_tokens=num_tokens,
+SPEC_FILES ['spec_decode/acceptance_estimator.py', 'spec_decode/__init__.py', 'spec_decode/extract_hidden_states.py', 'spec_decode/adaptive_verification.py', 'spec_decode/utils.py', 'spec_decode/rejection_sampler.py', 'spec_decode/speculator.py', 'spec_decode/rejection_sampler_utils.py']

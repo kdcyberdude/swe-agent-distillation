@@ -1,0 +1,111 @@
+BOUNDARY run_agent_sandbox 478 1120
+501: 
+502:     try:
+503:         # Set up per-task log file in <results_dir>/logs/<instance_id>.log
+504:         logs_dir = config.results_dir / 'logs'
+505:         logs_dir.mkdir(parents=True, exist_ok=True)
+506:         safe_instance_id = task.instance_id.replace('/', '_')
+507:         log_path = logs_dir / f'{safe_instance_id}.log'
+508:         log_file = open(log_path, 'w', buffering=1, encoding='utf-8')  # noqa: SIM115
+509:         file_console = Console(file=log_file, force_terminal=True, width=120)
+510: 
+511:         slots_map = getattr(dashboard, 'slots', None) if dashboard is not None else None
+512:         slot = (
+513:             slots_map.get(slot_id)
+514:             if isinstance(slots_map, dict) and slot_id is not None
+515:             else None
+516:         )
+517:         if context is None and slot is not None and slot.context is not None:
+518:             context = slot.context
+519: 
+520:         if context is None:
+521:             context = SwegemmaContext(
+522:                 docker_manager=docker,
+523:                 container_id=sandbox_id,
+524:                 problem_statement=task.problem_statement,
+525:                 hints_text=getattr(task, 'hints_text', '') or '',
+526:                 task=task,
+527:                 repo=task.repo,
+528:                 graph_dir=config.graph_dir,
+529:                 embeddings_dir=config.embeddings_dir,
+530:                 budget=config.budget,
+531:                 harness=config.harness,
+532:             )
+533:             if (
+534:                 dashboard is not None
+535:                 and slot_id is not None
+536:                 and hasattr(dashboard, 'attach_context')
+537:             ):
+538:                 dashboard.attach_context(slot_id, context)
+539:         else:
+540:             context.docker = docker
+541:             context.container_id = sandbox_id
+542:             if (
+543:                 dashboard is not None
+544:                 and slot_id is not None
+545:                 and hasattr(dashboard, 'attach_context')
+546:                 and (slot is None or slot.context is not context)
+547:             ):
+548:                 dashboard.attach_context(slot_id, context)
+549: 
+550:         context.set_phase('Starting')
+551:         context.set_activity('Setting up container...')
+552: 
+553:         # Setup wheels in container
+554:         await asyncio.to_thread(setup_container_wheels, docker, sandbox_id, config)
+555: 
+556:         context.set_activity('Extracting snapshot...')
+557: 
+558:         # Copy snapshot into sandbox container and extract (supports base + patch)
+559:         await asyncio.to_thread(
+560:             extract_snapshot,
+561:             docker,
+562:             sandbox_id,
+563:             snapshot_path,
+564:             patch_path=patch_path,
+565:             base_snapshot_path=base_snapshot_path,
+566:         )
+567: 
+568:         # Configure git exclude to ignore bytecode and test cache artifacts
+569:         await asyncio.to_thread(setup_git_exclude, docker, sandbox_id)
+570: 
+571:         # Install editable package using baked-in wheels
+572:         await asyncio.to_thread(install_editable_package, docker, sandbox_id)
+573: 
+574:         # Install test dependencies
+575:         await asyncio.to_thread(
+576:             install_test_dependencies, docker, sandbox_id, task.repo, config=config
+577:         )
+578: 
+579:         # Setup hermetic test configuration in workspace
+580:         await asyncio.to_thread(
+581:             setup_workspace_test_config, docker, sandbox_id, repo=task.repo
+582:         )
+583: 
+584:         # Create clean baseline commit for git diff calculation
+585:         await asyncio.to_thread(setup_baseline_commit, docker, sandbox_id, 'baseline')
+586: 
+587:         # Test runners are re-enabled in sandbox container for experiment
+588:         # Set enable_sandbox_testing to False to mask pytest and unittest
+589:         cfg_testing = getattr(config, 'enable_sandbox_testing', None)
+590:         enable_sandbox_testing = (
+591:             bool(cfg_testing) if isinstance(cfg_testing, bool) else True
+592:         )
+593:         if not enable_sandbox_testing:
+594:             await asyncio.to_thread(disable_test_runners_in_sandbox, docker, sandbox_id)
+595: 
+596:         # Capture workspace layout for prompt injection
+597:         tree_cmd = build_workspace_tree_command()
+598:         tree_res = await sandbox_exec(docker, sandbox_id, tree_cmd)
+599:         workspace_tree = tree_res.stdout.strip() if tree_res.exit_code == 0 else ''
+600: 
+601:         tools = context.create_tools()
+602: 
+603:         # Compile agent submission
+604:         script_timeout = (
+605:             config.harness.command_timeout_seconds
+606:             if config.harness.command_timeout_seconds is not None
+607:             else 300
+608:         )
+609:         code_executor = AdkSandboxCodeExecutor(
+610:             sandbox=context.sandbox,

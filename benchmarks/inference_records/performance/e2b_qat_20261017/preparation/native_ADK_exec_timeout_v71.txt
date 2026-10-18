@@ -1,0 +1,85 @@
+/opt/adk/lib/python3.12/site-packages/swegemma/sandbox/subprocess.py a26e9265d93f0387dd0a820ea451d1c530884bebca41583738f3ab2cc31df1f2
+def exec(
+        self, sandbox_id: str, command: str, *, timeout: int | None = None
+    ) -> ExecutionResult:
+        """Execute a command in the local sandbox workspace and isolated venv."""
+        with self._lock:
+            if sandbox_id not in self._sandboxes:
+                raise ValueError(f'Unknown sandbox_id: {sandbox_id}')
+            paths = dict(self._sandboxes[sandbox_id])
+        workspace_dir = paths['workspace']
+        tmp_dir = paths['tmp']
+        wheels_dir = paths['wheels']
+        venv_dir = paths['venv']
+        timeout = timeout if timeout is not None else self.timeout_seconds
+
+        root_dir_str = str(paths['root'])
+        sentinel = '__SWEGEMMA_SANDBOX_ROOT__'
+        translated_cmd = command.replace(root_dir_str, sentinel)
+        translated_cmd = re.sub(
+            r'(?<![\w.-])/(?:\.\.?/)+(tmp|workspace|usr/local/bin|wheels)(?![\w.-])',
+            r'/\1',
+            translated_cmd,
+        )
+
+        translated_cmd = re.sub(
+            r'(?<![\w.-])/tmp(?![\w.-])', str(tmp_dir), translated_cmd
+        )
+        translated_cmd = re.sub(
+            r'(?<![\w.-])/workspace(?![\w.-])',
+            str(workspace_dir),
+            translated_cmd,
+        )
+
+        bin_dir = paths['venv'] / 'bin'
+        bin_dir.mkdir(parents=True, exist_ok=True)
+        translated_cmd = re.sub(
+            r'(?<![\w.-])/usr/local/bin(?![\w.-])',
+            str(bin_dir),
+            translated_cmd,
+        )
+
+        if wheels_dir.exists() and any(wheels_dir.glob('*.whl')):
+            active_wheels = wheels_dir
+        else:
+            active_wheels = None
+            for wh_cand in [
+                Path('/kaggle/input/competition-data/wheels'),
+                Path('/kaggle/input/datasets/ryanholbrook/gemma4swe-wheelhouses'),
+                Path('build/wheelhouse'),
+                Path('data/wheels'),
+                Path('wheels'),
+                Path('/tmp/wheelhouse'),
+            ]:
+                if wh_cand.exists() and any(wh_cand.glob('*.whl')):
+                    active_wheels = wh_cand.resolve()
+                    break
+
+        if active_wheels:
+            translated_cmd = re.sub(
+                r'(?<![\w.-])/wheels(?![\w.-])',
+                str(active_wheels),
+                translated_cmd,
+            )
+
+        translated_cmd = translated_cmd.replace(sentinel, root_dir_str)
+
+        venv_bin = venv_dir / 'bin'
+        host_bin = str(Path(sys.executable).parent)
+        extra_env = {
+            'VIRTUAL_ENV': str(venv_dir),
+            'PATH': f'{venv_bin}:{host_bin}:{os.environ.get("PATH", "/usr/bin:/bin")}',
+            'PYTHONPATH': str(workspace_dir),
+        }
+        env = build_sanitized_env(
+            work_dir=workspace_dir,
+            tmp_dir=tmp_dir,
+            extra_env=extra_env,
+        )
+        return execute_subprocess_command(
+            command=['/bin/bash', '-c', translated_cmd],
+            cwd=workspace_dir,
+            env=env,
+            timeout=timeout,
+            shell=False,
+        )

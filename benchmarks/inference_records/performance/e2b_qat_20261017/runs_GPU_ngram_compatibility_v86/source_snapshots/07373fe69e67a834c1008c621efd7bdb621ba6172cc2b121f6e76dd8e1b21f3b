@@ -1,0 +1,152 @@
+FILE outputs.py 346d1f9204a441867efc3af7c5a99d8a70ef0f69fe607dfa8a4a2557a82ca425
+47         stop_reason: The stop string or token id that caused the completion
+48             to stop, None if the completion finished for some other reason
+49             including encountering the EOS token.
+50         lora_request: The LoRA request that was used to generate the output.
+51         spec_decode_metrics: Per-sequence speculative-decoding acceptance metrics,
+52             populated on finish when speculative decoding ran and
+53             ``--per-request-spec-decode-metrics`` is enabled; None otherwise.
+54             Surfaced in the response as ``metrics.speculative_decoding`` for
+55             single-sequence (``n == 1``) requests.
+56     """
+57 
+58     index: int
+59     text: str
+60     token_ids: GenericSequence[int]
+61     cumulative_logprob: float | None
+62     logprobs: SampleLogprobs | None
+63     routed_experts: np.ndarray | None = None  # [seq_len,layer_num,topk]
+64     finish_reason: str | None = None
+65     stop_reason: int | str | None = None
+66     lora_request: LoRARequest | None = None
+67     sampling_mask: SamplingMask | None = None
+68     spec_decode_metrics: RequestSpecDecodeMetrics | None = None
+69 
+70     def finished(self) -> bool:
+71         return self.finish_reason is not None
+72 
+73     def __repr__(self) -> str:
+74         return (
+75             f"CompletionOutput(index={self.index}, "
+76             f"text={self.text!r}, "
+77             f"token_ids={self.token_ids}, "
+78             f"routed_experts={self.routed_experts}, "
+79             f"sampling_mask={self.sampling_mask}, "
+80             f"cumulative_logprob={self.cumulative_logprob}, "
+81             f"logprobs={self.logprobs}, "
+FILE entrypoints/llm.py 52de4ac99489e004ef6c61d0bedc84aa96020dd58b8bd1ae500814b548b2b83e
+839                 Use tags=["scheduling"] to resume from level 0 sleep.
+840         """
+841         self.llm_engine.wake_up(tags)
+842 
+843     def get_metrics(self) -> list["Metric"]:
+844         """Return a snapshot of aggregated metrics from Prometheus.
+845 
+846         Returns:
+847             A `MetricSnapshot` instance capturing the current state
+848             of all aggregated metrics from Prometheus.
+849 
+850         Note:
+851             This method is only available with the V1 LLM engine.
+852         """
+853         return self.llm_engine.get_metrics()
+854 
+855     def init_weight_transfer_engine(
+856         self, request: WeightTransferInitRequest | dict
+857     ) -> None:
+858         """
+859         Initialize weight transfer for RL training.
+860 
+861         Args:
+862             request: Weight transfer initialization request with backend-specific info
+863         """
+864         init_info_dict = (
+865             request["init_info"] if isinstance(request, dict) else request.init_info
+866         )
+FILE v1/metrics/reader.py 76bc2d10a267e203a768216f95a6048e26e6431edc40722c0e24228b807d524e
+8 from prometheus_client.samples import Sample
+9 
+10 
+11 @dataclass
+12 class Metric:
+13     """A base class for prometheus metrics.
+14 
+15     Each metric may be associated with key=value labels, and
+16     in some cases a single vLLM instance may have multiple
+17     metrics with the same name but different sets of labels.
+18     """
+19 
+20     name: str
+21     labels: dict[str, str]
+22 
+23 
+24 @dataclass
+25 class Counter(Metric):
+26     """A monotonically increasing integer counter."""
+27 
+28     value: int
+29 
+30 
+31 @dataclass
+32 class Vector(Metric):
+33     """An ordered array of integer counters.
+34 
+35     This type - which doesn't exist in Prometheus - models one very
+36     specific metric, vllm:spec_decode_num_accepted_tokens_per_pos.
+37     """
+38 
+39     values: list[int]
+40 
+41 
+42 @dataclass
+43 class Gauge(Metric):
+44     """A numerical value that can go up or down."""
+45 
+46     value: float
+47 
+48 
+49 @dataclass
+50 class Histogram(Metric):
+51     """Observations recorded in configurable buckets.
+52 
+53     Buckets are represented by a dictionary. The key is
+54     the upper limit of the bucket, and the value is the
+55     observed count in that bucket. A '+Inf' key always
+56     exists.
+70 def get_metrics_snapshot() -> list[Metric]:
+71     """An API for accessing in-memory Prometheus metrics.
+72 
+73     Example:
+74         >>> for metric in llm.get_metrics():
+75         ...     if isinstance(metric, Counter):
+76         ...         print(f"{metric} = {metric.value}")
+77         ...     elif isinstance(metric, Gauge):
+78         ...         print(f"{metric} = {metric.value}")
+79         ...     elif isinstance(metric, Histogram):
+80         ...         print(f"{metric}")
+81         ...         print(f"    sum = {metric.sum}")
+82         ...         print(f"    count = {metric.count}")
+83         ...         for bucket_le, value in metrics.buckets.items():
+84         ...             print(f"    {bucket_le} = {value}")
+85     """
+86     collected: list[Metric] = []
+87     for metric in REGISTRY.collect():
+FILE config/observability.py d57c59ec776477ab0a20e9f2b945bc954d8ea3737c869259480e9aa10dfb9f6d
+44 
+45     Note that collecting detailed timing information for each request can be
+46     expensive."""
+47 
+48     per_request_spec_decode_metrics: Literal["none", "summary", "detailed"] = "none"
+49     """Include per-request speculative-decoding acceptance metrics in the
+50     response under `metrics.speculative_decoding`. `none` disables; `summary` adds mean
+51     acceptance length, draft acceptance rate, and the step-by-draft-length
+52     histogram; `detailed` additionally records the ordered per-step
+53     accepted/proposed arrays (one entry per verify step). Only reported for
+54     single-sequence requests (`n == 1`), mirroring the timing metrics. No effect
+55     unless speculative decoding is enabled. Independent of `--disable-log-stats`.
+56     This is the per-request response-body counterpart of the aggregate
+57     `vllm:spec_decode_*` Prometheus metrics. The response field is experimental
+58     and its shape may change in a future release."""
+59 
+60     kv_cache_metrics: bool = False
+61     """Enable KV cache residency metrics (lifetime, idle time, reuse gaps).

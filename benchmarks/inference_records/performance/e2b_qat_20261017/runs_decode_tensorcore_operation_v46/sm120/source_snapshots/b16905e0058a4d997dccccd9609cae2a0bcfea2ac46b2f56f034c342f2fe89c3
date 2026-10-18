@@ -1,0 +1,81 @@
+import inspect
+
+import pytest
+import torch
+
+import inference_adk_qat_decode_probe as probe
+
+
+def test_paged_decode_uses_original_queries_and_disjoint_prefix_pages():
+    q=torch.arange(32*2*2).reshape(32,2,2).to(torch.bfloat16)
+    k=q[:,:1].contiguous();v=k+100
+    rows=torch.tensor([0,17,31])
+    actual,keys,values,table,lengths,ptr,last=probe.paged_inputs(q,k,v,rows)
+    assert torch.equal(actual,q[rows])
+    assert lengths.tolist()==[1,18,32] and ptr.tolist()==[0,1,3,5] and last.tolist()==[1,2,16]
+    assert table.tolist()==[[0,-1],[1,2],[3,4]]
+    for index,length in enumerate(lengths.tolist()):
+        pages=table[index,:int(ptr[index+1]-ptr[index])]
+        assert torch.equal(keys[pages].reshape(-1,1,2)[:length],k[:length])
+        assert torch.equal(values[pages].reshape(-1,1,2)[:length],v[:length])
+    assert len(set(table[table>=0].tolist()))==5
+    assert not torch.cuda.is_initialized()
+
+
+def test_native_decode_sets_one_query_per_sequence_and_original_metadata(monkeypatch):
+    from vllm.v1.attention.ops import triton_unified_attention as native
+    signature=inspect.signature(native.unified_attention);seen={}
+    def call(**kwargs):
+        signature.bind(**kwargs);seen.update(kwargs);kwargs['out'].copy_(kwargs['q'])
+    monkeypatch.setattr(native,'unified_attention',call)
+    q=torch.zeros((3,2,2),dtype=torch.bfloat16);k=torch.zeros((5,16,1,2),dtype=torch.bfloat16)
+    table=torch.tensor([[0,-1],[1,2],[3,4]],dtype=torch.int32);lengths=torch.tensor([1,18,32],dtype=torch.int32)
+    meta=dict(scale=1.,sliding_window=[511,0],logits_soft_cap=0.)
+    assert torch.equal(probe.native_call(q,k,k,table,lengths,meta)(),q)
+    assert seen['max_seqlen_q']==1 and seen['max_seqlen_k']==32
+    assert seen['cu_seqlens_q'].tolist()==[0,1,2,3]
+    assert seen['causal'] is True and seen['window_size']==(511,0) and seen['softmax_scale']==1.
+    assert seen['block_table'] is table and seen['seqused_k'] is lengths
+    assert not torch.cuda.is_initialized()
+
+
+def test_FlashInfer_decode_keeps_BF16_paging_original_RoPE_and_scale(monkeypatch):
+    import flashinfer
+    signature=inspect.signature(flashinfer.BatchDecodeWithPagedKVCacheWrapper)
+    seen={}
+    class Wrapper:
+        def __init__(self,workspace,**kwargs):signature.bind(workspace,**kwargs);seen['constructor']=kwargs
+        def plan(self,ptr,indices,last,**kwargs):seen.update(kwargs);seen['ptr']=ptr;seen['indices']=indices;seen['last']=last
+        def run(self,q,pages,**kwargs):seen['pages']=pages;return q
+    monkeypatch.setattr(flashinfer,'BatchDecodeWithPagedKVCacheWrapper',Wrapper)
+    q=torch.zeros((3,2,2),dtype=torch.bfloat16);k=torch.zeros((5,16,1,2),dtype=torch.bfloat16)
+    ptr=torch.tensor([0,1,3,5],dtype=torch.int32);last=torch.tensor([1,2,16],dtype=torch.int32)
+    meta=dict(scale=1.,sliding_window=[511,0],logits_soft_cap=0.)
+    assert torch.equal(probe.flashinfer_call(q,k,k,ptr,last,meta)(),q)
+    assert seen['constructor']==dict(kv_layout='NHD',use_tensor_cores=True,backend='fa2')
+    assert torch.equal(seen['ptr'],ptr) and seen['last'] is last and seen['indices'].tolist()==list(range(5))
+    assert seen['page_size']==16 and seen['pos_encoding_mode']=='NONE' and seen['sm_scale']==1.
+    assert seen['window_left']==511 and seen['q_data_type']==seen['kv_data_type']==torch.bfloat16
+    assert seen['pages'][0] is k and not torch.cuda.is_initialized()
+
+
+def test_page_pruning_retains_exact_original_sliding_window_without_repacking():
+    q=torch.arange(32*2*2).reshape(32,2,2).to(torch.bfloat16)
+    k=q[:,:1].contiguous();rows=torch.tensor([0,17,31])
+    _,keys,_,_,lengths,ptr,last=probe.paged_inputs(q,k,k,rows)
+    cropped,indices=probe.windowed_pages(ptr,last,15)
+    assert cropped.tolist()==[0,1,3,4] and indices.tolist()==[0,1,2,4]
+    for i,length in enumerate(lengths.tolist()):
+        pages=indices[int(cropped[i]):int(cropped[i+1])]
+        valid=(len(pages)-1)*16+int(last[i])
+        tail=keys[pages].reshape(-1,1,2)[:valid][-16:]
+        assert torch.equal(tail,k[max(0,length-16):length])
+    global_ptr,global_indices=probe.windowed_pages(ptr,last,-1)
+    assert global_ptr is ptr and global_indices.tolist()==list(range(5))
+    assert not torch.cuda.is_initialized()
+
+
+def test_launcher_rejects_ambiguous_operation_before_admission(tmp_path):
+    from inference_adk_qat_attention_probe import run
+    with pytest.raises(ValueError,match='one operation'):
+        run({},tmp_path,projection=True,decode=True)

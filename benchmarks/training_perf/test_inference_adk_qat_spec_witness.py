@@ -38,6 +38,29 @@ def test_native_response_cache_and_tokens_reconcile_independently(evidence):
     assert audit['original_cache_and_emitted_tokens_independently_reconciled']
 
 
+@pytest.mark.parametrize('suffix', ['abcdef12', 'zzzzzzzz', 'abc123'])
+def test_native_randomized_ids_are_mapped_without_losing_identity(evidence, suffix):
+    directory, ledger, responses, rows = evidence
+    for row in rows[1]['completed_requests']:
+        row['request_id'] += '-' + suffix
+    (directory / 'rank0.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    if suffix == 'abcdef12':
+        audit = reconcile(directory, responses, ledger)
+        assert audit['internal_request_ids'] == dict(cold='cold-abcdef12', cached='cached-abcdef12')
+    else:
+        with pytest.raises(ValueError, match='request ID format'):
+            reconcile(directory, responses, ledger)
+
+
+def test_two_internal_ids_cannot_claim_one_client_response(evidence):
+    directory, ledger, responses, rows = evidence
+    rows[1]['completed_requests'][0]['request_id'] = 'cold-abcdef12'
+    rows[1]['completed_requests'][1]['request_id'] = 'cold-12345678'
+    (directory / 'rank0.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    with pytest.raises(ValueError, match='map uniquely'):
+        reconcile(directory, responses, ledger)
+
+
 @pytest.mark.parametrize('change', ['emitted', 'cached', 'tail_flops', 'step_total', 'invalid', 'missing'])
 def test_raw_or_incomplete_counts_cannot_pass(evidence, change):
     directory, ledger, responses, rows = evidence
