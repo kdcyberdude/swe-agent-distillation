@@ -1,18 +1,20 @@
 """Read-only graph joins for residual RMS opportunities in the validated trace."""
 import argparse
 import ast
+from bisect import bisect_left,bisect_right
 from collections import defaultdict
 import csv
 import hashlib
 import json
 from pathlib import Path
 import re
+import sqlite3
 
 
 def parse(name):
     name = name.lstrip(':')
     kind = name.split(',',1)[0]
-    if kind not in ('RMS','RMSBackward','aten::add'):return None
+    if kind not in ('RMS','RMSBackward','aten::add','aten::empty_like'):return None
     op = re.search(r', op_id = (\d+)',name)
     sizes = re.search(r', sizes = (\[.*?\]), input_op_ids = ',name)
     inputs = re.search(r', input_op_ids = (\[.*\])$',name)
@@ -22,9 +24,73 @@ def parse(name):
         inputs=ast.literal_eval(inputs[1]),sequence=int(sequence[1]) if sequence else None)
 
 
+def outermost(records):
+    result = []
+    for row in sorted(records,key=lambda r:(r['cpu_start'],-r['cpu_end'])):
+        if result and row['cpu_start']<result[-1]['cpu_end']:
+            assert row['cpu_end']<=result[-1]['cpu_end'],'Crossing operator scopes'
+            assert all(row[k]==result[-1][k] for k in ('kind','sizes','inputs')),'Different nested operation'
+        else:result.append(row)
+    return result
+
+
+def attach_outputs(norms,allocations):
+    threads = defaultdict(list)
+    for row in norms:threads[row['pid'],row['tid']].append(row)
+    for values in threads.values():
+        values.sort(key=lambda r:r['cpu_start'])
+        assert all(a['cpu_end']<=b['cpu_start'] for a,b in zip(values,values[1:]))
+    starts = {key:[r['cpu_start'] for r in values] for key,values in threads.items()}
+    children = defaultdict(list)
+    for row in allocations:
+        key = row['pid'],row['tid']
+        if key not in threads:continue
+        at = bisect_right(starts[key],row['cpu_start'])-1
+        if at<0:continue
+        norm = threads[key][at]
+        if row['cpu_end']<=norm['cpu_end'] and row['sizes'][0]==norm['sizes'][0]:
+            assert row['inputs'][0]==norm['inputs'][0]
+            children[key,norm['op']].append(row)
+    for row in norms:
+        candidates = outermost(children[row['pid'],row['tid'],row['op']])
+        assert len(candidates)==1,('Expected one original output allocation',row['op'],len(candidates))
+        row['output_producer'] = candidates[0]['op']
+
+
+def allocations_from_sqlite(path,records):
+    scopes = {(r['cpu_start'],r['cpu_end'],r['label']):(r['pid'],r['tid'])
+        for entries in records.values() for r in entries if r['kind'] in ('RMS','RMSBackward')}
+    assert len(scopes)==sum(r['kind'] in ('RMS','RMSBackward') for entries in records.values() for r in entries)
+    connection = sqlite3.connect('file:'+str(path.resolve())+'?mode=ro&immutable=1',uri=True)
+    connection.execute('PRAGMA query_only=ON')
+    query = '''SELECT e.start,e.end,e.globalTid,COALESCE(e.text,s.value)
+        FROM NVTX_EVENTS e LEFT JOIN StringIds s ON e.textId=s.id
+        WHERE e.end IS NOT NULL AND (COALESCE(e.text,s.value) LIKE 'RMS,%'
+        OR COALESCE(e.text,s.value) LIKE 'RMSBackward,%'
+        OR COALESCE(e.text,s.value) LIKE 'aten::empty_like,%')'''
+    tids,allocations = {},[]
+    try:
+        for start,end,global_tid,name in connection.execute(query):
+            parsed = parse(name)
+            if parsed['kind']!='aten::empty_like':
+                key = start,end,name.lstrip(':')
+                if key not in scopes:continue
+                assert global_tid not in tids or tids[global_tid]==scopes[key]
+                tids[global_tid] = scopes[key]
+            elif parsed['sizes'][0] and parsed['sizes'][0][-1]==1536:
+                allocations.append(dict(parsed,cpu_start=start,cpu_end=end,global_tid=global_tid))
+    finally:connection.close()
+    result = []
+    for row in allocations:
+        if row['global_tid'] in tids:
+            pid,tid = tids[row['global_tid']]
+            result.append(dict(row,pid=pid,tid=tid))
+    return result
+
+
 def classify(records):
     """Exact producer edges; repeated rematerializations share a weight identity."""
-    norms = {r['op']:r for r in records if r['kind']=='RMS' and r['sizes'][0][-1]==1536}
+    norms = {r['output_producer']:r for r in records if r['kind']=='RMS' and r['sizes'][0][-1]==1536}
     assert len(norms)==sum(r['kind']=='RMS' and r['sizes'][0][-1]==1536 for r in records)
     by_input = defaultdict(list)
     for r in norms.values():
@@ -55,48 +121,72 @@ def classify(records):
 
 def summarize(stats,summary):
     paths = [stats/('report_'+n+'.csv') for n in ('nvtx_gpu_proj_trace','cuda_kern_exec_trace_nvtx-name')]
+    sqlite = stats.parent/'operator-shapes-nsys-v1/trace.sqlite'
+    expected = json.loads((stats.parent/'operator_shapes_nsys_inputs_v1.json').read_text())['files'][str(sqlite)]
+    assert hashlib.sha256(sqlite.read_bytes()).hexdigest()==expected
+    paths.append(sqlite)
     hashes = {str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     records = defaultdict(list)
     with paths[0].open() as handle:
         for row in csv.DictReader(handle):
             parsed = parse(row['Name'])
-            if parsed is not None:records[int(row['PID'])].append(parsed)
-    launches = defaultdict(lambda:defaultdict(list));devices = {}
+            if parsed is not None:
+                pid,tid = int(row['PID']),int(row['TID'])
+                start = int(row['Orig Start (ns)'])
+                records[pid].append(dict(parsed,pid=pid,tid=tid,label=row['Name'].lstrip(':'),
+                    cpu_start=start,cpu_end=start+int(row['Orig Duration (ns)'])))
+    allocations = allocations_from_sqlite(sqlite,records)
+    norms = [r for entries in records.values() for r in entries if r['kind']=='RMS' and r['sizes'][0][-1]==1536]
+    attach_outputs(norms,allocations)
+    # One logical ATen add has nested dispatcher ranges naming the same launch.
+    for pid,entries in records.items():
+        adds = defaultdict(list)
+        for r in entries:
+            if r['kind']=='aten::add':adds[r['tid']].append(r)
+        records[pid] = [r for r in entries if r['kind']!='aten::add']+[r for values in adds.values() for r in outermost(values)]
+    launches = defaultdict(list);devices = {};seen = set()
     with paths[1].open() as handle:
         for row in csv.DictReader(handle):
             pid,device = int(row['PID']),int(row['DevId'])
             assert pid not in devices or devices[pid]==device
             devices[pid] = device
-            prefix,separator,kernel = row['Kernel Name'].rpartition('/')
-            if not separator:continue
-            parsed = parse(prefix)
-            if parsed is not None:
-                launches[pid][parsed['op']].append(dict(start=int(row['Kernel Start (ns)']),
-                    duration=int(row['Kernel Dur (ns)']),kernel=kernel))
+            key = device,int(row['Kernel Start (ns)']),int(row['Kernel Dur (ns)']),row['Kernel Name']
+            assert key not in seen;seen.add(key)
+            start = int(row['API Start (ns)'])
+            launches[pid,int(row['TID'])].append(dict(start=key[1],duration=key[2],
+                kernel=row['Kernel Name'].rpartition('/')[2],api_start=start,api_end=start+int(row['API Dur (ns)']),
+                original_vendor_name=row['Kernel Name']))
+    for values in launches.values():values.sort(key=lambda r:r['api_start'])
+    starts = {key:[r['api_start'] for r in values] for key,values in launches.items()}
+    def enclosed(frame):
+        key = frame['pid'],frame['tid'];values = launches[key]
+        selected = values[bisect_left(starts[key],frame['cpu_start']):bisect_left(starts[key],frame['cpu_end'])]
+        assert all(r['api_end']<=frame['cpu_end'] for r in selected)
+        return selected
     rows = []
     for pid,entries in records.items():
         device = devices[pid];window = summary['rows'][device]['window_ns']
         assert summary['rows'][device]['device']==device
         pairs,post_weights,pre_weights = classify(entries)
         assert len(post_weights)==105 and len(pre_weights)==70,(device,len(post_weights),len(pre_weights))
-        forward = {}
+        by_op = {r['op']:r for r in entries};assert len(by_op)==len(entries)
+        forward = defaultdict(list)
         for r in entries:
             if r['kind']=='RMS' and r['sequence'] is not None:
-                assert r['sequence'] not in forward,('Duplicate forward sequence',pid,r['sequence'])
-                forward[r['sequence']] = r
+                forward[r['sequence']].append(r)
         measured_pairs,measured_backward = [],[]
         def inside(kernel):return window[0]<=kernel['start'] and kernel['start']+kernel['duration']<=window[1]
         for pair in pairs:
-            norm,add = launches[pid][pair['norm_op']],launches[pid][pair['add_op']]
+            norm,add = enclosed(by_op[pair['norm_op']]),enclosed(by_op[pair['add_op']])
             assert len(norm)==len(add)==1,('Expected exact single-launch pair',device,pair)
             assert norm[0]['kernel']=='forward' and norm[0]['start']+norm[0]['duration']<=add[0]['start']
             if inside(norm[0]) and inside(add[0]):measured_pairs.append(dict(pair,normalization=norm[0],addition=add[0]))
         for r in entries:
             if r['kind']!='RMSBackward':continue
-            assert r['sequence'] in forward,('Missing actual forward sequence',device,r)
-            original = forward[r['sequence']]
+            assert len(forward[r['sequence']])==1,('Missing or ambiguous actual forward sequence',device,r)
+            original = forward[r['sequence']][0]
             if tuple(original['inputs'][1]) not in pre_weights:continue
-            kernels = launches[pid][r['op']]
+            kernels = enclosed(r)
             assert len(kernels)==1 and kernels[0]['kernel']=='backward'
             if inside(kernels[0]):measured_backward.append(dict(op=r['op'],forward_op=original['op'],
                 weight=original['inputs'][1],kernel=kernels[0]))
@@ -111,7 +201,7 @@ def summarize(stats,summary):
     assert {r['device'] for r in rows}==set(range(6))
     assert hashes=={str(p):hashlib.sha256(p.read_bytes()).hexdigest() for p in paths}
     return dict(passed=True,rows=sorted(rows,key=lambda r:r['device']),evidence_sha256=hashes,
-        scope='Current measured MLP-centered windows only; pairs require exact tensor producer edges, original 105 post/70 pre frozen-weight identities per rank, one original physical launch per operation, forward-before-add order and full window containment. Backward joins original forward sequence and pre-weight role. This establishes recorded fusion opportunities and kernel activity only, not recoverable critical-path time. Zero-GPU-op graph edges, outside-window calls, alias fanout, third-branch accumulation, actual fused operands, model performance/quality/MFU still require separate checks.')
+        scope='Current measured MLP-centered windows only. Immutable raw SQLite supplies zero-GPU-op output allocations: require one outer empty_like with exact source/shape/PID/TID/CPU containment per D1536 RMS. Nested dispatcher add/allocation ranges collapse only with identical arguments; exact allocation-producer->Add edge and original 105 post/70 pre frozen-weight identities required per rank. Physical kernels join by exact PID/TID/API containment, one launch per operation, unique vendor identity, forward-before-add order and full GPU-window containment. Backward joins unique original forward sequence/pre-weight role. Recorded opportunities/activity only, not recoverable critical-path time. Outside-window calls, alias fanout, third-branch accumulation, actual fused operands, model performance/quality/MFU require separate checks.')
 
 
 if __name__=='__main__':
