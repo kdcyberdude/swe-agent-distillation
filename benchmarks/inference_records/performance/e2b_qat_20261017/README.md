@@ -39,7 +39,7 @@ backoffs from24,000. The combined ceiling remains32,768. The
 [recovered state](preparation/compaction_recovered_state_v111.json) is a
 historical snapshot; cumulative counters do not qualify an interrupted window.
 
-## Latest short screen and command
+## Recent short screens and command
 
 [V120](preparation/spec_mmap_local2d_setup8_b128_w240_m120_v120/closed_audit.json)
 closed successfully after240s warm-up and120s measured at batch128 per GPU.
@@ -83,7 +83,20 @@ requests per replica were47/71/99/98/51/40 despite128 lanes each.
 shows median waits54/57/97/142/208/231s by rank. V125 tests interleaved lane
 submission across replicas, preserving every lane's task rotation, B128x6,
 setup8 and model/serving settings;23 CPU campaign/readout regressions pass.
-Its bounded240warm+120measured run is queued, without a quality/MFU claim.
+The [V125 screen](preparation/spec_mmap_interleaved_setup8_b128_w240_m120_v125/closed_audit.json)
+closed at16.7635–16.8125% useful MFU,27,132.56 uncached prefill tokens/s,
+9,998.33 sampled tokens/s and4,847.18 completed-call output tokens/s at1,920.59W
+(230.47kJ/120s). All279 source pins, six headers and hardware coverage pass;
+60 measured summaries finish with zero task/context failures. Setup wait
+medians become120/117/121/113/115/123s, but mean running requests fall to
+51/59/67/53/54/57. This balanced ramp does not improve total useful throughput.
+The candidate is unpromoted and the original controller/test bytes are
+[restored](preparation/interleaved_not_promoted_v125.json); no600s trial follows.
+Dynamic trajectories differ, so the comparison does not isolate causality.
+Its [context audit](runs_spec_mmap_interleaved_setup8_b128_w240_m120_v125/20261018T042758Z-f8d7dfdb/context_occupancy_audit.json)
+finds1,650 contained completed calls, median combined7,682.5 and maximum32,512;
+one reaches31K and none exceeds32,768. This one call does not establish uniform
+full32K throughput. All994 attempts remain in1,988 retained snapshots.
 
 Two operation candidates remain unpromoted. V123 relaxes the pinned native
 split-KV host guard for global q2..5 and masks zero-mass segment maxima before
@@ -95,6 +108,20 @@ pass but it is slower on both GPUs. Sources, samples and failures remain
 retained under `runs_short_global_3d_v123/` and
 `runs_grouped_short_global_3d_v124/`. Their controlled-retrieval capture is not
 an ADK actor, and operation timings establish no whole-model quality or MFU.
+
+The next bounded hypothesis is one native GPU-ngram draft instead of four.
+V120's observed counters show662,956 draft steps,2,651,824 proposed tokens and
+656,102 accepted draft tokens; native counters and post-stop useful work are
+different quantities. Two target queries fit the original query block and
+could reduce rejected verification work; this is not a speed forecast.
+The ledger's committed-position arithmetic is unchanged and now explicitly
+permits only one/four drafts, reporting the actual count.48 CPU scheduler,
+witness and capture-launch checks pass, including one-draft rejection and two
+optimistic callbacks. V129 stopped before inference because the packaging
+wrapper ran again under multiprocessing spawn. Its failed source/logs are
+retained. V130 adds a main guard, passes an actual child-import/no-side-effect
+CPU check and is queued as a four-call native accounting witness, before any
+full ADK performance or quality claim.
 
 The fixed-batch run `20261017T123348Z-2e715187` completed a 600-second
 measurement on GPUs 0–5 using the competition-permitted

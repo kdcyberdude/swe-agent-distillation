@@ -58,7 +58,7 @@ class SpecObservedScheduler(AsyncScheduler):
         validate_native()
         parallel = vllm_config.parallel_config
         spec = vllm_config.speculative_config
-        if (spec is None or spec.method != 'ngram_gpu' or spec.num_speculative_tokens != 4
+        if (spec is None or spec.method != 'ngram_gpu' or spec.num_speculative_tokens not in (1, 4)
                 or not vllm_config.scheduler_config.async_scheduling
                 or vllm_config.use_v2_model_runner
                 or vllm_config.cache_config.kv_sharing_fast_prefill
@@ -66,7 +66,7 @@ class SpecObservedScheduler(AsyncScheduler):
                 or vllm_config.ec_transfer_config is not None
                 or (parallel.tensor_parallel_size, parallel.pipeline_parallel_size) != (1, 1)
                 or vllm_config.model_config.max_model_len != 32768):
-            raise ValueError('Spec ledger requires native32K/TP1/PP1/async/V1/GPU-ngram4')
+            raise ValueError('Spec ledger requires native32K/TP1/PP1/async/V1/GPU-ngram1/4')
         raw = (Path(vllm_config.model_config.model) / 'config.json').read_bytes()
         if hashlib.sha256(raw).hexdigest() != CONFIG_SHA:
             raise ValueError('Original Gemma4 QAT config changed')
@@ -81,7 +81,7 @@ class SpecObservedScheduler(AsyncScheduler):
         WORK.mkdir(parents=True, exist_ok=True)
         self._spec_log = (WORK / f'rank{parallel.data_parallel_index}-{os.getpid()}.jsonl').open('w', buffering=1)
         self._spec_log.write(json.dumps(dict(type='metadata', rank=parallel.data_parallel_index,
-            ledger=self._spec_ledger, async_scheduling=True, speculation='ngram_gpu4',
+            ledger=self._spec_ledger, async_scheduling=True, speculation=f'ngram_gpu{spec.num_speculative_tokens}',
             checkpoint_config_sha256=CONFIG_SHA, native_sources=NATIVE_HASHES,
             source_sha256=hashlib.sha256(Path(__file__).read_bytes()).hexdigest())) + '\n')
 

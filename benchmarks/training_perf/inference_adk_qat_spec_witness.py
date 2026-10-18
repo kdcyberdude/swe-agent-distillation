@@ -62,7 +62,9 @@ def reconcile(directory, responses, ledger):
                 original_cache_and_emitted_tokens_independently_reconciled=True)
 
 
-def run(model, requests, requests_sha, output):
+def run(model, requests, requests_sha, output, *, draft_tokens=4):
+    if type(draft_tokens) is not int or draft_tokens not in (1,4):
+        raise ValueError('Require the explicitly supported one/four native draft tokens')
     visible = os.environ.get('CUDA_VISIBLE_DEVICES', '')
     if not visible.startswith('GPU-') or ',' in visible:
         raise ValueError('Require one explicit leased GPU UUID')
@@ -84,7 +86,7 @@ def run(model, requests, requests_sha, output):
         enable_prefix_caching=True, enforce_eager=True, skip_tokenizer_init=True,
         async_scheduling=True, disable_log_stats=False, per_request_spec_decode_metrics='detailed',
         scheduler_cls='inference_adk_qat_spec_scheduler.SpecObservedScheduler',
-        speculative_config=dict(method='ngram_gpu', num_speculative_tokens=4,
+        speculative_config=dict(method='ngram_gpu', num_speculative_tokens=draft_tokens,
                                 prompt_lookup_min=2, prompt_lookup_max=5))
     try:
         config = llm.llm_engine.vllm_config
@@ -115,7 +117,8 @@ def run(model, requests, requests_sha, output):
         result = dict(GPU_UUID=visible, requests_sha256=requests_sha, checkpoint_sha256=CHECKPOINT_SHA,
             config_sha256=CONFIG_SHA, capture_type='speculative_useful_position_witness',
             request_id_randomization_source_sha256=INPUT_PROCESSOR_SHA,
-            native_runner='V1', async_scheduling=True, responses=responses, reconciliation=audit,
+            native_runner='V1', async_scheduling=True, num_speculative_tokens=draft_tokens,
+            responses=responses, reconciliation=audit,
             scope='Four native greedy/eager calls on one original actor prompt with128/1/2/17 output '
             'caps, including actual prefix cache hits. Reconciles useful query/head FLOPs with native '
             'emitted IDs and cache counts; no ADK accuracy, CUDAgraph, throughput or MFU promotion.')

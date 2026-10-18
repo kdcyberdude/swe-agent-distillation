@@ -97,15 +97,16 @@ def rows(module):
     return [json.loads(line) for line in next(module.WORK.glob('*.jsonl')).read_text().splitlines()][1:]
 
 
-@pytest.mark.parametrize('accepted', [0, 2, 4])
-def test_cache_chunks_and_acceptance_match_canonical_useful_work(observed, accepted):
+@pytest.mark.parametrize('drafts,accepted', [(1,0),(1,1),(4,0),(4,2),(4,4)])
+def test_cache_chunks_and_acceptance_match_canonical_useful_work(observed, drafts, accepted):
     module, config, ledger = observed
+    config.speculative_config.num_speculative_tokens = drafts
     scheduler = module.SpecObservedScheduler(config)
     assert len(scheduler._spec_attention) == 2
     scheduler.requests['r'] = request(cached=4, limit=accepted + 2)
     update(scheduler, schedule(scheduler, 3), [])
     update(scheduler, schedule(scheduler, 3), [11])
-    update(scheduler, schedule(scheduler, 5, drafts=4), list(range(accepted + 1)))
+    update(scheduler, schedule(scheduler, drafts+1, drafts=drafts), list(range(accepted + 1)))
     from inference_adk_flops import request_flops
     expected = request_flops(ledger, 10, 4, accepted + 2)
     records = rows(module)
@@ -113,31 +114,41 @@ def test_cache_chunks_and_acceptance_match_canonical_useful_work(observed, accep
     assert sum(r['queries'] for r in records) == expected['queries']
     assert sum(r['sampled_tokens'] for r in records) == accepted + 2
     assert sum(r['uncached_prefill_tokens'] for r in records) == 6
-    assert records[-1]['non_useful_scheduled_queries'] == 4 - accepted
+    assert records[-1]['non_useful_scheduled_queries'] == drafts - accepted
     assert records[-1]['completed_requests'][0]['final_cursor'] == 10 + accepted + 1
     assert not scheduler._spec_cursors
     assert len(scheduler.forwarded) == 3
     assert not any(r['invalid_requests'] for r in records)
 
 
-def test_two_optimistic_inflight_steps_use_committed_positions(observed):
+@pytest.mark.parametrize('drafts,first_tokens,limit', [(1,[12],3),(4,[12,13,14],5)])
+def test_two_optimistic_inflight_steps_use_committed_positions(observed,drafts,first_tokens,limit):
     module, config, ledger = observed
+    config.speculative_config.num_speculative_tokens=drafts
     scheduler = module.SpecObservedScheduler(config)
-    original = request(limit=5)
+    original = request(limit=limit)
     scheduler.requests['r'] = original
     update(scheduler, schedule(scheduler, 10), [11])
-    first, second = schedule(scheduler, 5, 4), schedule(scheduler, 5, 4)
-    assert original.num_computed_tokens == 20
-    update(scheduler, first, [12, 13, 14])
-    assert original.num_computed_tokens == 18
+    first, second = schedule(scheduler, drafts+1, drafts), schedule(scheduler, drafts+1, drafts)
+    assert original.num_computed_tokens == 10+2*(drafts+1)
+    update(scheduler, first, first_tokens)
+    assert original.num_computed_tokens == 10+2*(drafts+1)-(drafts-len(first_tokens)+1)
     update(scheduler, second, [15])
-    assert original.num_computed_tokens == 14
+    assert original.num_computed_tokens == 10+limit-1
     from inference_adk_flops import request_flops
     records = rows(module)
-    assert sum(r['useful_matrix_flops'] for r in records) == request_flops(ledger, 10, 0, 5)['total']
-    assert records[-1]['completed_requests'][0]['final_cursor'] == 14
+    assert sum(r['useful_matrix_flops'] for r in records) == request_flops(ledger, 10, 0, limit)['total']
+    assert records[-1]['completed_requests'][0]['final_cursor'] == 10+limit-1
     assert sum(r['optimistic_position_adjustments'] for r in records) == 1
     assert not any(r['invalid_requests'] for r in records)
+
+
+@pytest.mark.parametrize('drafts',[0,2,3,5])
+def test_other_draft_counts_require_separate_qualification(observed,drafts):
+    module,config,_=observed
+    config.speculative_config.num_speculative_tokens=drafts
+    with pytest.raises(ValueError,match='Spec ledger requires'):
+        module.SpecObservedScheduler(config)
 
 
 def test_out_of_order_callbacks_invalidate_accounting(observed):
