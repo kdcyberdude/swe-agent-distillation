@@ -81,7 +81,8 @@ def analyze(trace,rank,layers,expected_annotations=None):
         if not match:continue
         layer,m,n,k=map(int,match.groups()[:4]);stem=match.group(5)
         assert layer in layers and m in ROWS and n>0 and k>0 and n%64==k%64==0
-        bounds(row);annotations[row['pid'],row['tid']].append((row,dict(layer=layer,M=m,N=n,K=k,stem=stem)))
+        bounds(row);annotations[row['pid'],row['tid']].append((row,dict(layer=layer,M=m,N=n,K=k,stem=stem,
+            annotation_duration_us=row['dur'])))
         annotation_count+=1
     if expected_annotations is not None:assert annotation_count==expected_annotations,'Annotation receipt differs'
     for rows in annotations.values():
@@ -109,7 +110,7 @@ def analyze(trace,rank,layers,expected_annotations=None):
         if dispatch is None or dispatch[1] is None:
             unmatched.append(dict(external_id=external,ts=first,kernel=row['name'],reason='Missing native CPU dispatch or enclosing shape annotation'))
             continue
-        _,tag=dispatch;matched_dispatches.add(external);stream=args['stream'];raw_registers=registers(row)
+        cpu,tag=dispatch;matched_dispatches.add(external);stream=args['stream'];raw_registers=registers(row)
         if stream not in networks:
             networks[stream]=Intervals(bounds(x) for x in network if x['args']['stream']!=stream)
         threshold=device['regsPerMultiprocessor']-raw_registers;key=stream,threshold
@@ -119,6 +120,8 @@ def analyze(trace,rank,layers,expected_annotations=None):
             args['registers per thread'],args['shared memory'])
         if shape not in groups:groups[shape]=len(groups)
         samples.append(dict(group=groups[shape],external_id=external,ts=first,duration_us=row['dur'],stream=stream,
+            native_annotation_duration_us=tag['annotation_duration_us'],CPU_dispatch_duration_us=cpu['dur'],
+            GPU_start_minus_CPU_dispatch_start_us=first-cpu['ts'],GPU_start_minus_CPU_dispatch_end_us=first-bounds(cpu)[1],
             NCCL_overlap_fraction=networks[stream].fraction(first,last),memcpy_overlap_fraction=copy_union.fraction(first,last),
             register_incompatible_NCCL_overlap_fraction=incompatible[key].fraction(first,last)))
     summaries=[]
@@ -132,6 +135,9 @@ def analyze(trace,rank,layers,expected_annotations=None):
         layer,m,n,k,stem,kernel,grid,block,regs,shared=shape
         summaries.append(dict(group=index,layer=layer,M=m,N=n,K=k,stem=stem,kernel=kernel,grid=grid,block=block,
             registers_per_thread=regs,shared_memory=shared,samples=len(selected),stratum_counts={name:len(v) for name,v in strata.items()},
+            median_native_annotation_duration_us=statistics.median(row['native_annotation_duration_us'] for row in selected),
+            median_CPU_dispatch_duration_us=statistics.median(row['CPU_dispatch_duration_us'] for row in selected),
+            median_GPU_start_minus_CPU_dispatch_end_us=statistics.median(row['GPU_start_minus_CPU_dispatch_end_us'] for row in selected),
             median_duration_us=medians,conditional_full_over_no_NCCL=(medians['full_NCCL']/medians['no_NCCL']
                 if medians['full_NCCL'] is not None and medians['no_NCCL'] is not None else None),
             nominal_waves_full_device=math.ceil(math.prod(grid)/device['numSms']),
@@ -153,7 +159,7 @@ def analyze(trace,rank,layers,expected_annotations=None):
         NCCL_launch_shapes=[dict(name=key[0],grid=key[1],block=key[2],registers_per_thread=key[3],calls=value) for key,value in network_shapes.items()],
         groups=summaries,samples=samples,
         matched_hardware_covariates_available=False,causal_slowdown_proven=False,MFU_qualified=False,
-        scope='Same-layer/MNK/stem/kernel/launch strata only. GPU times are microseconds in the CUPTI trace clock. Register sums are conservative lower bounds; actual CTA residency and hypothetical wave counts are not measured. NCCL and copy overlap remain confounded with clocks/launch/cache state. A controlled intervention is required.')
+        scope='Same-layer/MNK/stem/kernel/launch strata only. GPU times are microseconds in the CUPTI trace clock; CPU boundary deltas describe enqueue-to-start timing, not its cause. Register sums are conservative lower bounds; actual CTA residency and hypothetical wave counts are not measured. NCCL and copy overlap remain confounded with clocks/launch/cache state. A controlled intervention is required.')
 
 
 def analyze_job(directory,model_readout):

@@ -24,6 +24,9 @@ def test_shape_correlated_overlap_is_not_a_causal_slowdown_claim():
     assert result['samples'][0]['NCCL_overlap_fraction']==1
     assert result['samples'][0]['memcpy_overlap_fraction']==pytest.approx(.6)
     assert result['samples'][0]['register_incompatible_NCCL_overlap_fraction']==1
+    assert result['samples'][0]['CPU_dispatch_duration_us']==1
+    assert result['samples'][0]['native_annotation_duration_us']==3
+    assert result['samples'][0]['GPU_start_minus_CPU_dispatch_end_us']==7
     group=result['groups'][0]
     assert group['conditional_full_over_no_NCCL']==2 and group['stratum_counts']==dict(no_NCCL=1,full_NCCL=1,partial_NCCL=0)
     assert group['nominal_waves_full_device']==1 and group['hypothetical_waves_one_SM_unavailable']==2
