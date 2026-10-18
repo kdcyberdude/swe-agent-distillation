@@ -1,7 +1,7 @@
 # E2B QAT: concurrent official ADK inference
 
-Current status (2026-10-18): `/alex` recovered after an external host restart.
-The [full checkpoint verification](preparation/model_recovery_verification_v109.json)
+Current status (2026-10-18): `/alex` recovered after another external host restart.
+The [full checkpoint verification](preparation/model_recovery_verification_v119.json)
 matches the original QAT weights, config and tokenizer hashes. No repair or
 reboot was performed by this inference agent. The
 [storage failure audit](preparation/storage_failure_v103/README.md) remains
@@ -13,7 +13,11 @@ identifies the native randomized suffix. The correction passes11 CPU checks,
 and [native V110 revalidation passed](runs_spec_positions_witness_v110/closed_audit.json):
 four calls,148 emitted tokens and12,192 uncached prompt tokens reconcile with
 the useful-work ledger. This is accounting evidence, not performance or
-accuracy qualification. V101 has started after cleanup completed.
+accuracy qualification. V115 failed before measurement during a second NVMe
+controller outage; its partial attempts, persisted raw bytes and
+[failure audit](preparation/storage_failure_v117/audit.json) remain retained.
+The new boot disables PCIe ASPM and port power management; a passing SMART
+health read and one completed retry do not establish a durable hardware fix.
 
 The human authorized generated artifacts only, keeping QAT weights. The
 [committed cleanup plan](preparation/cleanup_verified_plan_v109.json) selects
@@ -30,48 +34,67 @@ index. [The evidence checkpoint](preparation/evidence_checkpoint_v112.json)
 preserves11,008 selected episode snapshots and the pinned maintained source
 closure. Sustained50% MFU with preserved accuracy remains unproven.
 
-The [recovered compaction state](preparation/compaction_recovered_state_v111.json)
-has threshold16,000 after eight automatic1,000-token backoffs from24,000, with
-32 successful summaries since the latest backoff. The combined ceiling remains
-32,768. These cumulative counters do not qualify V91's interrupted window.
+The learned compaction threshold is16,000 after eight automatic1,000-token
+backoffs from24,000. The combined ceiling remains32,768. The
+[recovered state](preparation/compaction_recovered_state_v111.json) is a
+historical snapshot; cumulative counters do not qualify an interrupted window.
 
 ## Latest short screen and command
 
-[V101](runs_mmap_ledger_local2d_setup8_w240_m120_v101/20261018T025523Z-ee24d79f/closed_audit.json)
+[V120](preparation/spec_mmap_local2d_setup8_b128_w240_m120_v120/closed_audit.json)
 closed successfully after240s warm-up and120s measured at batch128 per GPU.
-All187 source pins, six mmap observer headers and six-board hardware/power
-coverage passed. It completed80 measured summaries with zero task/context
+All248 source pins, six mmap speculative-observer headers and six-board hardware/power
+coverage passed. It completed37 measured summaries with zero task/context
 errors; the learned threshold stayed16,000 under the32,768 ceiling.
 
 | Measurement | Result |
 | --- | ---: |
-| Useful BF16-reference MFU, all observed steps | 18.5282–18.5447% |
-| Uncached prefill, all observed steps | 30,524.99 tokens/s |
-| Sampled output, including ongoing calls | 11,267.69 tokens/s |
-| Output from calls completed within the interval | 5,806.77 tokens/s |
-| Mean six-board power | 2,058.26 W |
-| Board energy over120s | 246.99 kJ |
-| Aggregate DRAM read/write | 2,279.87 /227.12 GB/s |
+| Useful BF16-reference MFU, all observed steps | 19.6578–19.7399% |
+| Uncached prefill, all observed steps | 33,476.27 tokens/s |
+| Sampled output, including ongoing calls | 11,133.03 tokens/s |
+| Output from calls completed within the interval | 5,312.51 tokens/s |
+| Mean six-board power | 2,034.70 W |
+| Board energy over120s | 244.16 kJ |
+| Aggregate DRAM read/write | 1,180.62 /329.52 GB/s |
 
-This is a provisional short screen. Storage recovery, compaction and dynamic
-trajectories differ from V87, so it does not isolate a logging-only speedup.
-It establishes neither600-second performance nor unchanged task accuracy.
+This is a provisional short screen using native GPU-ngram4 and its V1 model
+runner fallback. Minute bounds are17.1375–17.1833% and22.1403–22.3344%.
+Storage recovery and dynamic trajectories differ from non-speculative V101
+(18.5282–18.5447%): prefill rose while completed-call output fell. This does
+not isolate a speculative speedup, establish600-second performance, or
+qualify unchanged task accuracy. The
+[actual context audit](runs_spec_mmap_local2d_setup8_b128_w240_m120_v120/20261018T034444Z-ce585455/context_occupancy_audit.json)
+finds1,935 completed calls contained in the measured interval: median combined
+length7,143, maximum21,771, none at31K.32K is the ceiling, not full occupancy.
 The actual submission command was:
 
 ```sh
 uv run --no-project --python benchmarks/.venv/bin/python python \
   benchmarks/training_perf/gpu_queue.py enqueue \
-  benchmarks/inference_records/performance/e2b_qat_20261017/preparation/mmap_ledger_local2d_setup8_w240_m120_v101/job.json
+  benchmarks/inference_records/performance/e2b_qat_20261017/preparation/spec_mmap_local2d_setup8_b128_w240_m120_v120/job.json
 ```
 
-V115 is queued as the next bounded screen: native GPU-ngram4 with the validated
-committed-position observer and mmap storage, retaining original sampling,
-QAT/BF16,32K,local2D/global-native attention,setup8,B128x6 andAPI6. Its selected
-observer source is explicitly pinned; the existing measurement source guard
-continues to apply. The native request validator rejects unsupported
-`min_p`/`logit_bias` values; no redundant guard was added. Relevant CPU checks
-pass60 cases. HTTP/CUDAgraph compatibility, real sampling and throughput remain
-pending, with no speculative quality or50% MFU claim.
+V120's997 attempts are retained in1,994 snapshots at original/archive addresses.
+The [host audit](runs_spec_mmap_local2d_setup8_b128_w240_m120_v120/20261018T034444Z-ce585455/host_and_acceptance_audit.json)
+observes21.35 CPU cores and23.48% cgroup I/O some-pressure over its sampled
+interval; these overlapping stalls cannot be subtracted from MFU. Mean running
+requests per replica were47/71/99/98/51/40 despite128 lanes each.
+[Setup admission](runs_spec_mmap_local2d_setup8_b128_w240_m120_v120/20261018T034444Z-ce585455/setup_admission_audit.json)
+shows median waits54/57/97/142/208/231s by rank. V125 tests interleaved lane
+submission across replicas, preserving every lane's task rotation, B128x6,
+setup8 and model/serving settings;23 CPU campaign/readout regressions pass.
+Its bounded240warm+120measured run is queued, without a quality/MFU claim.
+
+Two operation candidates remain unpromoted. V123 relaxes the pinned native
+split-KV host guard for global q2..5 and masks zero-mass segment maxima before
+the unchanged reduction. Both architectures pass the original represented-input
+FP64 budget, ragged causal boundaries and the negative-logit control. At128
+physically disjoint31,422–31,485-token contexts, q5 improves about23% on5090 but
+slows on4090. V124 groups eight queries per block with eight warps; numerics
+pass but it is slower on both GPUs. Sources, samples and failures remain
+retained under `runs_short_global_3d_v123/` and
+`runs_grouped_short_global_3d_v124/`. Their controlled-retrieval capture is not
+an ADK actor, and operation timings establish no whole-model quality or MFU.
 
 The fixed-batch run `20261017T123348Z-2e715187` completed a 600-second
 measurement on GPUs 0–5 using the competition-permitted

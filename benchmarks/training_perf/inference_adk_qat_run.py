@@ -179,8 +179,9 @@ def concurrent_campaign(selected, config, directory, worker, *, clock=time.monot
             raise ValueError('Replicated lanes require continuous independent task restarts')
         lanes = [[dict(task, episode_key=f"{task['instance_id']}--r{rank}-lane{slot}")
                   for task in tasks[slot % len(tasks):] + tasks[:slot % len(tasks)]]
+                 for slot in range(max(batches))
                  for rank, (tasks, batch) in enumerate(zip(groups, batches, strict=True))
-                 if tasks for slot in range(batch)]
+                 if tasks and slot < batch]
     rows = []
     lock = threading.Lock()
 

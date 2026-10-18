@@ -213,6 +213,41 @@ def test_replicated_lanes_supply_more_sessions_than_tasks_with_separate_workspac
     assert len({r['episode_directory'] for r in rows}) == 12
 
 
+@pytest.mark.parametrize('empty_rank', [None,4])
+def test_replicated_lane_submission_interleaves_replicas_without_changing_tasks(tmp_path,monkeypatch,empty_rank):
+    from concurrent.futures import Future
+    batches = [3,2,1,1,1,3]
+    selected,groups = [],[]
+    for rank in range(6):
+        tasks=[]
+        for i in range(1000):
+            name=f'interleave-{rank}-{i}'
+            if rank != empty_rank and int.from_bytes(hashlib.sha256(name.encode()).digest()[:4],'little') % 6 == rank:
+                tasks.append(dict(instance_id=name,number=rank*10+len(tasks)))
+                if len(tasks)==2:break
+        groups.append(tasks);selected.extend(tasks)
+    submitted=[]
+    class Pool:
+        def __init__(self,*,max_workers):assert max_workers==sum(batches)
+        def __enter__(self):return self
+        def __exit__(self,*args):pass
+        def submit(self,function,tasks):
+            submitted.append(tasks)
+            future=Future();future.set_result(None);return future
+    monkeypatch.setattr(qat,'ThreadPoolExecutor',Pool)
+    config=dict(minutes=1,task_minutes=60,model=MODEL,agent_profile='mini-swe',
+        competition_settings=False,selected_batches=batches,refill_tasks=True,replicated_lanes=True)
+    concurrent_campaign(selected,config,tmp_path,lambda *args:None,clock=lambda:0)
+    expected=[]
+    for slot in range(max(batches)):
+        for rank,tasks in enumerate(groups):
+            if tasks and slot < batches[rank]:
+                rotation=slot % len(tasks)
+                expected.append([dict(t,episode_key=f"{t['instance_id']}--r{rank}-lane{slot}")
+                    for t in tasks[rotation:]+tasks[:rotation]])
+    assert submitted==expected
+
+
 @pytest.mark.parametrize('failed_cleanup', [False, True])
 def test_warmup_clock_keeps_workers_running_across_the_measurement_boundary(tmp_path, monkeypatch, failed_cleanup):
     from benchmarks.training_perf import inference_adk_metrics_10m as metrics
