@@ -23,6 +23,7 @@ LOWERINGS=[
     ('accumulator=tl.zeros((64,128),tl.float32)','accumulator=tl.zeros((128,64),tl.float32)'),
     ('tl.program_id(1)*128,GROUP_N)','tl.program_id(1)*64,GROUP_N)'),
     ('_matmul[(triton.cdiv(rows,64),k//128)]','_matmul[(triton.cdiv(rows,128),k//64)]'),
+    ('num_warps=4,num_stages=2','num_warps=8,num_stages=2'),
 ]
 
 

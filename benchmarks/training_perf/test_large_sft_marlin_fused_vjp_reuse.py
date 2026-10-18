@@ -62,4 +62,4 @@ def test_reuse_launch_keeps_only_output_allocation_with_changed_grid(rows,expect
     assert worker.matmul(**values) is output
     assert allocated==[((rows,128),dict(dtype=torch.bfloat16,device=torch.device('cuda',3)))]
     assert launched[0][0]==expected
-    assert launched[0][2]==dict(num_warps=4,num_stages=2,enable_fp_fusion=False,enable_reflect_ftz=False)
+    assert launched[0][2]==dict(num_warps=8,num_stages=2,enable_fp_fusion=False,enable_reflect_ftz=False)
