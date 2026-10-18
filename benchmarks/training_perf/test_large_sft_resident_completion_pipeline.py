@@ -6,9 +6,14 @@ from benchmarks.training_perf import large_sft_resident_completion_pipeline as w
 
 
 class Observer:
-    def __init__(self,torch,rank):self.rows=[];self.closed=False
+    def __init__(self,torch,rank):self.rows=[];self.closed=False;self.rank=rank
     def submit(self,row,before):self.rows.append((row,before))
-    def finish(self):self.closed=True;return {'closed':True,'rows':self.rows}
+    def finish(self):
+        self.closed=True
+        samples=[{**row,'enqueue_before_monotonic_seconds':before,
+            'completion_observed_monotonic_seconds':before+1e-6} for row,before in self.rows]
+        return dict(closed=True,rows=self.rows,rank=self.rank,samples=samples,observed_operations=len(samples),
+            all_events_observed_and_observer_thread_closed=True,CPU_lower_before_enqueue_and_upper_after_CUDA_query=True)
 
 
 def overlap(monkeypatch):
@@ -27,14 +32,14 @@ def overlap(monkeypatch):
 
 
 def test_real_context_document_owner_tail_and_original_results(monkeypatch):
-    run,calls=overlap(monkeypatch);value=SimpleNamespace(shape=(1,444,5376));layer=run.states[1].layers[0]
+    run,calls=overlap(monkeypatch);value=SimpleNamespace(shape=(1,413,5376));layer=run.states[1].layers[0]
     run.repetition=0
     assert layer.forward(value,31744) is value and run.completion_observer.rows==[]
     run.repetition=1;layer.values.document=5
     assert layer.forward(value,31744) is value
     assert layer.backward(31744,value,['parameter'])==('gradient',value)
     rows=[r for r,_ in run.completion_observer.rows]
-    assert rows==[dict(rank=3,repetition=1,layer=21,document=5,phase=p,start=31744,end=32188) for p in ('forward','backward')]
+    assert rows==[dict(rank=3,repetition=1,layer=21,document=5,phase=p,start=31744,end=32157) for p in ('forward','backward')]
     assert [x[0] for x in calls]==['forward','forward','backward']
     assert calls[-1][-1][-1]==['parameter']
     assert all(before>0 for _,before in run.completion_observer.rows)
@@ -80,3 +85,34 @@ def test_unpromising_model_cannot_admit_GPU_observation(monkeypatch):
     monkeypatch.setattr(worker.parent,'validate_plan',lambda plan:plan)
     with pytest.raises(AssertionError,match='unpromising'):
         worker.validate_plan(dict(completion_control_plan='plan',completion_control_readout='readout'))
+
+
+def test_all_shifted_stage_contexts_emit_every_actual_operation_once(monkeypatch):
+    def initialize(self,rank,first,last,contexts):
+        self.torch=SimpleNamespace(cuda=SimpleNamespace(current_device=lambda:rank));self.repetition=-1
+        def layer(index):
+            return SimpleNamespace(index=index,values=SimpleNamespace(document=None),
+                forward=lambda incoming,start:incoming,backward=lambda start,incoming,parameters:incoming)
+        self.states=[SimpleNamespace(layers=[layer(i) for i in range(first,last)]) for _ in range(contexts)]
+    monkeypatch.setattr(worker.parent.parent.training.Overlap,'__init__',initialize)
+    monkeypatch.setattr(worker.parent.parent.training.Overlap,'timed',lambda self,p,d,s,e,operation,*args:operation(*args))
+    monkeypatch.setattr(worker.audit.completion,'Observer',Observer)
+    results=[]
+    for stage,(rank,first,last) in enumerate(worker.parent.STAGES):
+        run=worker.Overlap(rank,first,last,3 if stage<4 else 2)
+        for repetition in (1,2):
+            run.repetition=repetition
+            for document,total in enumerate(worker.audit.work.TOKENS):
+                state=run.states[document%len(run.states)]
+                for layer in state.layers:layer.values.document=document
+                for start in range(0,total,1024):
+                    incoming=SimpleNamespace(shape=(1,min(1024,total-start),5376))
+                    for layer in state.layers:layer.forward(incoming,start)
+                if stage==5:run.timed('head',document,0,total,lambda:None)
+                for start in reversed(range(0,total,1024)):
+                    incoming=SimpleNamespace(shape=(1,min(1024,total-start),5376))
+                    for layer in reversed(state.layers):layer.backward(start,incoming,[])
+        results.append((rank,dict(native_operation_completion=run.completion_observer.finish())))
+    report=worker.audit.check_coverage([r for _,r in sorted(results)],worker.parent.STAGES)
+    assert report['all46092_native_layer_head_operation_identities_and_bounds_checked']
+    assert not report['sustained_MFU_qualified']
