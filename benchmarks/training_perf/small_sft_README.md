@@ -1564,8 +1564,15 @@ exact addition counts, filtering, native exception unwinding and callback
 removal. `small_sft_native_add_pool.py` then builds a selective out-of-place
 BF16-add allocator scope using the existing pool's thread-filtered native API.
 Its CPU build, source inverse, configuration guards and CPU-device exclusion
-pass without initializing CUDA. GPU worker, lifetime and cleanup qualification
-remain separate; this provides no model timing or MFU evidence.
+pass without initializing CUDA. Both architectures subsequently pass native
+backward-worker coverage, all65536 BF16 patterns through native addition,
+checkpoint replay, native exception cleanup and cross-stream early-release/
+reuse checks, with4MiB private peaks and zero final live mappings. See
+`native_add_pool_capability_closed_v1.json`. This provides no model timing or
+MFU evidence. `small_sft_native_add_cost_probe.py` retains the original native-add
+arithmetic and tests output allocation with native inputs and one compressed
+carry input separately; callback costs stay in the timing bracket. Its CPU
+entry/source-inverse checks pass; actual costs remain to be measured.
 
 `small_sft_gluon_native_pv.py` tests the native QK2x4/PV1x8 warp layouts with
 native streamed64-feature QK and four PV128 fragments. Its two launch checks
