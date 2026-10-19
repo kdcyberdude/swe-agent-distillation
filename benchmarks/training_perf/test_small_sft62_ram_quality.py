@@ -21,6 +21,9 @@ def state(tmp_path):
         exp_avg=torch.zeros_like(p), exp_avg_sq=torch.zeros_like(p)) for p in parameters})
     with worker.evidence_only_exports(torch, training_state, {}):
         metadata = training_state.export_training_state(parameters, names, optimizer, tmp_path, 2)
+    # Model the original replicated cohort without starting a CPU process group.
+    metadata['world_size'] = 6
+    (tmp_path/'rank2.training-state.json').write_text(json.dumps(metadata))
     tensors = {}
     for i,p in enumerate(parameters):
         tensors[f'parameter_{i}'] = p.detach().clone()
@@ -41,7 +44,7 @@ def test_sealed_roundtrip_and_close(tmp_path):
     assert not torch.cuda.is_initialized()
 
 
-@pytest.mark.parametrize('mutation', ('hash', 'nonfinite', 'step'))
+@pytest.mark.parametrize('mutation', ('hash', 'nonfinite', 'step', 'world'))
 def test_actual_snapshot_mismatch_rejected(tmp_path, mutation):
     tensors, path, metadata = state(tmp_path)
     if mutation == 'hash':
@@ -49,8 +52,11 @@ def test_actual_snapshot_mismatch_rejected(tmp_path, mutation):
         path.write_text(json.dumps(metadata))
     elif mutation == 'nonfinite':
         tensors['parameter_0'].fill_(float('nan'))
-    else:
+    elif mutation == 'step':
         tensors['optimizer_0_step'].fill_(18)
+    else:
+        metadata['world_size'] = 1
+        path.write_text(json.dumps(metadata))
     with quality.sealed_state(tensors) as fd, pytest.raises(ValueError):
         quality.ram_endpoint(fd, path)
 

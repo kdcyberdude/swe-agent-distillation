@@ -1,6 +1,7 @@
 """Score an immutable anonymous-RAM update17 state with the original native scorer."""
 import argparse
 from contextlib import contextmanager
+import ctypes
 import fcntl
 import hashlib
 import importlib.util
@@ -10,7 +11,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 CONTROL = Path('/alex/gemma_swe_artifacts/small_sft15_20261013/small-sft15-cache16-control17-20261013-v3/rank2.training-state.safetensors')
-SEALS = fcntl.F_SEAL_WRITE | fcntl.F_SEAL_GROW | fcntl.F_SEAL_SHRINK | fcntl.F_SEAL_SEAL
+# Installed Linux UAPI; this Anaconda Python omits the memfd/seal wrappers.
+F_ADD_SEALS, F_GET_SEALS, SEALS = 1033, 1034, 0xF
 
 
 @contextmanager
@@ -21,11 +23,16 @@ def sealed_state(tensors):
     blob = save(tensors)
     if len(blob) >= 50*2**20:
         raise ValueError('RAM snapshot exceeded original50MiB bound')
-    descriptor = os.memfd_create('small-sft62-update17', os.MFD_ALLOW_SEALING)
+    libc = ctypes.CDLL(None, use_errno=True)
+    create = libc.memfd_create
+    create.argtypes, create.restype = [ctypes.c_char_p, ctypes.c_uint], ctypes.c_int
+    descriptor = create(b'small-sft62-update17', 2)  # MFD_ALLOW_SEALING
+    if descriptor < 0:
+        raise OSError(ctypes.get_errno(), 'memfd_create failed')
     try:
         with os.fdopen(os.dup(descriptor), 'wb') as stream:
             stream.write(blob)
-        fcntl.fcntl(descriptor, fcntl.F_ADD_SEALS, SEALS)
+        fcntl.fcntl(descriptor, F_ADD_SEALS, SEALS)
         yield descriptor
     finally:
         os.close(descriptor)
@@ -36,7 +43,7 @@ def ram_endpoint(descriptor, metadata_path):
     from safetensors.torch import load
     path = Path('/proc/self/fd')/str(descriptor)
     if (not os.readlink(path).startswith('/memfd:small-sft62-update17')
-            or fcntl.fcntl(descriptor, fcntl.F_GET_SEALS) & SEALS != SEALS
+            or fcntl.fcntl(descriptor, F_GET_SEALS) & SEALS != SEALS
             or os.fstat(descriptor).st_size >= 50*2**20):
         raise ValueError('Immutable bounded anonymous RAM state required')
     metadata = json.loads(metadata_path.read_text())
