@@ -170,7 +170,8 @@ def test_binding_preserves_schemas_delegates_plain_builds_and_restores_on_error(
 
 def test_provider_restores_even_if_transport_close_raises(monkeypatch,tmp_path):
     class FailedRouter:
-        def __init__(self,*args):self.arena,self.register = object(),lambda *args,**kwargs:None
+        def __init__(self,*args):
+            self.arena,self.register,self.closed = object(),lambda *args,**kwargs:None,False
         def close(self):raise RuntimeError('transport close failed')
         def receipt(self):return dict(constructed=True,closed=False)
     monkeypatch.setattr(candidate,'Router',FailedRouter)
@@ -179,6 +180,35 @@ def test_provider_restores_even_if_transport_close_raises(monkeypatch,tmp_path):
     with pytest.raises(RuntimeError,match='transport close failed'):
         with candidate.binding(torch,output=tmp_path):candidate.provider.build(torch,arena=object(),register=True,column_output=False)
     assert candidate.provider.build is build
+
+
+@pytest.mark.parametrize('close_fails',[False,True])
+def test_native_default_group_teardown_closes_IPC_first_and_always_destroys(monkeypatch,tmp_path,close_fails):
+    events = []
+    class NativeRouter:
+        def __init__(self,*args):
+            self.arena,self.register,self.closed = object(),lambda *args,**kwargs:None,False
+        def close(self):
+            assert not self.closed
+            events.append('IPC-close-before-default-destroy')
+            self.closed = True
+            if close_fails:raise ValueError('close failure')
+        def receipt(self):return dict(constructed=True,closed=self.closed)
+    monkeypatch.setattr(candidate,'Router',NativeRouter)
+    def build(*args,**kwargs):return SimpleNamespace(proof={})
+    def destroy(group=None):events.append(('default-destroy',group))
+    monkeypatch.setattr(candidate.provider,'build',build)
+    monkeypatch.setattr(torch.distributed,'destroy_process_group',destroy)
+    def run():
+        with candidate.binding(torch,output=tmp_path) as state:
+            candidate.provider.build(torch,arena=object(),register=True,column_output=False)
+            torch.distributed.destroy_process_group()
+            assert state['closed_before_default_group_destroy'] and state['default_group_destroy_calls'] == 1
+    if close_fails:
+        with pytest.raises(ValueError,match='close failure'):run()
+    else:run()
+    assert events == ['IPC-close-before-default-destroy',('default-destroy',None)]
+    assert candidate.provider.build is build and torch.distributed.destroy_process_group is destroy
 
 
 def test_worker_composition_closes_wire_before_native_arena():

@@ -130,9 +130,12 @@ class Router:
 @contextmanager
 def binding(torch, *, output):
     original = provider.build
+    original_destroy = torch.distributed.destroy_process_group
     rank = int(os.environ.get('LOCAL_RANK', '0'))
     router = None
     state = dict(rank=rank, constructed=False, passed=False)
+    state['default_group_destroy_calls'] = 0
+    state['closed_before_default_group_destroy'] = False
     def build(actual, *, arena=None, register=False, **kwargs):
         nonlocal router
         if not register:return original(actual, arena=arena, register=register, **kwargs)
@@ -147,20 +150,35 @@ def binding(torch, *, output):
         result = original(proxy, arena=router.arena, register=True, **kwargs)
         result.proof = dict(result.proof, head_pair='current_QKV_backward_shared_slot', source_heads=7, receiver_extra_heads=1)
         return result
+    def destroy(group=None):
+        if group is None:
+            state['default_group_destroy_calls'] += 1
+            try:
+                if router is not None and not router.closed:
+                    router.close()
+                    state['closed_before_default_group_destroy'] = True
+            finally:
+                original_destroy(group)
+        else:
+            return original_destroy(group)
     provider.build = build
+    torch.distributed.destroy_process_group = destroy
     try:
         yield state
     finally:
         body_failed = sys.exc_info()[0] is not None
         assert provider.build is build
+        assert torch.distributed.destroy_process_group is destroy
         provider.build = original
+        torch.distributed.destroy_process_group = original_destroy
         closed = False
         try:
-            if router is not None:router.close()
+            if router is not None and not router.closed:router.close()
             closed = True
         finally:
             state.update(router.receipt() if router is not None else {})
             state['provider_build_restored'] = provider.build is original
+            state['destroy_process_group_restored'] = torch.distributed.destroy_process_group is original_destroy
             if router is not None and torch.cuda.is_initialized():
                 stats = torch.cuda.memory_stats()
                 external = router.arena.base.extension.stats()
