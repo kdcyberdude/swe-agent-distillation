@@ -1,0 +1,7 @@
+# Installed memory reservation source check
+
+This CPU-only check captures three exact source files from the pinned serving image and executes its scalar `request_memory` function and KV-memory assignment. Startup rejects one byte below the requested amount; native non-KV and CUDA graph deductions remain intact. The native cache-config hash excludes the utilization setting. No Torch, vLLM, model or GPU context is imported.
+
+Changing the executor fraction0.95→0.98 increases requested memory by0.955GiB on5090 and0.720GiB on4090, conditional on unchanged profiling terms. These are not measured future KV allocations or safe headroom estimates. Graph profiling remains enabled and the actual startup free-memory guard must pass. A loaded trial must have a valid original work ledger and preserve the original preemption, error, context and quality gates.
+
+The [v0.30 tuning documentation](https://docs.vllm.ai/en/v0.30.0/configuration/optimization/#preemption) identifies increasing the memory fraction and reducing batching as possible responses to insufficient KV space. The captured installed sources, rather than current upstream line numbers, govern this setup. The primary source [GPU worker](https://github.com/vllm-project/vllm/blob/ced6857afa0ea7b2e3f0846a62e1394e90f15607/vllm/v1/worker/gpu_worker.py) explains subtracting native non-KV/profile and graph estimates. Neither source establishes a performance gain here.

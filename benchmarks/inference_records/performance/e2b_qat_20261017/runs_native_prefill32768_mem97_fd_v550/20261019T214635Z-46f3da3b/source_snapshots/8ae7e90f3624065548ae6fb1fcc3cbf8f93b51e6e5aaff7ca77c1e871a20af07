@@ -1,0 +1,13 @@
+# Native P32768: rejected work ledger
+
+The GPU worker completed in 860.69 seconds, but this is not a valid MFU screen. The original independent positive audit failed at its unchanged `fresh['valid']` assertion. The separate forensic audit completed successfully in 44.14 seconds, verifying 871 source pins, 21 hardware artifacts and retaining all 1,611 completed/partial attempts in 3,222 snapshots. Its qualified MFU is null; no invalid or recomputed work is newly credited.
+
+The original runner's partial estimate was 48.84–49.21%, with 98,213 native-step uncached prefill tokens/s and 16,268 sampled tokens/s. Completed calls supplied 69,467 prefill and 5,902 output tokens/s. The matching 120-second interval consumed 359,618 J at 2,997 W; aggregate DRAM read/write rates were 1,896.92/670.31 GB/s. These measurements do not promote the rejected candidate or establish equivalent-quality time/energy.
+
+The independent audit conserves all 149 invalid request observations: rank3 has119 across three unique IDs, and rank4 has30 across one ID. Other ranks have none. Interior sampled native preemption counters increase1→4 on rank3 and0→1 on rank4; rank2 already has2 at the first measured scrape. Thus terminal seven preemptions include warmup. Rank3/rank4 KV usage peaks99.951%/99.820%; rank2 peaks98.665%. The old ledger does not record a per-request invalidation reason, so this does not establish exact causal attribution for each ID.
+
+The final native log reports DP0 available KV memory15.58→14.56 GiB and equivalent32K capacity907,014→847,762 tokens versus P16384. Measured board allocations rise by about1 GiB per card; these include pools and do not establish future headroom. See [bounded memory observation](memory_observation_v533.json). Host averages22.18cores with no CPU throttle or OOM; some-I/O pressure is3.19%. Measured task/context errors remain zero, and the14K adaptive state is unchanged. Actual prompts804–29,433 tokens do not establish uniformly useful full32K occupancy.
+
+The audited P16384 screen remains the valid short-screen best at45.18–45.64%. Neither configuration establishes continuous600-second/all-ten-minute >50%, zero-loss task quality or equivalent-quality whole-job time/energy. The next memory-allocation experiment retains the original model, QAT/BF16 KV, verifier and all validity/error/quality gates.
+
+Authoritative [rejection audit](closed_rejection_v532.json), [original positive audit](../retain_and_audit_v528.py), [forensic worker](../retain_and_audit_v532.py), and [inference evidence index](../../runs_native_prefill32768_v527/20261019T203420Z-ca9bcdae/episode_evidence_index.json) are retained separately.
