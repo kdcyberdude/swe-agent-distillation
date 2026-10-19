@@ -38,9 +38,26 @@ verifier/M32/local2D/guardedq5, DP6/API6/B128/P8192/.95KV/32K ceiling, actor
 inputs/tools/sampling/stops/caps and setup16/26CPU remain. Bound:480seconds
 warmup,120seconds measurement,208GiB queue/200GiB Docker RAM,exclusive GPUs0–5,
 1,800seconds whole job,64/16GiB Alex disk guards. The independent original
-work/counter/energy/context/per-GPU closure487/488 and stage accounting489 are
-queued behind another session's controlled performance run. Stage489 runs four
+work/counter/energy/context/per-GPU closure487/488 exits0 after20.00seconds,
+verifies all782pins and21hardware artifacts, and preserves the failed context
+qualification. Stage accounting489 exits0 after2.13seconds. It runs four
 CPU regressions and requires the correct observer header, sequential first
 calls, venv-before-gate order and duration conservation; cancelled/crossing or
 nonquiescent work stays partial. Partial failures remain evidence. No speedup,
 quality or600second milestone is promoted.
+
+The loaded extraction stage dominates the observed setup spans:176 fully
+contained calls have9.307seconds mean/7.538seconds median wall time, versus
+0.914seconds mean/0.624seconds median process-plus-child CPU. Baseline Git work
+has0.370seconds median; native editable/dependency installation returns almost
+immediately on this subprocess backend. Across175 complete contained gates,
+median hold/native-stage sum is8.387/8.377seconds, with0.00748seconds median
+between-stage/observer residual. Per-stage cohorts differ, so their medians are
+not an additive decomposition or causal speedup estimate. Venv creation is
+outside this gate and still measures3.895seconds median under load.
+
+All86 first-stage exceptions end after the fixed measurement budget; none is
+fully contained or ends in the measured interval. They remain partial teardown
+evidence, with no individual cause or accuracy verdict inferred. The
+[extraction feasibility check](../extraction_feasibility_v491/README.md) starts
+with private clone capability, before changing snapshot/cache behavior.

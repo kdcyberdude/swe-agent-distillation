@@ -1,0 +1,71 @@
+v1/worker/gpu_model_runner.py 87c29d08c0bbf66993d8b984811e7325e35e6436242a773feb55ec88f16b2c51
+config/profiler.py 04d24fa1dc7cfedca6b5c7d9115f7f7021722fc46a5b15234a1e3b3a506c93e5
+101:     """If `True`, enables memory profiling in the torch profiler.
+102:     Disabled by default."""
+103: 
+104:     capture_torch_profiler: bool = False
+105:     """If `True`, enables a torch profiler during CUDA graph capture on rank 0.
+106:     Traces are saved to a `capture_traces` subdirectory under `torch_profiler_dir`.
+107:     Requires `profiler` to be set to 'torch'."""
+108: 
+109:     detailed_trace_annotation: bool = False
+110:     """If `True`, uses detailed annotations with roofline metrics (sk, sqsq,
+111:     sqsk) in profiler trace events. If `False`, uses simple annotations with
+112:     only context/generation request counts and token counts.
+113:     Disabled by default."""
+114: 
+115:     ignore_frontend: bool = False
+116:     """If `True`, disables the front-end profiling of AsyncLLM when using the
+117:     'torch' profiler. This is needed to reduce overhead when using delay/limit options,
+118:     since the front-end profiling does not track iterations and will capture the
+119:     entire range.
+120:     """
+121: 
+122:     delay_iterations: int = Field(default=0, ge=0)
+123:     """Number of engine iterations to skip before starting profiling.
+124:     Defaults to 0, meaning profiling starts immediately after receiving /start_profile.
+125:     """
+126: 
+127:     max_iterations: int = Field(default=0, ge=0)
+128:     """Maximum number of engine iterations to profile after starting profiling.
+v1/worker/gpu_worker.py 6994436e4547c0996ab555b3e814e8ccea26b650dfc1b378b97d640745309347
+1028:         # add trace annotation so that we can easily distinguish
+1029:         # context/generation request numbers in each iteration.
+1030:         # A context request is a request that has not yet generated any tokens
+1031:         if not self.profiler:
+1032:             return nullcontext()
+1033: 
+1034:         self.profiler.step()
+1035:         if not self.profiler.is_running:
+1036:             return nullcontext()
+1037: 
+1038:         iteration_details = compute_iteration_details(scheduler_output)
+1039: 
+1040:         if self.vllm_config.profiler_config.detailed_trace_annotation:
+1041:             # Compute roofline-model metrics per request, split by phase
+1042:             # (context vs generation). These help estimate compute and
+1043:             # memory intensity from the trace.
+1044:             #
+1045:             # Per-request quantities:
+1046:             #   query_len = number of scheduled (new) tokens for this request
+1047:             #   seq_len   = total sequence length (computed + scheduled tokens)
+1048:             #
+1049:             # Aggregated across requests in each phase
+1050:             # (ctx_=context, gen_=generation):
+1051:             #   seq_len_sum = sum of seq_len   (total KV length)
+1052:             #   qq_compute  = sum of query_len*query_len
+1053:             #                 (proxy for QK^T compute cost)
+1054:             #   qk_compute  = sum of query_len*seq_len
+1055:             #                 (proxy for QK^T compute cost for decode and
+1056:             #                  chunked prefill)
+1057:             #   total_scheduled_tokens = scheduled tokens across all requests
+1058:             ctx_seq_len_sum = 0
+1059:             ctx_qq_compute = 0
+1060:             ctx_qk_compute = 0
+1061:             gen_seq_len_sum = 0
+1062:             gen_qq_compute = 0
+1063:             gen_qk_compute = 0
+1064:             total_scheduled_tokens = 0
+1065: 
+1066:             # Build a map of req_id -> num_computed_tokens for all requests
+1067:             new_req_ids = {

@@ -6,7 +6,12 @@ four CPU regressions and two real native-image async setup forks pass. Its
 runner reports32.72–32.82% useful MFU,57.3K prefill/16.0K sampled tok/s,2.52kW
 and1,769/453GB/s DRAM read/write, with one measured context failure. It is not
 a new best or an observer-overhead measurement. Independent metrics and stage
-accounting are queued behind another controlled performance run.
+accounting now pass. CPU489 locates the large setup span in snapshot extraction
+(7.54seconds median wall/0.62seconds CPU), versus0.37seconds for baseline Git
+and0.0075seconds for the complete-gate gap/observer residual. Cohorts differ;
+these medians are not additive or a speedup forecast. A bounded
+[private-clone capability check](preparation/extraction_feasibility_v491/README.md)
+is queued before any extraction/cache change.
 Closed CPU478/479 verifies
 the restored screen's736pins,21hardware artifacts,1,507attempts and all-six work
 totals. CPU482 finds setup16 slots98.0%busy but median holds9.35seconds, versus
