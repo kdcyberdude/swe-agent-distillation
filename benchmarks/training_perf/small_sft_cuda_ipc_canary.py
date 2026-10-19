@@ -51,7 +51,9 @@ def main():
         mapped = buffers.open(peer_handle)
         report['current_device_after_import'] = runtime.device()
         assert report['current_device_after_import'] == rank
-        stream = torch.cuda.current_stream(rank)
+        source_stream = torch.cuda.current_stream(rank)
+        stream = torch.cuda.Stream(device=rank)
+        report['copy_stream_nondefault'] = stream.cuda_stream != 0
         def finish():
             event = torch.cuda.Event()
             event.record(stream)
@@ -62,6 +64,9 @@ def main():
         for step in range(30):
             count = (4096, 2**20, capacity)[step%3]
             source = base[:count]+((31*step+53*rank)%256)
+            produced = torch.cuda.Event()
+            produced.record(source_stream)
+            stream.wait_event(produced)
             runtime.copy(buffers.owned['pointer'], initial.data_ptr(), capacity, stream.cuda_stream)
             finish()
             dist.barrier()  # Both old consumers finished before granting reuse.
