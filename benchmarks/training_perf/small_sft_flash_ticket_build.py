@@ -17,6 +17,15 @@ progress = Path(sys.argv[option+1])
 del sys.argv[option:option+2]
 proof = json.loads((progress/'result.json').read_text())
 assert proof['passed'] and len(proof['proofs']) == 168
+reused_binding = None
+if '--reuse-binding' in sys.argv:
+    option = sys.argv.index('--reuse-binding')
+    binding_build = Path(sys.argv[option+1])
+    del sys.argv[option:option+2]
+    previous = json.loads((binding_build/'result.json').read_text())
+    assert previous['passed']
+    reused_binding = Path(previous['library']).parent/'ticket-binding.o'
+    assert reused_binding.is_file()
 
 
 def replace(source, edits):
@@ -105,8 +114,15 @@ def make_ticket(output):
     (output/'ticket.cu').write_text(changed)
     (output/'ticket-binding.cpp').write_text(replace(binding.read_text(), [
         ('small_sft_colored_backward', 'small_sft_ticket_backward', 2)]))
+    if reused_binding is not None:
+        previous_source = binding_build/'ticket-binding.cpp'
+        assert (output/'ticket-binding.cpp').read_bytes() == previous_source.read_bytes()
+        assert hashlib.sha256(previous_source.read_bytes()).hexdigest() == previous['source_sha256'][str(previous_source)]
     (output/'generation.json').write_text(json.dumps(dict(passed=True,
         exact_source_inverse=True, native_header_sha256=hashlib.sha256(native.read_bytes()).hexdigest(),
+        reused_binding=None if reused_binding is None else dict(path=str(reused_binding),
+            sha256=hashlib.sha256(reused_binding.read_bytes()).hexdigest(),
+            reason='Byte-identical binding source, same extension symbol and pinned Torch ABI; only CUDA source changes.'),
         scope='Original native arithmetic, traits, descending m loop and dQ atomicAdd loop retained. '
               'Only before/after commit synchronization added to header. Persistent key-major queue '
               'plus per-query tickets, one normal FP32 accumulator. Fourth output control[1] is '
@@ -119,7 +135,8 @@ source = replace(source, [
      '    args.output.mkdir(parents=True, exist_ok=False)\n    make_ticket(args.output)', 1),
     ("sources = [here/'small_sft_flash_coloring_binding.cpp', here/'small_sft_flash_coloring.cu']",
      "sources = [args.output/'ticket-binding.cpp', args.output/'ticket.cu', args.output/'flash_bwd_kernel.h', here/'small_sft_flash_ticket_sync.cuh']", 1),
-    ('sources=[str(p) for p in sources]', 'sources=[str(p) for p in sources[:2]]', 1),
+    ('sources=[str(p) for p in sources]',
+     'sources=[str(p) for p in (sources[:2] if reused_binding is None else sources[1:2])], extra_ldflags=[] if reused_binding is None else [str(reused_binding)]', 1),
     ("name='small_sft_flash_coloring_ext'", "name='small_sft_flash_ticket_ext'", 1),
     ('-DFLASH_NAMESPACE=small_sft_colored_flash', '-DFLASH_NAMESPACE=small_sft_ticket_flash', 1),
     ('Native body unchanged; 18 ordered launch phases use one dQ workspace.',

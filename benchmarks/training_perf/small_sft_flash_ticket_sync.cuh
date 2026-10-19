@@ -24,7 +24,8 @@ __device__ inline bool before(const Params& params, int head, int query, int key
                 stopped = 1;
                 break;
             }
-            __nanosleep(64);
+            // This fixed kernel has one resident CTA per SM. Its other warps
+            // wait at the join, so sleeping the leader cannot expose more work.
         }
         if (observed == key) stopped = failure.load(cuda::memory_order_acquire) != 0;
     }
