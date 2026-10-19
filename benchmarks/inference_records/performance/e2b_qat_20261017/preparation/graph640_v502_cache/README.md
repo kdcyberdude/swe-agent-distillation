@@ -23,6 +23,19 @@ Bound: exclusive physicalGPUs0–5,26CPUs/208GiB queue/200GiB Docker,
 1,800seconds maximum,480warmup and120measured seconds, startup64GiB/runtime16GiB
 disk margins. GPU6 remains excluded. CPU coverage cannot establish actual
 gain, full32K useful occupancy, zero-loss quality or sustained>50%; all failures
-remain retained. Preparation passes; admission is pending resource/source/port
-checks. See [contract](contract.json), [configuration proof](CPU_preparation.json),
-[run spec](run_spec.json), and [bounded job](job.json).
+remain retained. The screen was queued at20:32UTC after verifying all859pins,
+35prepared files, exact initial state, fresh ports and disk margins. The existing
+queue retains live leases, SFT priority and resource admission; this is not a GPU
+result. See [enqueue checks](resource_enqueue.json), [contract](contract.json),
+[configuration proof](CPU_preparation.json), [run spec](run_spec.json), and
+[bounded job](job.json).
+
+Independent closure is prepared with879pins and four additional CPU regressions
+passing. Exact inversion preserves the control's original retention, source,
+work, hardware, energy, context, error, seed and per-GPU checks. The added guard
+requires actual server arguments and native logged capture sizes to match the
+frozen compilation config; it does not infer per-call replay counts. An ambiguous
+preparation-only replacement failed its inverse check before writing derived
+code; that receipt remains retained. The corrected [derivation](closure_derivation.json)
+passes. The [CPU closure job](closure_job.json) is submitted only after successful
+terminal GPU execution; partial failures remain separately retainable.
