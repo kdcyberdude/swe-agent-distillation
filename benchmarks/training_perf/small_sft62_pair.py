@@ -1,11 +1,13 @@
 """Cold matched17 time/board-energy and original two-seed heldout quality."""
 import argparse
+import ctypes
 from datetime import datetime, timezone
 import hashlib
 import json
 import os
 from pathlib import Path
 import signal
+import shutil
 import subprocess
 import sys
 import time
@@ -44,13 +46,18 @@ def train(mode, seed, output, extension, cores, descriptors, deadline):
     for path in caches.values():
         Path(path).mkdir(parents=True, exist_ok=False)
     process, received = None, None
+    controller_pid = os.getpid()
+    def child():
+        os.sched_setaffinity(0, cores)
+        if ctypes.CDLL(None).prctl(1, signal.SIGKILL, 0, 0, 0) != 0 or os.getppid() != controller_pid:
+            os._exit(1)
     started = time.monotonic_ns()
     try:
         with output.with_suffix('.log').open('x') as log:
             process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT,
                 start_new_session=True, pass_fds=descriptors,
                 env=dict(os.environ, **caches),
-                preexec_fn=lambda: os.sched_setaffinity(0, cores))
+                preexec_fn=child)
             while process.poll() is None:
                 if time.monotonic() > deadline or (time.monotonic_ns()-started)/1e9 > 630:
                     raise TimeoutError('Bounded matched17 training phase')
@@ -111,6 +118,8 @@ def main():
         raise ValueError('24 trainer and two measurement CPU cores required')
     output = a.output.resolve()
     output.mkdir(parents=True, exist_ok=False)
+    if shutil.disk_usage(output).free < 4*2**30:
+        raise ValueError('FourGiB output reserve required')
     os.sched_setaffinity(0, cores[24:])
     def interrupted(number, frame):
         raise InterruptedError('Matched quality controller signal '+str(number))
@@ -136,6 +145,8 @@ def main():
                         cores[:24], descriptors, deadline)
                     cases.append(case)
                     held.append(descriptor)
+                    if sum(p.stat().st_size for p in output.rglob('*') if p.is_file()) > 4*2**30:
+                        raise RuntimeError('Declared fourGiB output bound exceeded')
                     time.sleep(.25)
                     case['board_energy'] = energy_readout(output/'board-energy.jsonl', list(UUIDS),
                         case['start_ns'], end_ns=case['end_ns'])['windows'][0]
