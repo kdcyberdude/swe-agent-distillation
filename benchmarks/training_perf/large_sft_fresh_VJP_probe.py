@@ -94,10 +94,14 @@ def summarize(rows,plan):
         candidate_seconds=sum(cost(item['timing']) for item in candidates)
         worst=max(cost(item['timing'])/cost(row['native_timing']) for row,item in zip(rows,candidates,strict=True))
         gain=186*(native_seconds-candidate_seconds)
+        tail_delta=sum(cost(native['timing'])-cost(candidate['timing']) for row,item in zip(rows,candidates,strict=True)
+            for native,candidate in zip(row['native_tail_checks'],item['tail_checks'],strict=True))
+        adjusted=gain+min(0.,tail_delta)
         speed=native_seconds/candidate_seconds
         tiles.append(dict(tile=list(tile),all_full_and_tail_FP64_and_zero_passed=arithmetic,speedup=speed,
             worst_single_case_cost_ratio=worst,conditional_serialized_full_packet_seconds_saved=gain,
-            shortlisted=arithmetic and speed>=plan['minimum_speedup'] and worst<=plan['maximum_single_case_cost_ratio'] and gain>plan['remaining_seconds_to50']))
+            measured_serialized_tail_seconds_delta=tail_delta,conditional_gain_after_tail_penalties=adjusted,
+            shortlisted=arithmetic and speed>=plan['minimum_speedup'] and worst<=plan['maximum_single_case_cost_ratio'] and adjusted>plan['remaining_seconds_to50']))
     return dict(native_FP64_and_zero_all_passed=native_ok,tiles=tiles,passed=any(row['shortlisted'] for row in tiles),
         model_loop_gain_proven=False,conditional_timing_sum_is_hardware_bound=False,tail_timing_credit=0)
 
@@ -153,7 +157,8 @@ def run(plan,output):
                 native_zero_pass=not bool((zero_input@weight).count_nonzero()),native_tail_checks=[],candidates=[])
             for size in TAILS:
                 value=incoming[:size]@weight
-                row['native_tail_checks'].append(dict(rows=size,FP64=metrics.metric(torch,value,reference[:size]),zero_pass=not bool((zero_input[:size]@weight).count_nonzero())))
+                row['native_tail_checks'].append(dict(rows=size,FP64=metrics.metric(torch,value,reference[:size]),
+                    zero_pass=not bool((zero_input[:size]@weight).count_nonzero()),timing=parent.timed(torch,lambda:incoming[:size]@weight)))
                 del value
             row['native_timing']=parent.timed(torch,lambda:incoming@weight)
             for tile in TILES:
@@ -164,7 +169,8 @@ def run(plan,output):
                 for size in TAILS:
                     value=mm.matmul(torch,incoming[:size],weight,None,tile=tile)
                     zero=mm.matmul(torch,zero_input[:size],weight,None,tile=tile)
-                    item['tail_checks'].append(dict(rows=size,FP64=metrics.metric(torch,value,reference[:size]),zero_pass=not bool(zero.count_nonzero())))
+                    item['tail_checks'].append(dict(rows=size,FP64=metrics.metric(torch,value,reference[:size]),zero_pass=not bool(zero.count_nonzero()),
+                        timing=parent.timed(torch,lambda:mm.matmul(torch,incoming[:size],weight,None,tile=tile))))
                     del value,zero
                 item['timing']=parent.timed(torch,operation);row['candidates'].append(item)
             report['cases'].append(row);publish()

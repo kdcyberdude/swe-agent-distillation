@@ -19,7 +19,7 @@ def cases():
 def rows():
     metric=dict(finite=True,relative_L2=.001,max_representation_excess_over_RMS=.001,significant_outlier_count=0)
     timing=lambda value:dict(seconds=[value]*5,median_seconds=value)
-    tail=lambda:[dict(rows=size,FP64=dict(metric),zero_pass=True) for size in probe.TAILS]
+    tail=lambda:[dict(rows=size,FP64=dict(metric),zero_pass=True,timing=timing(.001)) for size in probe.TAILS]
     return [dict(stem=case['descriptor']['stem'],native_FP64=dict(metric),native_zero_pass=True,native_tail_checks=tail(),
         native_timing=timing(.002),candidates=[dict(tile=list(tile),FP64=dict(metric),zero_pass=True,
             tail_checks=tail(),timing=timing(.0015)) for tile in probe.TILES]) for case in cases()]
@@ -70,3 +70,19 @@ def test_nonfinite_accuracy_failures_remain_serializable_and_cannot_pass():
     clean=probe.json_safe(metric);json.dumps(clean,allow_nan=False)
     assert clean['relative_L2']=='nan' and clean['max_representation_excess_over_RMS']=='inf'
     assert not probe.metric_passed(clean)
+
+
+def test_tail_regressions_are_charged_and_tail_speedups_add_no_credit():
+    plan=dict(minimum_speedup=1.05,maximum_single_case_cost_ratio=1.05,remaining_seconds_to50=.485)
+    bad=rows()
+    for row in bad:
+        for candidate in row['candidates']:
+            for tail in candidate['tail_checks']:tail['timing']=dict(seconds=[.02]*5,median_seconds=.02)
+    result=probe.summarize(bad,plan)
+    assert not result['passed'] and all(tile['conditional_serialized_full_packet_seconds_saved']>0 for tile in result['tiles'])
+    fast=rows()
+    for row in fast:
+        for candidate in row['candidates']:
+            for tail in candidate['tail_checks']:tail['timing']=dict(seconds=[.0001]*5,median_seconds=.0001)
+    result=probe.summarize(fast,plan)
+    assert all(tile['conditional_gain_after_tail_penalties']==tile['conditional_serialized_full_packet_seconds_saved'] for tile in result['tiles'])
