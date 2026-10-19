@@ -29,7 +29,8 @@ class Cache(pilot.Cache):
             assert row['phase']=='B' and row['repetition']==0 and row['document']==0
             assert row['start']==30720 and row['end']==31744
             assert incoming.dtype==torch.bfloat16 and incoming.device.index==4 and list(incoming.shape)==[1024,5376]
-            assert list(incoming.stride())==[5376,1] and list(weight.shape)==spec['shape']==[5376,21504]
+            assert list(incoming.stride())==[5376,1] and list(weight.shape)==list(spec['shape'])==[5376,21504], dict(
+                incoming_stride=list(incoming.stride()),weight_shape=list(weight.shape),descriptor_shape=list(spec['shape']))
             assert bool(torch.isfinite(incoming).all()) and bool(incoming.ne(0).any())
             directory=ACTIVE['output']/'rank4.actual_down_VJP_inputs';directory.mkdir(exist_ok=True)
             path=directory/(spec['stem']+'.safetensors');assert not path.exists()
