@@ -23,6 +23,17 @@ except ImportError:
 ACTIVE=None
 
 
+def validate_slice(original,metadata,packed_bytes,offset,count):
+    if 'group' not in metadata:return original(metadata,packed_bytes,offset,count)
+    group=metadata['group']
+    assert group.state=='passed' and any(row is metadata for row in group.records),'Seal the exact bounded record before field decode'
+    assert 'escaped_blocks' not in metadata,'Bounded capacity is not an actual escape count'
+    # The native validator checks storage length, not the contents of unused
+    # capacity. Use a private layout view; retain honest capacity metadata.
+    layout={**metadata,'escaped_blocks':metadata['reserved_escape_blocks']}
+    return original(layout,packed_bytes,offset,count)
+
+
 def method(function,before,after,scope):
     source=textwrap.dedent(inspect.getsource(function))
     changed=roots.local.replace(source,[(before,after,1)])
@@ -68,7 +79,8 @@ def binding():
     assert roots.BOUND and ACTIVE is None,'Install inside the existing root-anchor binding'
     state=Binding();ACTIVE=state;cls=roots.cache.Cache
     previous={name:getattr(cls,name) for name in ('begin','put','take','finish','report')}
-    read=roots.Roots.read_encoded;encode=runtime.native.encode
+    read=roots.Roots.read_encoded;encode=runtime.native.encode;slice_validate=roots.sliced.validate
+    def check_slice(*args):return validate_slice(slice_validate,*args)
     bounded=SimpleNamespace(**{**vars(runtime),'native':SimpleNamespace(**{**vars(runtime.native),'encode':encode})})
     begin_native=method(old.Cache.begin,'super().begin(total)','_native_begin(self,total)',
         dict(bounded=bounded,_native_begin=previous['begin']))
@@ -129,7 +141,7 @@ def binding():
     installed=dict(begin=begin,put=put,take=take,finish=finish,report=report_native)
     try:
         for name,function in installed.items():setattr(cls,name,function)
-        roots.Roots.read_encoded=read_encoded;runtime.native.encode=encode_current
+        roots.Roots.read_encoded=read_encoded;runtime.native.encode=encode_current;roots.sliced.validate=check_slice
         yield state.proof
         assert state.current is None and not state.live
         assert state.proof['cache_visits']==state.proof['finished_cache_visits']
@@ -138,6 +150,6 @@ def binding():
         for name,function in installed.items():
             assert getattr(cls,name) is function
             setattr(cls,name,previous[name])
-        assert roots.Roots.read_encoded is read_encoded and runtime.native.encode is encode_current
-        roots.Roots.read_encoded=read;runtime.native.encode=encode
+        assert roots.Roots.read_encoded is read_encoded and runtime.native.encode is encode_current and roots.sliced.validate is check_slice
+        roots.Roots.read_encoded=read;runtime.native.encode=encode;roots.sliced.validate=slice_validate
         ACTIVE=None;state.proof['restored']=True

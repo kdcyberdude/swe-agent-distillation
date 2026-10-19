@@ -57,10 +57,12 @@ def source():
     before2="    report=worker.base.read(args.output/'result.json');assert report['complete'] and report['passed']"
     after2=before2+"\n    _validate_deferred(deferred_binding,report)\n    report['current_deferred_MLP_binding']=deferred_binding"
     changed=original
-    for first,last in [(before,after),(before2,after2)]:
+    before3='        _failure(torch,args.output,binding,error)'
+    after3="        if 'deferred_binding' in locals():binding['current_deferred_MLP_failure']=deferred_binding\n"+before3
+    for first,last in [(before,after),(before2,after2),(before3,after3)]:
         assert changed.count(first)==1
         changed=changed.replace(first,last,1)
-    assert changed.replace(after2,before2,1).replace(after,before,1)==original
+    assert changed.replace(after3,before3,1).replace(after2,before2,1).replace(after,before,1)==original
     return changed
 
 

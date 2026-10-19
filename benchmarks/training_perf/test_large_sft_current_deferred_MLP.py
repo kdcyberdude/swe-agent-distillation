@@ -15,14 +15,19 @@ def setup(monkeypatch):
         def __init__(self,n):self.n=n;self.shape=(n,);self.device=object()
         def numel(self):return self.n
         def view(self,*args):return self
+    class Packed:
+        def __init__(self,size):self.size=size
+        def numel(self):return self.size
     def encode(torch,value):
         calls.append('native_encode')
-        return object(),dict(shape=value.shape,values=value.numel(),header=1,escaped_blocks=4)
+        n=value.numel();header=n*3//2+4*64
+        return Packed(header+n//128*4),dict(shape=value.shape,values=n,header=header,escaped_blocks=4)
     class Group:
         def __init__(self,torch,device):self.state='open';self.records=[];self.overflow=object();calls.append('group')
         def encode(self,value,capacity):
-            assert self.state=='open';row=dict(group=self,value=value);self.records.append(row)
-            calls.append('bounded_encode');return object(),row
+            assert self.state=='open';n=value.numel();header=n*3//2+capacity*64
+            row=dict(group=self,value=value,values=n,header=header,shape=value.shape,reserved_escape_blocks=capacity);self.records.append(row)
+            calls.append('bounded_encode');return Packed(header+n//128*4),row
         def check(self):
             calls.append('check')
             if control['overflow']:self.state='failed';raise RuntimeError('Lossless record escape capacity exceeded')
@@ -47,8 +52,11 @@ def setup(monkeypatch):
     class Roots:
         def stream_check(self):calls.append('stream_check')
         def read_encoded(self,cache,start,names):
-            _,metadata=cache.encoded[start]
+            packed,metadata=cache.encoded[start]
             if 'group' in metadata:assert metadata['group'].state=='passed'
+            tokens=metadata['values']//48384;offset,count=(43008,5376) if names==['down'] else (0,43008)
+            candidate.roots.sliced.validate(metadata,packed.numel(),offset*tokens,count*tokens)
+            if 'group' in metadata:assert 'escaped_blocks' not in metadata
             calls.append(('field_decode',tuple(names)));return 'sliced_native_fields'
     monkeypatch.setattr(candidate.roots.cache,'Cache',Cache)
     monkeypatch.setattr(candidate.roots,'Roots',Roots);monkeypatch.setattr(candidate.roots,'BOUND',True)
@@ -144,3 +152,21 @@ def test_real_root_copy_stream_binding_composes_and_restores_without_CUDA():
         assert cls.put is root_put and proof['restored']
     assert all(getattr(cls,name) is function for name,function in before.items())
     assert not candidate.roots.BOUND and torch.cuda.is_initialized()==initialized
+
+
+def test_real_slice_layout_validates_capacity_only_after_sealed_exact_record():
+    validate=candidate.roots.sliced.validate
+    group=SimpleNamespace(state='open',records=[])
+    metadata=dict(values=1024,header=1536+2*64,reserved_escape_blocks=2,group=group)
+    group.records.append(metadata)
+    with pytest.raises(AssertionError,match='Seal the exact'):candidate.validate_slice(validate,metadata,1696,896,128)
+    group.state='passed';candidate.validate_slice(validate,metadata,1696,896,128)
+    assert 'escaped_blocks' not in metadata
+    with pytest.raises(AssertionError):candidate.validate_slice(validate,dict(metadata),1696,896,128)
+    for change in (dict(header=1536),dict(reserved_escape_blocks=9)):
+        bad={**metadata,**change};group.records.append(bad)
+        with pytest.raises(AssertionError):candidate.validate_slice(validate,bad,1696,896,128)
+    for size,offset,count in ((1697,896,128),(1696,1024,128),(1696,1,128)):
+        with pytest.raises(AssertionError):candidate.validate_slice(validate,metadata,size,offset,count)
+    group.state='failed'
+    with pytest.raises(AssertionError):candidate.validate_slice(validate,metadata,1696,896,128)

@@ -12,6 +12,7 @@ def test_original_roots_gradient_word_and_quota_gates_remain_around_deferred_bin
     assert "previous['checkpoint_layer_scalars']['sha256']==report['checkpoint_layer_scalars']['sha256']" in source
     assert 'worker=_guarded_worker(torch,worker,plan)' in source
     assert '_root_checks(plan)' in source and "debug_hashes_preclude_performance_claim=True" in source
+    assert "binding['current_deferred_MLP_failure']=deferred_binding" in source
 
 
 def test_unreleased_groups_or_unwarmed_shapes_cannot_pass_stage_validation():
