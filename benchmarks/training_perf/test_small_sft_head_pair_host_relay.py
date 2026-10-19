@@ -1,5 +1,5 @@
 """Byte routing, event order, receiver scheduling and pinned-buffer leases."""
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 import inspect
 from queue import Queue
@@ -134,6 +134,11 @@ def test_receive_worker_failure_surfaces_and_progress_workers_retire(monkeypatch
     pairs[0].dist.irecv = fail
     received = pairs[0].receive(torch.empty(1, 7, 1, 4))
     with pytest.raises(ValueError, match='first local CPU receive'):received.wait()
+    drained = []
+    later = Future()
+    later.set_result(SimpleNamespace(synchronize=lambda:drained.append(True)))
+    pairs[0].requests.append(later)
     with pytest.raises(ValueError, match='first local CPU receive'):pairs[0].close()
     pairs[2].close()
+    assert drained == [True], 'Later completed DMA events must drain even after an earlier request failed'
     assert all(pair.closed and pair.receipt()['pinned_host_current_bytes'] == 0 for pair in pairs.values())

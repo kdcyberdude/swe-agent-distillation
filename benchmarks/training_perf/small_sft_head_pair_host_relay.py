@@ -138,8 +138,13 @@ class HeadPair(Original):
         try:
             self.send_pool.shutdown(wait=True)
             self.recv_pool.shutdown(wait=True)
+            failure = None
             for future in self.requests:
-                future.result().synchronize()
+                try:
+                    future.result().synchronize()
+                except Exception as error:
+                    if failure is None:failure = error
+            if failure is not None:raise failure
         finally:
             self.host_sends.clear()
             self.host_recvs.clear()
