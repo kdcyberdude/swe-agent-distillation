@@ -1,13 +1,22 @@
 # E2B QAT: concurrent official ADK inference
 
 The [full current-target functional check](preparation/quality_MTP4_M32_query5_v411/README.md)
-is queued as GPU412 behind the current lease. All1,501original examples,
-reference outputs, physical routes, greedy42 and original caps are preserved;
-nine CPU checks pass and740source pins bind native MTP4/M32/q5. It creates no
-ADK workspaces and fits its separate24GiB scratch admission, without deletion
-or changes to the ADK64GiB/16GiB guards. CPU413's independent full-corpus audit
-is prepared with the existing paired-accuracy intervals and zero loss margin.
-No result, quality promotion or MFU claim exists yet.
+is complete: GPU412 exits0 after222.26seconds and independent CPU413 exits0
+after2.66seconds. All1,501original examples and740source pins validate.
+Scores are1,081/1,319GSM8K,117/164HumanEval and18/18retrieval, versus
+1,088/115/18reference correct. The aggregate is1,216versus1,221, a−0.333pp
+observed difference with95%paired interval[−1.341,+0.671]pp. The original
+zero-margin simultaneous quality verdict is **inconclusive**, not a pass or
+proof of degradation. This functional cohort establishes neither ADK task
+accuracy nor sustained MFU; it creates no ADK workspaces.
+
+The user-approved [V419 cleanup](preparation/setup_supply_v391/cache_cleanup_execution_v419.json)
+removes exactly226listed generated cache directories and reclaims35.95GiB.
+Literal paths/inodes and live mount exclusion pass; all other artifacts and
+both disk guards remain. Post-cleanup free space is54.72GiB, below the64GiB
+startup requirement. V402's690source pins still validate, but it is not
+enqueued. The56previously excluded cache directories total only0.027GiB;
+deleting those cannot resolve admission and none is deleted.
 
 The [BF16 cache graph follow-up](preparation/bf16_graph_v406/README.md) is also
 closed and rejected. GPU409 passes30operation numerical/finite/graph cases
@@ -16,7 +25,7 @@ No matrix at320/512/640rows gains1.20× in both warm and evicted states. Several
 QKV/down projections regress, so neither4090nor whole-model follow-up is
 admitted. The failed pre-CUDA scratch-path check, two passing CPU regressions,
 both queue snapshots and raw outputs remain retained. No serving policy or
-MFU/quality claim changes; V402still awaits scratch admission/cleanup approval.
+MFU/quality claim changes; V402still awaits scratch admission.
 
 Current dispatch status (2026-10-19): the
 [native setup supply/bootstrap investigation](preparation/setup_supply_v391/README.md)
@@ -28,8 +37,8 @@ filenames and exception tables. Actual frozen ADK preload and two setup forks
 pass CPU400 after preserving a fixture UID failure and a Docker EOF interruption.
 V402 is prepared with the same model/actor policy, private read-only pip seed,
 setup16 and matching26CPU quota; all690pins validate. It is not enqueued because
-scratch is below the original64GiB startup guard. A35.95GiB explicit idle-cache
-cleanup proposal is unexecuted and requires user approval after a code checkpoint.
+scratch is below the original64GiB startup guard, including after the approved
+35.95GiB cache cleanup described above.
 No new GPU throughput, power/bandwidth, task-quality or sustained MFU claim follows;
 the best short ADK MFU remains36.45–36.51% and the >50% goal stays open.
 

@@ -64,8 +64,17 @@ The [cache cleanup proposal](cache_cleanup_proposal_v401.json) identifies only
 under this goal's closed experiment directories. No live Docker mount overlaps
 them at inspection. It excludes models/data, all inference records, trajectories,
 patches, grading results, diagnostic inputs/results, workspaces, dedicated compiler
-seeds and the witnessed pip seed. Nothing is deleted or authorized. Code must
-be committed and user approval obtained before deletion. Recheck live owners/
-mounts and the exact allowlist at execution. Both the64GiB startup and16GiB
-runtime disk guards remain. Reclaimed headroom permits admission but does not
-guarantee that a full workload fits.
+seeds and the witnessed pip seed. Following code checkpoint1795f0db290, the user
+explicitly approved this list. [V419 execution](cache_cleanup_execution_v419.json)
+rechecks live mount exclusion and all226literal paths/inodes, then removes only
+those directories through91narrow writable cache-parent mounts. The CPU-only,
+network-disabled container takes10.58seconds and reclaims38,603,735,040bytes
+(35.95GiB). Models/data, workspaces, records, results and both seeds remain.
+
+[Post-cleanup admission](post_cleanup_admission_v420.json) still fails:
+54.72GiB free versus64GiB required. All690V402source pins validate and the
+screen remains unqueued. Read-only accounting of the56previously excluded
+FlashInfer/Inductor cache directories finds only0.027GiB, so these cannot close
+the remaining9.29GiB gap; no further deletion is authorized or executed. Both
+the64GiB startup and16GiB runtime guards remain. Reclaimed headroom alone does
+not guarantee that a full workload fits.
