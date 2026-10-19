@@ -1,5 +1,15 @@
 # E2B QAT: concurrent official ADK inference
 
+The [closed-run window analysis](preparation/window_frontier_v426/README.md)
+finds no verified >50%burst in V312. All twelve aligned10second upper bounds
+are below42.27%. Its strongest5second lower bound is44.00–46.64%, with85,892
+prefill/13,080sampled tok/s,2,837W and1,605/543GB/s DRAM read/write over that same
+interval. CPU426/427 exit0 after7.82/2.04seconds, preserve original120second
+totals, and verify all selected hardware coverage. Five boundary regressions
+pass. Workload mix varies across windows, and running-count correlation alone
+does not identify a cause or hardware ceiling. No new inference, quality or
+sustained MFU qualification follows.
+
 The [full current-target functional check](preparation/quality_MTP4_M32_query5_v411/README.md)
 is complete: GPU412 exits0 after222.26seconds and independent CPU413 exits0
 after2.66seconds. All1,501original examples and740source pins validate.
