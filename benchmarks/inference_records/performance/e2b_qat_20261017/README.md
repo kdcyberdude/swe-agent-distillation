@@ -1,5 +1,14 @@
 # E2B QAT: concurrent official ADK inference
 
+The [full current-target functional check](preparation/quality_MTP4_M32_query5_v411/README.md)
+is queued as GPU412 behind the current lease. All1,501original examples,
+reference outputs, physical routes, greedy42 and original caps are preserved;
+nine CPU checks pass and740source pins bind native MTP4/M32/q5. It creates no
+ADK workspaces and fits its separate24GiB scratch admission, without deletion
+or changes to the ADK64GiB/16GiB guards. CPU413's independent full-corpus audit
+is prepared with the existing paired-accuracy intervals and zero loss margin.
+No result, quality promotion or MFU claim exists yet.
+
 The [BF16 cache graph follow-up](preparation/bf16_graph_v406/README.md) is also
 closed and rejected. GPU409 passes30operation numerical/finite/graph cases
 after42.83seconds; independent V410 verifies21pins and recomputes60timing ratios.
