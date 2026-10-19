@@ -1,0 +1,7 @@
+# Native P32768 with98% executor memory
+
+P32768 was rejected with149invalid request observations on4090ranks3/4, whose interior KV usage reached99.95/99.82% and preemption counters rose1->4/0->1. Final DP0 KV memory fell15.58->14.56GiB versusP16384. Exact installed scalar logic shows fraction0.95->0.98 conditionally adds0.955GiB requested on5090/0.720GiB on4090 with native startup and graph deductions intact. This may reduce KV pressure while retaining larger useful batches; actual admission, capacity, preemptions, work validity and performance require one loaded screen. No safe-headroom or gain prediction.
+
+Native P32768 control with only executor memory fraction0.95->0.98 and fresh port/state/output namespaces. All34 frozen executable/helper files, QAT/BF16 KV/MTP4 standard verifier/M32/local2D/guardedq5, DP6/API6/TP1/PP1/B128/context32768, setup16/26CPU/200GiB Docker, exact14K initial state and original tasks/tools/prompts/sampling/stopping/caps are unchanged. Retain default native memory/graph profiling, startup free-memory rejection, original preemption/work/context/error/numerical/quality/hardware/energy/retention guards and all failures. No quantization, verifier, error suppression, recomputation credit, quality margin or cache change.
+
+Short dynamic-trajectory screen:480warmup/120measured seconds. No causal equivalent-work speedup, uniformly useful full32K occupancy, zero-loss task quality, 600second/all-ten-minute>50% or equivalent-quality time/energy qualification.
