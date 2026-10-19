@@ -3,6 +3,7 @@ from types import SimpleNamespace
 import pytest
 
 from benchmarks.training_perf import large_sft_single_KV_frame as m
+from benchmarks.training_perf import large_sft_single_KV_probe as probe
 
 
 class Statistics:
@@ -72,3 +73,12 @@ def test_provider_keeps_high_PDS_and_native_step_globals_without_patching_origin
     assert m.parent._scope['attention'].Frame is m.traversal.Frame
     assert 'self.context=stream.compute(total,1)' in m.provider_source()
     with pytest.raises(AssertionError):m.replace('changed',[('original','replacement')])
+
+
+@pytest.mark.parametrize('change',[dict(physical_gpus=[4,6]),dict(GPU_GiB=16)])
+def test_probe_rejects_unowned_GPU_or_raised_memory_budget(change):
+    plan=dict(physical_gpus=[4,0],GPU_UUIDs=['uuid']*6,
+        cases=[[32140,'normal'],[32212,'normal'],[16384,'zero'],[16384,'outlier']],
+        worker_seconds=240,host_GiB=16,GPU_GiB=8,updates=0)
+    assert probe.validate_plan(plan) is plan
+    with pytest.raises(AssertionError):probe.validate_plan({**plan,**change})
