@@ -45,14 +45,25 @@ def validate_plan(plan):
     assert plan['worker_seconds']==180 and plan['GPU_cap_bytes']==8*2**30 and plan['host_bound_GiB']==8
     assert plan['timing_rotations']==7 and plan['updates']==0
     assert plan['early_two_primary_speedup']==.95
-    old=base.read(plan['retained_qualified_operation']['path'])
-    assert base.sha(plan['retained_qualified_operation']['path'])==plan['retained_qualified_operation']['sha256']
-    assert old['layer']==0 and old['candidate_selected_screen_pass'] and old['semantics']['candidate']['passed']
-    assert not old['candidate_outlier_review_required'] and plan['policy']==old['predeclared_policy']
-    assert old['capture_manifest']['window']==1024 and old['capture_manifest']['scale']==1. and old['capture_manifest']['dropout']==0.
-    assert plan['capture']==old['capture_manifest']['tensors'] and set(plan['capture'])=={'Q','K','V','gO'}
-    assert old['candidate_source_identities']['files'][reference.__file__]==base.sha(reference.__file__)
-    assert old['candidate_source_identities']['files'][reference.parent.__file__]==base.sha(reference.parent.__file__)
+    if 'fresh_capture' in plan:
+        assert 'retained_qualified_operation' not in plan
+        try:from .large_sft_capture_oracle_probe import PREDECLARED_POLICY
+        except ImportError:from large_sft_capture_oracle_probe import PREDECLARED_POLICY
+        record=plan['fresh_capture'];assert base.sha(record['path'])==record['sha256']
+        captured=base.read(record['path'])
+        assert captured['schema']=='large_sft_local_range_fresh_capture_v1' and captured['complete'] and captured['methods_restored']
+        assert captured['layer']==0 and captured['window']==1024 and captured['scale']==1. and captured['dropout']==0.
+        assert captured['updates']==0 and not captured['model_exported'] and captured['source_sha256']==plan['source_sha256']
+        assert plan['policy']==PREDECLARED_POLICY and plan['capture']==captured['tensors'] and set(plan['capture'])=={'Q','K','V'}
+    else:
+        old=base.read(plan['retained_qualified_operation']['path'])
+        assert base.sha(plan['retained_qualified_operation']['path'])==plan['retained_qualified_operation']['sha256']
+        assert old['layer']==0 and old['candidate_selected_screen_pass'] and old['semantics']['candidate']['passed']
+        assert not old['candidate_outlier_review_required'] and plan['policy']==old['predeclared_policy']
+        assert old['capture_manifest']['window']==1024 and old['capture_manifest']['scale']==1. and old['capture_manifest']['dropout']==0.
+        assert plan['capture']==old['capture_manifest']['tensors'] and set(plan['capture'])=={'Q','K','V','gO'}
+        assert old['candidate_source_identities']['files'][reference.__file__]==base.sha(reference.__file__)
+        assert old['candidate_source_identities']['files'][reference.parent.__file__]==base.sha(reference.parent.__file__)
     source=candidate.source()
     for before,after in reversed(candidate.RANGES):source=source.replace(after,before,1)
     assert source==reference.source(),'Exact same centered full-document arithmetic'
