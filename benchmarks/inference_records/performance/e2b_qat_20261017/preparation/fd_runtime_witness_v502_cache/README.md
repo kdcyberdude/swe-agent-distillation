@@ -14,3 +14,10 @@ failed graph run lost 125 namespaces at this host-copy stage.
 
 See [hashed live observation](observation_550.json). No process setting, runtime
 source or running job is changed by this read-only witness.
+
+The [corrected graph-screen observation](observation_graph640_fd4096.json)
+at22:12:28 UTC independently confirms its exact live controller PID1938571,
+soft/hard limits4096/1048576 and810 observed descriptors. All768original lane
+namespaces have copied server configuration,128per rank, with no empty
+initialization directories. The same narrow host-initialization limitation
+applies; closed useful-work and first-model-offer audits remain necessary.
