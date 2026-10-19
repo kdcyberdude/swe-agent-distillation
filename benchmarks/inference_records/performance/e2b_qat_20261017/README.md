@@ -1,5 +1,16 @@
 # E2B QAT: concurrent official ADK inference
 
+The [loaded setup-stage diagnostic](preparation/loaded_setup_profile_v484/README.md)
+is now running with the same model/actor workload after four CPU regressions
+and two real native-image async setup forks pass. Closed CPU478/479 verifies
+the restored screen's736pins,21hardware artifacts,1,507attempts and all-six work
+totals. CPU482 finds setup16 slots98.0%busy but median holds9.35seconds, versus
+the historical8-slot4.33seconds; host some-I/O pressure is56.28%. This supports
+measuring native stage costs before another concurrency/cache change, without
+claiming a causal I/O explanation. The [acceptance audit](preparation/mtp_acceptance_v483/README.md)
+also closes all-four-position counters on six ranks; its deeper-draft scenario
+is conditional, not a performance forecast or serving change.
+
 After the user-authorized historical artifact cleanup, the
 [restored setup16 screen](preparation/host_supply_restored_v476/README.md)
 closes with exit0 after818.15seconds using the original model/actor policy,
@@ -8,8 +19,9 @@ useful MFU,59.2K uncached prefill tok/s,17.4K sampled tok/s,2.60kW and aggregate
 DRAM read/write1,893/471GB/s. Two measured context failures reject a clean
 short-screen qualification. The rebuilt native pip seed passes the original
 source/bytecode/isolation checks and actual preload/two-fork witness. The
-independent work/energy/bandwidth/context and setup-supply audits are queued;
-this is not a new best or causal speedup.
+independent work/energy/bandwidth/context and setup-supply audits now pass;
+the context/error qualification remains failed. This is not a new best or
+causal speedup.
 
 The [shared-model graph diagnostic](preparation/shared_KV_graphs_v466/README.md)
 has closed with the original exact token gate failing. Native-before/after
