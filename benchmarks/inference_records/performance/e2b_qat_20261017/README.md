@@ -23,6 +23,16 @@ sources, precision, task and quality guards. Extra graph memory and padding may
 outweigh replay savings; the older GPU-ngram 640 failure remains retained. No GPU
 gain, quality qualification or sustained milestone is inferred from this audit.
 
+The [exact native descriptor check](preparation/graph_descriptor_v502_cache/README.md)
+passes all 128 simulated uniform MTP4 request counts and negative dispatch cases:
+adding one capture-list entry can add two FULL descriptors and one PIECEWISE
+descriptor. This is conditional CPU dispatch evidence, not observed replay or
+memory cost. The [original quality-pattern diagnostic](preparation/quality_patterns_v502_cache/README.md)
+preserves all 1,501 paired scores and the zero-margin inconclusive verdict.
+Twenty-five of 31 losses change natural stopping to length termination; 15 of
+26 gains change in the opposite direction. These descriptive strata neither
+isolate a kernel effect nor establish quality equivalence.
+
 The [exact scheduled-budget audit](preparation/scheduled_budget_v502_cache/README.md)
 passes12native-hook/negative regressions and conserves all prior useful work.
 Cap-bound steps carry53.02–73.41% of4090useful FLOPs in the prior P8192screen. The

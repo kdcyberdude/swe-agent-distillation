@@ -1,4 +1,4 @@
-# P16384 with one additional640-token native graph
+# P16384 with an additional640-token capture size
 
 The candidate is prepared with859source pins from the audited45.18–45.64%
 P16384 screen. Four CPU coverage regressions pass; the source/data audit
@@ -18,6 +18,13 @@ activate an existing qualified q5 geometry; no new kernel or count range is
 introduced, and padded/uncredited work earns no MFU. Extra graph memory can
 shrink already-tight4090KV headroom, and padding may cost more than replay
 saves. Original capacity/preemption/context/error/quality guards remain.
+
+The subsequent [native descriptor audit](../graph_descriptor_v502_cache/README.md)
+executes all128uniform MTP4 batch sizes on CPU. One new capture-list entry adds
+two FULL descriptors(515/103requests and640/128requests) and one PIECEWISE640
+descriptor. The latter FULL shape can satisfy the existing q5 context-count
+predicate. This is conditional dispatch evidence, not observed GPU replay or
+kernel selection; a measured gain would not isolate replay from padding effects.
 
 Bound: exclusive physicalGPUs0–5,26CPUs/208GiB queue/200GiB Docker,
 1,800seconds maximum,480warmup and120measured seconds, startup64GiB/runtime16GiB
