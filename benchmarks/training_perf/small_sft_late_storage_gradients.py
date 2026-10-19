@@ -14,6 +14,16 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def initialization(result):
+    rows = result['per_rank']
+    assert [row['rank'] for row in rows] == list(range(6))
+    initial = {row['initial_adapter_sha256'] for row in rows}
+    names = rows[0]['parameter_names']
+    assert len(initial) == 1 and len(names) == 100
+    assert all(row['parameter_names'] == names for row in rows)
+    return dict(initial_adapter_sha256=initial.pop(), parameter_names=names)
+
+
 def compare(torch, reference, actual):
     assert reference.shape == actual.shape and reference.dtype == actual.dtype
     ref, value = reference.double().flatten(), actual.double().flatten()
@@ -63,17 +73,12 @@ if __name__ == '__main__':
         matched = {key: result[key] for key in ('inputs_sha256', 'checkpoint_header_sha256',
             'model_config_sha256', 'example_order', 'lora_rank', 'lora_alpha', 'precision', 'source_sha256')}
         assert result['world_size'] == 6 and result['campaign_mutations'] == 0
-        hashes, initial, names = [], [], None
+        matched.update(initialization(result))
+        hashes = []
         for rank in range(6):
-            run = read(folder/f'rank{rank}.json')
-            initial.append(run['initial_adapter_sha256'])
-            if names is None:
-                names = run['parameter_names']
-            assert names == run['parameter_names']
             path = folder/f'rank{rank}.gradients.safetensors'
             hashes.append(hashlib.sha256(path.read_bytes()).hexdigest())
-        assert len(set(initial)) == len(set(hashes)) == 1
-        matched.update(initial_adapter_sha256=initial[0], parameter_names=names)
+        assert len(set(hashes)) == 1
         if provenance is None:
             provenance = matched
         assert provenance == matched
