@@ -29,7 +29,7 @@ if __name__ == '__main__':
     # independently pins its complete current execution dependencies.
     cpu_sources = ('small_sft62_all_rms_binding.py','small_sft62_all_rms_model.py',
         'small_sft62_all_rms_bracket.py','test_small_sft62_all_rms.py',
-        'small_sft_residual_rms_binding.py','small_sft_residual_rms.py',
+        'small_sft_residual_rms_binding.py',
         'small_sft_residual_rms_model_run.py','small_sft_residual_rms_model_probe.py',
         'test_small_sft_residual_rms_binding.py','test_small_sft_residual_rms_capture.py')
     for filename in cpu_sources:
@@ -39,6 +39,11 @@ if __name__ == '__main__':
             raise ValueError('CPU-proved placement source changed: '+name)
     if read(a.fast_job/'receipt.json').get('exit_code') != 0:
         raise ValueError('Actual fresh fast-device numerical job must complete')
+    numerical_pins = read(a.fast_job/'job.json')['source_sha256']
+    for filename in ('small_sft_residual_rms.py','small_sft_rmsnorm.py'):
+        name = str(HERE/filename)
+        if hashlib.sha256(Path(name).read_bytes()).hexdigest() != numerical_pins[name]:
+            raise ValueError('Actual numerical-proof kernel source changed: '+name)
     proofs = [read(a.fast_job/'worker/fast_RMS/result.json'),read(a.source_proof)]
     for proof,device in zip(proofs,(0,2)):
         if not proof['passed'] or proof['device'] != device or len(proof['cases']) != 5:
