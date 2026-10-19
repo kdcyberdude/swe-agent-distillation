@@ -32,7 +32,7 @@ def test_fresh_native_admission_requires_pinned_identity_cost_review_and_closed_
     audit=reference('audit.json',dict(native_initializer=dict(path=str(native_path),sha256=sources[str(native_path)]),metadata=metadata))
     candidate=reference('closed.json',dict(passed=True,full_model_memory_admitted_for_this_short_run=True))
     review_value=dict(schema='large_sft_fresh_native_quality_cost_review_v1',job_label='native_control',seed=7,measured_updates=2,
-        worker_seconds=1200,controller_seconds=1260,queue_seconds=1290,host_GiB=192,GPU_GiB_each=22,exclusive_GPUs=list(range(6)),
+        worker_seconds=1200,controller_seconds=1260,queue_seconds=1290,host_GiB=192,Torch_allocator_GiB_each=22,queue_GPU_cap_GiB_each=24,exclusive_GPUs=list(range(6)),
         admit_one_original_native_control=True,original_training_arithmetic_unchanged=True,
         why_cheaper_evidence_is_insufficient='Operation and initialization proofs do not establish native trained held-out quality.',closed_candidate_control=candidate)
     review=reference('cost.json',review_value)

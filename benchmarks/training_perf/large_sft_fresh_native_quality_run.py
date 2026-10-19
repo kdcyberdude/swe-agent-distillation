@@ -39,7 +39,8 @@ def validate_plan(plan):
     assert review['schema']=='large_sft_fresh_native_quality_cost_review_v1'
     assert review['job_label']==plan['job_label'] and review['seed']==plan['seed'] and review['measured_updates']==2
     assert review['worker_seconds']==1200 and review['controller_seconds']==1260 and review['queue_seconds']==1290
-    assert review['host_GiB']==192 and review['GPU_GiB_each']==22 and review['exclusive_GPUs']==list(range(6))
+    assert review['host_GiB']==192 and review['Torch_allocator_GiB_each']==22 and review['queue_GPU_cap_GiB_each']==24
+    assert review['exclusive_GPUs']==list(range(6))
     assert review['admit_one_original_native_control'] and review['original_training_arithmetic_unchanged']
     assert isinstance(review['why_cheaper_evidence_is_insufficient'],str) and review['why_cheaper_evidence_is_insufficient'].strip()
     control=review['closed_candidate_control'];assert plan['source_sha256'][control['path']]==control['sha256']==base.sha(control['path'])
