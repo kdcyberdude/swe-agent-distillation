@@ -119,6 +119,15 @@ def classify(records):
     return pairs,post_weights,pre_weights
 
 
+def original_forward(candidates,backward):
+    # Sequence IDs recur on the autograd replay thread. Original forwards in
+    # this worker run on the rank's main thread and must precede the backward.
+    values = [r for r in candidates if r['tid']==r['pid']==backward['pid']
+        and r['cpu_end']<=backward['cpu_start']]
+    assert len(values)==1,('Missing or ambiguous original main-thread forward',backward)
+    return values[0]
+
+
 def summarize(stats,summary):
     paths = [stats/('report_'+n+'.csv') for n in ('nvtx_gpu_proj_trace','cuda_kern_exec_trace_nvtx-name')]
     sqlite = stats.parent/'operator-shapes-nsys-v1/trace.sqlite'
@@ -182,9 +191,8 @@ def summarize(stats,summary):
             assert norm[0]['kernel']=='forward' and norm[0]['start']+norm[0]['duration']<=add[0]['start']
             if inside(norm[0]) and inside(add[0]):measured_pairs.append(dict(pair,normalization=norm[0],addition=add[0]))
         for r in entries:
-            if r['kind']!='RMSBackward':continue
-            assert len(forward[r['sequence']])==1,('Missing or ambiguous actual forward sequence',device,r)
-            original = forward[r['sequence']][0]
+            if r['kind']!='RMSBackward' or r['sizes'][0][-1]!=1536:continue
+            original = original_forward(forward[r['sequence']],r)
             if tuple(original['inputs'][1]) not in pre_weights:continue
             kernels = enclosed(r)
             assert len(kernels)==1 and kernels[0]['kernel']=='backward'

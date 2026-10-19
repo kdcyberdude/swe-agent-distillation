@@ -32,4 +32,4 @@ if __name__=='__main__':
         rows.append(dict(command=command,exit_code=result.returncode))
         assert result.returncode==0,result.stdout[-2000:]+result.stderr[-2000:]
     (output/'result.json').write_text(json.dumps(dict(passed=True,commands=rows,
-        scope='Three graph ambiguity/producer/replay parser regressions, then original immutable report replay. No Torch/CUDA import or model/training work.'),indent=2)+'\n')
+        scope='Graph ambiguity/producer/replay regressions, then original immutable report replay. No Torch/CUDA import or model/training work.'),indent=2)+'\n')

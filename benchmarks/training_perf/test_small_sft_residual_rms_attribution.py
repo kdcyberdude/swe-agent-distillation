@@ -1,7 +1,7 @@
 """Producer-identity joins reject graph ambiguity instead of guessing call roles."""
 import pytest
 
-from small_sft_residual_rms_attribution import parse,classify,outermost,attach_outputs
+from small_sft_residual_rms_attribution import parse,classify,outermost,attach_outputs,original_forward
 
 
 def norm(op,source,weight,output=None):
@@ -55,3 +55,13 @@ def test_output_allocation_scope_thread_and_duplicate_guards():
     assert frame['output_producer']==120
     for rows in [[dict(outer,tid=3)],[outer,dict(outer,op=124,cpu_start=21,cpu_end=25)]]:
         with pytest.raises(AssertionError,match='one original output allocation'):attach_outputs([dict(frame)],rows)
+
+
+def test_sequence_reuse_on_replay_thread_and_future_forward_are_not_original():
+    backward = dict(pid=5,cpu_start=30)
+    original = dict(pid=5,tid=5,cpu_end=10)
+    replay = dict(pid=5,tid=9,cpu_end=20)
+    future = dict(pid=5,tid=5,cpu_end=40)
+    assert original_forward([original,replay,future],backward) is original
+    with pytest.raises(AssertionError):original_forward([replay,future],backward)
+    with pytest.raises(AssertionError):original_forward([original,dict(original,cpu_end=15)],backward)
