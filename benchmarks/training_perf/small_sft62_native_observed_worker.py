@@ -17,13 +17,7 @@ if __name__ == '__main__':
         def selected(source, name):
             module = original_load(source, name)
             if source.name == 'small_sft_util50_projection_2ms_controller.py':
-                original_observer_load = module.base.load
-                def observed(source, name):
-                    value = original_observer_load(source, name)
-                    if source.name == 'small_sft20_fine_observer_v2.py':
-                        observer.install(value.query, extension, path)
-                    return value
-                module.base.load = observed
+                observer.install_controller(module, extension, path)
             return module
         runner.load = selected
         try:

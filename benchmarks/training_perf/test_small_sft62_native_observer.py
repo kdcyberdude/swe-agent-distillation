@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from small_sft62_native_observer import completion_class
+from small_sft62_native_observer import completion_class, install_controller
 
 
 class Backend:
@@ -95,3 +95,26 @@ def test_duplicate_proxy_and_stopped_submission_are_rejected():
 def test_explicit_enable_and_original_capacity_bounds(arguments):
     with pytest.raises(ValueError):
         completion_class(SimpleNamespace(Watch=Backend))(**arguments)
+
+
+def test_actual_transformed_ingress_installs_native_backend(tmp_path):
+    import importlib.util
+    path = Path(__file__).parent/'research/small_sft_util50_projection_2ms_controller.py'
+    spec = importlib.util.spec_from_file_location('native_ingress_cpu_proof', path)
+    controller = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(controller)
+    scope = controller.base.Bridge.ingress.__globals__
+    module_loader = controller.base.load
+    extension_path = tmp_path/'fake-extension.so'
+    extension_path.write_bytes(b'CPU fixture, no driver calls')
+    install_controller(controller, SimpleNamespace(Watch=Backend), extension_path)
+    assert controller.base.load is module_loader
+    fine = scope['load'](path.with_name('small_sft20_fine_observer_v2.py'), 'native_actual_fine')
+    query = fine.query
+    assert query.POLICY['event_query_backend'].startswith('Native thread')
+    assert query.Observer.__init__.__globals__['POLICY']['event_query_backend'].startswith('Native thread')
+    assert query.POLICY['interval_seconds'] == .002
+    assert query.POLICY['maximum_events'] == 65536
+    poller = query.core.CompletionObserver(enabled=True)
+    assert isinstance(poller.backend, Backend)
+    assert poller.close()['observer_stopped']

@@ -95,3 +95,16 @@ def install(query, extension, extension_path):
         previous = getattr(function, '__globals__', {}).get('POLICY')
         if isinstance(previous, dict):
             previous.update(policy)
+
+
+def install_controller(controller, extension, extension_path):
+    # ingress was source-transformed with a copied global scope. Its actual
+    # loader, rather than the module's later load attribute, owns this seam.
+    scope = controller.base.Bridge.ingress.__globals__
+    original = scope['load']
+    def observed(source, name):
+        value = original(source, name)
+        if source.name == 'small_sft20_fine_observer_v2.py':
+            install(value.query, extension, extension_path)
+        return value
+    scope['load'] = observed

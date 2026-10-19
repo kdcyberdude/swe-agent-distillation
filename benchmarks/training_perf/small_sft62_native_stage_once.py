@@ -24,12 +24,12 @@ def manifest(job, name, additions):
 
 def main(existing_probe=None):
     deadline = time.monotonic()+10800
-    path = OUTPUT/('native_stage_once_v2.json' if existing_probe else 'native_stage_once_v1.json')
+    path = OUTPUT/('native_stage_once_v3.json' if existing_probe else 'native_stage_once_v1.json')
     state = dict(pid=os.getpid(),phase='waiting_CPU',started_utc=datetime.now(timezone.utc).isoformat(),
         strict_milestone_qualified=False,purpose='One no-retry native-query cost/semantic qualification chain')
     shared.write(path,state)
     try:
-        cpu = QUEUE/'jobs/small-sft62-native-query-CPU-20261019-v1'
+        cpu = QUEUE/'jobs/small-sft62-native-query-CPU-20261019-v2'
         receipt = shared.wait_receipt(cpu,deadline)
         result = shared.read(cpu/'worker/result.json') if receipt.get('exit_code') == 0 else {}
         if not result.get('passed') or not result.get('clock_bracket_verified'):
@@ -40,7 +40,7 @@ def main(existing_probe=None):
         compressed = original['command'][original['command'].index('--compressible-extension')+1]
         runtime = [HELPERS/name for name in ('small_sft62_native_query_probe.py','small_sft62_native_query_run.py',
             'small_sft62_native_bracket.py','small_sft62_native_stage_once.py')]
-        evidence = [extension,cpu/'worker/extension/result.json',cpu/'receipt.json',cpu/'worker/result.json']
+        evidence = [extension,extension.parent/'result.json',cpu/'receipt.json',cpu/'worker/result.json']
         probe = dict(label='small-sft62-native-query-semantics-20261019-v1',kind='diagnostic',gpus=[0,2],
             cpu_threads=4,worker_threads=2,max_ram_gib=16,timeout_seconds=110,
             max_gpu_memory_mib={'0':4096,'2':4096},environment=original['environment'],
@@ -63,16 +63,16 @@ def main(existing_probe=None):
         receipt = shared.wait_receipt(directory,deadline)
         if receipt.get('exit_code') != 0 or not shared.read(directory/'worker/result.json').get('passed'):
             raise ValueError('Actual event/context/GIL probe failed; no model cost job admitted')
-        bracket = dict(original,label='small-sft62-native-query-model-bracket-20261019-v1',
+        bracket = dict(original,label='small-sft62-native-query-model-bracket-20261019-v2',
             timeout_seconds=880,source_sha256=dict(source),
             command=[str(ROOT/'benchmarks/.venv/bin/python'),str(HELPERS/'small_sft62_native_bracket.py'),
                 '--output','{output}','--compressible-extension',compressed,'--completion-extension',str(extension)],
             decision='Full6GPU original2ms142bracket before/native-thread/after cost screen.3coldworkers each1warmup+2realupdates, original objective and400state/100gradient evidence; native event semantics passedbothclasses. Keep original37.289ms materiality and beat both controls/drift; no600 admission unless candidate<3.716589s andcost gatepasses.880s26CPU4math209GiBqueue/128GiBchild, original23/30GiB combinedcaps, noGPU6/models/Adam exports.')
-        manifest(bracket,'native_query_model_bracket_manifest_v1.json',runtime+evidence+
+        manifest(bracket,'native_query_model_bracket_manifest_v2.json',runtime+evidence+
             [directory/'receipt.json',directory/'worker/result.json'])
         state.update(phase='model_bracket',event_semantics_passed=True)
         shared.write(path,state)
-        directory = qualification.enqueue('native_query_model_bracket_manifest_v1.json',[])
+        directory = qualification.enqueue('native_query_model_bracket_manifest_v2.json',[])
         receipt = shared.wait_receipt(directory,deadline)
         report = shared.read(directory/'worker/result.json') if receipt.get('exit_code') == 0 else {}
         if not report.get('cost_gate_passed'):
