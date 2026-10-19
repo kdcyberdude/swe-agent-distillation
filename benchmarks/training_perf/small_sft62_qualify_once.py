@@ -77,15 +77,15 @@ def verify_actual(directory):
     return report
 
 
-def main():
+def main(sustained_label='small-sft62-sustained600-20261019-v1', state_name='qualification_once_v1.json'):
     deadline = time.monotonic()+10800
-    path = OUTPUT/'qualification_once_v1.json'
+    path = OUTPUT/state_name
     state = dict(pid=os.getpid(), started_utc=datetime.now(timezone.utc).isoformat(),
         phase='waiting_sustained600', strict_milestone_qualified=False,
         purpose='One no-retry chain:600throughput gate, fresh actualFP32 gate, CPU protocol gate, matched17 two-seed quality and cold-job cost')
     shared.write(path, state)
     try:
-        sustained = QUEUE/'jobs/small-sft62-sustained600-20261019-v1'
+        sustained = QUEUE/'jobs'/sustained_label
         # The prior one-shot enqueues this only after its original CPU closure passes.
         lib = shared.ctypes.CDLL(None, use_errno=True)
         descriptor = lib.inotify_init1(0x800 | 0x80000)
