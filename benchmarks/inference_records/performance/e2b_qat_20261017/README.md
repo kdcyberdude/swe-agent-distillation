@@ -1,22 +1,25 @@
 # E2B QAT: concurrent official ADK inference
 
-The [immutable Git pack-sharing screen](preparation/shared_git_loaded_v504/RESULTS.md)
-sets the audited short best at39.9736–40.2769% useful MFU over120seconds,
-with77,758.93uncached prefill/15,196.55sampled output tokens/s,2,702.48W,
-324.30kJ and1,683.34/553.63GB/s DRAM read/write. CPU505/506 verifies779pins,
-21hardware artifacts,1,648attempts and all256unchanged seed files. No measured
-context/task errors occur. Host use averages24.52/26cores with5.40%some-I/O
-pressure. This is not sustained600second/all-ten-minute>50% or task-quality
-qualification; dynamic trajectories do not establish a causal speedup.
+The [native P16384 screen](preparation/prefill16384_v502_cache/RESULTS.md) sets
+the audited short best at45.1827–45.6366% useful MFU over120seconds, with
+89,088.34uncached prefill/16,293.98sampled output tokens/s,2,892.69W,347.12kJ
+and1,879.52/635.69GB/s DRAM read/write. Independent CPU closure verifies819pins,
+21hardware artifacts, all actual native-budget startup/CLI arguments and all-six
+work conservation, retaining1,710attempts/3,420snapshots. Campaign and measured
+context/task errors are zero; no preemption occurs. The14Kstate stays unchanged.
+This exceeds the prior [P8192screen](preparation/shared_git_loaded_v504/RESULTS.md),
+but dynamic trajectories do not establish a causal or equivalent-work speedup.
+The600second/all-ten-minute>50% milestone, useful full32K occupancy, zero-loss
+task quality and equivalent-quality whole-job time/energy remain unqualified.
 
 The [exact scheduled-budget audit](preparation/scheduled_budget_v502_cache/README.md)
 passes12native-hook/negative regressions and conserves all prior useful work.
-Cap-bound steps carry53.02–73.41% of4090useful FLOPs in the best screen. The
+Cap-bound steps carry53.02–73.41% of4090useful FLOPs in the prior P8192screen. The
 [P16384candidate](preparation/prefill16384_v502_cache/README.md) therefore freezes
 one native scheduling change with819pins, exact configuration inversion and
 unchanged executable/preload sources, inputs and initial state. The original
-capacity/preemption/context/error/quality guards remain; no new GPU result is
-claimed before terminal closure. The [pinned reduction-source check](preparation/marlin_reduction_source_v502_cache/README.md)
+capacity/preemption/context/error/quality guards remain; its terminal result
+above passes the original short-screen gate. The [pinned reduction-source check](preparation/marlin_reduction_source_v502_cache/README.md)
 finds atomic reduction already default-disabled and FP32 reduction preserved;
 no precision flag is changed or quality result inferred.
 
