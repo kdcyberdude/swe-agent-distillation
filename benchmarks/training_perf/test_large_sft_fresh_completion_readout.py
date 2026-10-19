@@ -1,4 +1,5 @@
 from copy import deepcopy
+from pathlib import Path
 import pytest
 from benchmarks.training_perf import large_sft_fresh_completion_readout as reader
 
@@ -38,3 +39,11 @@ def test_stale_or_incomplete_completion_witness_cannot_admit_observer(bad):
     if bad=='cap':result['peak_GPU_reserved_bytes']=2**30+1
     if bad=='timing':result['timings'][0]['actual_original_operation_bytes_exact']=False
     with pytest.raises(AssertionError):reader.validate_rank(result,plan,2,'GPU-abc')
+
+
+def test_only_direct_torchrun_entrypoint_matches_queue_launch_policy():
+    command=[str(Path(reader.__file__).parents[1]/'.venv/bin/torchrun'),'--standalone','--nproc-per-node=6',str(Path(reader.probe.__file__).absolute())]
+    reader.validate_command(command)
+    for value in ('-m','--module','--no-python'):
+        with pytest.raises(AssertionError):reader.validate_command(command+[value])
+    with pytest.raises(AssertionError):reader.validate_command(['/usr/bin/python3']+command[1:])

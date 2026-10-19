@@ -41,6 +41,13 @@ def validate_rank(result,plan,rank,uuid):
     return dict(rank=rank,**medians,synthetic_median_delta_seconds=medians['observed']-medians['control'],functional_events=count)
 
 
+def validate_command(command):
+    assert Path(command[0]).resolve()==(Path(__file__).parents[1]/'.venv/bin/torchrun').resolve()
+    assert '--standalone' in command and '--nproc-per-node=6' in command
+    assert not any(value in command for value in ('-m','--module','--no-python'))
+    assert str(Path(probe.__file__).absolute()) in command
+
+
 def closed(directory):
     directory=Path(directory);evidence={}
     def read(path):
@@ -51,8 +58,7 @@ def closed(directory):
     assert job['gpus']==launch['gpus']==receipt['gpus']==list(range(6))
     pins=job['source_sha256'];assert launch['job_sha256']==base.sha(directory/'job.json') and launch['source_sha256']==pins
     for name,digest in pins.items():assert base.sha(directory/'sources'/digest)==digest,name
-    command=job['command'];assert '-m' in command and command[command.index('-m')+1]=='torch.distributed.run'
-    assert '--standalone' in command and '--nproc-per-node=6' in command and str(Path(probe.__file__).absolute()) in command
+    command=job['command'];validate_command(command)
     path=command[command.index('--plan')+1];plan=read(directory/'sources'/pins[path])
     assert all(pins.get(name)==digest for name,digest in plan['source_sha256'].items())
     assert plan['mode']=='CUDA_completion_bounds' and plan['updates']==0 and plan['worker_seconds']==60
