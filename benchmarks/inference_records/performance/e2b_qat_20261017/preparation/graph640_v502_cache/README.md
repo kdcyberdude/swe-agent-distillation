@@ -12,6 +12,14 @@ empty attempts; the original successful-screen audit is unchanged. The
 passes four CPU regressions and changes only a future worker's host soft limit.
 No retry is admitted by this README alone.
 
+Independent failed-run closure now passes: 859 GPU pins, 21 hardware artifacts
+and measured-work conservation verify. All 1,723 attempts are accounted for,
+including 1,598 nonempty attempts with retained source manifests and 125 empty
+initialization failures. Independent payload verification covers 34,804 payloads
+and 38,744 retained files. See the [terminal result](RESULTS.md) and
+[attempt coverage](failure_attempt_coverage.json). Earlier startup and admission
+statements below are historical receipts; the campaign remains invalid.
+
 The candidate is prepared with859source pins from the audited45.18–45.64%
 P16384 screen. Four CPU coverage regressions pass; the source/data audit
 conserves all original work and meets the declared gate on all three5090ranks.
