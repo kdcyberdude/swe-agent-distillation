@@ -18,7 +18,7 @@ def sha(path):
 def validate(plan):
     assert plan['physical_gpu']==3 and plan['worker_seconds']==120 and plan['GPU_GiB']==12 and plan['host_GiB']==24
     assert plan['worker_script']==str(ART/'research_sources/large_sft50_profile_current_PDS_v1.py')
-    assert plan['profiler']['path']=='/usr/local/cuda-13/bin/ncu'
+    assert plan['profiler']['path']=='/home/kd/.local/opt/nvidia/nsight-compute/2026.3.1/ncu'
     for path,digest in plan['source_sha256'].items():assert sha(path)==digest,path
     assert sha(plan['profiler']['path'])==plan['profiler']['sha256']
 
