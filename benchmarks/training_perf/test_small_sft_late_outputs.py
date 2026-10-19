@@ -5,7 +5,7 @@ import weakref
 
 import pytest
 import torch
-from torch.utils.checkpoint import checkpoint
+from torch.utils.checkpoint import checkpoint, CheckpointPolicy, create_selective_checkpoint_contexts
 
 import small_sft_late_outputs_cache as candidate
 import small_sft_late_outputs_run as worker
@@ -41,7 +41,8 @@ def test_early_outputs_stay_native_and_payload_mutation_rejected():
         cache.pop(late)
 
 
-def test_checkpointed_replay_keeps_all_native_loss_and_gradients():
+@pytest.mark.parametrize('selective', [False, True])
+def test_checkpointed_replay_keeps_all_native_loss_and_gradients(selective):
     torch.manual_seed(934)
     module = object()
     cache = candidate.Outputs(torch, {module: 15}, dict(input_ids=[0]*7, loss_start=4))
@@ -89,7 +90,16 @@ def test_checkpointed_replay_keeps_all_native_loss_and_gradients():
             h = h + out*(out.square().mean(-1, keepdim=True)+1e-6).rsqrt()
             return h + torch.sin(h)*.1
 
-        contexts = (lambda: (nullcontext(), replay_context())) if sparse else (lambda: (nullcontext(), nullcontext()))
+        @contextmanager
+        def selective_replay(mode):
+            with mode, replay_context():
+                yield
+
+        def contexts():
+            if selective:
+                forward, replay_mode = create_selective_checkpoint_contexts(lambda *args, **kwargs: CheckpointPolicy.PREFER_RECOMPUTE)
+                return forward, selective_replay(replay_mode) if sparse else replay_mode
+            return nullcontext(), replay_context() if sparse else nullcontext()
         output = checkpoint(layer, x, use_reentrant=False, context_fn=contexts)
         loss = output[:, 3:6].square().sum()
         loss.backward()

@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 from types import FunctionType
 
+from torch.utils._python_dispatch import _disable_current_modes
+
 import small_sft_compressed_mlp_scratch_cache as current
 from small_sft_late_support import support_bounds
 
@@ -22,7 +24,10 @@ class Outputs(dict):
         if self.layers[module] < 15:
             return super().__setitem__(module, value)
         assert value.ndim == 3 and value.shape[:2] == (1, self.tokens)
-        rows = value[:, self.start:self.stop].clone()
+        # Payload management must not enter the selective checkpoint op stream:
+        # storing clones happens in forward, restoring zeros happens in replay.
+        with _disable_current_modes():
+            rows = value[:, self.start:self.stop].detach().clone()
         # Clone owns only selected rows; no full-tensor reference or view remains.
         assert rows.untyped_storage().nbytes() == rows.numel()*rows.element_size()
         logical = value.numel()*value.element_size()
@@ -43,8 +48,9 @@ class Outputs(dict):
             return value
         rows, shape, version, logical, size = value
         assert rows._version == version, 'Packed replay output mutated'
-        result = self.torch.zeros(shape, device=rows.device, dtype=rows.dtype)
-        result[:, self.start:self.stop].copy_(rows)
+        with _disable_current_modes():
+            result = self.torch.zeros(shape, device=rows.device, dtype=rows.dtype)
+            result[:, self.start:self.stop].copy_(rows)
         self.stats['bytes'] -= size
         self.stats['logical_bytes'] -= logical
         self.stats['reused'] += 1
