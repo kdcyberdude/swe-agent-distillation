@@ -24,15 +24,19 @@ def write(path, value):
 if __name__ == '__main__':
     manifest = read(PREP/'job.json'); job = QUEUE/'jobs'/manifest['label']
     assert read(job/'job.json') == manifest
-    launch = read(job/'launch.json'); os.kill(launch['pid'],0)
+    launch = read(job/'launch.json')
+    already_terminal = (job/'receipt.json').exists()
+    if not already_terminal:
+        os.kill(launch['pid'],0)
     assert not (PREP/'postrun_dispatch_v548.json').exists()
     for name, target in [('launch.json','GPU_launch.json'),('descriptor_admission.json','descriptor_admission.json')]:
         assert not (PREP/target).exists()
         shutil.copyfile(job/name,PREP/target)
     state = read(QUEUE/'status.json')
-    write(PREP/'queue_at_GPU_admission.json',state)
+    write(PREP/'queue_at_terminal_observer_start.json',state)
     write(PREP/'terminal_wait_v548.json',dict(utc=datetime.now(timezone.utc).isoformat(),
-        pid=os.getpid(),GPU_worker_pid=launch['pid'],live_handle_confirmed=True,
+        pid=os.getpid(),GPU_worker_pid=launch['pid'],live_handle_confirmed=not already_terminal,
+        terminal_receipt_already_present=already_terminal,
         maximum_wait_seconds=1830,poll_seconds=5,one_shot=True,
         scope='Local quiet receipt wait only; no GPU queries, source rehash loop, retries, '
             'worker restarts, priority changes or gate relaxation.'))
