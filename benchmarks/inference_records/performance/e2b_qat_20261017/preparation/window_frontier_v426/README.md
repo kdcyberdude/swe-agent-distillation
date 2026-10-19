@@ -1,7 +1,9 @@
 # Wall-window bounds within the existing best short run
 
 This is a read-only analysis of the original V312 run, not new inference or a
-new configuration. CPU426 exits0 after7.82seconds with1CPU/2GiB/180second bound.
+new configuration. The source has a32K ceiling and variable actual occupancy;
+these windows do not establish uniformly full32K work.
+CPU426 exits0 after7.82seconds with1CPU/2GiB/180second bound.
 It verifies eight inputs totaling1,043,207,518bytes, processes10,539measured
 steps, and exactly conserves the original120second MFU/prefill/output totals.
 Five CPU regressions cover exact edges, crossing/disjoint steps, invalid
@@ -19,7 +21,7 @@ This does not establish a hardware ceiling or cover all sliding windows.
 CPU427 exits0 after2.04seconds and verifies three additional board/SQLite
 inputs totaling390,407,643bytes. The unchanged board-energy and DRAM/PCIe
 readout functions join the three declared descriptive extrema. All six-board
-power and all DRAM/PCIe coverage checks exceed the original99.5% requirement.
+power and all DRAM/PCIe coverage checks meet the original99.5% requirement.
 Full per-GPU counters, observed energy and native PCIe units remain in the
 [same-window hardware record](selected_hardware_v427.json).
 
