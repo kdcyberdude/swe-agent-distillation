@@ -18,6 +18,13 @@ startup requirement. V402's690source pins still validate, but it is not
 enqueued. The56previously excluded cache directories total only0.027GiB;
 deleting those cannot resolve admission and none is deleted.
 
+A [placement-only alternative](preparation/scratch_placement_v423/README.md)
+is prepared, with all model/workload settings and both disk guards preserved.
+It proposes one persistent system-disk runtime namespace where602.81GiB is
+free, followed by permanent metric retention on `/alex` and in Git. The root
+AGENTS.md `/alex` placement rule requires an explicit user exception before
+materialization or enqueue; neither has happened.
+
 The [BF16 cache graph follow-up](preparation/bf16_graph_v406/README.md) is also
 closed and rejected. GPU409 passes30operation numerical/finite/graph cases
 after42.83seconds; independent V410 verifies21pins and recomputes60timing ratios.
