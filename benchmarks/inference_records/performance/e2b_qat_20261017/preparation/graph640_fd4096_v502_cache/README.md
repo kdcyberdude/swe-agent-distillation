@@ -30,7 +30,7 @@ pins, 929 CPU closure pins, 35 prepared files, the exact initial state, ports,
 disk margins and live queue owners. See [enqueue checks](resource_enqueue.json)
 and the [archive verification](../graph640_v502_cache/failure_evidence_git_verification.json).
 The queue retains existing leases, SFT priority and resource admission.
-The candidate still needs a clean full-cohort measurement.
+The corrected run's rejected outcome is recorded below.
 The older GPU-ngram 640 failure remains retained; neither graph
 speed, actual replay selection, useful full32K occupancy, zero-loss task quality,
 sustained >50% nor equivalent-quality job cost is established by preparation.
@@ -38,3 +38,27 @@ sustained >50% nor equivalent-quality job cost is established by preparation.
 See [contract](contract.json), [preparation proof](CPU_preparation.json),
 [GPU job](job.json), [closure derivation](closure_derivation.json),
 [CPU closure job](closure_job.json), and [descriptor admission tests](../fd_admission_v502_cache/README.md).
+
+The corrected screen finished at22:15:11 UTC with exit0/no timeout in855.973s.
+All768lane namespaces initialized under the actual4096soft limit. Original
+measurement records no campaign/context/task errors, but its useful-work ledger
+is invalid with33invalid request observations; terminal native rank2 cumulative
+preemptions are3. Therefore45.4477–45.8665% is only its rejected partial-work
+readout, not a qualified MFU bound, graph speedup or new best. Its measured
+uncached prefill91,573.49tok/s, sampled14,920.38tok/s, six-board2852.60W and
+342,312.45J likewise describe this unqualified run. The strict positive audit
+and per-GPU helper remain unchanged and were not queued for this invalid result.
+The [native counter brackets](preemption_observation.json) locate the first
+increase in measurement seconds116.395–117.591 and the next two in
+117.591–119.337. All three are observed before the120-second window ends;
+the earlier live zero counter does not establish final validity. These scrape
+brackets do not attribute each invalid ledger request to a native event.
+
+A separate [rejection-only retention job](rejection_job.json) is queued with931
+verified source pins. Its [exact derivation](rejection_derivation.json) preserves
+the original graph/config/source/hardware/seed/attempt/first-offer checks,
+reproduces the invalid ledger exactly and explicitly refuses promotion. It
+also normalizes escaped native engine labels for forensic route summaries.
+No work is repaired or credited. The prepared current-control five-second
+CUDA diagnostic is now queued behind existing owners; see
+[its admission](../native_P16384_nsys5_fd_v546/admission_v502_cache.json).
