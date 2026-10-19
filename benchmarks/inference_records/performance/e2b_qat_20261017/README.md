@@ -9,6 +9,17 @@ context/task errors occur. Host use averages24.52/26cores with5.40%some-I/O
 pressure. This is not sustained600second/all-ten-minute>50% or task-quality
 qualification; dynamic trajectories do not establish a causal speedup.
 
+The [exact scheduled-budget audit](preparation/scheduled_budget_v502_cache/README.md)
+passes12native-hook/negative regressions and conserves all prior useful work.
+Cap-bound steps carry53.02–73.41% of4090useful FLOPs in the best screen. The
+[P16384candidate](preparation/prefill16384_v502_cache/README.md) therefore freezes
+one native scheduling change with819pins, exact configuration inversion and
+unchanged executable/preload sources, inputs and initial state. The original
+capacity/preemption/context/error/quality guards remain; no new GPU result is
+claimed before terminal closure. The [pinned reduction-source check](preparation/marlin_reduction_source_v502_cache/README.md)
+finds atomic reduction already default-disabled and FP32 reduction preserved;
+no precision flag is changed or quality result inferred.
+
 The [combined cache/pack CPU gate](preparation/shared_git_cached_PAX_v511/README.md)
 passes seven regressions and all nine servingUID0 native/candidate/native
 setups, including initial ownership/fractional-mtime/hardlink equality and
