@@ -10,12 +10,15 @@ def test_tensor_post_accumulate_copies_before_node_post_hook(tmp_path):
     capture.attach(parameters,names)
     events = []
     node_handles = []
-    for index,p in enumerate(parameters):
+    # Like DDP's Reducer, retain strong references to leaf accumulators.
+    # Parameters retain weak references; a RemovableHandle does not own its Node.
+    nodes = [torch.autograd.graph.get_gradient_edge(p).node for p in parameters]
+    for index,node in enumerate(nodes):
         def node_post(inputs,outputs,index=index):
             assert f'update1.parameter_{index}' in capture.local
             events.append(index)
             return None
-        node_handles.append(torch.autograd.graph.get_gradient_edge(p).node.register_hook(node_post))
+        node_handles.append(node.register_hook(node_post))
     capture.set_update(1)
     sum(p.square().sum() for p in parameters).backward()
     assert sorted(events) == list(range(100))
