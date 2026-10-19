@@ -23,7 +23,18 @@ if __name__ == '__main__':
     a = p.parse_args();a.output.mkdir(parents=True,exist_ok=False)
     if read(a.CPU_job/'receipt.json').get('exit_code') != 0 or not read(a.CPU_job/'worker/result.json')['passed']:
         raise ValueError('Actual all-device CPU placement proof required before CUDA')
-    for name,expected in read(a.CPU_job/'job.json')['source_sha256'].items():
+    cpu_pins = read(a.CPU_job/'job.json')['source_sha256']
+    # The inherited queue manifest also pinned unrelated attention diagnostics.
+    # Verify the sources actually exercised by the RMS CPU suite; the GPU job
+    # independently pins its complete current execution dependencies.
+    cpu_sources = ('small_sft62_all_rms_binding.py','small_sft62_all_rms_model.py',
+        'small_sft62_all_rms_bracket.py','test_small_sft62_all_rms.py',
+        'small_sft_residual_rms_binding.py','small_sft_residual_rms.py',
+        'small_sft_residual_rms_model_run.py','small_sft_residual_rms_model_probe.py',
+        'test_small_sft_residual_rms_binding.py','test_small_sft_residual_rms_capture.py')
+    for filename in cpu_sources:
+        name = str(HERE/filename)
+        expected = cpu_pins[name]
         if hashlib.sha256(Path(name).read_bytes()).hexdigest() != expected:
             raise ValueError('CPU-proved placement source changed: '+name)
     if read(a.fast_job/'receipt.json').get('exit_code') != 0:

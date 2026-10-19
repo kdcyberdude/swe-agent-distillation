@@ -1,8 +1,20 @@
 """Restore real strides and repeated KV; reject errors outside oracle support."""
 import torch
+import pytest
 
 import small_sft62_attention_probe as probe
 import small_sft_flash_repeat as oracle
+
+
+def test_physical_uuid_maps_to_its_masked_logical_device():
+    visible = ','.join(probe.UUIDS[i] for i in (0,2))
+    assert probe.device_index(0,visible) == 0
+    assert probe.device_index(2,visible) == 1
+    with pytest.raises(ValueError,match='leased UUID'):
+        probe.device_index(2,probe.UUIDS[0])
+    with pytest.raises(ValueError,match='once'):
+        probe.device_index(2,visible+','+probe.UUIDS[2])
+    assert not torch.cuda.is_initialized()
 
 
 def test_restore_layout_and_lossless_kv():

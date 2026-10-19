@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 from pathlib import Path
 import statistics
 import time
@@ -28,6 +29,13 @@ def byte_equal(torch,a,b):
     return torch.equal(a.contiguous().view(torch.uint8),b.contiguous().view(torch.uint8))
 
 
+def device_index(physical,visible):
+    uuids = visible.split(',')
+    if len(uuids) != len(set(uuids)) or UUIDS[physical] not in uuids:
+        raise ValueError('Exact leased UUID must appear once in CUDA_VISIBLE_DEVICES')
+    return uuids.index(UUIDS[physical])
+
+
 def evaluate(torch, reference, gradients):
     start,stop = reference['key_range']
     rows = {}
@@ -45,10 +53,11 @@ def run(torch, *, fixture, output, rank):
     from safetensors.torch import load_file
     torch.set_num_threads(2)
     torch.set_num_interop_threads(1)
-    torch.cuda.set_device(rank)
-    if device_uuid(torch.cuda.get_device_properties(rank).uuid) != UUIDS[rank]:
+    device = device_index(rank,os.environ['CUDA_VISIBLE_DEVICES'])
+    torch.cuda.set_device(device)
+    if device_uuid(torch.cuda.get_device_properties(device).uuid) != UUIDS[rank]:
         raise ValueError('Exact leased physical device required')
-    torch.cuda.set_per_process_memory_fraction(8*2**30/torch.cuda.get_device_properties(rank).total_memory,rank)
+    torch.cuda.set_per_process_memory_fraction(8*2**30/torch.cuda.get_device_properties(device).total_memory,device)
     if torch.are_deterministic_algorithms_enabled():
         raise ValueError('Original global determinism policy required')
     metadata = json.loads((fixture/f'rank{rank}.attention-capture.json').read_text())
@@ -65,13 +74,13 @@ def run(torch, *, fixture, output, rank):
     ref = oracle.reference(torch,q,k,v,samples['G'])
     if len(ref['indices']) > (436 if rank == 0 else 47):
         raise ValueError('Unexpected first-local actual gradient support')
-    values = restore(torch,samples,metadata['layout'],torch.device('cuda',rank))
+    values = restore(torch,samples,metadata['layout'],torch.device('cuda',device))
     n = values['Q'].shape[1]
     def native():
         return torch.ops.aten._flash_attention_backward(values['G'],values['Q'],values['K'],
             values['V'],values['Y'],values['LSE'],None,None,n,n,0.,True,values['seed'],values['offset'],
             scale=1.,window_size_left=511,window_size_right=0)
-    report = dict(device=rank,complete=False,global_math_policy_changed=False,
+    report = dict(device=rank,logical_cuda_device=device,complete=False,global_math_policy_changed=False,
         natural_tokens=n,active_reference_queries=len(ref['indices']),
         reference_key_range=ref['key_range'],limits=dict(Y=oracle.Y_LIMITS,gradient=oracle.GRAD_LIMITS),
         captured_native=evaluate(torch,ref,[samples[name] for name in ('dQ','dK','dV')]),
@@ -99,12 +108,12 @@ def run(torch, *, fixture, output, rank):
                 operation = native
             wall = time.monotonic()
             first = operation()
-            torch.cuda.synchronize(rank)
+            torch.cuda.synchronize(device)
             row['first_call_wall_seconds'] = time.monotonic()-wall
             row['FP64'] = evaluate(torch,ref,first)
             first_cpu = tuple(value.detach().cpu() for value in first)
             second = operation()
-            torch.cuda.synchronize(rank)
+            torch.cuda.synchronize(device)
             row['repeat_byte_exact'] = {key:byte_equal(torch,a,b.detach().cpu())
                 for key,a,b in zip(('dQ','dK','dV'),first_cpu,second)}
             del first,second,first_cpu
@@ -129,7 +138,7 @@ def run(torch, *, fixture, output, rank):
             if not label.startswith('SM120'):
                 raise
         persist()
-    stats = torch.cuda.memory_stats(rank)
+    stats = torch.cuda.memory_stats(device)
     report.update(complete=True,torch_reserved_peak_bytes=stats['reserved_bytes.all.peak'],
         allocator_ooms=stats['num_ooms'],allocator_retries=stats['num_alloc_retries'],
         scope='Full natural-T native and supported SM120 local512 VJPs on identical represented actual inputs. Full-support FP64; no sliced/zero-pruned GPU work, no model/MFU or training-quality qualification.')
