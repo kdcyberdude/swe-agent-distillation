@@ -35,14 +35,20 @@ also describes raw-event retention. The current
 [upstream source](https://github.com/google/adk-python/blob/main/src/google/adk/apps/compaction.py)
 has evolved; its behavior must not be substituted for this pinned image.
 
-The queued [CPU483 witness](tail_job_v483.json) uses only synthetic events and
-a deterministic fake summary. Five token thresholds retain the original five
-recent events; separate cases compare retention3 selection and unresolved-call
-protection. Its expected result is a hypothesis until the actual job closes.
-Repeated-letter payloads are not32K token workloads. It makes no model/tool
-calls and enables no policy change. The fixture is queued behind the existing
-controlled stage-profile owner; that live owner's sources and reservation are
-preserved.
+The [CPU483 witness](tail_witness_v483.json) exits0 after4.88seconds and passes
+all seven actual-native cases, using synthetic events and a deterministic fake
+summary. Thresholds14K/13K/12K/11K/1K all retain the same five raw events and both
+large completed tool calls (120,000synthetic command characters). The retention3
+selection-only comparison retains50,000characters; the pending-call case
+preserves its unresolved call even with zero requested raw retention. Every
+original session event remains unchanged. Thus threshold decreases alone do
+not shrink this retained suffix in the pinned implementation.
+
+Repeated-letter payloads are not32K token workloads, and the retention3
+comparison establishes neither token fit nor quality. No serving setting is
+enabled. The test waited for the existing controlled stage-profile reservation
+and made no model or tool calls. Its full queue/source/runtime evidence and
+actual terminal receipt are retained.
 
 Automatic review rejected an earlier command that would have printed request
 parameter dictionaries. The completed alternative extracted only numeric
