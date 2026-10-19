@@ -44,3 +44,21 @@ def test_trajectory_retains_old_failure_and_missing_control_without_stopping_tra
     scope.update(reference=None,repetition=2);model.trajectory(scope)
     assert scope['report']['gradient_trajectory_diagnostics'][1]['reference_norm'] is None
     with pytest.raises(AssertionError):model.trajectory({**scope,'norm':float('nan')})
+
+
+def test_allocator_fields_are_checked_before_cuda_and_satisfy_the_actual_hook(monkeypatch):
+    hook=model.parent._worker.__globals__['_record_allocator'];canary=hook.__globals__['canary']
+    version=model.base.ROOT/'benchmarks/.venv/lib/python3.12/site-packages/torch/version.py'
+    namespace={};exec(compile(version.read_text(),str(version),'exec'),namespace)
+    plan=dict(allocator_configuration=canary.CONFIG,expandable_allocator_torch_commit=namespace['git_version'])
+    model.validate_allocator(plan)
+    for key in plan:
+        with pytest.raises(KeyError):model.validate_allocator({name:value for name,value in plan.items() if name!=key})
+        with pytest.raises(AssertionError):model.validate_allocator({**plan,key:'wrong'})
+    monkeypatch.setenv('PYTORCH_ALLOC_CONF',canary.CONFIG)
+    monkeypatch.setattr(canary,'expandable_storage',lambda torch,value:value=='routing buffer')
+    torch=SimpleNamespace(version=SimpleNamespace(git_version=namespace['git_version']),
+        cuda=SimpleNamespace(nccl=SimpleNamespace(version=lambda:(2,29,7))))
+    scope=dict(torch=torch,rank=0,plan=plan,send='routing buffer',report={})
+    hook(scope)
+    assert scope['report']['expandable_allocator']['routing_buffer_storage_is_expandable']

@@ -4,6 +4,7 @@ No inherited deleted-run admissions. This is a provisional execution screen,
 not fresh global arithmetic, sustained MFU or training-quality qualification.
 """
 from contextlib import contextmanager
+import ast
 import inspect
 import math
 import os
@@ -68,8 +69,19 @@ def reference(record):
     return base.read(record['path'])
 
 
+def validate_allocator(plan):
+    hook=parent._worker.__globals__['_record_allocator']
+    assert plan['allocator_configuration']==hook.__globals__['canary'].CONFIG
+    version=base.ROOT/'benchmarks/.venv/lib/python3.12/site-packages/torch/version.py'
+    tree=ast.parse(version.read_text())
+    commits=[ast.literal_eval(node.value) for node in tree.body if isinstance(node,ast.Assign)
+        and any(isinstance(target,ast.Name) and target.id=='git_version' for target in node.targets)]
+    assert len(commits)==1 and plan['expandable_allocator_torch_commit']==commits[0]
+
+
 def validate_plan(plan):
     base.validate_plan(plan)
+    validate_allocator(plan)
     assert plan['fresh_model_profile'] is True and plan['selective_fast_VJP'] is False
     assert plan['mode']=='pilot' and plan['updates']==2 and plan['minimum_seconds']==0
     assert plan['token_stages']==[list(row) for row in parent.parent.STAGES]
