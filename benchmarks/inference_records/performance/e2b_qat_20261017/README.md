@@ -6,8 +6,10 @@ extraction ratio. [Full CPU499 admission](preparation/snapshot_cache_full_v499/R
 also passes all129canonical inputs and258private environments as servingUID0/
 GID0, preserving initial files/metadata, native baseline trees and mutation
 isolation. The21.13GiB cache contains native input bytes only. The
-[frozen preload witness](preparation/snapshot_cached_v500/README.md) is queued;
-model integration has no new performance or quality claim yet. Best audited
+[frozen preload witness](preparation/snapshot_cached_v500/README.md) passes with
+two actual private-copy hits and a85.183second readiness upper bound. Its831pin
+serving screen is running; live official actors use the admitted cache. There
+is no new cache-serving performance or quality claim before terminal closure. Best audited
 short MFU remains36.45–36.51%; sustained>50% and zero-loss task quality stay open.
 
 The [loaded setup-stage diagnostic](preparation/loaded_setup_profile_v484/README.md)

@@ -28,7 +28,13 @@ readiness; the cache byte/metadata check itself takes79.984seconds. Both actual
 private-copy hits carry the correct manifest identity. No model or grader runs
 in this fixture.
 
-GPU502 is now queued with831source pins after the required gates pass. The
+GPU502 is now running with831source pins after the required gates pass. Its
+original container and host worker are confirmed live. Actual cache validation
+takes61.295seconds; fork readiness records768capacity,one thread and no CUDA
+initialization. Official actor logs show private-copy hits with the admitted
+manifest identity. The fixed480second warmup/120second measurement is underway;
+no new inference metric or qualification is claimed before terminal closure.
+The
 screen reserves GPUs0–5,26CPUs/208GiB queue/200GiB Docker RAM,
 setup16,480seconds warmup and120seconds measurement. Original work/context/
 error/hardware/energy/retention/per-GPU gates remain. A short screen cannot
