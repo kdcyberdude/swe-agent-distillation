@@ -26,7 +26,7 @@ def fetch(output, name, repository, revision):
             parts = PurePosixPath(member.name).parts
             assert parts and parts[0] == prefix and '..' not in parts
             relative = PurePosixPath(*parts[1:])
-            license_file = str(relative) in ('LICENSE', 'NOTICE', 'AUTHORS')
+            license_file = str(relative) in ('LICENSE', 'LICENSE.txt', 'NOTICE', 'AUTHORS')
             header = (name == 'cutlass' and parts[1:2] == ('include',)
                       or name == 'flash' and parts[1:4] == ('csrc', 'flash_attn', 'src')
                       and relative.suffix in ('.h', '.hpp', '.cuh'))
@@ -42,7 +42,7 @@ def fetch(output, name, repository, revision):
             with path.open('xb') as stream:
                 stream.write(data)
             files[str(relative)] = hashlib.sha256(data).hexdigest()
-    assert 'LICENSE' in files and files
+    assert 'LICENSE' in files or 'LICENSE.txt' in files
     return dict(repository=repository, revision=revision, url=url,
                 archive_sha256=hashlib.sha256(archive).hexdigest(),
                 archive_bytes=len(archive), retained_bytes=total, files=files)
