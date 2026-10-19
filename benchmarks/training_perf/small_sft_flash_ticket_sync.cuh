@@ -34,14 +34,14 @@ __device__ inline bool before(const Params& params, int head, int query, int key
 }
 
 __device__ inline void after(const Params& params, int head, int query, int key) {
-    // Every writer orders its FP32 atomic updates before publication. The block
-    // barrier joins them before the leader releases the next key's ticket.
-    __threadfence();
+    // The block join makes every writer's updates happen before the leader's
+    // cumulative device release. Separate per-writer device fences are redundant.
     __syncthreads();
     if (threadIdx.x == 0) {
         Atomic(params.tickets[head*((params.seqlen_q+63)/64)+query])
             .store(key+1, cuda::memory_order_release);
     }
-    __syncthreads();
+    // The fixed native no-double-buffer path joins all threads before another
+    // query tile; the persistent entry also joins them before another key job.
 }
 }  // namespace small_sft_ticket_sync
