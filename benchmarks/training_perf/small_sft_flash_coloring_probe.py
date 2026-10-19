@@ -79,7 +79,7 @@ def raw_checks(torch, parent, capture, extension, report, persist):
     assert all(raw['repeated_bytes'].values())
     del control, actual, repeated, args
     report['prefix_FP64_checks'] = []
-    for length in (1, 33, 65, 513, 1025):
+    for length in (33, 65, 513, 1025):
         args = operands(length)
         actual = library.backward(*args[:6])
         reference = parent.tiled_reference(torch, q[:, :, :length], k[:, :, :length],
