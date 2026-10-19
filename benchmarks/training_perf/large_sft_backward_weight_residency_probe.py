@@ -75,6 +75,7 @@ def measure(torch,cache,cases,*,resident,sweeps,events):
             events[position].record();position+=1
             weight=cache.decode(spec) if resident else candidate.parent.Cache.decode(cache,spec)
             value=cache.matmul(torch,incoming,weight,spec)
+            del weight
     events[-1].record();events[-1].synchronize()
     wall=time.monotonic()-began
     spans=[a.elapsed_time(b)/1000 for a,b in zip(events,events[1:])]
@@ -110,7 +111,7 @@ def run(plan,output):
         assert header[stem+'.weight_scale']['shape']==[n,k//32]
     output.mkdir(parents=True,exist_ok=False);began=time.monotonic();cache=None
     signal.signal(signal.SIGALRM,lambda *_:(_ for _ in ()).throw(TimeoutError('180s rotating decoded-weight residency proof')));signal.alarm(180)
-    report=dict(schema='large_sft_backward_weight_residency_operation_v1',devices=[],complete=False,passed=False,
+    report=dict(schema='large_sft_backward_weight_residency_operation_v2',devices=[],complete=False,passed=False,
         source_sha256=plan['source_sha256'],working_set=plan['working_set'],policy=plan['policy'],
         scope=__doc__,actual_SFT_FLOPs_credited=0,model_admitted=False,MFU_qualified=False,training_quality_qualified=False,
         Torch_version=torch.__version__)
