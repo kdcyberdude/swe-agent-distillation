@@ -61,7 +61,7 @@ def provider_source():
 def owner_provider(layer,torch,total,device):
     context=CURRENT
     assert context is not None and context.rank==4 and layer.index in (41,47)
-    assert layer.mode!='control' and device.index==4
+    assert device.index==4
     high=static.high
     attention=SimpleNamespace(**{**vars(high.global_layer.attention),
         'Frame':static.frame_class(layer.alias_site,layer.alias_document)})
@@ -72,10 +72,12 @@ def owner_provider(layer,torch,total,device):
     _,frame=scope['provider'](layer,torch,total,device)
     original_forward=frame.forward;step=frame.backward_operation
     def forward(q,k,v,start):
+        assert layer.mode!='control'
         result=original_forward(q,k,v,start)
         if start+q.shape[2]==total:context.register(layer.index,frame)
         return result
     def backward(*args,**kwargs):
+        assert layer.mode!='control'
         assert len(args)==6 and set(kwargs)=={'_state','_start','_end'}
         return context.backward(layer.index,frame,step,args,kwargs)
     # Keep the exact original high-PDS backend visible to the existing native

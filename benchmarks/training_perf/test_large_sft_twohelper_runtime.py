@@ -38,7 +38,7 @@ def test_actual_static_constructor_and_reset_both_bind_owner_provider_and_fresh_
         assert m.static.provider is m.mixed.global_stage._global.provider is m.owner_provider
         reset=m.mixed.global_stage._reset_frames
         assert reset.__globals__['fast'].global_layer.provider is m.owner_provider
-        layer=SimpleNamespace(index=41,mode='candidate',alias_document=0,
+        layer=SimpleNamespace(index=41,alias_document=0,
             alias_site=SimpleNamespace(values=lambda *args:(object(),object())))
         _,frame=m.owner_provider(layer,torch,32140,torch_device)
         assert all(state.owned_heads==(2,3) and state.total==32140 for state in layer.statistics)
