@@ -112,6 +112,8 @@ def closed(directory):
     assert str(plan_path) in job['source_sha256'];plan=read(plan_path);sources(plan)
     root=directory/'worker';report=read(root/'result.json')
     assert report['complete'] and report['passed'] and report['source_sha256']==plan['source_sha256']
+    decoder_only=plan.get('mode')=='decoder_only'
+    assert report.get('decoder_only',False)==decoder_only
     assert not report['model_admitted'] and not report['MFU_qualified'] and not report['training_quality_qualified']
     assert len(plan['stage_plans'])==len(report['stages'])==2
     stages=[]
@@ -120,22 +122,29 @@ def closed(directory):
         assert child['physical_gpu']==row['physical_gpu']==card and row['exit_code']==0
         path=root/f'gpu{card}'/'result.json';assert Path(row['path'])==path
         result=read(path);stages.append(stage(result,child));verify(child['local_range_forward_operation'])
-        reused(result['reused_represented_inputs'],child['retained_represented_inputs'])
+        if child.get('rebuild_retired_inputs'):
+            assert card==2 and result['rebuilt_retired_inputs'] and not result['reused_represented_inputs']
+            assert not child.get('retained_represented_inputs')
+            assert all(not Path(result[key]['path']).is_symlink() for key in ('inputs','document1_inputs'))
+        else:reused(result['reused_represented_inputs'],child['retained_represented_inputs'])
         for key,name in (('inputs','document0'),('document1_inputs','document1')):
             assert result[key]['sha256']==child['expected_represented_input_sha256'][name];verify(result[key])
         assert len(result['native_references'])==len(result['candidate_LoRA_gradients'])==2
         assert [r['document'] for r in result['native_references']]==[0,1]
         assert [r['attempt'] for r in result['candidate_LoRA_gradients']]==[0,1]
         for reference in result['native_references']+result['candidate_LoRA_gradients']:verify(reference)
-    child=read(verify(plan['wire_plan']));sources(child);programs=read(verify(child['wire_programs']))
-    compiled=programs['records'][child['wire_record']]['compiled'];assert schedule.drain(compiled)['complete']
-    assert report['wire']['exit_code']==0 and Path(report['wire']['path'])==root/'wire'
     wires=[]
-    for rank in range(6):
-        result=read(root/'wire'/f'rank{rank}'/'result.json');wires.append(wire(result,child,compiled,rank))
-        reused(result['reused_base_pattern'],{'base_pattern.safetensors':child['retained_base_pattern']});verify(result['base_pattern'])
-    assert sum(row['packet_checks'] for row in wires)==3840
+    if decoder_only:assert report['wire'] is None and 'wire_plan' not in plan
+    else:
+        child=read(verify(plan['wire_plan']));sources(child);programs=read(verify(child['wire_programs']))
+        compiled=programs['records'][child['wire_record']]['compiled'];assert schedule.drain(compiled)['complete']
+        assert report['wire']['exit_code']==0 and Path(report['wire']['path'])==root/'wire'
+        for rank in range(6):
+            result=read(root/'wire'/f'rank{rank}'/'result.json');wires.append(wire(result,child,compiled,rank))
+            reused(result['reused_base_pattern'],{'base_pattern.safetensors':child['retained_base_pattern']});verify(result['base_pattern'])
+        assert sum(row['packet_checks'] for row in wires)==3840
     return dict(schema='large_sft_local_range_qualification_readout_v1',complete=True,passed=True,stages=stages,wire=wires,
+        decoder_only=decoder_only,actual_wire_qualified=not decoder_only,
         all_source_and_retained_file_hashes_verified=True,model_admitted=False,MFU_qualified=False,training_quality_qualified=False,
         scope=__doc__)
 

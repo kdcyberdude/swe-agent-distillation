@@ -121,3 +121,48 @@ def test_source_drift_rejects_even_completed_zero_exit_job(tmp_path):
     (tmp_path/'job.json').write_text(json.dumps(dict(label='proof',gpus=list(range(6)),source_sha256={str(source):digest})))
     (tmp_path/'receipt.json').write_text(json.dumps(dict(label='proof',gpus=list(range(6)),reason='completed',exit_code=0,timed_out=False)))
     with pytest.raises(AssertionError,match='source.py'):reader.closed(tmp_path)
+
+
+def decoder_only_job(tmp_path):
+    """Synthetic CPU records exercise composition, not GPU qualification."""
+    def write(path,value):path.write_text(json.dumps(value));return dict(path=str(path),sha256=reader.sha(path))
+    operation=tmp_path/'operation.json';operation_ref=write(operation,dict(CPU_fixture=True))
+    root=tmp_path/'worker';root.mkdir();children=[];results=[];retained={}
+    for card in (2,5):
+        directory=root/f'gpu{card}';directory.mkdir();report,plan=decoder(card)
+        plan['local_range_forward_operation']=report['local_range_operation']=operation_ref
+        report['reused_represented_inputs']=[];report['rebuilt_retired_inputs']=card==2;expected={}
+        for field,filename,key in [('inputs','represented_inputs.safetensors','document0'),('document1_inputs','represented_document1_inputs.safetensors','document1')]:
+            path=directory/filename
+            if card==2:path.write_bytes(key.encode());retained[filename]=dict(path=str(path),sha256=reader.sha(path))
+            else:
+                path.symlink_to(retained[filename]['path']);report['reused_represented_inputs'].append(dict(path=str(path),retained=retained[filename],all_words_checked=True,symlink=True))
+            report[field]=dict(path=str(path),sha256=reader.sha(path));expected[key]=reader.sha(path)
+        plan['expected_represented_input_sha256']=expected
+        if card==2:plan['rebuild_retired_inputs']=True
+        else:plan['retained_represented_inputs']=retained
+        for field,identity in [('native_references','document'),('candidate_LoRA_gradients','attempt')]:
+            report[field]=[]
+            for index in range(2):
+                path=directory/f'{field}_{index}.safetensors';path.write_bytes(b'CPU fixture')
+                report[field].append(dict(path=str(path),sha256=reader.sha(path),**{identity:index}))
+        children.append(write(tmp_path/f'plan_gpu{card}.json',plan));write(directory/'result.json',report)
+        results.append(dict(physical_gpu=card,exit_code=0,path=str(directory/'result.json')))
+    plan_path=tmp_path/'controller.json';reference=write(plan_path,dict(mode='decoder_only',source_sha256={},stage_plans=children))
+    write(root/'result.json',dict(complete=True,passed=True,source_sha256={},decoder_only=True,stages=results,wire=None,
+        model_admitted=False,MFU_qualified=False,training_quality_qualified=False))
+    write(tmp_path/'job.json',dict(label='proof',gpus=list(range(6)),source_sha256={reference['path']:reference['sha256']},command=['python','worker.py','--plan',str(plan_path)]))
+    write(tmp_path/'receipt.json',dict(label='proof',gpus=list(range(6)),reason='completed',exit_code=0,timed_out=False))
+    return tmp_path
+
+
+def test_decoder_only_checks_rebuilt_and_linked_inputs_without_wire_claim(tmp_path):
+    result=reader.closed(decoder_only_job(tmp_path))
+    assert result['passed'] and result['decoder_only'] and result['wire']==[] and not result['actual_wire_qualified']
+    assert len(result['stages'])==2 and not result['model_admitted'] and not result['MFU_qualified']
+
+
+def test_decoder_only_requires_explicit_matching_plan(tmp_path):
+    directory=decoder_only_job(tmp_path);path=directory/'controller.json';plan=json.loads(path.read_text());del plan['mode'];path.write_text(json.dumps(plan))
+    job_path=directory/'job.json';job=json.loads(job_path.read_text());job['source_sha256'][str(path)]=reader.sha(path);job_path.write_text(json.dumps(job))
+    with pytest.raises(AssertionError):reader.closed(directory)
