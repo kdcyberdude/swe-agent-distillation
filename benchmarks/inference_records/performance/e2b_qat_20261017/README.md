@@ -77,14 +77,22 @@ The native P16384 best remains45.18–45.64%.
 
 The [installed memory-source check](preparation/native_memory_source_v534/README.md)
 preserves native startup rejection and graph/non-KV deductions. The
-[memory98 candidate](preparation/native_prefill32768_mem98_v535/README.md) changes
-only executor fraction0.95→0.98 at P32768, with924pins and34unchanged frozen helper
-files. It is queued behind existing SFT work with the original1800second resource
-bound,480/120warmup/measurement and all work/error/context/quality guards. Exact
-scalar formulas conditionally add0.72GiB requested on4090/0.96GiB on5090; actual
-headroom, admission and performance remain unproven. Its independently prepared
-positive closure preserves all original work/conservation gates and additionally
-checks the actual memory flag and six native graph-profiling headers.
+[memory98 proposal](preparation/native_prefill32768_mem98_v535/README.md) was
+withdrawn before launch to add the tested4096host-descriptor bound. Its
+[replacement](preparation/native_prefill32768_mem98_fd_v541/RESULTS.md) exits1
+after88.51seconds: native5090startup guards reject0.98onranks0/5. There are no
+actor attempts or inference metrics. All973queued pins/394unique source snapshots
+and418archived files are byte-exact in commite7cc61dfff2. The original guard remains.
+Physical-total scalar fixtures do not substitute for actual native free-memory
+snapshots. The [memory97 candidate](preparation/native_prefill32768_mem97_fd_v550/README.md)
+uses conservative rounding of those observed startup bounds, with1016pins and
+34unchanged frozen helpers. It is queued with the original1800second bound,
+480/120warmup/measurement and all768actors. Its independent positive closure
+retains all work/conservation/error/quality gates and checks actual0.97memory,
+six native graph-profiling headers and4096descriptor admission. Actual admission,
+dynamic headroom and performance remain unproven. A
+[current-control5second trace](preparation/native_P16384_nsys5_fd_v546/README.md)
+is prepared as a conditional fallback and has not been queued.
 
 The [quality source bridge](preparation/quality_source_bridge_v530/source_bridge.json)
 confirms the same image/checkpoint/assistant specifications and all 13 target compute,
