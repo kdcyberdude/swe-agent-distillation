@@ -74,9 +74,9 @@ class Capture:
 
 
 @contextmanager
-def binding(torch, gemma, *, output, rank):
+def binding(torch, gemma, *, output, rank, observe=True):
     import training_state
-    capture = Capture(torch) if rank == 2 else None
+    capture = Capture(torch) if rank == 2 and observe else None
     original_init = gemma.Gemma4TextDecoderLayer.__init__
     original_record = training_state.tensor_record
     original_save = training_state.save_file

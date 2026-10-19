@@ -12,8 +12,8 @@ def rewrite(source):
     edits = [
         ('    import small_sft_norm_rope as norm_rope\n',
          '    import small_sft_norm_rope as norm_rope\n    import small_sft_residual_rms_capture as capture\n'),
-        ('with embeddings(torch, gemma, enabled=True) as capacity,',
-         "with capture.binding(torch, gemma, output=output, rank=int(os.environ['LOCAL_RANK'])) as _rms_capture_state, embeddings(torch, gemma, enabled=True) as capacity,"),
+        (', embeddings(torch, gemma, enabled=True) as capacity,',
+         ", capture.binding(torch, gemma, output=output, rank=int(os.environ.get('LOCAL_RANK','0'))) as _rms_capture_state, embeddings(torch, gemma, enabled=True) as capacity,"),
     ]
     changed = source
     for before,after in edits:

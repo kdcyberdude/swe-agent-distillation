@@ -86,4 +86,23 @@ def test_capture_worker_preserves_recipe_with_exact_inverse():
     assert changed.count('capture.binding(')==1
     assert changed.count('compressed.binding(')==1
     assert 'small_sft_compressed_mlp_scratch_binding as compressed' in changed
-    with pytest.raises(AssertionError):worker.rewrite(source.replace('with embeddings(', 'with changed_embeddings('))
+    with pytest.raises((AssertionError,ValueError)):worker.rewrite(source.replace(' as capacity,',' as changed_capacity,'))
+
+
+def test_state_hash_mode_has_no_observer_or_model_binary(tmp_path):
+    with candidate.binding(torch,SimpleNamespace(Gemma4TextDecoderLayer=Layer),output=tmp_path,rank=2,observe=False):
+        layer = Layer(None,34)
+        layer(torch.ones(1,3,1536,dtype=torch.bfloat16))
+        assert all(not m._forward_hooks and not m._forward_pre_hooks for m in layer.modules())
+    metadata=json.loads((tmp_path/'rank2.residual-rms-capture.json').read_text())
+    assert metadata['restored'] and 'complete' not in metadata
+    assert not (tmp_path/'residual-rms-actual.safetensors').exists()
+
+
+def test_model_worker_uses_hash_only_mode_and_same_qualified_recipe():
+    import small_sft_residual_rms_model_run as model
+    source=Path(model.__file__).with_name('small_sft_forward_cache_run.py').read_text()
+    changed=model.rewrite(source)
+    compile(changed,'model-worker','exec')
+    assert changed.count('observe=False')==1
+    assert changed.count('compressed.binding(')==1 and changed.count('_residual_scope(')==1
