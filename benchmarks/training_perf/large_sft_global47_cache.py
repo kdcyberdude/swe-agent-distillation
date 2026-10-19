@@ -7,6 +7,7 @@ global-cache roots, gradients and allocation peaks still require qualification.
 from contextlib import contextmanager
 import inspect
 import textwrap
+from types import FunctionType
 
 try:
     from . import large_sft_root_anchor_copy_stream_cache as parent
@@ -66,7 +67,13 @@ def binding(*,debug=True):
     global_scope={**original_global.__globals__,'attention':static.attention}
     exec(compile(stage_source(),__file__+':fixed_global47_stage','exec'),stage_scope)
     exec(compile(global_source(),__file__+':global47_integer_cache','exec'),global_scope)
-    stage_init=stage_scope['__init__'];global_init=global_scope['__init__']
+    function=stage_scope['__init__']
+    # The root binding patches mixed.host_pool after this constructor is built.
+    # Retain that module namespace rather than freezing the pre-binding pool.
+    stage_init=FunctionType(function.__code__,original_stage.__globals__,function.__name__,
+        function.__defaults__,function.__closure__)
+    stage_init.__kwdefaults__=function.__kwdefaults__
+    global_init=global_scope['__init__']
     mixed.Stage.__init__=stage_init;static._initialize=global_init
     proof={}
     try:

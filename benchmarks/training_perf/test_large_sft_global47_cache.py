@@ -32,6 +32,18 @@ def test_fixed_swap_conserves_count_and_actual_root_host_payload_budget():
         with pytest.raises(AssertionError):m.swap(invalid)
 
 
+def test_transformed_stage_uses_live_root_pool_binding_not_stale_raw_layout():
+    original=m.mixed.host_pool
+    with m.binding():
+        # Root binding's wrapper closes over the transformed constructor.
+        closure=inspect.getclosurevars(m.mixed.Stage.__init__).nonlocals
+        transformed=closure['original_stage_init']
+        assert transformed.__globals__ is vars(m.mixed)
+        assert transformed.__globals__['host_pool'] is m.mixed.host_pool
+        assert m.mixed.host_pool is not original
+    assert m.mixed.host_pool is original
+
+
 @pytest.mark.parametrize('index,cached',[(47,True),(47,False),(41,False),(46,False)])
 def test_global_constructor_forwards_cache_flag_pool_document_and_original_provider(index,cached):
     calls=[];pool=SimpleNamespace(copy_stream=object())
