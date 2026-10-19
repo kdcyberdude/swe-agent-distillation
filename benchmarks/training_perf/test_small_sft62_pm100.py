@@ -75,7 +75,7 @@ def test_reread_only_own_pids_after_snapshot_preserves_foreign_owner_rejection(t
     for baseline in (False,True):
         function = counters.configure(build=tmp_path,extension=tmp_path/'unused.so',baseline=baseline)
         assert function.__globals__['_WORKER'].name == 'small_sft62_all_rms_observed_worker.py'
-        assert callable(function.__globals__['observer'].model_binary_paths)
+        assert callable(function.__globals__['screen_analyze'].__globals__['observer'].model_binary_paths)
     assert '100_000_000' in counters.reader_source(screen=True)
     for constraint in ('all_windows_over_62_pct','full_window_counter_coverage','len(energy["windows"]) == 11'):
         assert constraint in counters.reader_source(screen=False)
