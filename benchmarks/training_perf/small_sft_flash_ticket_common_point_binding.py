@@ -84,3 +84,9 @@ def binding(torch, gemma, **kwargs):
                 report['complete'] = False
             path.write_text(json.dumps(report, indent=2)+'\n')
             assert passed and len(rows) == 196, 'Incomplete or failed ordered local backward'
+
+
+# The recipe loader executes provider files under private names. Export the one
+# configured owner, as the existing common-point provider shim does.
+if __name__ != 'small_sft_flash_ticket_common_point_binding':
+    from small_sft_flash_ticket_common_point_binding import binding, configure, configure_sft

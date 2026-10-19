@@ -1,6 +1,7 @@
 """CPU dispatch contract and independent status checks; no CUDA initialization."""
 import argparse
 from contextlib import contextmanager
+import importlib.util
 import json
 from pathlib import Path
 from types import SimpleNamespace
@@ -57,6 +58,10 @@ def main():
     assert not binding.validate([(65, Status([151, 0]))], 128)[1]
     assert worker.source().count('small_sft_flash_ticket_common_point_binding') == 2
     assert binding.staging.LocalDeterministic is not binding.TicketMode
+    spec = importlib.util.spec_from_file_location('private_ticket_provider', binding.__file__)
+    private = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(private)
+    assert private.binding is binding.binding and private.configure is binding.configure
     fake.cuda = SimpleNamespace(current_device=lambda:0,
         get_device_properties=lambda _:SimpleNamespace(multi_processor_count=128))
     old_parent, old_library = binding.parent.binding, binding._library
@@ -77,7 +82,7 @@ def main():
                     binding.parent.shadow._active = old_active
             binding.parent.binding = fake_parent
             try:
-                with binding.binding(fake, None):
+                with private.binding(fake, None):
                     temporary = binding.staging.LocalDeterministic(fake, dict(deterministic_local_backwards=0))
                     for _ in range(196):
                         temporary.__torch_dispatch__(operation, (), values, options)
@@ -100,6 +105,7 @@ def main():
         status_failure_and_incomplete_queue_rejected=True, other_ops_unchanged=True,
         worker_source_inverse=True, CUDA_initialized=False,
         mode_owner_restored_on_success_and_exception=True,
+        private_loader_uses_canonical_configured_owner=True,
         scope='CPU dispatch/status/worker composition only. Real six-rank common-weight '
               'gradients, memory quotas, zero retries and full cleanup remain unproved.'), indent=2)+'\n')
 
