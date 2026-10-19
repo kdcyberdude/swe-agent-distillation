@@ -77,6 +77,38 @@ def test_main_restores_artifact_budget_on_error(monkeypatch):
     assert worker.resident.TRACE_LIMIT==original
 
 
+def test_report_retains_live_wait_list_only_on_gpu4(monkeypatch):
+    samples=[];execution=SimpleNamespace(runtime=SimpleNamespace(wait_samples=samples))
+    monkeypatch.setattr(worker,'_execution',lambda scope:execution)
+    for rank in range(6):
+        scope=dict(rank=rank,report={});assert worker.make_execution(scope) is execution
+        if rank==4:assert scope['report']['host_relay_request_waits'] is samples
+        else:assert not scope['report']
+
+
+def test_composed_trace_audit_retains_host_lifetimes_and_helper_globals(monkeypatch,tmp_path):
+    wire=compiled()
+    facade=worker._traces.__globals__['parent']
+    facade=SimpleNamespace(**{**vars(facade),'_validate':lambda *args:dict(passed=True)})
+    monkeypatch.setitem(worker._traces.__globals__,'parent',facade)
+    monkeypatch.setattr(worker.parent.parent.parent,'programs',lambda plan:(wire,[]))
+    results=[]
+    for rank in range(6):
+        stage=wire['gpus'].index(rank)
+        proof=dict(policy=waits.parent.POLICY,progress_workers_closed=True,
+            pinned_host_bytes=(wire['input_slots'][stage]+wire['output_slots'][stage])*wire['packet_capacity_bytes'],
+            only_CPU_byte_tensors_submitted_to_Gloo=True,original_default_NCCL_world_preserved=True)
+        results.append(dict(overlap_lifetimes=[dict(transport=dict(host_relay=dict(proof))) for _ in range(3)]))
+    raw=tmp_path/'CPU_fixture.json';raw.write_text('{}')
+    trace=dict(rank=4,repetition=1,native_forward_hook_restored=True,native_forward_annotation_calls=8,
+        excluded_from_speed_promotion=True,record_shapes=False,profile_memory=False,with_stack=False,
+        path=str(raw),bytes=raw.stat().st_size,sha256=worker.base.sha(raw))
+    results[4]['transport_kernel_trace']=trace
+    assert worker._traces({},results)['passed']
+    results[0]['overlap_lifetimes'][1]['transport']['host_relay']['pinned_host_bytes']+=1
+    with pytest.raises(AssertionError):worker._traces({},results)
+
+
 @pytest.mark.parametrize('field,value',[('operation',{'global_target_tokens':2028}),('cost',{'host_max_ram_gib':180})])
 def test_changed_recipe_rejected_before_profile_admission(monkeypatch,field,value):
     old=dict(operation={'global_target_tokens':2027},cost={'host_max_ram_gib':164})
