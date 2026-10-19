@@ -8,7 +8,7 @@ import random
 import small_sft_flash_coloring_cpu as geometry
 
 
-def simulate(length, residents, policy):
+def simulate(length, residents, policy, order='head_major'):
     groups = geometry.writers(length)
     blocks = (length + 31)//32
     work = [[] for _ in range(blocks)]
@@ -23,13 +23,18 @@ def simulate(length, residents, policy):
     active = {job:0 for job in range(next_job)}
     ready, ready_ids, waiting, complete = [], set(), {}, set()
     generator = random.Random(20261019)
+    def decode(job):
+        if order == 'head_major':
+            return divmod(job, blocks)
+        block, head = divmod(job, 8)
+        return head, block
     def push(job):
         priority = job if policy == 'oldest' else -job if policy == 'newest' else generator.random()
         heapq.heappush(ready, (priority, job))
         assert job not in ready_ids
         ready_ids.add(job)
     def bind(job):
-        head, block = divmod(job, blocks)
+        head, block = decode(job)
         query = work[block][active[job]]
         assert tickets[head][query] <= block
         if tickets[head][query] == block:
@@ -47,7 +52,7 @@ def simulate(length, residents, policy):
         assert frontier in active and frontier in ready_ids and ready
         _, job = heapq.heappop(ready)
         ready_ids.remove(job)
-        head, block = divmod(job, blocks)
+        head, block = decode(job)
         query = work[block][active[job]]
         assert tickets[head][query] == block
         tickets[head][query] += 1
@@ -72,7 +77,7 @@ def simulate(length, residents, policy):
     assert not ready_ids and not ready and not waiting
     assert actions == 8*sum(map(len, groups))
     assert all(ticket == writers[-1]+1 for row in tickets for ticket, writers in zip(row, groups))
-    return dict(tokens=length, resident_CTAs=residents, policy=policy, jobs=total,
+    return dict(tokens=length, resident_CTAs=residents, policy=policy, order=order, jobs=total,
                 query_tile_commits=actions, all_native_blocks_once=True,
                 all_query_tile_key_orders_exact=True, oldest_unfinished_always_ready=True)
 
@@ -86,10 +91,12 @@ def main():
         capacities = (1, 2, 16, 128) if length <= 1025 else (128, 170)
         for residents in capacities:
             for policy in ('oldest', 'newest', 'random'):
-                rows.append(simulate(length, residents, policy))
+                for order in ('head_major', 'key_major'):
+                    rows.append(simulate(length, residents, policy, order))
     args.output.mkdir(parents=True, exist_ok=False)
     (args.output/'result.json').write_text(json.dumps(dict(passed=True, rows=rows,
-        contract='Resident CTAs acquire globally increasing head-major key-block IDs. '
+        contract='Resident CTAs acquire globally increasing queue IDs in head-major or '
+                 'key-major order, both monotonic within each head. '
                  'Each retains the native descending query-tile loop. Per-head/query-tile '
                  'ticket starts at max(0,2*m-16), allows only the matching key block to '
                  'commit all dQ writes, then advances by one. The oldest unfinished job '
