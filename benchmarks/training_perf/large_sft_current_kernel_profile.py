@@ -7,19 +7,24 @@ compute from traffic. Instrumented clocks cannot promote MFU or a candidate.
 """
 from contextlib import contextmanager
 import os
-from types import FunctionType
+from types import FunctionType,SimpleNamespace
 
 try:
     from . import large_sft_host_relay_pipeline as parent
     from . import large_sft_root_anchor_cache as roots
+    from . import large_sft_marlin_resource_prepare as checkpoint
 except ImportError:
     import large_sft_host_relay_pipeline as parent
     import large_sft_root_anchor_cache as roots
+    import large_sft_marlin_resource_prepare as checkpoint
 
 base=parent.base
 POLICY=dict(rank=3,repetition=1,record_shapes=False,with_stack=False,
-    profile_memory=False,with_flops=False,activities=['CPU','CUDA'])
+    profile_memory=False,with_flops=False,activities=['CPU','CUDA'],
+    CPU_document=2,CPU_backward_starts=list(range(24*1024,32*1024,1024)))
 ACTIVE=False
+CPU_ENABLED=False
+WINDOWS=0
 PROFILER=None
 RESTORES=[]
 PROOF=None
@@ -39,7 +44,7 @@ def restore_to(index):
 
 def annotated(original,label):
     def operation(*args,**kwargs):
-        if not ACTIVE:return original(*args,**kwargs)
+        if not CPU_ENABLED:return original(*args,**kwargs)
         import torch
         with torch.profiler.record_function(label(*args,**kwargs)):
             return original(*args,**kwargs)
@@ -74,15 +79,32 @@ def start(scope):
     torch=scope['torch'];field_annotations()
     PROFILER=torch.profiler.profile(activities=[torch.profiler.ProfilerActivity.CPU,torch.profiler.ProfilerActivity.CUDA],
         record_shapes=False,with_stack=False,profile_memory=False,with_flops=False)
-    PROFILER.start();ACTIVE=True
+    PROFILER.start()
+    PROFILER.toggle_collection_dynamic(False,[torch.profiler.ProfilerActivity.CPU])
+    ACTIVE=True
+
+
+class Overlap(parent.Overlap):
+    def timed(self,phase,document,start,end,operation,*args):
+        global CPU_ENABLED,WINDOWS
+        selected=ACTIVE and self.repetition==1 and phase=='backward' and document==2 and start in POLICY['CPU_backward_starts']
+        if not selected:return super().timed(phase,document,start,end,operation,*args)
+        assert not CPU_ENABLED
+        import torch
+        activity=[torch.profiler.ProfilerActivity.CPU]
+        PROFILER.toggle_collection_dynamic(True,activity);CPU_ENABLED=True;WINDOWS+=1
+        try:return super().timed(phase,document,start,end,operation,*args)
+        finally:
+            CPU_ENABLED=False;PROFILER.toggle_collection_dynamic(False,activity)
 
 
 def stop(scope):
     global ACTIVE,PROFILER,PROOF
-    assert ACTIVE and PROFILER is not None and PROOF is None
+    assert ACTIVE and not CPU_ENABLED and WINDOWS==8 and PROFILER is not None and PROOF is None
     ACTIVE=False;PROFILER.stop();restore_to(2)
     directory=scope['output'];trace=directory/'rank3.current-kernels.json'
     PROFILER.export_chrome_trace(str(trace))
+    assert 0<trace.stat().st_size<=3*2**30,'Retain oversized trace; no unchanged retry'
     table=[]
     for row in PROFILER.key_averages():
         table.append(dict(name=row.key,calls=row.count,CPU_total_us=row.cpu_time_total,
@@ -95,6 +117,7 @@ def stop(scope):
     PROOF=dict(policy=POLICY,trace=dict(path=str(trace),sha256=base.sha(trace)),
         operator_table=dict(path=str(path),sha256=base.sha(path)),
         stopped=True,field_hooks_restored=True,record_shapes_retains_inputs_disabled=True,
+        CPU_annotation_windows=WINDOWS,CUDA_continuous_entire_update=True,bytes=trace.stat().st_size,
         MFU_qualified=False,performance_promotion_allowed=False)
     PROFILER=None;scope['report']['current_kernel_profile']=PROOF
 
@@ -105,8 +128,10 @@ def record_profile(scope):
     if scope['rank']==3 and scope['repetition']==0:start(scope)
 
 
+make_execution=FunctionType(parent.make_execution.__code__,{**parent.make_execution.__globals__,
+    'training':SimpleNamespace(**{**vars(parent.make_execution.__globals__['training']),'Overlap':Overlap})},'make_execution')
 _worker=FunctionType(parent._worker.__code__,{**parent._worker.__globals__,
-    '_record_stage_profile':record_profile,'__doc__':__doc__},'rank_main')
+    '_make_execution':make_execution,'_record_stage_profile':record_profile,'__doc__':__doc__},'rank_main')
 _rank=FunctionType(parent.rank_main.__code__,{**parent.rank_main.__globals__,'_worker':_worker},'rank_main')
 
 
@@ -117,17 +142,41 @@ def rank_main(plan,output):
         assert PROOF is not None and not ACTIVE and PROFILER is None and not RESTORES
     finally:
         if PROFILER is not None:
-            # Retain a partial trace on failure, then let the existing worker
-            # preserve its diagnostics and exact process cleanup contract.
-            try:PROFILER.stop();PROFILER.export_chrome_trace(str(output/'rank3.partial-current-kernels.json'))
-            except Exception:pass
+            # Stopping CUPTI could wait on failed peer work. Keep the existing
+            # process cleanup path and a small incomplete-profile receipt.
+            base.write(output/'rank3.current-kernel-profile-incomplete.json',dict(
+                stopped=False,owner_hooks_restored=not RESTORES,
+                reason='Original failure cleanup takes precedence over profiler stop'))
+
+
+@contextmanager
+def legacy_mount_validation():
+    original=parent.parent.diagnostics.verify_checkpoint;code=original.__code__;scope=original.__globals__
+    # Historical validators keep direct references to this function. Preserve
+    # that identity while auditing the mount number, then restore its code.
+    strict=FunctionType(code,scope,'strict_checkpoint_before_mount_audit')
+    names=('_current_profile_strict_verify','_current_profile_mount_identity')
+    assert all(name not in scope for name in names)
+    scope[names[0]]=strict;scope[names[1]]=checkpoint.identity
+    original.__code__=_audited_checkpoint.__code__
+    try:yield
+    finally:
+        assert original.__code__ is _audited_checkpoint.__code__
+        original.__code__=code
+        for name in names:del scope[name]
+
+
+def _audited_checkpoint(record):
+    return _current_profile_strict_verify(_current_profile_mount_identity(record))
 
 
 def validate_plan(plan):
     record=plan['current_kernel_control_plan'];assert base.sha(record['path'])==record['sha256']
-    previous=base.read(record['path']);parent.validate_plan(previous)
+    previous=base.read(record['path'])
+    assert plan['checkpoint_identity']==checkpoint.identity(previous['checkpoint_identity'])
+    with legacy_mount_validation():parent.validate_plan(previous)
     changed={'schema','status','job_label','plan_path','artifact_directory','queue_directory','source_sha256',
-        'decision','scope','entry_script','readout_script','current_kernel_control_plan','current_kernel_profile_policy'}
+        'decision','scope','entry_script','readout_script','current_kernel_control_plan','current_kernel_profile_policy','checkpoint_identity'}
     assert set(plan)-set(previous)<=changed and all(plan.get(k)==v for k,v in previous.items() if k not in changed)
     assert plan['current_kernel_profile_policy']==POLICY and plan['cost']==previous['cost']
     for path,digest in plan['source_sha256'].items():assert base.sha(path)==digest,path
