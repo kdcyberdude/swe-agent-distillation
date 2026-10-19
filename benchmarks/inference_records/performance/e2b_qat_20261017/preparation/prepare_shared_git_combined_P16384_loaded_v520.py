@@ -103,7 +103,7 @@ if __name__ == '__main__':
     admission = dict(utc=datetime.now(timezone.utc).isoformat(), Alex_free_GiB=free,
         MemAvailable=next(s for s in Path('/proc/meminfo').read_text().splitlines() if s.startswith('MemAvailable:')),
         source_pins_verified=len(sources), native_CPU_gates=[511,512,513,519],
-        CPU513_preload_seconds=gate['preload_seconds'], GPUs=list(range(6)), GPU6_excluded=True,
+        CPU519_preload_seconds=gate['preload_seconds'], GPUs=list(range(6)), GPU6_excluded=True,
         port_range=[21920,21925], running=status['running'], pending=status['pending'],
         guards_GiB=dict(startup=64,runtime=16), initial_state_sha256=sha(initial_state),
         changed_config_fields=sorted(changed), scope='Preparation/admission checks only. Queue owns physical GPU allocation; existing owners remain unavailable.')
