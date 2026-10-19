@@ -33,3 +33,4 @@ if __name__ == '__main__':
         output = Path(sys.argv[sys.argv.index('--output')+1])
         output.mkdir(parents=True, exist_ok=True)
         (output/f'rank{rank}.unbind-inputs.json').write_text(json.dumps(namespace.get('_unbind_state'), indent=2)+'\n')
+        (output/f'rank{rank}.residual-rms.json').write_text(json.dumps(namespace.get('_residual_state'), indent=2)+'\n')
