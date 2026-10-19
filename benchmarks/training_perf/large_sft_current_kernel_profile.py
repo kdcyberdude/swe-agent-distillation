@@ -81,7 +81,7 @@ def stop(scope):
     global ACTIVE,PROFILER,PROOF
     assert ACTIVE and PROFILER is not None and PROOF is None
     ACTIVE=False;PROFILER.stop();restore_to(2)
-    directory=scope['output'];trace=directory/'rank3.current-kernels.json.gz'
+    directory=scope['output'];trace=directory/'rank3.current-kernels.json'
     PROFILER.export_chrome_trace(str(trace))
     table=[]
     for row in PROFILER.key_averages():
@@ -119,7 +119,7 @@ def rank_main(plan,output):
         if PROFILER is not None:
             # Retain a partial trace on failure, then let the existing worker
             # preserve its diagnostics and exact process cleanup contract.
-            try:PROFILER.stop();PROFILER.export_chrome_trace(str(output/'rank3.partial-current-kernels.json.gz'))
+            try:PROFILER.stop();PROFILER.export_chrome_trace(str(output/'rank3.partial-current-kernels.json'))
             except Exception:pass
 
 
