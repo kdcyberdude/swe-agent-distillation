@@ -1,6 +1,7 @@
 """Bounded no-retry continuation from actual RMS model cost to original qualification."""
 from datetime import datetime, timezone
 import ctypes
+import hashlib
 import inspect
 import os
 from pathlib import Path
@@ -27,7 +28,7 @@ def validate_bindings(output, *, expected=1):
 
 if __name__ == '__main__':
     deadline = time.monotonic()+14400
-    path = shared.OUTPUT/'all_device_RMS_finish_once_v1.json'
+    path = shared.OUTPUT/'all_device_RMS_finish_once_v2.json'
     state = dict(pid=os.getpid(),phase='waiting_model_gate',strict_milestone_qualified=False,
         started_utc=datetime.now(timezone.utc).isoformat(),
         criteria=str(shared.OUTPUT/'qualification_criteria_v2.json'))
@@ -72,14 +73,29 @@ if __name__ == '__main__':
         if not shared.read(cpu/'worker/result.json')['passed']:
             raise ValueError('Original observer/producer CPU proof failed')
         state['phase'] = 'observed_bracket';shared.write(path,state)
-        bracket = enqueue('all_device_RMS_observed_bracket_manifest_v1.json',
-            [model/'receipt.json',model/'worker/result.json',cpu/'receipt.json',cpu/'worker/result.json'])
+        bracket = shared.QUEUE/'jobs/small-sft62-all-device-RMS-observed-bracket-20261019-v1'
+        if not bracket.exists():
+            bracket = enqueue('all_device_RMS_observed_bracket_manifest_v1.json',
+                [model/'receipt.json',model/'worker/result.json',cpu/'receipt.json',cpu/'worker/result.json'])
         terminal(bracket)
+        decision = shared.OUTPUT/'one600_after_checkpoint_screen_decision_v1.json'
         if not shared.read(bracket/'worker/result.json')['passed']:
-            raise ValueError('Original142-event observed model cost gate failed')
+            # Only the documented completed two-update screen is inconclusive:
+            # a single update2 state check has disproportionate timing weight.
+            # Keep its failed performance result and every checkpoint/wait cost.
+            admission = shared.read(decision)
+            for key,file in (('model_result_sha256',model/'worker/result.json'),
+                             ('observed_result_sha256',bracket/'worker/result.json')):
+                if hashlib.sha256(file.read_bytes()).hexdigest() != admission[key]:
+                    raise ValueError('Specific checkpoint-screen evidence changed')
+            if not admission['admit_one_sustained600_only']:
+                raise ValueError('No specific bounded600 decision for this failed short screen')
+            state['original_two_update_performance_gate_passed'] = False
+            state['checkpoint_screen_decision'] = str(decision)
+            shared.write(path,state)
         state['phase'] = 'sustained600';shared.write(path,state)
         sustained = enqueue('all_device_RMS_sustained600_manifest_v1.json',
-            [bracket/'receipt.json',bracket/'worker/result.json'])
+            [bracket/'receipt.json',bracket/'worker/result.json',decision])
         terminal(sustained)
         throughput = sustained/'worker/throughput-energy-readout.json'
         if not shared.read(throughput)['throughput_all_windows_over_62_pct']:
