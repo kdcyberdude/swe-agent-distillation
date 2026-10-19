@@ -956,3 +956,10 @@ links the actual registrar, generates both real operations and compiles the whol
 persistent worker on both architectures. Two further CPU compiler-policy checks
 and exact resource audits pass. No GPU execution is admitted; actual native335
 capture and unchanged native-BF16/FP64 gates remain required.
+
+`inference_adk_qat_global_vo_compile.py` is a GPU-hidden compilation gate for
+the isolated `global_attention_split_source_v570` hypothesis. Run its four CPU
+admission/cleanup regressions with `python -m unittest discover -s
+benchmarks/training_perf -p test_inference_adk_qat_global_vo_compile.py -v`.
+The queued CPU job compiles explicit SM89/SM120 targets and checks shared-memory
+fit; it loads no CUDA module and supplies no numerical or performance evidence.
