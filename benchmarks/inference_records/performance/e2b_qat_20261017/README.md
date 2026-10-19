@@ -56,13 +56,20 @@ some-I/O pressure prevent assigning a single cause to the lower result.
 The [native hybrid-capacity source check](preparation/native_hybrid_capacity_v525/RESULTS.md)
 executes six exact installed methods without Torch or a GPU. In PP1/async/V2, the
 worst-case sliding reservation already reaches the context cap at a 16K batch-token
-budget. The [native P32768 candidate](preparation/native_prefill32768_v527/README.md)
-therefore tests one larger scheduling budget with all 34 executable/helper files,
-original native bootstrap, model, task, sampling, context, numerical and quality guards
-unchanged. The source result does not establish GPU memory headroom or a speedup;
-workspace memory can still grow. The bounded screen uses 480 seconds warmup and 120
-seconds measurement within 1,800 seconds on exclusive GPUs 0–5. No new GPU result,
-sustained >50%, full32K occupancy or quality qualification is claimed here. Earlier
+budget. This did not establish actual GPU memory headroom. The [P32768 screen](preparation/native_prefill32768_v527/unqualified_runner_result.json)
+now exits0 but fails the original work-ledger validity gate with 149 invalid request
+observations. Its 48.84–49.21% runner values are unqualified partial-work estimates,
+not a new best. Terminal native counters show seven cumulative preemptions, all on
+4090 ranks2/3/4; they can include warmup. The unchanged positive audit and a separately
+labeled rejection/retention audit are queued. No invalid or recomputed work is
+credited to qualify this candidate. The native P16384 best remains 45.18–45.64%.
+
+The [quality source bridge](preparation/quality_source_bridge_v530/source_bridge.json)
+confirms the same image/checkpoint/assistant specifications and all 13 target compute,
+attention and MTP helper hashes as the latest full functional study. Source identity
+does not establish current quality: the original zero-margin simultaneous quality
+verdict remains inconclusive, and the native budget changes batch shapes. Sustained
+>50%, useful near-full32K work and zero-loss task quality remain unverified. Earlier
 entries retain their original state receipts; consult the queue for current owners.
 
 The [private snapshot-cache serving screen](preparation/snapshot_cached_v500/RESULTS.md)
