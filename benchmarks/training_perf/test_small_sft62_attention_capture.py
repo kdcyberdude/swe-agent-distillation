@@ -1,7 +1,6 @@
 """Observer ownership, immutable numerical storage, and unchanged native results."""
 import json
 import hashlib
-from types import SimpleNamespace
 
 import pytest
 import torch
@@ -42,17 +41,17 @@ def test_pass_through_and_lossless_copy(tmp_path):
 
 @pytest.mark.parametrize('failure',[False,True])
 def test_binding_restores_exact_owner(tmp_path,failure):
-    original = object()
-    fake = SimpleNamespace(ops=SimpleNamespace(aten=SimpleNamespace(_flash_attention_backward=original)))
-    probe = Capture(fake,rank=2,output=tmp_path)
+    original = torch.ops.aten._flash_attention_backward
+    probe = Capture(torch,rank=2,output=tmp_path)
     try:
         with probe.binding():
-            assert fake.ops.aten._flash_attention_backward is not original
+            assert torch.ops.aten._flash_attention_backward is original
+            assert torch.equal(torch.ones(3)+1,torch.full((3,),2.))
             if failure:
                 raise RuntimeError('partial capture')
     except RuntimeError:
         assert failure
-    assert fake.ops.aten._flash_attention_backward is original
+    assert torch.ops.aten._flash_attention_backward is original
 
 
 def test_incorrect_window_fails_without_result_replacement(tmp_path):

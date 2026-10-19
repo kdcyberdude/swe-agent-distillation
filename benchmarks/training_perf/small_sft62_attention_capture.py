@@ -2,8 +2,10 @@
 from contextlib import contextmanager
 import hashlib
 import json
+from types import SimpleNamespace
 
 import small_sft_residual_rms_capture as rms
+from small_sft_flash_repeat import Observer
 
 
 def digest(torch, value):
@@ -56,16 +58,11 @@ class Capture:
 
     @contextmanager
     def binding(self):
-        original = self.torch.ops.aten._flash_attention_backward
-        def observed(*args, **kwargs):
-            return self.call(original, *args, **kwargs)
-        self.torch.ops.aten._flash_attention_backward = observed
-        try:
+        original = self.torch.ops.aten._flash_attention_backward.default
+        probe = SimpleNamespace(call=lambda *args, **kwargs:self.call(original, *args, **kwargs))
+        # Keep the OpOverloadPacket intact: autograd itself accesses .default.
+        with Observer(original, probe):
             yield
-        finally:
-            if self.torch.ops.aten._flash_attention_backward is not observed:
-                raise RuntimeError('Attention observer ownership changed')
-            self.torch.ops.aten._flash_attention_backward = original
 
     def close(self):
         from safetensors.torch import save_file

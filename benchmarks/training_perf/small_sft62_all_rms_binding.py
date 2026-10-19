@@ -10,7 +10,7 @@ def source():
     if text.count(before) != 1:
         raise ValueError('Original rank-selection seam changed')
     changed = text.replace(before,after)
-    if changed.replace(after,before) != text:
+    if changed.replace(after,before,1) != text:
         raise ValueError('Original rank-selection inverse failed')
     return changed
 
