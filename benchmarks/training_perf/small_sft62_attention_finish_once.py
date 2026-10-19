@@ -10,19 +10,19 @@ import small_sft62_qualify_once as qualification
 
 
 if __name__ == '__main__':
-    path = shared.OUTPUT/'attention_finish_once_v1.json'
+    path = shared.OUTPUT/'attention_finish_once_v2.json'
     deadline = time.monotonic()+10800
     state = dict(pid=os.getpid(),phase='waiting_CPU_observer',
                  started_utc=datetime.now(timezone.utc).isoformat())
     shared.write(path,state)
     try:
-        cpu = shared.QUEUE/'jobs/small-sft62-actual-attention-observer-CPU-20261019-v1'
+        cpu = shared.QUEUE/'jobs/small-sft62-actual-attention-observer-CPU-20261019-v2'
         receipt = shared.wait_receipt(cpu,deadline)
         if receipt.get('exit_code') != 0 or not shared.read(cpu/'worker/result.json')['passed']:
             raise ValueError('Actual CPU observer gate failed; stop without CUDA')
         state['phase'] = 'capture'
         shared.write(path,state)
-        capture = qualification.enqueue('attention_capture_manifest_v1.json',
+        capture = qualification.enqueue('attention_capture_manifest_v2.json',
             [cpu/'receipt.json',cpu/'worker/result.json',cpu/'worker/pytest.xml'])
         receipt = shared.wait_receipt(capture,deadline)
         if receipt.get('exit_code') != 0 or not shared.read(capture/'worker/result.json')['passed']:
@@ -35,7 +35,7 @@ if __name__ == '__main__':
         for rank in (0,2):
             inputs += [capture/f'worker/native/rank{rank}.attention-capture.json',
                        capture/f'worker/native/rank{rank}.local33.safetensors']
-        manifest = shared.OUTPUT/'attention_probe_inputs_v1.json'
+        manifest = shared.OUTPUT/'attention_probe_inputs_v2.json'
         hashes = {}
         for item in inputs:
             with item.open('rb') as handle:
@@ -43,7 +43,7 @@ if __name__ == '__main__':
         shared.write(manifest,dict(files_sha256=hashes,model_binaries=False))
         state['phase'] = 'actual_VJP_screen'
         shared.write(path,state)
-        probe = qualification.enqueue('attention_probe_manifest_v1.json',
+        probe = qualification.enqueue('attention_probe_manifest_v2.json',
             [manifest,reference/'receipt.json',reference/'worker/result.json',*inputs])
         receipt = shared.wait_receipt(probe,deadline)
         state.update(phase='terminal',receipt=receipt,

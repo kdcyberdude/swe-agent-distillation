@@ -1,11 +1,13 @@
 """Observer ownership, immutable numerical storage, and unchanged native results."""
 import json
+import hashlib
 from types import SimpleNamespace
 
 import pytest
 import torch
 
 from small_sft62_attention_capture import Capture
+from small_sft62_attention_run import validate_extension
 
 
 def inputs():
@@ -59,3 +61,18 @@ def test_incorrect_window_fails_without_result_replacement(tmp_path):
         probe.call(lambda *args,**kwargs:args[1:4], *inputs(),
                    scale=1.,window_size_left=512,window_size_right=0)
     assert not probe.values
+
+
+def test_extension_file_build_proof_before_cuda(tmp_path):
+    with pytest.raises(ValueError,match='not its build directory'):
+        validate_extension(tmp_path)
+    library = tmp_path/'example.so'
+    library.write_bytes(b'CPU-only test fixture, never imported')
+    proof = dict(passed=True,extension=str(library),
+                 extension_sha256=hashlib.sha256(library.read_bytes()).hexdigest())
+    (tmp_path/'result.json').write_text(json.dumps(proof))
+    validate_extension(library)
+    library.write_bytes(b'changed')
+    with pytest.raises(ValueError,match='build/hash proof'):
+        validate_extension(library)
+    assert not torch.cuda.is_initialized()

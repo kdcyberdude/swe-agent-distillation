@@ -9,6 +9,16 @@ import sys
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parents[1]
 
+
+def validate_extension(path):
+    if not path.is_file() or path.suffix != '.so':
+        raise ValueError('Compiled extension file required, not its build directory')
+    proof = json.loads((path.parent/'result.json').read_text())
+    if (not proof['passed'] or Path(proof['extension']) != path
+            or hashlib.sha256(path.read_bytes()).hexdigest() != proof['extension_sha256']):
+        raise ValueError('Original successful CPU extension build/hash proof required')
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output',type=Path,required=True)
@@ -16,6 +26,7 @@ if __name__ == '__main__':
     p.add_argument('--CPU-job',type=Path,required=True)
     a = p.parse_args()
     a.output.mkdir(parents=True,exist_ok=False)
+    validate_extension(a.extension)
     receipt = json.loads((a.CPU_job/'receipt.json').read_text())
     if receipt.get('exit_code') != 0 or not json.loads((a.CPU_job/'worker/result.json').read_text())['passed']:
         raise ValueError('Actual CPU observer proof required before CUDA')
