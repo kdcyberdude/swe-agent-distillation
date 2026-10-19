@@ -25,3 +25,12 @@ outside the repository before launching a job. That failure is retained as
 `failed_local_pin_*`. Repository source mirrors are now pinned, with explicit
 runtime-file hash verification before construction/launch. No pin check is
 removed. The corrected CPU503 job is admitted through the shared queue.
+
+CPU503 exits0 after100.26seconds. Seed construction takes72.77seconds
+and retains18.31GiB in256pack/index files from128archives. All129archive
+identities are recorded; the one pack-free task keeps original native extraction.
+Actual preload takes24.73seconds within the original45second limit. Both
+private async forks reproduce original baseline trees and all16stages complete
+with restoration and noTorch/CUDA. See[closed_audit.json](closed_audit.json).
+The retention-copy recovery receipt records one partial runtime-copy move back
+to Alex; only fork setup.log/result.json files are retained in Git.
