@@ -1,5 +1,13 @@
 # E2B QAT: concurrent official ADK inference
 
+Admission remains blocked at2026-10-19,11:38UTC: `/alex` has52.71GiB free
+against the unchanged64GiB startup guard. The approved226-cache cleanup is
+complete. The queue is idle, all693GPU-manifest and33prepared-source pins
+validate, and the732-pin independent closure is prepared. The persistent
+system-disk runtime is uncreated and unqueued pending the existing explicit
+[placement exception](preparation/scratch_placement_v423/README.md) to the root
+AGENTS.md `/alex` rule. No additional deletion or guard reduction is authorized.
+
 The [closed-run window analysis](preparation/window_frontier_v426/README.md)
 finds no verified >50%burst in V312. All twelve aligned10second upper bounds
 are below42.27%. Its strongest5second window by lower bound measures44.00–46.64%, with85,892
