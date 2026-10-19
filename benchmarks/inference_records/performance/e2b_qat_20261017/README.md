@@ -1,16 +1,35 @@
 # E2B QAT: concurrent official ADK inference
 
-The [private snapshot cache](preparation/snapshot_copy_v496/README.md) passes
-the three-input native/cached/native environment gate at3.521× geometric
-extraction ratio. [Full CPU499 admission](preparation/snapshot_cache_full_v499/README.md)
-also passes all129canonical inputs and258private environments as servingUID0/
-GID0, preserving initial files/metadata, native baseline trees and mutation
-isolation. The21.13GiB cache contains native input bytes only. The
-[frozen preload witness](preparation/snapshot_cached_v500/README.md) passes with
-two actual private-copy hits and a85.183second readiness upper bound. Its831pin
-serving screen is running; live official actors use the admitted cache. There
-is no new cache-serving performance or quality claim before terminal closure. Best audited
-short MFU remains36.45–36.51%; sustained>50% and zero-loss task quality stay open.
+The [immutable Git pack-sharing screen](preparation/shared_git_loaded_v504/RESULTS.md)
+sets the audited short best at39.9736–40.2769% useful MFU over120seconds,
+with77,758.93uncached prefill/15,196.55sampled output tokens/s,2,702.48W,
+324.30kJ and1,683.34/553.63GB/s DRAM read/write. CPU505/506 verifies779pins,
+21hardware artifacts,1,648attempts and all256unchanged seed files. No measured
+context/task errors occur. Host use averages24.52/26cores with5.40%some-I/O
+pressure. This is not sustained600second/all-ten-minute>50% or task-quality
+qualification; dynamic trajectories do not establish a causal speedup.
+
+The [combined cache/pack CPU gate](preparation/shared_git_cached_PAX_v511/README.md)
+tests removing decompression while retaining the write reduction. Seven
+regressions pass, including fractional-mtime/mode/hardlink preservation with
+an explicit GNU-format negative control. The default-format draft is withdrawn
+before launch; a missing frozen bootstrap dependency is preserved and fixed.
+The actual servingUID0 native/candidate/native metadata/Git/isolation comparison
+is the current gate. No combined GPU or quality result is promoted. Prior entries
+below retain their original experiment-state receipts; consult the queue for
+current owners and dispatch state.
+
+The [private snapshot-cache serving screen](preparation/snapshot_cached_v500/RESULTS.md)
+closes at33.75–33.87% useful MFU with zero measured context/task failures.
+Independent CPU closure verifies all831source pins,21hardware artifacts and
+all-six work totals, retaining1,464attempts/2,928snapshots. All1,091completed
+first extractions use private cache copies, including166fully contained in
+measurement; none falls back. Nevertheless, measured extraction median remains
+7.35seconds and host some-I/O pressure57.81%. The isolated3.521× CPU extraction
+ratio does not carry into a serving-performance improvement. This candidate is
+retained without promotion. The [shared-Git screen](preparation/shared_git_loaded_v504/RESULTS.md)
+is the best audited short result at39.97–40.28% useful MFU. Sustained>50%, useful
+full32K occupancy and zero-loss task quality remain unverified.
 
 The [loaded setup-stage diagnostic](preparation/loaded_setup_profile_v484/README.md)
 closes with exit0 after825.07seconds, using the same model/actor workload after
