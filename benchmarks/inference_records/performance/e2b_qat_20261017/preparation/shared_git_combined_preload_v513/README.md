@@ -1,0 +1,7 @@
+# Actual frozen combined-cache preload gate
+
+CPU513 tests the actual source-pinned serving bootstrap after CPU512 passes all129 original input controls. It invokes the new frozen `fork_worker.preload`, including complete snapshot-cache/Git-seed/native-pip validation, then two real private asynchronous setup forks. The unchanged witness checks all16 setup stages, original native baseline trees, source/seed headers, observer restoration, single-threaded parent and no Torch/CUDA initialization as serving UID0/GID0.
+
+Cold complete validation took136.19seconds in CPU512. Readiness is therefore declared180seconds upfront, with240seconds for the CPU Docker operation and300seconds/2CPUs/7GiB for the queue job. `controller_derivation_180.json` proves the future serving controller changes only the operational ready wait from45 to180seconds; the earlier120second draft is retained unexecuted. Input verification is included in the timed readiness bound. Campaign/task clocks and the1800second GPU outer bound, startup64GiB/runtime16GiB disk guards, original model/context/actor settings and quality gates remain unchanged.
+
+`source_derivation.json` proves the fork-worker and benchmark changes against qualified V504: install the combined private cache plus a read-only cache mount and provenance header. All other source files are identical or unchanged previously qualified dependencies. This CPU gate alone establishes no serving MFU, loaded speedup, task quality or sustained50% result.

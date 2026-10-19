@@ -1,0 +1,9 @@
+# Full-cohort combined snapshot and Git gate
+
+CPU512 passes all129 canonical input environments as serving UID0/GID0 in783.72seconds with2CPUs/7GiB queue RAM. It reuses the original CPU499 native controls; it does not replace them with candidate controls or rerun unchanged native setups. The two new worktree-filter regressions pass. The earlier seven proxy/PAX regressions and nine representative native/candidate/native setups remain qualified and source pinned.
+
+All129 preserve initial worktree paths, bytes, modes, ownership, symlinks, archive file timestamps including fractional precision, internal hardlinks, and the retained original full-native Git baseline trees. Private mutable inodes, clean Git status, Git integrity and isolated writes/chmods pass. The complete snapshot cache and all256 immutable Git seed files are reverified after the cohort. All128 archives with root Git packs use the private pack-free cached copy; canonical#16 `httpx_3672` uses unchanged native extraction. Original extractor aliases are restored.
+
+`cohort.json`, `closed_audit.json`, native control identities, exact129 initial metadata inventories and129 per-case results are retained. `metadata_retention.json` pins the original Alex files and copied bytes. Workspaces and caches remain on Alex. The job uses no model, actor, grader or GPU and establishes no loaded inference speedup or task-quality result.
+
+Complete cold immutable-input validation took136.19seconds. The following actual frozen preload gate therefore declares180seconds for readiness,240seconds for its Docker operation and300seconds for the CPU queue job. No validation is skipped. The GPU outer bound, native campaign/task clocks,64GiB startup/16GiB runtime disk guards,32K ceiling, numerical and zero-loss quality gates remain unchanged.
