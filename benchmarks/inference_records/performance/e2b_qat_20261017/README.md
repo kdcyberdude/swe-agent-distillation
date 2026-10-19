@@ -23,17 +23,26 @@ above passes the original short-screen gate. The [pinned reduction-source check]
 finds atomic reduction already default-disabled and FP32 reduction preserved;
 no precision flag is changed or quality result inferred.
 
-The [combined cache/pack CPU gate](preparation/shared_git_cached_PAX_v511/README.md)
-passes seven regressions and all nine servingUID0 native/candidate/native
-setups, including initial ownership/fractional-mtime/hardlink equality and
-native Git/private-inode/mutation/seed checks. Standalone total setup falls
-24–39%, CPU time28–53% and writes54–79%; timing includes metadata observation.
-Complete immutable-input validation costs91.27seconds upfront. The withdrawn
-default-format draft and missing-bootstrap failure remain preserved. Full-cohort
-transform and complete frozen-preload checks remain before combined GPU
-admission; no combined serving or task-quality result is promoted. Prior entries
-below retain their original experiment-state receipts; consult the queue for
-current owners and dispatch state.
+The [combined P16384 cache screen](preparation/shared_git_combined_P16384_loaded_v520/RESULTS.md)
+closes at 42.8788–43.4538% useful MFU, below the native control. Independent CPU523
+verifies 877 source pins, 21 hardware artifacts, all-six work totals, all 129 unchanged
+cache inputs and 256 unchanged Git seed files. All 1,681 attempts and 3,362 snapshots
+are retained, including 40,018 byte-verified Git evidence files. No campaign or measured
+context/task errors occur. The cache remains unpromoted. Standalone CPU setup savings
+do not establish loaded inference gains; different query histories and higher observed
+some-I/O pressure prevent assigning a single cause to the lower result.
+
+The [native hybrid-capacity source check](preparation/native_hybrid_capacity_v525/RESULTS.md)
+executes six exact installed methods without Torch or a GPU. In PP1/async/V2, the
+worst-case sliding reservation already reaches the context cap at a 16K batch-token
+budget. The [native P32768 candidate](preparation/native_prefill32768_v527/README.md)
+therefore tests one larger scheduling budget with all 34 executable/helper files,
+original native bootstrap, model, task, sampling, context, numerical and quality guards
+unchanged. The source result does not establish GPU memory headroom or a speedup;
+workspace memory can still grow. The bounded screen uses 480 seconds warmup and 120
+seconds measurement within 1,800 seconds on exclusive GPUs 0–5. No new GPU result,
+sustained >50%, full32K occupancy or quality qualification is claimed here. Earlier
+entries retain their original state receipts; consult the queue for current owners.
 
 The [private snapshot-cache serving screen](preparation/snapshot_cached_v500/RESULTS.md)
 closes at33.75–33.87% useful MFU with zero measured context/task failures.
