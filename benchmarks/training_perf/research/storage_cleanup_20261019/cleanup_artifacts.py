@@ -65,7 +65,7 @@ def plan():
         p = Path(row['path'])
         assert any(p != root and p.is_relative_to(root) for root in roots)
         assert not any(p == keep or keep.is_relative_to(p) for keep in protected)
-    disk = shutil.disk_usage('/alex')
+    disk = shutil.disk_usage(ARTIFACTS)
     result = dict(user_authorized=True, authorization='2026-10-19 user requests obsolete Gemma/SWE '
         'logs/artifacts/runs/checkpoints/states cleanup across sessions; user explicitly keeps current model/dataset inputs.',
         code_commit=subprocess.check_output(['git','rev-parse','HEAD'],cwd=ROOT,text=True).strip(),
@@ -113,11 +113,11 @@ def execute(manifest_path, result_dir):
             if completed % 50 == 0:
                 print(json.dumps(dict(completed=completed,total=len(manifest['candidates']),
                     elapsed_seconds=round(time.monotonic()-started,1),
-                    free_GiB=round(shutil.disk_usage('/alex').free/2**30,2))),flush=True)
+                    free_GiB=round(shutil.disk_usage(ARTIFACTS).free/2**30,2))),flush=True)
     for row in manifest['protected']:
         if not row['mutable']:
             assert identity(Path(row['path'])) == {k:row[k] for k in ('device','inode','mode')}, row['path']
-    disk = shutil.disk_usage('/alex')
+    disk = shutil.disk_usage(ARTIFACTS)
     result = dict(finished_utc=datetime.now(timezone.utc).isoformat(),completed=completed,
         planned=len(manifest['candidates']),errors=errors,protected_inodes_preserved=True,
         elapsed_seconds=time.monotonic()-started,after_disk=dict(total=disk.total,used=disk.used,free=disk.free),
