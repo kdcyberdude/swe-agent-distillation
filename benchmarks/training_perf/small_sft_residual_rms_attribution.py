@@ -50,7 +50,7 @@ def attach_outputs(norms,allocations):
         norm = threads[key][at]
         if row['cpu_end']<=norm['cpu_end'] and row['sizes'][0]==norm['sizes'][0]:
             assert row['inputs'][0]==norm['inputs'][0]
-            children[key,norm['op']].append(row)
+            children[row['pid'],row['tid'],norm['op']].append(row)
     for row in norms:
         candidates = outermost(children[row['pid'],row['tid'],row['op']])
         assert len(candidates)==1,('Expected one original output allocation',row['op'],len(candidates))

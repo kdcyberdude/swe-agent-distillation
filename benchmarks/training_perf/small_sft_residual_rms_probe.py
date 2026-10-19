@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import statistics
 import time
+from uuid import UUID
 
 import small_sft_residual_rms as fused
 import small_sft_rmsnorm as native
@@ -15,9 +16,16 @@ UUIDS = {0:'GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4',
          2:'GPU-ef79a5da-b848-4f9d-0757-fef2c475b445'}
 
 
+def device_uuid(value):
+    return 'GPU-'+str(UUID(str(value).removeprefix('GPU-')))
+
+
 def screen(torch,device):
     torch.cuda.set_device(device)
-    assert str(torch.cuda.get_device_properties(device).uuid)==UUIDS[device]
+    raw_uuid = str(torch.cuda.get_device_properties(device).uuid)
+    print(json.dumps(dict(device=device,raw_uuid=raw_uuid)),flush=True)
+    actual_uuid = device_uuid(raw_uuid)
+    assert actual_uuid==UUIDS[device],(device,raw_uuid,actual_uuid,UUIDS[device])
     torch.cuda.set_per_process_memory_fraction(8*2**30/torch.cuda.get_device_properties(device).total_memory,device)
     torch.manual_seed(902+device)
     torch.cuda.reset_peak_memory_stats(device)
@@ -117,7 +125,7 @@ def screen(torch,device):
     allocation = torch.cuda.memory_stats(device)
     assert peak<8*2**30 and allocation['num_ooms']==allocation['num_alloc_retries']==0
     conditional = 210*timings['post_forward']['conservative_gain_ms']+70*timings['pre_backward']['conservative_gain_ms']
-    return dict(device=device,uuid=UUIDS[device],checks=checks,timing=timings,reserved_peak_bytes=peak,
+    return dict(device=device,uuid=actual_uuid,raw_uuid=raw_uuid,checks=checks,timing=timings,reserved_peak_bytes=peak,
         conditional_210post_70pre_gain_ms=conditional,
         eligible_for_actual_input_screen=conditional>37.289 and all(v['conservative_gain_ms']>0 for v in timings.values()),
         scope='Synthetic represented BF16 inputs at natural row counts, plus zero/outlier cases. Native-byte equality and sampled FP64 reference; no actual activation/weight, model, quality, critical-path or MFU proof. 210post/70pre is a nominal full-update scenario; actual rematerialization and branch counts must be verified before integration. Timing includes original add and preserves BF16 stores.')
