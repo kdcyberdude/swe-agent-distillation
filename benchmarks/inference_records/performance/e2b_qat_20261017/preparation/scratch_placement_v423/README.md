@@ -43,3 +43,15 @@ quality qualification. The full functional comparison is inconclusive and the
 >50%MFU/zero-loss goal remains unachieved. After any approval, materialization,
 queue admission and independent metric closure must verify the actual paths
 and retained bytes. There is no automatic cleanup or promotion.
+
+The success-only [independent closure](closure_job_v424.json) is now prepared
+and unqueued. Exact inverse proofs preserve the prior whole-window and per-GPU
+audits. Added checks verify the actual runtime filesystem, unchanged disk-guard
+source and a complete byte-verified copy of every hardware-manifest artifact
+to `/alex`. The six [CPU fixture cases](hardware_copy_CPU_v424.json) execute the
+actual derived archive helper: full copy/index/private-inode/source-isolation
+checks pass, while missing, corrupted, out-of-scope, symlink and preexisting
+destinations reject before writes. All fixtures remain on `/alex`. An initial
+relative/absolute source-pin binding error is retained; the corrected closure
+binds732pins. These CPU gates establish no actual runtime archive, GPU result,
+quality or sustained MFU qualification.
