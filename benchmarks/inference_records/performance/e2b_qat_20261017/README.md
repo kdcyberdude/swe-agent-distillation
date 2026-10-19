@@ -1,5 +1,78 @@
 # E2B QAT: concurrent official ADK inference
 
+The [native draw reconstruction](preparation/sampling_replay_v469/README.md)
+reproduces20/20captured first-divergent tokens across10native cases using the
+same prefix, position, seed and one-hot proposal. CPU470 exits0 in2.05seconds
+after six PRNG regressions, including three official integer known answers.
+In case0, a0.125raw BF16 logit change flips the winner under the same draw.
+This supports upstream-logit sensitivity; it is not a bitwise GPU sampler
+proof, kernel attribution or quality-loss verdict. All23pins, original phase
+metadata, receipts and inputs are verified/retained. The shared-model graph
+comparison remains unqueued: Alex has19.89GiB free at15:18UTC, below its
+unchanged20GiBguard. Best short useful MFU remains36.45–36.51%; sustained>50%
+and zero-loss task quality remain unverified.
+
+The [native sampling audit](preparation/native_sampling_v460/README.md) closes
+two fresh native engines and independently verifies240replies and200source
+pins. Active GPU/CPU parameters agree with seed42, temperature0.2/top-p0.95,
+and sampled IDs agree with client histories. All454matched-prefix target-logit
+rows differ, including the last prompt row before the first stochastic draw
+(normalized RMS1.48%). This moves the investigation before sampling but does
+not identify a kernel or prove identical cached K/V bytes. No quality or
+performance result is promoted. The prepared
+[shared-model graph comparison](preparation/shared_KV_graphs_v466/README.md)
+passes10CPU tests and a pinned-image installer check; GPU admission awaits
+the unchanged20GiB Alex guard (19.92GiB free at15:05UTC).
+
+The [small-batch q5 investigation](preparation/query5_small_batch_v451/README.md)
+finds the retained split2 path1.41x faster at24near32Kcontexts; M32 regresses.
+Independent CPU454 verifies9.83million output values against fresh original
+FP64 rows and rederives all operation timings. The static full-graph model
+pair456/457 then passes each engine's repeat checks, but independent CPU458
+rejects across-engine output parity: only3/72post-primer requests match, despite
+all240reply/ledger and physical-page checks passing. Raw generation/target
+ratios1.097/1.191 remain unqualified. Separate native449/456 controls also differ
+on21/24requests; the sampling audit above finds target-logit differences before
+the first draw despite matching actual sampling parameters. No serving policy
+or quality gate is promoted. All failures and source
+snapshots remain retained; the best short ADK MFU stays36.45–36.51%, with
+sustained>50% and zero-loss quality unproven.
+
+The [native MTP4 phase investigation](preparation/mtp_phase_v442/README.md)
+now closes a primed24-private-context near32K diagnostic: GPU449 exits0 after
+219.00seconds; independent CPU450 verifies74pins and all120responses in2.04seconds.
+All three control/profile/control token arrays match, with disjoint physical
+full-prefix page sets. On37 full-batch decode frames, target/proposer/head-verifier
+main-stream shares are73.77/21.14/4.96%; full target and fused full draft CUDA
+graphs are already active. These spans include submission gaps and are not
+removable time or useful MFU. The64-context capacity failure and unprimed
+23/24 native-repeat mismatch remain retained and rejected. No serving policy,
+quality margin, throughput, power or bandwidth result changes. The best short
+ADK MFU remains36.45–36.51%; sustained>50% and zero-loss quality stay open.
+
+The [near32K attention counter investigation](preparation/attention_counters_v436/README.md)
+closes14operation cases/16kernels with23.33million saved output values checked
+against original FP64 references. Native q1 reaches about96% DRAM throughput on
+both cards; current5090 M32 q5 at80contexts reaches92%. M32 lowers L2 requests
+while DRAM reads already approach one ideal KV scan. The4090/80-context regression
+remains, so current guards stay. The [exact native MTP source review](preparation/mtp_depth_source_v441/README.md)
+finds fused multi-step drafting already selected by the Gemma4 source condition;
+actual proposer/target phase costs should precede deeper-draft work. No serving
+setting, accuracy margin or useful-MFU result changes. The best short screen
+remains36.45–36.51%; sustained>50% and zero-loss quality remain unqualified.
+
+The [native projection counter investigation](preparation/marlin_counters_v429/README.md)
+now closes24operation cases and66kernels across5090/4090, with unchanged QAT/BF16/
+FP32 arithmetic and independently rederived original FP64 gates. Large8192-row
+5090 projections show81.28–97.32% tensor activity and4.48–10.12% DRAM throughput;
+Ada's architecture-dependent41.15–47.64% tensor activity is not a comparable
+MFU or removable-time fraction. This weakens a DRAM-only projection bottleneck
+hypothesis without establishing a hardware ceiling. Original GPU430 CSV-reader
+and CPU431/432 closure failures remain retained; CPU433/435 pass and GPU434
+closes cleanly. No new serving policy, throughput, power, quality or sustained
+MFU result follows. The best short ADK result remains36.45–36.51%, and the
+pending one-run scratch-placement exception still blocks the prepared host screen.
+
 Admission remains blocked at2026-10-19,11:38UTC: `/alex` has52.71GiB free
 against the unchanged64GiB startup guard. The approved226-cache cleanup is
 complete. The queue is idle, all693GPU-manifest and33prepared-source pins

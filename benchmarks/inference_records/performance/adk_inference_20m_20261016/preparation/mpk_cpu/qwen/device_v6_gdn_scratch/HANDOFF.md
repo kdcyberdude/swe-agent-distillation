@@ -1,0 +1,7 @@
+# GDN shared-scratch candidate
+
+Source-only candidate moves all 28,736B of sealed v3 transient state/Q/K/V/output/decay/beta arrays into 16-aligned caller-provided per-CTA extern-shared scratch. FP32 state and compile-time scratch capacity are asserted. Three standard-library checks verify contiguous non-overlapping offsets and that reversing the exact memory/signature substitutions reproduces sealed v3 source, including every floating expression and barrier.
+
+Compilation is pending primary approval. Standalone harness capacity98304 is a compile fixture; integration must provide the actual MPK compile-time capacity and scratch base, preserve all-thread callback scheduling and sequential scratch reuse, then measure full generated-worker static plus dynamic shared use. No runtime allocation is reduced here. No native input, GPU numerical result, scheduler registration or persistent decoding claim exists.
+
+Approved sequential SM89/SM120 CPU object builds both passed (1.103s/1.022s). Actual compiler resources: 40 registers, one barrier, zero stack/spills, no static shared allocation; sealed v3 used48 registers and28,736B static shared. Runtime scratch demand remains28,736B per CTA. This removes cross-task resident static burden but is not a full-worker resource or GPU correctness qualification. Exact source/dependency/command/object hashes are retained in compile_v1.json and handoff.json.

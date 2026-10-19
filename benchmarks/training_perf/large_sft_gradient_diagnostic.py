@@ -144,8 +144,10 @@ def render_local_gradients(source):
 
 def validate_plan(plan):
     import large_sft_run as base
-    allowed=('joined_pack','fused_fw_native_bw','native_fw_joined_bw')
+    allowed=('joined_pack','fused_fw_native_bw','native_fw_joined_bw','dual_flash','native_pack','local_dual_native')
     if (plan['mode']!='warmup_diagnostic' or plan['attention'] not in allowed
+        or not isinstance(plan['root_admission'].get('attempt_id'),str)
+        or not plan['root_admission']['attempt_id']
         or plan['updates']!=1 or plan['measured_updates']!=0
         or plan['capture_local_gradients'] is not True
         or plan['diagnostic_capture_layers']!=list(LAYERS)
@@ -180,7 +182,10 @@ def rank_main(plan, output):
                     plan['source_sha256'],plan['diagnostic_maximum_bytes'])
     names={'joined_pack':'large_sft_joined_pack_attention.py',
            'fused_fw_native_bw':'large_sft_fused_fw_native_bw_attention.py',
-           'native_fw_joined_bw':'large_sft_native_fw_joined_bw_attention.py'}
+           'native_fw_joined_bw':'large_sft_native_fw_joined_bw_attention.py',
+           'dual_flash':'large_sft_dual_flash_attention.py',
+           'native_pack':'large_sft_native_pack_attention.py',
+           'local_dual_native':'large_sft_local_dual_native_attention.py'}
     provider=base.load(Path(__file__).parent/names[plan['attention']],'diagnostic_actual_provider')
     binding=private_function(render_binding(inspect.getsource(native.attention_binding)),
                              {**native.__dict__,'_diagnostic':capture},'attention_binding',str(__file__)+':binding')

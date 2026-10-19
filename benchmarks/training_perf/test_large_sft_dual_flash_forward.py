@@ -13,7 +13,7 @@ def test_tiled_mask_exact_causal_window_and_partial_tail(length,window):
     starts={0,32,64,992,1024,1056,(length-1)//32*32}
     for start in sorted(s for s in starts if s<length):
         tiles=prototype.key_tiles(length,start,window)
-        columns=[k for tile in tiles for k in range(tile,tile+prototype.BLOCK_N) if k<length]
+        columns=[k for tile in tiles for k in range(tile,tile+prototype.block_n(window)) if k<length]
         assert len(columns)==len(set(columns))
         for query in {start,min(start+prototype.BLOCK_M,length)-1}:
             actual=[k for k in columns if prototype.allowed(query,k,length,window)]
@@ -71,7 +71,7 @@ def test_forward_dispatch_strides_gqa_and_fixed_launch(monkeypatch,dimension,kv,
     assert args[:4]==(q,k,v,result) and args[4]==length
     assert args[5:8]==q.stride()[1:] and args[8:11]==k.stride()[1:]
     assert args[11:14]==v.stride()[1:] and args[14:17]==result.stride()[1:]
-    assert kwargs==dict(D=dimension,G=groups,W=0 if window is None else window,M=32,N=64,
+    assert kwargs==dict(D=dimension,G=groups,W=0 if window is None else window,M=32,N=32 if window is None else 64,
                        num_warps=8,num_stages=1,enable_fp_fusion=False,enable_reflect_ftz=False)
     assert setting.fill_uninitialized_memory is True
     assert core.forward_only and not core.numerical_qualified and not core.architecture_compile_verified

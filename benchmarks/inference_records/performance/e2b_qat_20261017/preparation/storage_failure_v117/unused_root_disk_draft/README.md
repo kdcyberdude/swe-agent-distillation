@@ -1,0 +1,1 @@
+Emergency root-disk runner draft was prepared while /alex was unavailable. Its CPU test result was not verified before the external restart. No root-disk exception was requested and no fallback inference ran. /alex recovered; these unneeded draft modules were removed from maintained sources. Historical source only, not an approved or validated runtime.

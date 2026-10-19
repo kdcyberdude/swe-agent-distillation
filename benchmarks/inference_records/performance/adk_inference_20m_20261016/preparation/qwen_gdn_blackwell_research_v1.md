@@ -1,0 +1,13 @@
+# Native Qwen GDN investigation
+
+This is a hypothesis audit, not a validated fix. Original FP8 weights, BF16 activations/KV, FP32 SSM, xhigh, MTP4 and all quality gates remain binding.
+
+The upstream [FLA issue945](https://github.com/fla-org/flash-linear-attention/issues/945) reports incorrect/nonrepeatable forward state results on B300/SM103 with some four-warp configurations under Triton3.6/3.7. Its common-input tests distinguish the state kernel from surrounding projections and convolution. These are different hardware/software versions from this workstation.
+
+[FLA PR953](https://github.com/fla-org/flash-linear-attention/pull/953), merged20June2026, restricts the native forward-state kernel to two warps on Blackwell. A later [PR1229](https://github.com/fla-org/flash-linear-attention/pull/1229) restricts a separate output kernel to at most four warps. Neither merge proves that our installed vendor copy includes the correction or that either report explains our observed difference.
+
+The exact serving image vendors `vllm/third_party/flash_linear_attention/ops/chunk_delta_h.py`, SHA256 `1b3ad391f939d9443c6b7adb19e57fe381bd5dccea064e8417a4f85b0e713b26`. Its state-kernel autotune space still contains twelve configurations: warps2/4, stages2/3/4, BV32/64. The source is retained alongside this note. The local probe uses Triton3.7.1 and SM89/SM120. The official [3.7.1 release](https://github.com/triton-lang/triton/releases/tag/v3.7.1) lists two regression fixes; that list alone cannot establish this kernel is fixed or broken.
+
+Next verification: use all-block captured common inputs/states to locate the first actual native difference; replay the implicated represented-input operation with original and restricted launch configurations and unchanged FP64 thresholds. An isolated, CPU-tested worker can restrict the existing state-kernel space to two warps only onSM120, with source identity checked and actual selected configs reported. It is unadmitted and unqualified. SM89 configs/cache and original math/precision remain unchanged. Fresh-engine API identity, complete functional coverage and final600-second matched measurements are still required before promotion. This work is a native correctness prerequisite, not a Mirage or persistent-megakernel result.
+
+Subsequent local evidence: the all-GDN native pair has no differing output for matching full inputs/used state in144calls. Its first changed projection is layer47 QKV input; the next GDN block48 already receives differing inputs. The proposed warp guard remains unadmitted. These data do not support applying that upstream workaround as this machine's fix. A two-fresh-engine eager control is the cheaper next missing discriminator.

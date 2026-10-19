@@ -37,9 +37,13 @@ def test_evidence_is_exact_and_excludes_credentials_workspaces_and_verifier_patc
     session = episode / "sessions/conversation.jsonl"
     session.parent.mkdir()
     session.write_text('{"response": "preserve this"}\n')
+    for name in ('provider_calls.jsonl', 'model_route.jsonl', 'compaction_monitor.jsonl'):
+        (episode / name).write_text('{"fixture": "inference usage and routing"}\n')
     destination = retention.retain_episode(episode)
     assert (destination / "trajectory.json").read_bytes() == (episode / "trajectory.json").read_bytes()
     assert (destination / "sessions/conversation.jsonl").read_bytes() == session.read_bytes()
+    for name in ('provider_calls.jsonl', 'model_route.jsonl', 'compaction_monitor.jsonl'):
+        assert (destination / name).read_bytes() == (episode / name).read_bytes()
     assert not (destination / "auth.json").exists()
     assert not (destination / "workspace").exists()
     assert not (destination / "verification_patches").exists()

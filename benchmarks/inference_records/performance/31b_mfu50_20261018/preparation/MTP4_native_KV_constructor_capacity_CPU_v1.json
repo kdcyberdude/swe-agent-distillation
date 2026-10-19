@@ -1,0 +1,71 @@
+{
+  "CPU_only": true,
+  "GPU_devices": 0,
+  "model_tensors": 0,
+  "configs": [
+    {
+      "engine_capacity": 2048,
+      "max_num_seqs": 6,
+      "max_concurrent_batches": 7,
+      "max_in_flight_tokens": 14336,
+      "local_max_admission_blocks": 961,
+      "local_admission_bytes": 251920384,
+      "full_admission_bytes": 268435456,
+      "steady_local_bytes": 17039360,
+      "local_page_bytes": 262144,
+      "full_page_bytes": 131072
+    },
+    {
+      "engine_capacity": 1024,
+      "max_num_seqs": 6,
+      "max_concurrent_batches": 7,
+      "max_in_flight_tokens": 7168,
+      "local_max_admission_blocks": 513,
+      "local_admission_bytes": 134479872,
+      "full_admission_bytes": 268435456,
+      "steady_local_bytes": 17039360,
+      "local_page_bytes": 262144,
+      "full_page_bytes": 131072
+    },
+    {
+      "engine_capacity": 1024,
+      "max_num_seqs": 12,
+      "max_concurrent_batches": 7,
+      "max_in_flight_tokens": 7168,
+      "local_max_admission_blocks": 513,
+      "local_admission_bytes": 134479872,
+      "full_admission_bytes": 268435456,
+      "steady_local_bytes": 17039360,
+      "local_page_bytes": 262144,
+      "full_page_bytes": 131072
+    },
+    {
+      "engine_capacity": 1024,
+      "max_num_seqs": 24,
+      "max_concurrent_batches": 7,
+      "max_in_flight_tokens": 7168,
+      "local_max_admission_blocks": 513,
+      "local_admission_bytes": 134479872,
+      "full_admission_bytes": 268435456,
+      "steady_local_bytes": 17039360,
+      "local_page_bytes": 262144,
+      "full_page_bytes": 131072
+    }
+  ],
+  "AsyncScheduler_source": "class AsyncScheduler(Scheduler):\n    def __init__(self, *args, **kwargs) -> None:\n        super().__init__(*args, **kwargs)\n        # reusable read-only placeholder list for speculative decoding.\n        self._spec_token_placeholders: list[int] = [-1] * self.num_spec_tokens\n        self.pp_size = self.parallel_config.pipeline_parallel_size\n\n    def _update_after_schedule(self, scheduler_output: SchedulerOutput) -> None:\n        super()._update_after_schedule(scheduler_output)\n        spec_decode_tokens = scheduler_output.scheduled_spec_decode_tokens\n        # Use the latest num of scheduled draft tokens in next step as placeholder.\n        self._spec_token_placeholders = [\n            -1\n        ] * scheduler_output.num_spec_tokens_to_schedule\n        for req_id in scheduler_output.num_scheduled_tokens:\n            request = self.requests[req_id]\n            if request.is_prefill_chunk:\n                continue\n\n            scheduler_output.pending_structured_output_tokens |= (\n                request.use_structured_output and request.num_output_placeholders > 0\n            )\n            # The request will generate num_sampled_tokens_per_step new tokens\n            # plus num_spec_tokens in this scheduling step. Diffusion has no AR\n            # bonus token (num_sampled_tokens_per_step == 0) \u2014 only the canvas\n            # (spec) tokens.\n            cur_num_spec_tokens = len(spec_decode_tokens.get(req_id, ()))\n            request.num_output_placeholders += (\n                self.num_sampled_tokens_per_step + cur_num_spec_tokens\n            )\n            # Add placeholders for the new draft/spec tokens.\n            # We will update the actual spec token ids in the worker process.\n            request.spec_token_ids = self._spec_token_placeholders\n\n            if self.use_v2_model_runner:\n                # Set the next step index in which this request is eligible to be\n                # scheduled for decode (for PP microbatching).\n                request.next_decode_eligible_step = self.current_step + self.pp_size\n\n    def _update_request_with_output(\n        self, request: Request, new_token_ids: list[int], is_stale: bool = False\n    ) -> tuple[list[int], bool]:\n        status_before_update = request.status\n        new_token_ids, stopped = super()._update_request_with_output(\n            request, new_token_ids\n        )\n\n        # Placeholders were zeroed at preemption; a stale delivery must not\n        # decrement them (it would underflow).\n        if not is_stale:\n            request.num_output_placeholders -= len(new_token_ids)\n            assert request.num_output_placeholders >= 0\n\n        # Cache the new tokens. Preempted requests should be skipped.\n        if status_before_update == RequestStatus.RUNNING:\n            self.kv_cache_manager.cache_blocks(\n                request, request.num_computed_tokens - request.num_output_placeholders\n            )\n        return new_token_ids, stopped\n",
+  "AsyncScheduler_source_sha256": "f4592ccbbdf2893978139cbf50b7a88ea2c7de55549114d71cee869fdd541cc1",
+  "native_SWA_admission_source": "    def max_admission_blocks_per_request(\n        self, max_in_flight_tokens: int, max_model_len: int\n    ) -> int:\n        \"\"\"Per-request admission cap, in blocks.\n\n        Single source of truth for both startup pool sizing\n        (`max_memory_usage_bytes`) and the runtime admission gate. Per-request\n        real-held blocks plateau at this bound because\n        `SlidingWindowManager.remove_skipped_blocks` runs from `allocate_slots`\n        before each chunk's `get_num_blocks_to_allocate`.\n\n        `max_in_flight_tokens` is the max tokens scheduled but not yet settled\n        (one batch per concurrent step); see `VllmConfig.max_in_flight_tokens`.\n        \"\"\"\n        # During chunked prefill, we hold KV for the last `sliding_window-1`\n        # computed tokens plus the in-flight tokens (frees happen on the\n        # processed-token basis); never more than `max_model_len`. An additional\n        # `extra_retained_tokens` trailing tokens are kept alive below the\n        # window for multi-module spec decoding, and must be accounted here too.\n        num_tokens = min(\n            self.sliding_window - 1 + self.extra_retained_tokens + max_in_flight_tokens,\n            max_model_len,\n        )\n        # +1 because the sliding window may not start from the beginning of\n        # the block. E.g. block size 4 and num_token 4 needs two blocks\n        # [XXCD][EF] to store the 6-token window [CDEF].\n        return cdiv(num_tokens, self.block_size) + 1\n",
+  "scope": "Native constructor and conservative per-request reservation only; not startup VRAM/pool fit, arithmetic, performance, or permission to bypass admission.",
+  "first_infrastructure_failures": [
+    {
+      "log": "/tmp/31b-native-sched-KV-next-CPU-v1.log",
+      "stdout": "/usr/bin/timeout: invalid time interval 'python'\nTry '/usr/bin/timeout --help' for more information.\n"
+    },
+    {
+      "log": "/tmp/31b-native-sched-KV-next-CPU-v2.log",
+      "stdout": "docker: Error response from daemon: failed to create task for container: failed to create shim task: OCI runtime create failed: runc create failed: unable to start container process: error during container init: exec: \"/usr/local/bin/python\": stat /usr/local/bin/python: no such file or directory\n\nRun 'docker run --help' for more information\n"
+    }
+  ],
+  "probe_source": "import hashlib\nimport inspect\nimport json\nimport torch\nfrom vllm.config import AttentionConfig,DeviceConfig,ModelConfig,ParallelConfig,SchedulerConfig,SpeculativeConfig,VllmConfig\nfrom vllm.v1.core.sched.async_scheduler import AsyncScheduler\nfrom vllm.v1.kv_cache_interface import SlidingWindowSpec,FullAttentionSpec\n\nmodel=ModelConfig(model='/target',dtype='bfloat16',max_model_len=32768,quantization='compressed-tensors')\nparallel=ParallelConfig(tensor_parallel_size=1,pipeline_parallel_size=6,data_parallel_size=1,distributed_executor_backend='mp')\nspec=SpeculativeConfig(model='/assistant',method='mtp',num_speculative_tokens=4,quantization=None,target_model_config=model,target_parallel_config=parallel,rejection_sample_method='standard')\nconfigs=[]\nfor capacity,seqs in [(2048,6),(1024,6),(1024,12),(1024,24)]:\n c=VllmConfig(model_config=model,parallel_config=parallel,speculative_config=spec,device_config=DeviceConfig(device='cpu'),attention_config=AttentionConfig(backend='TRITON_ATTN'),scheduler_config=SchedulerConfig(max_model_len=32768,max_num_seqs=seqs,max_num_batched_tokens=capacity,is_encoder_decoder=False,async_scheduling=True))\n local=SlidingWindowSpec(block_size=16,num_kv_heads=16,head_size=256,dtype=torch.bfloat16,sliding_window=1024)\n full=FullAttentionSpec(block_size=16,num_kv_heads=4,head_size=512,dtype=torch.bfloat16)\n lc=local.max_admission_blocks_per_request(max_in_flight_tokens=c.max_in_flight_tokens,max_model_len=32768)\n configs.append(dict(engine_capacity=capacity,max_num_seqs=seqs,max_concurrent_batches=c.max_concurrent_batches,max_in_flight_tokens=c.max_in_flight_tokens,local_max_admission_blocks=lc,local_admission_bytes=local.max_memory_usage_bytes(c),full_admission_bytes=full.max_memory_usage_bytes(c),steady_local_bytes=65*local.page_size_bytes,local_page_bytes=local.page_size_bytes,full_page_bytes=full.page_size_bytes))\nsource=inspect.getsource(AsyncScheduler)\nprint(json.dumps(dict(CPU_only=True,GPU_devices=0,model_tensors=0,configs=configs,AsyncScheduler_source=source,AsyncScheduler_source_sha256=hashlib.sha256(source.encode()).hexdigest(),native_SWA_admission_source=inspect.getsource(SlidingWindowSpec.max_admission_blocks_per_request),scope='Native constructor and conservative per-request reservation only; not startup VRAM/pool fit, arithmetic, performance, or permission to bypass admission.')),flush=True)\n",
+  "probe_sha256": "d9bcd149c3a9b894e6c652c8cc5baa25e04d4cb8099f9bd85d466861aa7ba8ce"
+}

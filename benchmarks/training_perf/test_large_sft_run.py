@@ -97,6 +97,21 @@ def test_plan_rejects_changed_workload_or_unbounded_experiment(path, value):
         runner.validate_plan(candidate)
 
 
+@pytest.mark.parametrize("seconds", [1281, 1480])
+def test_sustained_plan_rejects_duration_above_collector_cap(seconds):
+    candidate = plan("sustained")
+    candidate["cost"]["controller_seconds"] = seconds
+    with pytest.raises(AssertionError, match="collector"):
+        runner.validate_plan(candidate)
+
+
+@pytest.mark.parametrize("mode,seconds", [("sustained", 1280), ("pilot", 3600)])
+def test_plan_accepts_collector_boundary_and_collector_free_pilot(mode, seconds):
+    candidate = plan(mode)
+    candidate["cost"]["controller_seconds"] = seconds
+    assert runner.validate_plan(candidate) is candidate
+
+
 def test_private_runtime_reaches_new_lease_gate_before_framework_import(tmp_path, monkeypatch):
     candidate = plan()
     provider = object()

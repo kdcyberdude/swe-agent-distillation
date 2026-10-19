@@ -1,0 +1,39 @@
+{
+  "returncode": 0,
+  "command": [
+    "docker",
+    "run",
+    "--rm",
+    "--runtime=runc",
+    "--network",
+    "none",
+    "--read-only",
+    "--cpus",
+    "1",
+    "--memory",
+    "1g",
+    "--tmpfs",
+    "/tmp:rw,size=32m",
+    "-e",
+    "NVIDIA_VISIBLE_DEVICES=void",
+    "-e",
+    "CUDA_VISIBLE_DEVICES=",
+    "--entrypoint",
+    "/usr/bin/python3",
+    "sha256:bfbd20c53bba1d3430fb1a1d554a254813d1b26d446b1ce53be1f8c175609399",
+    "-B",
+    "-c",
+    "from pathlib import Path; import ast,json,hashlib; p=Path('/usr/local/lib/python3.12/dist-packages/vllm/v1/worker/gpu/spec_decode/gemma4/speculator.py');s=p.read_text();t=ast.parse(s);out={n.name:ast.get_source_segment(s,n) for c in t.body if isinstance(c,ast.ClassDef) and c.name=='Gemma4Speculator' for n in c.body if isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef))}; print(json.dumps(dict(source_sha256=hashlib.sha256(s.encode()).hexdigest(),methods=out)))"
+  ],
+  "result": {
+    "source_sha256": "9991210d7babd2caf2cd10797ca8688543dedeafbc3b86bc7c979c1a6ae9f949",
+    "methods": {
+      "advance_draft_positions": "def advance_draft_positions(self) -> bool:\n        # Gemma4 MTP is Q-only and reads K/V from the target's existing cache.\n        # No new KV slots are written, so positions and seq_lens stay fixed.\n        return False",
+      "load_draft_model": "def load_draft_model(\n        self,\n        target_model: nn.Module,\n        target_attn_layer_names: set[str],\n    ) -> nn.Module:\n        draft_vllm_config = self._create_draft_vllm_config()\n        with set_model_tag(\"eagle_head\"):\n            draft_model = get_model(\n                vllm_config=draft_vllm_config,\n                model_config=self.speculative_config.draft_model_config,\n                load_config=self.speculative_config.draft_load_config,\n            )\n        self._setup_gemma4_kv_sharing(draft_model, target_attn_layer_names)\n        self._share_embeddings(draft_model, target_model)\n        return draft_model",
+      "_create_draft_vllm_config": "def _create_draft_vllm_config(self) -> VllmConfig:\n        \"\"\"Preserve the target's forced TRITON_ATTN backend for draft layers.\n\n        Gemma4 forces TRITON_ATTN due to heterogeneous head dimensions\n        (head_dim=256 sliding, global_head_dim=512 full). The base class\n        resets attention_config.backend to None for draft models, causing\n        sliding layers to fall back to FLASH_ATTN which cannot handle\n        KV-shared cache. Override to carry the target's backend through.\n        \"\"\"\n        draft_model_config = self.speculative_config.draft_model_config\n        draft_vllm_config = replace(\n            self.vllm_config,\n            model_config=draft_model_config,\n        )\n        target_backend = self.vllm_config.attention_config.backend\n        if target_backend is not None:\n            draft_vllm_config = replace(\n                draft_vllm_config,\n                attention_config=replace(\n                    draft_vllm_config.attention_config,\n                    backend=target_backend,\n                ),\n            )\n        return draft_vllm_config",
+      "_setup_gemma4_kv_sharing": "def _setup_gemma4_kv_sharing(\n        self,\n        model: nn.Module,\n        target_attn_layer_names: set[str],\n    ) -> None:\n        \"\"\"Wire draft layers to share KV with the target model.\n\n        Each draft decoder layer is mapped to the last non-KV-shared\n        target layer of the same attention type (sliding or full).\n        \"\"\"\n        draft_config = self.speculative_config.draft_model_config.hf_config\n        draft_text_config = draft_config.get_text_config()\n        target_config = self.vllm_config.model_config.hf_config\n        target_text_config = target_config.get_text_config()\n        target_layer_types = getattr(target_text_config, \"layer_types\", [])\n\n        if not (hasattr(model, \"model\") and hasattr(model.model, \"layers\")):\n            return\n\n        target_num_kv_shared = getattr(target_text_config, \"num_kv_shared_layers\", 0)\n        num_non_shared = len(target_layer_types) - target_num_kv_shared\n        type_to_target_indices: dict[str, list[int]] = defaultdict(list)\n        for idx, lt in enumerate(target_layer_types[:num_non_shared]):\n            type_to_target_indices[lt].append(idx)\n\n        target_prefix = \"model.layers\"\n        for name in target_attn_layer_names:\n            if \".layers.\" in name:\n                target_prefix = name.split(\".layers.\")[0] + \".layers\"\n                break\n\n        draft_layer_types = getattr(draft_text_config, \"layer_types\", [])\n        for draft_idx, layer in enumerate(model.model.layers):\n            if not hasattr(layer, \"self_attn\"):\n                continue\n            attn = getattr(layer.self_attn, \"attn\", None)\n            if attn is None:\n                continue\n\n            draft_layer_type = (\n                draft_layer_types[draft_idx]\n                if draft_idx < len(draft_layer_types)\n                else \"full_attention\"\n            )\n            candidates = type_to_target_indices.get(draft_layer_type, [])\n            if not candidates:\n                logger.warning(\n                    \"No target layer of type '%s' for draft layer %d\",\n                    draft_layer_type,\n                    draft_idx,\n                )\n                continue\n\n            target_idx = candidates[-1]\n            target_layer_name = f\"{target_prefix}.{target_idx}.self_attn.attn\"\n            attn.kv_sharing_target_layer_name = target_layer_name\n            logger.info(\n                \"Gemma4 MTP: draft layer %d (%s) -> %s\",\n                draft_idx,\n                draft_layer_type,\n                target_layer_name,\n            )",
+      "_share_embeddings": "def _share_embeddings(\n        self,\n        draft_model: nn.Module,\n        target_model: nn.Module,\n    ) -> None:\n        target_language_model = (\n            target_model.get_language_model()\n            if hasattr(target_model, \"get_language_model\")\n            else target_model\n        )\n        if get_pp_group().world_size == 1:\n            target_embed = getattr(target_language_model.model, \"embed_tokens\", None)\n            if target_embed is not None:\n                del draft_model.model.embed_tokens\n                draft_model.model.embed_tokens = target_embed"
+    }
+  },
+  "scope": "Read-only installed primary source; no GPU/model startup or inference changes."
+}
