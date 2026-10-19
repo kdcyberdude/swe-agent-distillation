@@ -90,18 +90,28 @@ uses conservative rounding of those observed startup bounds, with1016pins and
 work ledger with383invalid observations. Its45.54–46.04%partial estimates are
 unqualified; terminal native counters show four cumulative4090preemptions.
 All six workers admit0.97; this loaded result remains rejected. The original
-positive audit entrypoint preparation error is preserved, and corrected CPU558
-plus separately labeled forensic retention CPU560are registered without changing
-any audit body or quality gate. See the [result](preparation/native_prefill32768_mem97_fd_v550/RESULTS.md).
+positive audit entrypoint preparation error is preserved. Corrected CPU558fails
+its unchanged positive validity assertion. Separate forensic CPU560passes,
+verifying1,016source pins/21hardware artifacts and retaining1,651completed and
+partial attempts/3,302snapshots. Its383invalid observations concern four unique
+IDs, all on4090ranks2/3; no positive conservation or qualification is inferred.
+All39,726indexed evidence files are byte-exact in commitab866b4c316, including
+39,222external snapshot files and the frozen source archive; see the
+[Git coverage proof](preparation/native_prefill32768_mem97_fd_v550/evidence_git_coverage_v563.json).
+See the [closed result](preparation/native_prefill32768_mem97_fd_v550/RESULTS.md).
 The [native KV pool reconstruction](preparation/native_KV_pool_v555/README.md)
 resolves actual per-engine pools from native DP summation and usage fractions:
 the memory95/P32768run allocates about12.1%fewer blocks on4090and6.5–6.7%fewer on5090
-than the memory95/P16384control. Shared cache labels describe a DP total, not equal per-rank
-headroom; no causal or future-memory-safety claim follows. A
+than the memory95/P16384control. The [memory97extension](preparation/native_KV_pool_v555/memory97_capacity_v567.json)
+uniquely resolves82,751blocks on each4090, still6.34%fewer than the valid control.
+Shared cache labels describe a DP total, not equal per-rank headroom; no causal
+or future-memory-safety claim follows. The
 [current-control5second trace](preparation/native_P16384_nsys5_fd_v546/README.md)
-is now queued through the shared admission. The exact871-pin prepared manifest
-matches the registered job; duplicate submission was prevented. This bounded
-diagnostic preserves model arithmetic and supplies no performance or quality promotion.
+finishes terminal0/no-timeout with an originally valid120second ledger. Its exact
+871-pin prepared manifest matches shared admission, preventing a duplicate job.
+The five-second database passes clock/schema/all-six identity preflight; independent
+CPU work/correlation/retention readout is queued. This bounded diagnostic preserves
+model arithmetic and supplies no performance or quality promotion.
 
 The [quality source bridge](preparation/quality_source_bridge_v530/source_bridge.json)
 confirms the same image/checkpoint/assistant specifications and all 13 target compute,
