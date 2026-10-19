@@ -1,8 +1,13 @@
 # E2B QAT: concurrent official ADK inference
 
 The [loaded setup-stage diagnostic](preparation/loaded_setup_profile_v484/README.md)
-is now running with the same model/actor workload after four CPU regressions
-and two real native-image async setup forks pass. Closed CPU478/479 verifies
+closes with exit0 after825.07seconds, using the same model/actor workload after
+four CPU regressions and two real native-image async setup forks pass. Its
+runner reports32.72–32.82% useful MFU,57.3K prefill/16.0K sampled tok/s,2.52kW
+and1,769/453GB/s DRAM read/write, with one measured context failure. It is not
+a new best or an observer-overhead measurement. Independent metrics and stage
+accounting are queued behind another controlled performance run.
+Closed CPU478/479 verifies
 the restored screen's736pins,21hardware artifacts,1,507attempts and all-six work
 totals. CPU482 finds setup16 slots98.0%busy but median holds9.35seconds, versus
 the historical8-slot4.33seconds; host some-I/O pressure is56.28%. This supports

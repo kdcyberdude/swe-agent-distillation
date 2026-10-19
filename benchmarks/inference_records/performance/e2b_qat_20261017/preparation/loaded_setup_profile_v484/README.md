@@ -23,13 +23,24 @@ baseline trees verify, gate bounds and callable restoration pass, and parent
 and final child processes have one thread without Torch/CUDA. No actor or
 grader runs in this witness.
 
-V486 is admitted with782 source pins and its original container is confirmed
-running. The frozen source delta is one context wrapper in runtime.py, the new
+V486 exits0 at17:27:23UTC after825.07seconds, with782 source pins and no timeout;
+its original container is absent. The runner's120second ledger reports
+32.7237–32.8162% useful MFU,57,284.53 uncached prefill tok/s and16,000.10 sampled
+tok/s. Six-board mean power is2,522.33W with302,679.07J observed energy; aggregate
+DRAM read/write is1,768.91/453.30GB/s. Hardware/power coverage passes, but one
+measured context failure rejects a clean short screen. This does not isolate
+observer overhead or establish a new best.
+
+The frozen source delta is one context wrapper in runtime.py, the new
 observer dependency and fresh port/state paths; exact inverse checks pass.
 Initial adaptive-state bytes, target/checkpoint, QAT/BF16/nativeMTP4/standard
 verifier/M32/local2D/guardedq5, DP6/API6/B128/P8192/.95KV/32K ceiling, actor
 inputs/tools/sampling/stops/caps and setup16/26CPU remain. Bound:480seconds
 warmup,120seconds measurement,208GiB queue/200GiB Docker RAM,exclusive GPUs0–5,
 1,800seconds whole job,64/16GiB Alex disk guards. The independent original
-work/counter/energy/context/per-GPU closure487/488 is prepared. Partial failures
-remain evidence. No speedup, quality or600second milestone is promoted.
+work/counter/energy/context/per-GPU closure487/488 and stage accounting489 are
+queued behind another session's controlled performance run. Stage489 runs four
+CPU regressions and requires the correct observer header, sequential first
+calls, venv-before-gate order and duration conservation; cancelled/crossing or
+nonquiescent work stays partial. Partial failures remain evidence. No speedup,
+quality or600second milestone is promoted.
