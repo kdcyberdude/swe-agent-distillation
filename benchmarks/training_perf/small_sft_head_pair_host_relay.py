@@ -1,5 +1,6 @@
 """Pinned CPU-byte relay for the qualified H7/H1 compute, receiver own work first."""
 from concurrent.futures import ThreadPoolExecutor
+from threading import Lock
 
 from small_sft_head_pair import HeadPair as Original
 
@@ -23,6 +24,7 @@ class HeadPair(Original):
         super().__init__(torch, dist, group, rank, own, partial)
         assert dist.get_backend() == 'nccl' and dist.get_backend(host_group) == 'gloo'
         self.host_group = host_group
+        self.submission_lock = Lock()
         self.send_stream, self.recv_stream = [torch.cuda.Stream(device=rank) for _ in range(2)]
         self.host_sends, self.host_recvs, self.input_done, self.send_leases = {}, {}, {}, {}
         self.requests = []
@@ -62,7 +64,9 @@ class HeadPair(Original):
                 host.copy_(value, non_blocking=True)
                 done = self.event()
             done.synchronize()
-            assert self.dist.isend(host.view(self.torch.uint8), dst=self.peer, group=self.host_group, tag=tag).wait()
+            with self.submission_lock:
+                request = self.dist.isend(host.view(self.torch.uint8), dst=self.peer, group=self.host_group, tag=tag)
+            assert request.wait()
             self.completed_send += 1
             return done
         future = self.send_pool.submit(send)
@@ -82,7 +86,9 @@ class HeadPair(Original):
             previous = self.input_done.get(key)
             if previous is not None:
                 previous.synchronize()
-            assert self.dist.irecv(host.view(self.torch.uint8), src=self.peer, group=self.host_group, tag=tag).wait()
+            with self.submission_lock:
+                request = self.dist.irecv(host.view(self.torch.uint8), src=self.peer, group=self.host_group, tag=tag)
+            assert request.wait()
             with self.torch.cuda.stream(self.recv_stream):
                 self.recv_stream.wait_event(consumer)
                 value.copy_(host, non_blocking=True)
