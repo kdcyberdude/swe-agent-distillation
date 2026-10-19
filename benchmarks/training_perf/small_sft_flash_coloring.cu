@@ -6,8 +6,8 @@
 #include <cmath>
 #include <vector>
 #include "flash.h"
-#include "flash_bwd_kernel.h"
 #include "flash_bwd_preprocess_kernel.h"
+#include "flash_bwd_kernel.h"
 
 namespace {
 using Params = FLASH_NAMESPACE::Flash_bwd_params;
