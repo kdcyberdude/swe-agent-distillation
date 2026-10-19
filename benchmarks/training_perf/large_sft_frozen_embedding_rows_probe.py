@@ -49,6 +49,7 @@ def main():
         import qat_bf16_recomputed_policy_v25 as factory
         import qat_actor_native_marlin_linear_v4 as native
         import qat_full_update as old
+        assert (native.BASE/'model.safetensors').resolve()==Path(plan['checkpoint_identity']['path']).resolve()
         native.disable_native_marlin_cpu_mirror();policy=factory.make_policy(native.BASE)
         with safe_open(str(native.BASE/'model.safetensors'),framework='pt',device='cpu') as reader:
             policy.text_model.embed_tokens.weight=policy.lm_head.weight=torch.nn.Parameter(

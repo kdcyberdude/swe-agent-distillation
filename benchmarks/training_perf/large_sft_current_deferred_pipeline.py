@@ -59,13 +59,25 @@ def validate_plan(plan):
     previous=native.reference(plan['current_deferred_control_plan']);parent.validate_plan(previous)
     changed={'schema','status','job_label','plan_path','artifact_directory','queue_directory','source_sha256',
         'decision','scope','entry_script','readout_script','current_deferred_control_plan',
-        'current_deferred_control_readout','current_deferred_stage_result','current_deferred_policy'}
+        'current_deferred_control_readout','current_deferred_stage_result','current_deferred_embedding_result','current_deferred_policy'}
     assert set(plan)-set(previous)<=changed
     assert all(plan.get(k)==value for k,value in previous.items() if k not in changed),'Preserve native31 recipe, caps and update loop'
     assert plan['token_GPU_MLP']==list(native.GPU_MLP) and len(native.GPU_MLP)==31
     assert plan['current_deferred_policy']=='native31_runtime_capacity_seal_before_field_borrow_with_exact_frozen_input_rows'
     control=native.reference(plan['current_deferred_control_readout'])
     assert control['passed'] and control['all_host_relay_lifecycle_and_buffer_bounds_exact']
+    embedding=native.reference(plan['current_deferred_embedding_result'])
+    assert embedding['passed'] and embedding['physical_gpu']==2
+    assert embedding['checkpoint']['stat']==plan['checkpoint_identity']['stat']
+    assert embedding['checkpoint']['header_sha256']==plan['checkpoint_identity']['header_sha256']
+    row=embedding['frozen_rows']
+    assert row['original_vocab']==262144 and row['hidden']==5376 and row['selected_rows']==4531
+    assert row['selected_scaled_embedding_words_exact']==4531*5376 and row['original_parameter_object_released']
+    assert row['measured_requested_byte_decrease_after_CUDA_join']==row['freed_logical_bytes']>0
+    path=str(Path(rows.__file__).absolute())
+    assert plan['source_sha256'][path]==embedding['source_sha256'][path],'Use the exact GPU-tested embedding storage'
+    closure=base.read(Path(plan['current_deferred_embedding_result']['path']).parent.parent/'receipt.json')
+    assert closure['exit_code']==0 and not closure['timed_out']
     result=native.reference(plan['current_deferred_stage_result'])
     assert result['complete'] and result['passed'] and result['physical_gpu']==3
     assert result['selected_layers']==list(range(21,29)) and result['GPU_MLP']==[24,25,26,27,28]
