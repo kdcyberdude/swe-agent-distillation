@@ -47,6 +47,18 @@ def test_changed_source_rejected():
         worker.runner_source(inspect.getsource(runner.main).replace('output_budget = 2**30', 'output_budget = 7'), screen=True)
 
 
+@pytest.mark.parametrize('model_name', ('rank2.training-state.safetensors',
+    'adapters.full.safetensors', 'unexpected-model.safetensors'))
+def test_binary_artifact_policy_keeps_gradients_and_rejects_models(tmp_path, model_name):
+    for rank in range(6):
+        (tmp_path/f'rank{rank}.gradients.safetensors').write_bytes(b'numerical evidence')
+    assert controller.model_binary_paths(tmp_path) == []
+    path = tmp_path/'update17'/model_name
+    path.parent.mkdir()
+    path.write_bytes(b'model export')
+    assert controller.model_binary_paths(tmp_path) == [path]
+
+
 def tensors():
     parameters = [torch.nn.Parameter(torch.tensor([i/100], dtype=torch.bfloat16)) for i in range(100)]
     names = [f'layer{i}.lora_A.weight' for i in range(100)]

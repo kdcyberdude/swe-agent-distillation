@@ -67,11 +67,17 @@ def analyze(output, uuids, *, screen):
     states = [json.loads((output/f'rank{rank}.training-state.json').read_text()) for rank in range(6)]
     if len(states[0]['tensors']) != 400 or any(s['tensors'] != states[0]['tensors'] for s in states[1:]):
         raise ValueError('All400 finite adapter/Adam state hashes must match within the cohort')
-    if list(output.rglob('*.safetensors')):
+    if model_binary_paths(output):
         raise ValueError('Model binary export policy violated')
     report['finite_replica_state_tensors'] = 400
     report['model_binaries_written'] = 0
     return report
+
+
+def model_binary_paths(output):
+    # The original loop retains final gradients as numerical evidence.
+    allowed = {output/f'rank{rank}.gradients.safetensors' for rank in range(6)}
+    return [path for path in output.rglob('*.safetensors') if path not in allowed]
 
 
 def main():
