@@ -15,8 +15,10 @@ def rewrite(source, cached):
     after = "'../small_sft_projection_cache.py'" if cached else "'../small_sft_compressed_mlp_scratch_cache.py'"
     assert source.count(before) == 1
     changed = source.replace(before, after)
-    marker = "        if path.name == 'sft.py':\n            module = _shadow.configure_sft(module)"
-    replacement = marker+"\n        if path.name == 'small_sft_flash_attention.py' and _shadow.enabled():\n            module.create = _shadow.create"
+    loader = '        module = original(HERE / providers[path.name], name) if path.name in providers else original(path, name)'
+    payload = loader+"\n        if path.name == 'sft.py':\n            module = _shadow.configure_sft(module)"
+    marker = repr(payload)
+    replacement = repr(payload+"\n        if path.name == 'small_sft_flash_attention.py' and _shadow.enabled():\n            module.create = _shadow.create")
     assert changed.count(marker) == 1
     changed = changed.replace(marker, replacement)
     assert changed.replace(replacement, marker).replace(after, before) == source
