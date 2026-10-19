@@ -28,14 +28,26 @@ readiness; the cache byte/metadata check itself takes79.984seconds. Both actual
 private-copy hits carry the correct manifest identity. No model or grader runs
 in this fixture.
 
-GPU502 is now running with831source pins after the required gates pass. Its
-original container and host worker are confirmed live. Actual cache validation
-takes61.295seconds; fork readiness records768capacity,one thread and no CUDA
-initialization. Official actor logs show private-copy hits with the admitted
-manifest identity. The fixed480second warmup/120second measurement is underway;
-no new inference metric or qualification is claimed before terminal closure.
-The
-screen reserves GPUs0–5,26CPUs/208GiB queue/200GiB Docker RAM,
-setup16,480seconds warmup and120seconds measurement. Original work/context/
-error/hardware/energy/retention/per-GPU gates remain. A short screen cannot
-establish600second/all-ten-minute>50% MFU or zero-loss task quality.
+GPU502 exits0 after884.16seconds. Actual cache validation takes61.295seconds;
+fork readiness records768capacity,one thread and no CUDA initialization.
+Independent CPU closure exits0 after16.48seconds, verifying all831source pins,
+21hardware artifacts and all-six work totals, with1,464attempts/2,928snapshots
+retained. The original480second warmup/120second measured interval produces
+33.75–33.87% useful MFU,59.6K uncached prefill/16.2K sampled tokens per second,
+2.55kW six-board power and1,761/501GB/s DRAM read/write. Measured context/task
+failures are0/0; one warmup context failure remains recorded.
+
+The separate cache-selection audit exits0 after2.04seconds with eight boundary
+and negative regressions passing. All1,091completed first extractions use the
+admitted private-copy cache;166are fully contained in measurement and none
+falls back. There are359setups without a completed observed extraction and14
+exceptional extractions; all14end after measurement. The measured extraction
+median remains7.35seconds despite median CPU time0.163seconds. Host some-I/O
+pressure is57.81%. The isolated CPU extraction gain does not establish a
+serving gain; this candidate is not promoted. See [closed results](RESULTS.md).
+
+Original work/context/error/hardware/energy/retention/per-GPU gates remain.
+The screen reserves GPUs0–5,26CPUs/208GiB queue/200GiB Docker RAM and setup16.
+A short screen cannot establish600second/all-ten-minute>50% MFU, uniformly
+useful full32K inputs or zero-loss task quality. The shared-Git39.97–40.28%
+screen remains the best audited short result.
