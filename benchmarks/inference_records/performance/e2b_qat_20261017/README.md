@@ -1,5 +1,26 @@
 # E2B QAT: concurrent official ADK inference
 
+After the user-authorized historical artifact cleanup, the
+[restored setup16 screen](preparation/host_supply_restored_v476/README.md)
+closes with exit0 after818.15seconds using the original model/actor policy,
+480seconds warmup and120seconds measurement. The runner reports34.08–34.35%
+useful MFU,59.2K uncached prefill tok/s,17.4K sampled tok/s,2.60kW and aggregate
+DRAM read/write1,893/471GB/s. Two measured context failures reject a clean
+short-screen qualification. The rebuilt native pip seed passes the original
+source/bytecode/isolation checks and actual preload/two-fork witness. The
+independent work/energy/bandwidth/context and setup-supply audits are queued;
+this is not a new best or causal speedup.
+
+The [shared-model graph diagnostic](preparation/shared_KV_graphs_v466/README.md)
+has closed with the original exact token gate failing. Native-before/after
+controls themselves match0/24 requests despite using one loaded model/cache
+pool. Actual alternate-graph replay and restoration pass, but no split2 speed
+or quality result is attributable. CPU475 independently preserves this failure.
+Best audited short useful MFU remains36.45–36.51%; sustained>50% and zero-loss
+task quality remain unverified. Earlier admission and raw-retention statements
+below are historical receipts; the19October cleanup report records retired
+raw artifacts and supersedes the old disk blockers.
+
 The [native draw reconstruction](preparation/sampling_replay_v469/README.md)
 reproduces20/20captured first-divergent tokens across10native cases using the
 same prefix, position, seed and one-hot proposal. CPU470 exits0 in2.05seconds

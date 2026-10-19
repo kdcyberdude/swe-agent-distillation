@@ -37,10 +37,19 @@ not a total CUDA graph memory estimate. The0.8native memory utilization stays.
 No network, serving ports or ADK workspaces are created. PhysicalGPU6 and all
 unrelated leases remain excluded.
 
-GPU467 and its independent CPU468 closure are prepared with104source pins,
-but unqueued: Alex has19.92GiB free at15:09UTC, below the
-unchanged20GiB guard. No artifact is deleted and no runtime is moved to the
-system disk. The existing full-ADK placement exception remains pending. Even a
-clean diagnostic would only admit a wider serving/quality proposal: sustained
->50% useful MFU, common-window counters/energy and zero-loss task quality remain
-unproven. Best short ADK MFU stays36.45–36.51%.
+After the user-authorized historical artifact cleanup, GPU467 ran on Alex and
+exited1 after226.26seconds without a timeout. Both graph variants were captured;
+the candidate's graph identity replayed on all38 uniform q5 frames, additional
+Torch reservation was30MiB, and native graph identities were restored. The
+original exact output gate failed: native-before/native-after matched0/24
+requests, native-before/candidate0/24, and candidate/native-after2/24. Shared
+model/cache allocation therefore did not establish stable native controls and
+does not attribute these differences to split2. Phase timings remain unqualified;
+no candidate is promoted.
+
+The separate CPU475 failure closure exits0 after2.05seconds, verifying all104
+GPU source pins, all120 replies, graph selection, physical-page and canonical
+position evidence while preserving the failed token gate. CPU468's success
+closure was not dispatched. See the retained [failure audit](../../runs_shared_KV_graph_failure_CPU_v475/worker/results/audit.json).
+This is diagnostic evidence, with no task-quality, useful-MFU or sustained
+performance qualification. Best short ADK MFU stays36.45–36.51%.
