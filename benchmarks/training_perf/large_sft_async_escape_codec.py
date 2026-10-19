@@ -12,8 +12,10 @@ from types import FunctionType
 
 try:
     from . import large_sft_lossless_boundary as parent
+    from . import large_sft_lossless_slice as sliced
 except ImportError:
     import large_sft_lossless_boundary as parent
+    import large_sft_lossless_slice as sliced
 
 DIVISOR=4
 
@@ -57,11 +59,27 @@ _scope={**vars(parent),'kernels':kernels,'DIVISOR':DIVISOR}
 exec(compile(encode_source(),__file__+':bounded_integer_encode_no_host_scalar','exec'),_scope)
 encode=_scope['encode']
 decode=parent.decode
+_validate_slice=sliced.validate
+
+
+def validate_slice(metadata,packed_bytes,offset,count):
+    if 'escape_capacity_blocks' in metadata:
+        assert 'escaped_blocks' not in metadata,'Ambiguous actual-count/capacity metadata'
+        # The native validator uses this value only to validate the allocated
+        # upper-plane extent. Keep the actual encoded map and public capacity
+        # metadata untouched; the GPU assertion checks the unknown live count.
+        metadata=dict(metadata)
+        metadata['escaped_blocks']=metadata.pop('escape_capacity_blocks')
+    return _validate_slice(metadata,packed_bytes,offset,count)
+
+
+decode_slice=FunctionType(sliced.decode.__code__,{**sliced.decode.__globals__,
+    'validate':validate_slice},'decode_slice')
 
 
 @contextmanager
 def binding():
-    original=parent.encode;calls=0
+    original=parent.encode;original_validate=sliced.validate;calls=0
     proof=dict(physical_gpu=4,escape_capacity_divisor=DIVISOR,encodes=0,restored=False,
         host_escape_count_readback=False,overflow_policy='current-stream CUDA assertion plus independent store bound')
     def selected(torch,value):
@@ -69,8 +87,9 @@ def binding():
         if value.device.index!=4:return original(torch,value)
         calls+=1
         return encode(torch,value)
-    parent.encode=selected
+    parent.encode=selected;sliced.validate=validate_slice
     try:yield proof
     finally:
-        assert parent.encode is selected
-        parent.encode=original;proof.update(encodes=calls,restored=True)
+        assert parent.encode is selected and sliced.validate is validate_slice
+        parent.encode=original;sliced.validate=original_validate
+        proof.update(encodes=calls,restored=True,slice_capacity_validator_restored=True)

@@ -76,7 +76,7 @@ def main():
                     count=tokens*width
                     with torch.cuda.stream(reader):
                         reader.wait_event(event);packed.record_stream(reader)
-                        actual=sliced.decode(torch,packed,metadata,offset,count)
+                        actual=codec.decode_slice(torch,packed,metadata,offset,count)
                         done=torch.cuda.Event();done.record(reader)
                     torch.cuda.current_stream().wait_event(done)
                     assert torch.equal(actual.view(torch.int16),value[offset:offset+count].view(torch.int16))
