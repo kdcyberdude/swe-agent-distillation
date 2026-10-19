@@ -56,13 +56,27 @@ some-I/O pressure prevent assigning a single cause to the lower result.
 The [native hybrid-capacity source check](preparation/native_hybrid_capacity_v525/RESULTS.md)
 executes six exact installed methods without Torch or a GPU. In PP1/async/V2, the
 worst-case sliding reservation already reaches the context cap at a 16K batch-token
-budget. This did not establish actual GPU memory headroom. The [P32768 screen](preparation/native_prefill32768_v527/unqualified_runner_result.json)
+budget. This did not establish actual GPU memory headroom. The [P32768 screen](preparation/native_prefill32768_v527/RESULTS.md)
 now exits0 but fails the original work-ledger validity gate with 149 invalid request
 observations. Its 48.84–49.21% runner values are unqualified partial-work estimates,
 not a new best. Terminal native counters show seven cumulative preemptions, all on
-4090 ranks2/3/4; they can include warmup. The unchanged positive audit and a separately
-labeled rejection/retention audit are queued. No invalid or recomputed work is
-credited to qualify this candidate. The native P16384 best remains 45.18–45.64%.
+4090 ranks2/3/4; they include warmup. The unchanged positive audit fails its original
+validity assertion. Separate CPU532 closes the rejection with871pins/21hardware
+artifacts and retains1,611attempts/3,222snapshots; all38,278indexed evidence files
+are byte-exact in commit4c34e268789. All149invalid observations occur on ranks3/4,
+whose interior KV peaks99.95/99.82%. No invalid or recomputed work is credited.
+The native P16384 best remains45.18–45.64%.
+
+The [installed memory-source check](preparation/native_memory_source_v534/README.md)
+preserves native startup rejection and graph/non-KV deductions. The
+[memory98 candidate](preparation/native_prefill32768_mem98_v535/README.md) changes
+only executor fraction0.95→0.98 at P32768, with924pins and34unchanged frozen helper
+files. It is queued behind existing SFT work with the original1800second resource
+bound,480/120warmup/measurement and all work/error/context/quality guards. Exact
+scalar formulas conditionally add0.72GiB requested on4090/0.96GiB on5090; actual
+headroom, admission and performance remain unproven. Its independently prepared
+positive closure preserves all original work/conservation gates and additionally
+checks the actual memory flag and six native graph-profiling headers.
 
 The [quality source bridge](preparation/quality_source_bridge_v530/source_bridge.json)
 confirms the same image/checkpoint/assistant specifications and all 13 target compute,
