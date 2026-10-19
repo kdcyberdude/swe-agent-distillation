@@ -18,7 +18,24 @@ def test_payload_equality_ignores_file_headers_but_requires_every_tensor_bit(tmp
 
 def test_existing_deep_reader_gets_real_changed_cache_geometry():
     assert audit.validate_results.__code__ is audit.parent.validate_results.__code__
-    assert audit.validate_results.__globals__['model'] is audit.model
+    runtime=audit.validate_results.__globals__['model']
+    assert runtime.validate_plan.__code__ is audit.model.validate_plan.__code__
+    assert runtime.validate_plan.__globals__['validate_actual'].__globals__['_archived_sources'] is audit.archived_sources
+    assert runtime.parent.wire.POLICY==audit.parent.model.parent.wire.POLICY
     assert audit.validate_results.__globals__['legacy'].GPU_MLP==audit.model.GPU_MLP
     assert audit.validate_results.__globals__['legacy'].schedule.GPU_MLP==audit.model.GPU_MLP
     assert audit.read_model.__globals__['validate_results'] is audit.validate_results
+
+
+def test_closed_audit_uses_immutable_launch_sources_and_rejects_corruption(tmp_path):
+    import json
+    sources=tmp_path/'sources';sources.mkdir();snapshot=sources/'temporary';snapshot.write_text('original source')
+    digest=audit.base.sha(snapshot);snapshot=snapshot.rename(sources/digest)
+    job=dict(source_sha256={'changed_current_file.py':digest})
+    (tmp_path/'job.json').write_text(json.dumps(job))
+    (tmp_path/'launch.json').write_text(json.dumps(dict(job_sha256=audit.base.sha(tmp_path/'job.json'),source_sha256=job['source_sha256'])))
+    (tmp_path/'receipt.json').write_text(json.dumps(dict(exit_code=0,reason='completed',timed_out=False)))
+    plan=dict(queue_directory=str(tmp_path),source_sha256=job['source_sha256'])
+    audit.archived_sources(plan)
+    snapshot.write_text('corrupted source')
+    with pytest.raises(AssertionError):audit.archived_sources(plan)

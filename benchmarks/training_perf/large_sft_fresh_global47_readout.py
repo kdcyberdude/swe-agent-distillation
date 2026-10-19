@@ -1,5 +1,6 @@
 """Audit cache placement and exact actual gradients/state against the fresh control."""
 import argparse
+import inspect
 import json
 from pathlib import Path
 from types import FunctionType,SimpleNamespace
@@ -12,9 +13,36 @@ except ImportError:
     import large_sft_fresh_model_readout as parent
 
 base=parent.base
+
+
+def archived_sources(plan):
+    directory=Path(plan['queue_directory']);job=base.read(directory/'job.json')
+    launch=base.read(directory/'launch.json');receipt=base.read(directory/'receipt.json')
+    assert receipt['exit_code']==0 and receipt['reason']=='completed' and not receipt['timed_out']
+    assert launch['job_sha256']==base.sha(directory/'job.json') and launch['source_sha256']==job['source_sha256']
+    for name,digest in plan['source_sha256'].items():
+        assert job['source_sha256'][name]==digest,name
+        assert base.sha(directory/'sources'/digest)==digest,name
+
+
+def archived_validator(source):
+    before="for name,digest in plan['source_sha256'].items():assert base.sha(name)==digest,name"
+    after='_archived_sources(plan)'
+    assert source.count(before)==1
+    changed=source.replace(before,after,1);assert changed.replace(after,before,1)==source
+    scope={**model.parent.validate_plan.__globals__,'_GPU_MLP':model.GPU_MLP,'_archived_sources':archived_sources}
+    exec(compile(changed,__file__+':closed_job_source_snapshots','exec'),scope)
+    return scope['validate_plan']
+
+
+closed_parent=SimpleNamespace(**{**vars(model.parent),
+    'validate_plan':archived_validator(inspect.getsource(model.parent.validate_plan))})
+closed_validate=FunctionType(model.validate_plan.__code__,{**model.validate_plan.__globals__,
+    'parent':closed_parent,'validate_actual':archived_validator(model.validator_source())},'validate_plan')
 legacy=SimpleNamespace(**{**vars(parent.legacy),'GPU_MLP':model.GPU_MLP,'schedule':model.schedule})
+reader_model=SimpleNamespace(**{**vars(model),'parent':parent.model.parent,'validate_plan':closed_validate})
 validate_results=FunctionType(parent.validate_results.__code__,{**parent.validate_results.__globals__,
-    'model':model,'legacy':legacy},'validate_results')
+    'model':reader_model,'legacy':legacy},'validate_results')
 read_model=FunctionType(parent.closed.__code__,{**parent.closed.__globals__,'validate_results':validate_results},'closed')
 
 
