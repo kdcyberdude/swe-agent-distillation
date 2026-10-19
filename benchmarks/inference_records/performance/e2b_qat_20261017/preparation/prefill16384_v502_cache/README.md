@@ -22,7 +22,14 @@ quality margin or sustained-MFU exception is introduced. The4090KV peak90.45%
 makes reduced capacity/preemption a material failure mode; failed or slower
 results remain retained without promotion.
 
-Preparation passes; GPU admission is pending the resource/source/port check.
+Preparation and resource/source/port checks pass. The queue starts the original
+GPU worker at19:25:07UTC; its exact container is live and both retained native
+configuration and executed CLI carry16,384tokens. The independent832pin CPU
+closure is prepared but will be queued only after terminal success and a valid
+complete measured interval; partial/failure evidence must use its own closure.
 No new MFU or quality result is claimed. See [contract](contract.json),
 [exact inverse proof](CPU_preparation.json), [run specification](run_spec.json)
-and [bounded job](job.json).
+and [bounded job](job.json). The [startup observation](startup_observation.json)
+identifies the exact live container/run; [closure derivation](closure_derivation.json)
+proves the original V505/506 checks are retained, adding actual native-budget
+startup/CLI and admitted-budget diagnostics.
