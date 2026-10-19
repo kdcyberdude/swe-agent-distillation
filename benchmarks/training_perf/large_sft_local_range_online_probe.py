@@ -49,6 +49,7 @@ def validate_plan(plan):
     assert base.sha(plan['retained_qualified_operation']['path'])==plan['retained_qualified_operation']['sha256']
     assert old['layer']==0 and old['candidate_selected_screen_pass'] and old['semantics']['candidate']['passed']
     assert not old['candidate_outlier_review_required'] and plan['policy']==old['predeclared_policy']
+    assert old['capture_manifest']['window']==1024 and old['capture_manifest']['scale']==1. and old['capture_manifest']['dropout']==0.
     assert plan['capture']==old['capture_manifest']['tensors'] and set(plan['capture'])=={'Q','K','V','gO'}
     assert old['candidate_source_identities']['files'][reference.__file__]==base.sha(reference.__file__)
     assert old['candidate_source_identities']['files'][reference.parent.__file__]==base.sha(reference.parent.__file__)
@@ -178,7 +179,7 @@ def run(plan,output):
                     median_packet_seconds={name:[statistics.median(t['packet_seconds'][i] for t in timings if t['provider']==name) for i in range(32)] for name in frames})
                 for frame in frames.values():frame.forward_cursor.finish()
                 entry['all_ring_forward_visits_closed']=True
-                torch.cuda.synchronize(card);del frames,events,event,query,keys,values;gc.collect();publish()
+                torch.cuda.synchronize(card);del frames,frame,events,event,query,keys,values;gc.collect();publish()
                 if len(row['cases'])==2 and all(c['median_seconds']['wall_seconds']['native']/c['median_seconds']['wall_seconds']['candidate']<.95 for c in row['cases']):
                     report.update(early_cost_rejected=True,decision='Both primary complete ring visits regress by more than5percent; stop before further shapes/devices.')
                     publish();return
