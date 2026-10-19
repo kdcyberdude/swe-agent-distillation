@@ -1,0 +1,7 @@
+# Prepared current-control five-second CUDA diagnostic
+
+Prepared fallback only. Enqueue only if the clean memory98/FD and graph640/FD screens do not supply a valid >50% candidate and no newer current-control trace exists. The latest audited control is45.18-45.64%; rejectedP32768 reproduces5090partial44-46% versus4090partial54%. Earlier MTP4 trace usedP8192/setup8/24CPU/188GiB and18.99% some-I/O pressure; current control usesP16384/setup16/26CPU/200GiB and4.56%. Historical kernel/launch shares cannot identify current recoverable time. One5second trace can locate current named-kernel, graph and launch gaps before another kernel change.
+
+Diagnostic of audited P16384 control with QAT/BF16/MTP4 standard verifier/M32/local2D/guardedq5, DP6/API6/B128/TP1/PP1/.95KV/context32768, setup16/26CPU/200GiB Docker and exact14K initial state; all original tasks/tools/sampling/stopping/caps. Only existing supervised5s process-tree CUDA/graph trace, read-only Nsight mount, native CUDA profiler flag, host4096FD admission and fresh namespaces differ. No GPU6 or arithmetic change. Trace overhead remains included; no performance/quality promotion or equivalence claim.
+
+ExclusiveGPUs0-5,26CPU/208GiB queue/200GiB Docker,1800seconds total,480warmup/120observation with5second capture at warmup+45. Original context/error/preemption/work/source/seed/retention guards remain; graph internals unlabelled. No600second/all-ten-minute >50%, full32K occupancy or zero-loss quality qualification. Raw traces remain on Alex.
