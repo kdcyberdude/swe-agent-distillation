@@ -20,8 +20,10 @@ def test_each_rank_wraps_the_native_main_after_attention_configuration(monkeypat
             return rank+17
         run = candidate.configure(main, torch=torch, gemma=gemma, output=tmp_path, rank=rank)
         assert run() == rank+17
-        assert calls[-3:] == [('enter', torch, gemma, tmp_path/f'capture-rank{rank}'),
-                             ('main', rank), ('exit', tmp_path/f'capture-rank{rank}')]
+        folder = tmp_path.with_name(tmp_path.name+'-inputs')/f'capture-rank{rank}'
+        assert folder.parent != tmp_path
+        assert calls[-3:] == [('enter', torch, gemma, folder),
+                             ('main', rank), ('exit', folder)]
 
 
 def test_actual_current_worker_composes_with_capture_and_state_binary_suppression():

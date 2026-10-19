@@ -19,7 +19,10 @@ def configure(main, *, torch, gemma, output, rank):
     assert rank in range(6)
     @wraps(main)
     def run():
-        with capture.binding(torch, gemma, output/f'capture-rank{rank}'):
+        # The native runner's 1GiB bound covers its own reports/gradients.
+        # These separately budgeted retained inputs have a sibling directory.
+        inputs = output.with_name(output.name+'-inputs')
+        with capture.binding(torch, gemma, inputs/f'capture-rank{rank}'):
             return main()
     return run
 
@@ -46,5 +49,6 @@ if __name__ == '__main__':
         if rank == 0 and report.exists():
             result = json.loads(report.read_text())
             result['diagnostic_timing'] = True
+            result['diagnostic_input_directory'] = str(output.with_name(output.name+'-inputs'))
             result['measurement_scope'] += '; includes all six actual global34 document captures'
             report.write_text(json.dumps(result, indent=2, allow_nan=False)+'\n')
