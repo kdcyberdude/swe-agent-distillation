@@ -23,6 +23,14 @@ sources, precision, task and quality guards. Extra graph memory and padding may
 outweigh replay savings; the older GPU-ngram 640 failure remains retained. No GPU
 gain, quality qualification or sustained milestone is inferred from this audit.
 
+That screen is now invalid: host descriptor exhaustion prevented 125 actor lanes
+from initializing in the first 0.162 seconds. Its 40.54–40.78% partial-work result
+cannot isolate graph performance. A [separate failure closure](preparation/graph640_v502_cache/failure_closure_job.json)
+preserves partial and empty attempts. The [bounded host admission wrapper](preparation/fd_admission_v502_cache/README.md)
+passes four CPU regressions, including real EMFILE reproduction and complete
+descriptor closure. It sets only a future worker's soft limit to 4096; queue,
+host and container settings and all model/quality/error guards are unchanged.
+
 The [exact native descriptor check](preparation/graph_descriptor_v502_cache/README.md)
 passes all 128 simulated uniform MTP4 request counts and negative dispatch cases:
 adding one capture-list entry can add two FULL descriptors and one PIECEWISE
