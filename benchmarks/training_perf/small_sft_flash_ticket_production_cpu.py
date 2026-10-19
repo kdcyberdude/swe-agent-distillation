@@ -82,7 +82,10 @@ def main():
         for cached in (False, True):
             source = worker.rewrite((here/'small_sft_forward_cache_run.py').read_text(), cached)
             compile(source, __file__+':worker-composition', 'exec')
-        compile(controller.source(), __file__+':controller-composition', 'exec')
+        sentinel = object()
+        controller_scope = dict(__name__='controller_composition_cpu', inspect=sentinel)
+        exec(compile(controller.source(), __file__+':controller-composition', 'exec'), controller_scope)
+        assert controller_scope['inspect'] is sentinel, 'Controller replaced its injected inspector'
         assert controller.parent.FLOOR_SECONDS == .037289 and controller.parent.UPDATES == 7
     finally:
         provider._enabled, provider._pending, provider._residents, provider._stats, provider.shared._library = old
@@ -92,6 +95,7 @@ def main():
         verify_before_optimizer=True, failure_and_incomplete_work_block_optimizer=True,
         pending_statuses_drained_on_success=True, original_control_disabled=True,
         worker_and_controller_composition=True, original_screens_retained=True,
+        injected_inspector_preserved=True,
         CUDA_initialized=False, production_qualified=False,
         scope='CPU callback/update guard and source composition only. Numerical local outliers '
               'remain unresolved; real production placement and end-to-end cost remain unproved.'), indent=2)+'\n')
