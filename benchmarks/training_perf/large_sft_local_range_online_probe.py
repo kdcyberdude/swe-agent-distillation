@@ -28,7 +28,7 @@ except ImportError:
     import large_sft_run as base
     from large_sft_attention_numerical_v2 import operation_errors
 
-LENGTHS=[32140,32101,32212,32142,32078,32157]
+LENGTHS=[32212,32140,32101,32142,32078,32157]
 
 
 def native_forward(torch):
@@ -44,6 +44,7 @@ def validate_plan(plan):
     assert plan['devices']==[3,0] and plan['lengths']==LENGTHS
     assert plan['worker_seconds']==180 and plan['GPU_cap_bytes']==8*2**30 and plan['host_bound_GiB']==8
     assert plan['timing_rotations']==7 and plan['updates']==0
+    assert plan['early_two_primary_speedup']==.95
     old=base.read(plan['retained_qualified_operation']['path'])
     assert base.sha(plan['retained_qualified_operation']['path'])==plan['retained_qualified_operation']['sha256']
     assert old['layer']==0 and old['candidate_selected_screen_pass'] and old['semantics']['candidate']['passed']
@@ -178,6 +179,9 @@ def run(plan,output):
                 for frame in frames.values():frame.forward_cursor.finish()
                 entry['all_ring_forward_visits_closed']=True
                 torch.cuda.synchronize(card);del frames,events,event,query,keys,values;gc.collect();publish()
+                if len(row['cases'])==2 and all(c['median_seconds']['wall_seconds']['native']/c['median_seconds']['wall_seconds']['candidate']<.95 for c in row['cases']):
+                    report.update(early_cost_rejected=True,decision='Both primary complete ring visits regress by more than5percent; stop before further shapes/devices.')
+                    publish();return
             del q,k,v,native,full;gc.collect();torch.cuda.empty_cache();row['complete']=True;publish()
         report.update(complete=True,passed=True);validate_plan(plan);publish()
     except BaseException as error:report['error']=f'{type(error).__name__}: {error}';publish();raise
