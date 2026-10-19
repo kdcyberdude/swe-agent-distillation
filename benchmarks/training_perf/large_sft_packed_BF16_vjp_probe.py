@@ -32,6 +32,7 @@ def _decode(Q,S,SP,W,K:candidate.tl.constexpr,GROUP_N:candidate.tl.constexpr,OFF
 
 
 def validate_plan(plan):
+    assert candidate.triton.__version__=='3.7.1'
     assert plan['devices']==[3,0] and plan['worker_seconds']==180 and plan['GPU_cap_bytes']==8*2**30
     assert plan['host_bound_GiB']==8 and plan['updates']==0 and plan['timing_rotations']==7 and plan['calls_per_sample']==8
     assert plan['policy']==parent.gates.parent.POLICY and len(plan['captures'])==13
@@ -67,7 +68,8 @@ def run(plan,output):
     output.mkdir(parents=True,exist_ok=False);began=time.monotonic()
     report=dict(schema='large_sft_packed_BF16_VJP_operation_v1',cases=[],complete=False,passed=False,
         source_sha256=plan['source_sha256'],policy=plan['policy'],actual_SFT_FLOPs_credited=0,
-        model_admitted=False,MFU_qualified=False,training_quality_qualified=False,scope=__doc__)
+        model_admitted=False,MFU_qualified=False,training_quality_qualified=False,scope=__doc__,
+        Torch_version=torch.__version__,Triton_version=candidate.triton.__version__)
     def publish():
         report.update(seconds=time.monotonic()-began,peak_CPU_RSS_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
             peak_GPU_reserved_bytes={str(card):torch.cuda.max_memory_reserved(card) for card in plan['devices']})
