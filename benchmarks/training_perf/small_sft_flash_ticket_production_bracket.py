@@ -22,7 +22,7 @@ def inspect(folder, cached):
 def source():
     original = Path(parent.__file__).read_text()
     edits = [
-        (inspect_source.getsource(parent.inspect), ''),
+        (inspect_source.getsource(parent.inspect), '# The wrapper supplies its inspector.\n'),
         ("worker = 'small_sft_projection_cache_run.py' if cached else 'small_sft_residual_rms_model_run.py'",
          "worker = 'small_sft_flash_ticket_production_run.py'"),
         ("'--compressible-extension', str(args.compressible_extension)]",
