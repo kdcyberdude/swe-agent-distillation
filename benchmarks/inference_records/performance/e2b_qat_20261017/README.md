@@ -12,6 +12,17 @@ but dynamic trajectories do not establish a causal or equivalent-work speedup.
 The600second/all-ten-minute>50% milestone, useful full32K occupancy, zero-loss
 task quality and equivalent-quality whole-job time/energy remain unqualified.
 
+The [native graph coverage audit](preparation/graph_coverage_v502_cache/README.md)
+passes four CPU regressions and conserves the control's useful work. On the three
+5090 ranks, 91–100% of steps without committed prefill have admitted token counts
+above the recorded 512-token graph limit. This is a source-derived compatibility
+bound, not a replay trace or recoverable-time estimate. The
+[640-token graph candidate](preparation/graph640_v502_cache/README.md) preserves
+all 57 existing sizes and adds 640, with 859 source pins and unchanged executable
+sources, precision, task and quality guards. Extra graph memory and padding may
+outweigh replay savings; the older GPU-ngram 640 failure remains retained. No GPU
+gain, quality qualification or sustained milestone is inferred from this audit.
+
 The [exact scheduled-budget audit](preparation/scheduled_budget_v502_cache/README.md)
 passes12native-hook/negative regressions and conserves all prior useful work.
 Cap-bound steps carry53.02–73.41% of4090useful FLOPs in the prior P8192screen. The
