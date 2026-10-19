@@ -37,6 +37,15 @@ result. See [enqueue checks](resource_enqueue.json), [contract](contract.json),
 [configuration proof](CPU_preparation.json), [run spec](run_spec.json), and
 [bounded job](job.json).
 
+The exact queued worker started at 20:50:13 UTC, PID1562106, container5013984a437b,
+with runtime `20261019T205029Z-0e002dce`. A bounded read-only startup observation
+matches the proposed capture list and reports 53 FULL descriptors. Logged DP0 KV
+capacity is 900,986 tokens versus 907,014 in the control, a 0.665% decrease; this
+does not establish every replica's absolute capacity. All 859 source pins still
+match. See [startup observation](live_startup_observation.json) and
+[checks](live_startup_checks.json). Measurement and independent closure remain
+pending; startup is not performance or quality qualification.
+
 Independent closure is prepared with879pins and four additional CPU regressions
 passing. Exact inversion preserves the control's original retention, source,
 work, hardware, energy, context, error, seed and per-GPU checks. The added guard
