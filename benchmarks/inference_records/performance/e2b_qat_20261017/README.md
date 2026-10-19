@@ -1,5 +1,14 @@
 # E2B QAT: concurrent official ADK inference
 
+The [BF16 cache graph follow-up](preparation/bf16_graph_v406/README.md) is also
+closed and rejected. GPU409 passes30operation numerical/finite/graph cases
+after42.83seconds; independent V410 verifies21pins and recomputes60timing ratios.
+No matrix at320/512/640rows gains1.20× in both warm and evicted states. Several
+QKV/down projections regress, so neither4090nor whole-model follow-up is
+admitted. The failed pre-CUDA scratch-path check, two passing CPU regressions,
+both queue snapshots and raw outputs remain retained. No serving policy or
+MFU/quality claim changes; V402still awaits scratch admission/cleanup approval.
+
 Current dispatch status (2026-10-19): the
 [native setup supply/bootstrap investigation](preparation/setup_supply_v391/README.md)
 qualifies a separate CPU-side bootstrap candidate. The actual-image
