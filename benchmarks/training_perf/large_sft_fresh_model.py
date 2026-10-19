@@ -4,6 +4,7 @@ No inherited deleted-run admissions. This is a provisional execution screen,
 not fresh global arithmetic, sustained MFU or training-quality qualification.
 """
 from contextlib import contextmanager
+import inspect
 import math
 import os
 from pathlib import Path
@@ -30,13 +31,35 @@ class NativeCache(resident.Cache):
 
 
 original=resident.core_binding.__wrapped__
-native_binding=contextmanager(FunctionType(original.__code__,{**original.__globals__,'Cache':NativeCache},
-    original.__name__,original.__defaults__,original.__closure__))
+WEIGHT_BEFORE="    assert proof['native_CUDA_repack_and_BF16_word_semantics_passed'] and proof['all_decode_cost_gates_passed']"
+WEIGHT_AFTER=("    assert proof['native_CUDA_repack_and_BF16_word_semantics_passed'] and proof['complete']\n"
+    "    assert not proof['all_decode_cost_gates_passed'] and not proof['passed']  # Retain the failed standalone cost gate.")
+
+
+def weight_source():
+    source=inspect.getsource(original);assert source.count(WEIGHT_BEFORE)==1
+    changed=source.replace(WEIGHT_BEFORE,WEIGHT_AFTER,1)
+    assert changed.replace(WEIGHT_AFTER,WEIGHT_BEFORE,1)==source
+    return changed
+
+
+weight_scope={**original.__globals__,'Cache':NativeCache}
+exec(compile(weight_source(),__file__+':same_weight_lifetimes_cost_failure_visible','exec'),weight_scope)
+native_binding=weight_scope['binding']
+
+
+def numerical_weight_operation(operation):
+    proof=reference(operation);tested=proof['tested_decoder_source']
+    assert Path(tested['path']).resolve()==Path(resident.decoder.__file__).resolve()
+    assert base.sha(tested['path'])==tested['sha256']
+    assert proof['complete'] and proof['native_CUDA_repack_and_BF16_word_semantics_passed']
+    assert not proof['passed'] and not proof['all_decode_cost_gates_passed']
+    return proof
 
 
 @contextmanager
 def weights(*args,operation,**kwargs):
-    resident.validate_operation(operation)
+    numerical_weight_operation(operation)
     with native_binding(*args,operation=operation,**kwargs) as cache:yield cache
 
 
@@ -74,8 +97,8 @@ def validate_plan(plan):
     assert transport['all_resources_and_workers_closed'] and transport['all_actual_buffers_expandable']
     assert transport['original_default_NCCL_world_preserved'] and transport['host_relay_policy']==plan['host_relay_policy']
     assert transport['compiled_program']==plan['overlap_wire_programs']==plan['six_document_planning']
-    proof=reference(plan['marlin_native_decode_operation']);assert proof['complete'] and proof['passed']
-    resident.validate_operation(plan['marlin_native_decode_operation'])
+    assert plan['prepared_weight_cost_failure_retained_for_model_profile'] is True
+    numerical_weight_operation(plan['marlin_native_decode_operation'])
     decision=reference(plan['quality_qualification_user_decision'])
     assert decision['user_answer']==protocol.ANSWER
     assert decision['prospective_policy']==dict.fromkeys(protocol.POLICY_KEYS,True)

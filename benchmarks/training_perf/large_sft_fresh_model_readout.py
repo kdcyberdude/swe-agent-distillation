@@ -99,6 +99,8 @@ def validate_results(plan,results):
         assert all(math.isfinite(v) and v>=0 for v in results[5]['rows'][rep]['global_loss_contributions'])
     return {**report,'all_three_actual_updates_finite_and_identical_across_ranks':True,
         'full_model_memory_admitted_for_this_short_run':True,'selective_fast_VJP':False,
+        'prepared_weight_standalone_cost_gate_passed':False,
+        'prepared_weight_cost_failure_retained':plan['marlin_native_decode_operation'],
         'gradient_trajectory_diagnostics':results[0]['gradient_trajectory_diagnostics']}
 
 
