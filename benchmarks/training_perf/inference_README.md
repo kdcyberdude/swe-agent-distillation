@@ -963,3 +963,7 @@ admission/cleanup regressions with `python -m unittest discover -s
 benchmarks/training_perf -p test_inference_adk_qat_global_vo_compile.py -v`.
 The queued CPU job compiles explicit SM89/SM120 targets and checks shared-memory
 fit; it loads no CUDA module and supplies no numerical or performance evidence.
+`inference_adk_qat_global_vo_probe.py --cpu-controls` checks inversion of the
+original near32K FP64 worker. Its separate queued GPU0/GPU2 operation manifests
+retain native/M32 controls and all original numerical limits; they add full
+finite/own graph-eager word checks and do not qualify serving or task quality.
