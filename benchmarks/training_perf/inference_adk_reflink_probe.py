@@ -31,9 +31,9 @@ def run(plan, output):
         assert hashlib.sha256(source.read_bytes()).hexdigest() == original
         assert hashlib.sha256(target.read_bytes()).hexdigest() != original
         report.update(initial_bytes_equal=True, private_inodes=True, mutation_isolated=True)
-    report['scope'] = 'Filesystem capability and byte/mutation isolation only. One synthetic1MiB '
+    report['scope'] = ('Filesystem capability and byte/mutation isolation only. One synthetic1MiB '
         'file, no model/data/workspace mutation, performance or quality claim. Unsupported cloning '
-        'is a valid diagnostic result; no fallback shared writable inode is allowed.'
+        'is a valid diagnostic result; no fallback shared writable inode is allowed.')
     (output / 'clone.json').write_text(json.dumps(report, indent=2) + '\n')
     print(json.dumps(report))
 

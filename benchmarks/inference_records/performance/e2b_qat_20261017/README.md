@@ -11,7 +11,10 @@ accounting now pass. CPU489 locates the large setup span in snapshot extraction
 and0.0075seconds for the complete-gate gap/observer residual. Cohorts differ;
 these medians are not additive or a speedup forecast. A bounded
 [private-clone capability check](preparation/extraction_feasibility_v491/README.md)
-is queued before any extraction/cache change.
+closes: Alex's ext4 rejects an explicit reflink with `Operation not supported`.
+The next admission targets a read-only snapshot cache with fully private
+copies and native setup byte/metadata/isolation checks; no cache or speedup is
+promoted yet.
 Closed CPU478/479 verifies
 the restored screen's736pins,21hardware artifacts,1,507attempts and all-six work
 totals. CPU482 finds setup16 slots98.0%busy but median holds9.35seconds, versus
