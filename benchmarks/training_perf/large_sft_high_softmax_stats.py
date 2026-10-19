@@ -15,6 +15,9 @@ except ImportError:
 
 SEAMS=(
     ('    auto low=at::empty_like(high);','    auto low=high;'),
+    ('        Packed hi,lo;','        Packed hi;'),
+    ('            lo.val[j] = __float2bfloat16_rn(__fsub_rn(p,__bfloat162float(hi.val[j])));',
+     '            // Single-product caller needs no low-plane arithmetic.'),
     ('        reinterpret_cast<Packed*>(low)[offset] = lo;',
      '        // Single-product caller does not read the low plane.'),
 )
@@ -40,7 +43,7 @@ def render(upstream,license_text):
 
 def binding_source():
     original=inspect.getsource(parent.bind.__wrapped__)
-    before="name='sft_native_softmax_stats'";after="name='sft_high_softmax_stats'"
+    before="name='sft_native_softmax_stats'";after="name='sft_high_softmax_stats_v2'"
     assert original.count(before)==1
     return original.replace(before,after,1)
 
@@ -50,5 +53,5 @@ exec(compile(binding_source(),__file__+':isolated_high_stats_extension','exec'),
 
 
 def bind(torch,upstream,license_path,build_directory):
-    directory=Path(build_directory).with_name('native_softmax_high_stats_build_v1')
+    directory=Path(build_directory).with_name('native_softmax_high_stats_build_v2')
     return _scope['bind'](torch,upstream,license_path,str(directory))
