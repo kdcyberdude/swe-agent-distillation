@@ -10,12 +10,14 @@ pressure. This is not sustained600second/all-ten-minute>50% or task-quality
 qualification; dynamic trajectories do not establish a causal speedup.
 
 The [combined cache/pack CPU gate](preparation/shared_git_cached_PAX_v511/README.md)
-tests removing decompression while retaining the write reduction. Seven
-regressions pass, including fractional-mtime/mode/hardlink preservation with
-an explicit GNU-format negative control. The default-format draft is withdrawn
-before launch; a missing frozen bootstrap dependency is preserved and fixed.
-The actual servingUID0 native/candidate/native metadata/Git/isolation comparison
-is the current gate. No combined GPU or quality result is promoted. Prior entries
+passes seven regressions and all nine servingUID0 native/candidate/native
+setups, including initial ownership/fractional-mtime/hardlink equality and
+native Git/private-inode/mutation/seed checks. Standalone total setup falls
+24–39%, CPU time28–53% and writes54–79%; timing includes metadata observation.
+Complete immutable-input validation costs91.27seconds upfront. The withdrawn
+default-format draft and missing-bootstrap failure remain preserved. Full-cohort
+transform and complete frozen-preload checks remain before combined GPU
+admission; no combined serving or task-quality result is promoted. Prior entries
 below retain their original experiment-state receipts; consult the queue for
 current owners and dispatch state.
 
