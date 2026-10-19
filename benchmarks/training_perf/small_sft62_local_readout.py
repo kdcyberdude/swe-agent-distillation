@@ -1,5 +1,6 @@
 """CPU comparison of captured common-initialization local gradients and boundaries."""
 import argparse
+import hashlib
 import json
 import math
 from pathlib import Path
@@ -25,10 +26,16 @@ def read(path):
     return json.loads(path.read_text())
 
 
+def sha(path):
+    with path.open('rb') as handle:
+        return hashlib.file_digest(handle,'sha256').hexdigest()
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--diagnostic', type=Path, required=True)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--inputs', type=Path, required=True)
     a = p.parse_args()
     a.output.mkdir(parents=True, exist_ok=False)
     import torch
@@ -36,6 +43,9 @@ if __name__ == '__main__':
     torch.set_num_threads(2)
     if not read(a.diagnostic/'result.json')['passed']:
         raise ValueError('Complete actual local diagnostic required')
+    pinned = read(a.inputs)['files_sha256']
+    if any(sha(Path(name)) != expected for name,expected in pinned.items()):
+        raise ValueError('Immutable original diagnostic evidence required')
     cases = {}
     for name in ('native_before','RMS','native_after'):
         folder = a.diagnostic/name
@@ -47,8 +57,25 @@ if __name__ == '__main__':
             samples=load_file(str(folder/'rank2.decoder-samples.safetensors')),
             reduced=load_file(str(folder/'rank0.gradients.safetensors')),
             result=read(folder/'result.json'))
+        case = cases[name]
+        for rank in range(6):
+            for key,value in case['local'][rank].items():
+                record = captures[rank]['records'][key]
+                raw = value.reshape(-1).view(torch.uint8).numpy().tobytes()
+                if (hashlib.sha256(raw).hexdigest() != record['sha256']
+                        or list(value.shape) != record['shape'] or str(value.dtype) != record['dtype']):
+                    raise ValueError('Actual pre-DDP tensor hash/shape/dtype mismatch')
+        digest = hashlib.sha256()
+        for index in range(100):
+            digest.update(case['reduced'][f'parameter_{index}'].reshape(-1).view(torch.uint8).numpy().tobytes())
+        if digest.hexdigest() != case['result']['per_rank'][0]['rows'][1]['gradient_sha256']:
+            raise ValueError('Original reduced-gradient hash mismatch')
     comparisons = []
     control = cases['native_before']
+    identity = ('inputs_sha256','assignment','example_order','checkpoint_header_sha256',
+        'model_config_sha256','checkpoint_bytes','lora_rank','lora_alpha','precision','uuids')
+    if any(case['result'][key] != control['result'][key] for case in cases.values() for key in identity):
+        raise ValueError('Matching actual objective/model/runtime cohort required')
     for name in ('RMS','native_after'):
         candidate = cases[name]
         gradients, boundaries = [], []
@@ -105,4 +132,7 @@ if __name__ == '__main__':
     report = dict(analysis_complete=True,comparisons=comparisons,reductions=reductions,
         performance_qualified=False,training_quality_qualified=False,
         scope='Raw hash differences are diagnostics, not proof of an error. Local comparisons use identical initialization; FP64 mean isolates reduction error of represented local BF16 gradients and is not a full-model FP64 oracle. Decoder magnitude comparisons use512sampled rows on rank2. CPU capture synchronization may change scheduling. All original .02/.20 gradient caps are reported without relaxation.')
+    if any(sha(Path(name)) != expected for name,expected in pinned.items()):
+        raise ValueError('Original diagnostic evidence changed during analysis')
+    report['evidence_manifest_sha256'] = sha(a.inputs)
     (a.output/'result.json').write_text(json.dumps(report,indent=2,allow_nan=False)+'\n')
