@@ -33,3 +33,12 @@ and [bounded job](job.json). The [startup observation](startup_observation.json)
 identifies the exact live container/run; [closure derivation](closure_derivation.json)
 proves the original V505/506 checks are retained, adding actual native-budget
 startup/CLI and admitted-budget diagnostics.
+
+All seven actual native startup headers confirm16,384tokens. LoggedDP0KV
+capacity is907,014tokens versus1,384,172in the best screen, a34.47%reduction.
+This is one rank's logged capacity, not an all-GPU capacity measurement. At the
+19:31:30UTC warmup scrape all six preemption counters remain zero; highest
+reported KV use is83.29%. These observations are not measured-window throughput,
+MFU or quality evidence. The fixed measurement is expected at19:36:46–19:38:46UTC;
+terminal state and complete receipts remain authoritative. See the
+[native startup snapshot](native_startup_budget.json).
