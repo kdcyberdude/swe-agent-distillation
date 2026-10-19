@@ -25,7 +25,7 @@ except ImportError:
 
 def source():
     original=inspect.getsource(parent.run);suffix=original[original.index('    incoming=('):]
-    seams=[(suffix,'    return _capture(locals())\n'),
+    seams=[(suffix,'    return _capture({**globals(),**locals()})\n'),
         ("elif name.endswith('layer_scalar'):","elif source is None and name.endswith('layer_scalar'):"),
         ("value=torch.full(target.shape,.001,dtype=torch.float32)","value=torch.zeros(target.shape,dtype=torch.float32)"),
         ('cap=(28 if card==5 else 23)*2**30','cap=(28 if card==5 else 22)*2**30'),
@@ -73,6 +73,8 @@ def capture(scope):
             except Captured:pass
         assert set(report['tensors'])=={'Q','K','V'}
         report['complete']=True
+    except BaseException as error:
+        report['error']=f'{type(error).__name__}: {error}';raise
     finally:
         assert module.forward is bound;module.forward=original
         owner.close();report['methods_restored']=True
@@ -96,7 +98,7 @@ def controller(plan,output):
     try:
         capture_path=output/'capture'
         result=subprocess.run([sys.executable,str(Path(__file__).resolve()),'--capture','--plan',plan['plan_path'],'--output',str(capture_path)],timeout=185)
-        report['capture_exit_code']=result.returncode;assert result.returncode==0
+        report['capture_exit_code']=result.returncode;assert result.returncode==0,'Fresh native QKV capture failed; attention screen not started'
         record=parent.base.read(capture_path/'result.json');assert record['complete'] and record['methods_restored']
         from large_sft_capture_oracle_probe import PREDECLARED_POLICY
         fresh=dict(devices=[3,0],worker_seconds=180,GPU_cap_bytes=8*2**30,host_bound_GiB=8,lengths=probe.LENGTHS,

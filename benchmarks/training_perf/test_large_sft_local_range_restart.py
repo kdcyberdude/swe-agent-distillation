@@ -1,5 +1,6 @@
 """Rebuild provenance must not relax the operation's fixed numerical gates."""
 from copy import deepcopy
+import ast
 import json
 
 import pytest
@@ -22,9 +23,20 @@ def test_capture_bootstrap_keeps_native_model_path_and_checkpoint_scales():
     source=restart.source()
     assert "source is None and name.endswith('layer_scalar')" in source
     assert 'cap=(28 if card==5 else 22)*2**30' in source and 'signal.alarm(180)' in source
-    assert 'return _capture(locals())' in source and 'torch.autograd.grad' not in source
+    assert 'return _capture({**globals(),**locals()})' in source and 'torch.autograd.grad' not in source
     assert "torch.nn.init.kaiming_uniform_" in source and "value=torch.zeros(target.shape,dtype=torch.float32)" in source
-    assert source.index("root=root*policy.text_model.embed_tokens.embed_scale")<source.index('return _capture(locals())')
+    assert source.index("root=root*policy.text_model.embed_tokens.embed_scale")<source.index('return _capture(')
+
+
+def test_generated_capture_scope_includes_imported_global_bindings():
+    generated=ast.parse(restart.source()).body[0]
+    returned=next(node for node in generated.body if isinstance(node,ast.Return))
+    minimal=ast.parse('def bootstrap():\n    local_only=3\n').body[0]
+    minimal.body.append(returned);module=ast.fix_missing_locations(ast.Module(body=[minimal],type_ignores=[]))
+    norms=object();weights=object();namespace=dict(norms=norms,weights=weights,_capture=lambda scope:scope)
+    exec(compile(module,'generated_capture_scope_regression','exec'),namespace)
+    scope=namespace['bootstrap']()
+    assert scope['norms'] is norms and scope['weights'] is weights and scope['local_only']==3
 
 
 def test_fresh_capture_can_restart_without_retired_operation(tmp_path):
