@@ -1,5 +1,15 @@
 # E2B QAT: concurrent official ADK inference
 
+The [private snapshot cache](preparation/snapshot_copy_v496/README.md) passes
+the three-input native/cached/native environment gate at3.521× geometric
+extraction ratio. [Full CPU499 admission](preparation/snapshot_cache_full_v499/README.md)
+also passes all129canonical inputs and258private environments as servingUID0/
+GID0, preserving initial files/metadata, native baseline trees and mutation
+isolation. The21.13GiB cache contains native input bytes only. The
+[frozen preload witness](preparation/snapshot_cached_v500/README.md) is queued;
+model integration has no new performance or quality claim yet. Best audited
+short MFU remains36.45–36.51%; sustained>50% and zero-loss task quality stay open.
+
 The [loaded setup-stage diagnostic](preparation/loaded_setup_profile_v484/README.md)
 closes with exit0 after825.07seconds, using the same model/actor workload after
 four CPU regressions and two real native-image async setup forks pass. Its
