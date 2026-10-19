@@ -62,3 +62,14 @@ also normalizes escaped native engine labels for forensic route summaries.
 No work is repaired or credited. The prepared current-control five-second
 CUDA diagnostic is now queued behind existing owners; see
 [its admission](../native_P16384_nsys5_fd_v546/admission_v502_cache.json).
+
+That first forensic CPU attempt exits1 in11.064s at a preparation-schema
+lookup: the corrected host-only receipt has no `compilation_config` field.
+Its [391-file CPU archive](failed_rejection_CPU_archive.json) preserves the
+original source, receipt and traceback. [Version2](rejection_job_v2.json) with933
+pins reads the unchanged expected graph configuration from the original graph
+receipt and checks the corrected receipt's exact inverse. The unchanged native
+graph audit already passes on actual closed CLI, command and native headers;
+see [schema correction proof](rejection_schema_correction_v2.json). This repairs
+retention metadata only; the original failed audit and positive audit remain
+unchanged, with no GPU retry or performance/quality promotion.
