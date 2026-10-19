@@ -1,0 +1,277 @@
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..621a99bb 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -6,179 +6,99 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
+ from starlette.exceptions import WebSocketException as StarletteWebSocketException
+ from typing_extensions import Annotated
+ 
+-
+-class HTTPException(StarletteHTTPException):
+-    """
+-    An HTTP exception you can raise in your own code to show errors to the client.
+-
+-    This is for client errors, invalid authentication, invalid data, etc. Not for server
+-    errors in your code.
+-
+-    Read more about it in the
+-    [FastAPI docs for Handling Errors](https://fastapi.tiangolo.com/tutorial/handling-errors/).
+-
+-    ## Example
+-
+-    ```python
+-    from fastapi import FastAPI, HTTPException
+-
+-    app = FastAPI()
+-
+-    items = {"foo": "The Foo Wrestlers"}
+-
+-
+-    @app.get("/items/{item_id}")
+-    async def read_item(item_id: str):
+-        if item_id not in items:
+-            raise HTTPException(status_code=404, detail="Item not found")
+-        return {"item": items[item_id]}
+-    ```
+-    """
+-
+-    def __init__(
+-        self,
+-        status_code: Annotated[
+-            int,
+-            Doc(
+-                """
+-                HTTP status code to send to the client.
+-                """
+-            ),
+-        ],
+-        detail: Annotated[
+-            Any,
+-            Doc(
+-                """
+-                Any data to be sent to the client in the `detail` key of the JSON
+-                response.
+-                """
+-            ),
+-        ] = None,
+-        headers: Annotated[
+-            Optional[Dict[str, str]],
+-            Doc(
+-                """
+-                Any headers to send to the client in the response.
+-                """
+-            ),
+-        ] = None,
+-    ) -> None:
+-        super().__init__(status_code=status_code, detail=detail, headers=headers)
+-
+-
+-class WebSocketException(StarletteWebSocketException):
+-    """
+-    A WebSocket exception you can raise in your own code to show errors to the client.
+-
+-    This is for client errors, invalid authentication, invalid data, etc. Not for server
+-    errors in your code.
+-
+-    Read more about it in the
+-    [FastAPI docs for WebSockets](https://fastapi.tiangolo.com/advanced/websockets/).
+-
+-    ## Example
+-
+-    ```python
+-    from typing import Annotated
+-
+-    from fastapi import (
+-        Cookie,
+-        FastAPI,
+-        WebSocket,
+-        WebSocketException,
+-        status,
++from fastapi import Request # Added Request import
++from fastapi.dependencies.models import Dependant
++from fastapi.exceptions import DependencyScopeError
++from fastapi.logger import logger
++from fastapi.types import DependencyCacheKey
++from fastapi.utils import create_model_field, get_path_param_names
++from pydantic import BaseModel
++from pydantic.fields import FieldInfo
++from starlette.background import BackgroundTasks as StarletteBackgroundTasks
++from starlette.concurrency import run_in_threadpool
++from starlette.datastructures import (
++    FormData,
++    Headers,
++    ImmutableMultiDict,
++    QueryParams,
++    UploadFile,
++)
++from starlette.requests import HTTPConnection, Request
++from starlette.responses import Response
++from starlette.websockets import WebSocket
++from typing_extensions import Annotated, Literal, get_args, get_origin
++
++from .. import temp_pydantic_v1_params
++
++multipart_not_installed_error = ('Form data requires "python-multipart" to be installed. \n'
++'You can install "python-multipart" with: \n\n'
++'pip install python-multipart\n')
++multipart_incorrect_install_error = ('Form data requires "python-multipart" to be installed. \n'
++'It seems you installed "multipart" instead. \n'
++'You can remove "multipart" with: \n\n'
++'pip uninstall multipart\n\n'
++'And then install "python-multipart" with: \n\n'
++'pip install python-multipart\n')
++
++def ensure_multipart_is_installed() -> None:
++    try:
++        from python_multipart import __version__
++
++        # Import an attribute that can be mocked/deleted in testing
++        assert __version__ > "0.0.12"
++    except (ImportError, AssertionError):
++        try:
++            # __version__ is available in both multiparts, and can be mocked
++            from multipart import __version__  # type: ignore[no-redef,import-untyped]
++
++            assert __version__
++            try:
++                # parse_options_header is only available in the right multipart
++                from multipart.multipart import (  # type: ignore[import-untyped]
++                    parse_options_header,
++                )
++
++                assert parse_options_header
++            except ImportError:
++                logger.error(multipart_incorrect_install_error)
++                raise RuntimeError(multipart_incorrect_install_error) from None
++        except ImportError:
++            logger.error(multipart_not_installed_error)
++            raise RuntimeError(multipart_not_installed_error) from None
++
++def get_parameterless_sub_dependant(*, depends: params.Depends, path: str) -> Dependant:
++    assert callable(depends.dependency), ("A parameter-less dependency must have a callable dependency")
++    own_oauth_scopes: List[str] = []
++    if isinstance(depends, params.Security) and depends.scopes:
++        own_oauth_scopes.extend(depends.scopes)
++    return get_dependant(
++        path=path,
++        call=depends.dependency,
++        scope=depends.scope,
++        own_oauth_scopes=own_oauth_scopes,
+     )
+ 
+-    app = FastAPI()
+-
+-    @app.websocket("/items/{item_id}/ws")
+-    async def websocket_endpoint(
+-        *,
+-        websocket: WebSocket,
+-        session: Annotated[str | None, Cookie()] = None,
+-        item_id: str,
+-    ):
+-        if session is None:
+-            raise WebSocketException(code=status.WS_1008_POLICY_VIOLATION)
+-        await websocket.accept()
+-        while True:
+-            data = await websocket.receive_text()
+-            await websocket.send_text(f"Session cookie is: {session}")
+-            await websocket.send_text(f"Message text was: {data}, for item ID: {item_id}")
+-    ```
+-    """
+-
+-    def __init__(
+-        self,
+-        code: Annotated[
+-            int,
+-            Doc(
+-                """
+-                A closing code from the
+-                [valid codes defined in the specification](https://datatracker.ietf.org/doc/html/rfc6455#section-7.4.1).
+-                """
+-            ),
+-        ],
+-        reason: Annotated[
+-            Union[str, None],
+-            Doc(
+-                """
+-                The reason to close the WebSocket connection.
+-
+-                It is UTF-8-encoded data. The interpretation of the reason is up to the
+-                application, it is not specified by the WebSocket specification.
+-
+-                It could contain text that could be human-readable or interpretable
+-                by the client code, etc.
+-                """
+-            ),
+-        ] = None,
+-    ) -> None:
+-        super().__init__(code=code, reason=reason)
+-
+-
+-RequestErrorModel: Type[BaseModel] = create_model("Request")
+-WebSocketErrorModel: Type[BaseModel] = create_model("WebSocket")
+-
+-
+-class FastAPIError(RuntimeError):
+-    """
+-    A generic, FastAPI-specific error.
+-    """
+-
+-
+-class DependencyScopeError(FastAPIError):
+-    """
+-    A dependency declared that it depends on another dependency with an invalid
+-    (narrower) scope.
+-    """
+-
+-
+-class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
+-        self._errors = errors
+-
+-    def errors(self) -> Sequence[Any]:
+-        return self._errors
+-
+-
+-class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
+-        self.body = body
+-
+-
+-class WebSocketRequestValidationError(ValidationException):
+-    pass
+-
+-
+-class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
+-        self.body = body
++def get_flat_dependant(
++    dependant: Dependant,
++    *
++    ,
++    skip_repeats: bool = False,
++    visited: Optional[List[DependencyCacheKey]] = None,
++    parent_oauth_scopes: Optional[List[str]] = None,
++) -> Dependant:
++    if visited is None:
++        visited = []
++    visited.append(dependant.cache_key)
++    use_parent_oauth_scopes = (parent_oauth_scopes or []) + (
++        dependant.oauth_scopes or []
++    )
+ 
+-    def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
++    flat_dependant = Dependant(
++        path_params=dependant.path_params.copy(),
++        query_params=dependant.query_params.copy(),
++        header_params=dependant.header_params.copy(),
++        cookie_params=dependant.cookie_params.copy(),
++        body_params=dependant.body_params.copy(),
++        name=dependant.name,
++        call=dependant.call,
++        reques",
