@@ -1,5 +1,17 @@
 # P16384 with an additional640-token capture size
 
+This campaign is **invalid**. It exits1 after840.08seconds with EMFILE while
+copying per-episode configuration. The [startup failure diagnostic](descriptor_exhaustion_diagnostic.json)
+identifies125empty episode directories created during the first0.162seconds;
+those lanes never supplied actors. Runner work accounting reports40.5402–40.7800%
+MFU over120seconds, but the missing cohort prevents attributing that result to
+the graph configuration. No promotion or clean graph-speed verdict follows.
+The separate [failed-run closure](failure_closure_job.json) retains partial and
+empty attempts; the original successful-screen audit is unchanged. The
+[bounded descriptor admission wrapper](../fd_admission_v502_cache/README.md)
+passes four CPU regressions and changes only a future worker's host soft limit.
+No retry is admitted by this README alone.
+
 The candidate is prepared with859source pins from the audited45.18–45.64%
 P16384 screen. Four CPU coverage regressions pass; the source/data audit
 conserves all original work and meets the declared gate on all three5090ranks.
