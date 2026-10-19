@@ -9,7 +9,7 @@
 #include "flash_bwd_preprocess_kernel.h"
 #include "flash_bwd_kernel.h"
 
-namespace {
+namespace small_sft_colored_kernels {
 using Params = FLASH_NAMESPACE::Flash_bwd_params;
 using Traits = Flash_bwd_kernel_traits<256, 64, 32, 8, 4, 1, 2,
                                       true, true, cutlass::bfloat16_t>;
@@ -30,11 +30,12 @@ __global__ void colored(__grid_constant__ const Params params, const int color) 
 __global__ void finish(const Params params) {
     FLASH_NAMESPACE::convert_dQ<Traits>(params, 1);
 }
-}  // namespace
+}  // namespace small_sft_colored_kernels
 
 std::vector<at::Tensor> small_sft_colored_backward(
         at::Tensor incoming, at::Tensor query, at::Tensor key, at::Tensor value,
         at::Tensor output, at::Tensor lse) {
+    using namespace small_sft_colored_kernels;
     TORCH_CHECK(query.is_cuda() && query.scalar_type() == at::kBFloat16);
     TORCH_CHECK(query.dim() == 4 && query.size(0) == 1 && query.size(2) == 8
                 && query.size(3) == 256 && query.size(1) > 0 && query.size(1) <= 32768);
