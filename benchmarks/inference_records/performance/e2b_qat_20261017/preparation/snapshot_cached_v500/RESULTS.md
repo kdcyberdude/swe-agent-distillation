@@ -20,8 +20,8 @@ arithmetic, attention policy, task/tool/sampling/stopping/cap policies remain.
 All-six DRAM/PCIe coverage gates pass; board-power coverage is1.0. Native-step
 rates include eligible unfinished calls crossing measurement boundaries;
 completed-call rates use a different cohort and are not interchangeable.
-There is one warmup context/task failure, with adaptive threshold14K→13K;
-it remains in the original receipts. The clean measured short-screen gate
+Warmup includes one context failure and one task error, with adaptive threshold
+14K→13K; both remain in the original receipts. The clean measured short-screen gate
 passes; no task-quality or sustained-performance gate is promoted.
 
 The separate first-setup selection audit takes2.04seconds and passes eight
