@@ -1,5 +1,6 @@
 """One bounded CPU→actual-event→model-cost→600 chain for native query witnesses."""
 from datetime import datetime, timezone
+import argparse
 import hashlib
 import json
 import os
@@ -21,9 +22,9 @@ def manifest(job, name, additions):
     shared.write(OUTPUT/name,job)
 
 
-def main():
+def main(existing_probe=None):
     deadline = time.monotonic()+10800
-    path = OUTPUT/'native_stage_once_v1.json'
+    path = OUTPUT/('native_stage_once_v2.json' if existing_probe else 'native_stage_once_v1.json')
     state = dict(pid=os.getpid(),phase='waiting_CPU',started_utc=datetime.now(timezone.utc).isoformat(),
         strict_milestone_qualified=False,purpose='One no-retry native-query cost/semantic qualification chain')
     shared.write(path,state)
@@ -46,10 +47,19 @@ def main():
             command=[str(ROOT/'benchmarks/.venv/bin/python'),str(HELPERS/'small_sft62_native_query_run.py'),
                 '--output','{output}','--extension',str(extension)],source_sha256=dict(source),
             decision='Actual SM120/SM89 Torch-event/native-driver context, CLOCK_MONOTONIC brackets, GIL-independent completion and duplicate-handle lifetime tests after7CPU proofs/build. Diagnostic GEMMs are not useful training.110s4CPU2math16GiB, physical0/2leased/no6,2GiB Torch/4GiB board limits. No model changes or performance promotion.')
-        manifest(probe,'native_query_probe_manifest_v1.json',runtime+evidence)
         state.update(phase='event_semantics',CPU_passed=True)
         shared.write(path,state)
-        directory = qualification.enqueue('native_query_probe_manifest_v1.json',[])
+        if existing_probe:
+            directory = QUEUE/'jobs'/existing_probe
+            pinned = shared.read(directory/'job.json')['source_sha256']
+            for required in (extension,HELPERS/'small_sft62_native_completion.py',
+                    HELPERS/'small_sft62_native_query_probe.py',HELPERS/'small_sft62_native_query_run.py'):
+                if pinned.get(str(required)) != hashlib.sha256(required.read_bytes()).hexdigest():
+                    raise ValueError('Existing event proof differs from the actual native runtime')
+            state['event_proof_reused'] = existing_probe
+        else:
+            manifest(probe,'native_query_probe_manifest_v1.json',runtime+evidence)
+            directory = qualification.enqueue('native_query_probe_manifest_v1.json',[])
         receipt = shared.wait_receipt(directory,deadline)
         if receipt.get('exit_code') != 0 or not shared.read(directory/'worker/result.json').get('passed'):
             raise ValueError('Actual event/context/GIL probe failed; no model cost job admitted')
@@ -93,4 +103,7 @@ def main():
 
 
 if __name__ == '__main__':
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--existing-probe')
+    arguments = parser.parse_args()
+    main(arguments.existing_probe)

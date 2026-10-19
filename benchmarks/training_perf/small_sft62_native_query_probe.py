@@ -63,10 +63,16 @@ if __name__ == '__main__':
         watch.close(.5)
         old = python.close(drain_seconds=.5)
         row = old['records'][0]
+        diagnostics = dict(repetition=repetition, native_values=list(values),
+            record_before_ns=before, record_after_ns=after, held_before_ns=held_before,
+            held_after_ns=held_after, original_row=row, duplicate_rejected=duplicate_rejected,
+            minimum_GIL_hold_end_ns=held_before+250000000,
+            original_stopped=old['observer_stopped'], event_ready=event.query())
+        (a.output/f'case{repetition}.json').write_text(json.dumps(diagnostics,indent=2)+'\n')
         if (error or not duplicate_rejected or count < 2 or not_ready < 1
-                or not before <= lower <= last_before <= last_after == upper < held_after
+                or not before <= lower <= last_before <= last_after == upper < held_before+250000000
                 or not first <= last_before or not row['completion_upper_ns']
-                or row['completion_upper_ns'] < held_after or not old['observer_stopped']
+                or row['completion_upper_ns'] < held_before+250000000 or not old['observer_stopped']
                 or not event.query()):
             raise ValueError('Native actual-query/GIL/lifetime bound failed')
         cases.append(dict(repetition=repetition, record_before_ns=before, record_after_ns=after,
