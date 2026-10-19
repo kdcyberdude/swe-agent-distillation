@@ -1,11 +1,10 @@
-"""Bounded same-GPU pending-epilogue word and backward cost screen.
+"""Bounded same-GPU pending-epilogue FP64 and backward cost screen.
 
 Full actual layer5/59 operands and normal/zero/outlier geometry are separate
 from unprofiled balanced timing pairs. No model exports or useful FLOP credit.
 """
 import argparse
 import hashlib
-import inspect
 import json
 import os
 from pathlib import Path
@@ -28,19 +27,38 @@ except ImportError:
     import large_sft_global_setup_cache as setup
 
 
-def word_source():
-    original=inspect.getsource(words.execute)
-    before="head==0 and torch.equal(cpu.view(torch.int32),expected['statistics'][start,length].view(torch.int32))"
-    after="torch.equal(cpu.view(torch.int32),expected['statistics'][head,start,length].view(torch.int32))"
-    assert original.count(before)==1
-    changed=original.replace(before,after,1)
-    assert changed.replace(after,before,1)==original
-    return changed
+execute=words.execute
 
 
-scope={**vars(words),'candidate':SimpleNamespace(ownership=words.candidate.ownership)}
-exec(compile(word_source(),__file__+':four_head_word_gate','exec'),scope)
-execute=scope['execute']
+def compare(torch,native,actual):
+    assert native.keys()==actual.keys()
+    assert native['statistics'].keys()==actual['statistics'].keys()
+    for key,value in actual['statistics'].items():
+        assert torch.equal(value.view(torch.int32),native['statistics'][key].view(torch.int32))
+    assert torch.equal(actual['forward'].view(torch.int16),native['forward'].view(torch.int16))
+    report={}
+    for name in ('dq','dk','dv'):
+        changed=elements=0;error2=norm2=0.
+        for start in range(0,actual[name].shape[2],1024):
+            a=actual[name][:,:,start:start+1024].contiguous();b=native[name][:,:,start:start+1024].contiguous()
+            changed+=int((a.view(torch.int16)!=b.view(torch.int16)).sum());elements+=a.numel()
+            af,bf=a.float(),b.float()
+            error2+=float((af-bf).square().sum(dtype=torch.float64));norm2+=float(bf.square().sum(dtype=torch.float64))
+        report[name]=dict(changed_BF16_words=changed,elements=elements,relative_L2=(error2/norm2)**.5 if norm2 else (0. if not error2 else None))
+    return report
+
+
+def fp64(torch,q,k,v,incoming,actual,heads):
+    report={};names=dict(Y='forward',gQ='dq',gK='dk',gV='dv')
+    for head in heads:
+        selection=dict(positions=capture.positions(q.shape[2]),query_heads=list(range(head*8,(head+1)*8)),kv_heads=[head])
+        reference=capture.capture_reference(torch,q,k,v,incoming,selection,None)
+        metrics={name:capture.operation_errors(torch,capture.numeric.select_samples(actual[key],name,selection).to(q.device),reference[name],name)
+            for name,key in names.items()}
+        report[str(head)]=dict(selection=selection,metrics=metrics)
+        assert all(row['passed'] and row['significant_outlier_count']==row['exact_zero_row_leakage_count']==0 for row in metrics.values()),('Original FP64/outlier gate',head,metrics)
+        del reference,metrics
+    return report
 
 
 def backward(torch,provider,q,k,v,incoming):
@@ -69,6 +87,7 @@ def main():
     args=parser.parse_args();plan=json.loads(args.plan.read_text())
     assert plan['physical_gpus']==[4,0] and plan['worker_seconds']==300 and plan['GPU_GiB']==10 and plan['host_GiB']==16
     assert plan['cases']==[[32140,'normal'],[32212,'normal'],[16384,'zero'],[16384,'outlier']]
+    assert plan['original_FP64_policy']==capture.PREDECLARED_POLICY and plan['actual_FP64_heads']==[0,3]
     assert plan['minimum_backward_speedup']==1.10 and plan['minimum_GPU4_projected_saving_seconds']==1.5
     for path,digest in plan['source_sha256'].items():
         with Path(path).open('rb') as file:assert hashlib.file_digest(file,'sha256').hexdigest()==digest,path
@@ -110,10 +129,17 @@ def main():
                             values.append(capture.rebuild(torch,cpu,meta,device));del cpu
                         q,k,v,incoming=values;del values
                     reference,control=execute(torch,candidate.parent.provider,q,k,v,incoming)
-                    _,proof=execute(torch,candidate.provider,q,k,v,incoming,reference)
-                    report['cases'].append(dict(physical_gpu=card,kind=kind,total=total,pattern=pattern,native=control,candidate=proof,
-                        represented_forward_gradients_statistics_words_exact=True))
-                    del reference,q,k,v,incoming;publish()
+                    actual,proof=execute(torch,candidate.provider,q,k,v,incoming)
+                    comparison=compare(torch,reference,actual)
+                    row=dict(physical_gpu=card,kind=kind,total=total,pattern=pattern,native=control,candidate=proof,
+                        native_comparison=comparison,all_forward_and_FP32_statistics_words_exact=True)
+                    report['cases'].append(row);publish()
+                    if kind=='actual' or pattern=='outlier':
+                        row['FP64']=fp64(torch,q,k,v,incoming,actual,[0,3] if kind=='actual' else [0])
+                    elif pattern=='zero':
+                        assert all(not bool(actual[name].count_nonzero()) for name in ('forward','dq','dk','dv'))
+                        row['full_analytic_zero_passed']=True
+                    del reference,actual,q,k,v,incoming;publish()
                 for total in (32140,32212):
                     q,k,v,incoming=geometry.inputs(torch,total,device,'normal',4)
                     # An unreported complete pair warms both epilogues before timing.
@@ -132,7 +158,7 @@ def main():
         report.update(passed=True,complete=True,setup_cache=cached,
             prospective_cost_gate_passed=all(row['speedup']>=1.10 for row in report['performance']) and
                 min(row['projected_12_global_docs_saving_seconds'] for row in report['performance'] if row['physical_gpu']==4)>=1.5,
-            scope='Same-GPU complete BF16 outputs/FP32 statistics match current native high-only frame on retained operands and synthetic edge cases. No transport, actual model contention, memory cap or training-quality claim.')
+            scope='Full BF16 gradient comparisons are diagnostics; candidate actual layer5/59 selected FP64 groups0/3 and outlier group0 pass original error/outlier gates, all zero words exact. Forward/FP32 statistics stay word-exact. No transport, actual model contention, model memory or training-quality claim.')
     except BaseException as error:report['error']=dict(type=type(error).__name__,message=str(error));raise
     finally:signal.alarm(0);publish()
 
