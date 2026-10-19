@@ -68,8 +68,8 @@ def stage(plan,output):
     if rebuilding:
         assert not reused
         for field,key in (('inputs','document0'),('document1_inputs','document1')):
-            record=report[field];assert not Path(record['path']).is_symlink()
-            assert sha(record['path'])==record['sha256']==plan['expected_represented_input_sha256'][key]
+            input_record=report[field];assert not Path(input_record['path']).is_symlink()
+            assert sha(input_record['path'])==input_record['sha256']==plan['expected_represented_input_sha256'][key]
     else:assert len(reused)==2 and all(row['symlink'] and row['all_words_checked'] for row in reused)
     report.update(schema='large_sft_local_range_decoder_rolling_v1',local_range_binding=bound,full_centered_reference_binding=controls,
         reused_represented_inputs=reused,rebuilt_retired_inputs=rebuilding,reference_attention='unchanged_centered_full_document_forward_and_original_native_VJP',
