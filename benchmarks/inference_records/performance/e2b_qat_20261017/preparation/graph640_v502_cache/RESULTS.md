@@ -34,6 +34,6 @@ The [bounded host descriptor wrapper](../fd_admission_v502_cache/README.md) pass
 four CPU regressions. A [corrected screen](../graph640_fd4096_v502_cache/README.md)
 preserves all 34 model/actor/helper files and original graph, numerical, workload,
 memory and quality guards, with only per-job host descriptor admission and fresh
-namespaces. It must wait for this failed evidence to be committed before enqueue.
+namespaces. It was queued after this failed evidence was committed and independently verified.
 The original slower GPU-ngram 640 failure remains retained. This invalid screen
 establishes neither a graph slowdown nor a performance/quality milestone.
