@@ -54,7 +54,7 @@ increase in measurement seconds116.395–117.591 and the next two in
 the earlier live zero counter does not establish final validity. These scrape
 brackets do not attribute each invalid ledger request to a native event.
 
-A separate [rejection-only retention job](rejection_job.json) is queued with931
+A separate [rejection-only retention job](rejection_job.json) was queued with931
 verified source pins. Its [exact derivation](rejection_derivation.json) preserves
 the original graph/config/source/hardware/seed/attempt/first-offer checks,
 reproduces the invalid ledger exactly and explicitly refuses promotion. It
@@ -73,3 +73,14 @@ graph audit already passes on actual closed CLI, command and native headers;
 see [schema correction proof](rejection_schema_correction_v2.json). This repairs
 retention metadata only; the original failed audit and positive audit remain
 unchanged, with no GPU retry or performance/quality promotion.
+
+Version2 completes with exit0/no timeout in38.164s. Its
+[closed rejection audit](closed_rejection_graph640_fd4096_v502_cache.json)
+verifies905GPU source pins and21hardware files and independently reproduces
+the invalid original ledger. All768lanes offered initial model work before
+measurement. All1,680attempts are covered by3,360retained snapshots. The
+[complete evidence manifest](complete_evidence_file_manifest.json) independently
+checks36,658payload hashes and1,640,279,138payload bytes and lists40,886files
+for scoped Git retention, including the successful forensic CPU archive.
+These observations reject the graph configuration as a qualified result;
+they do not establish a causal graph slowdown or continuous actor readiness.
