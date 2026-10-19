@@ -26,3 +26,15 @@ def test_grouped_geometry_preserves_each_original_packet_and_row_reference():
         assert all(torch.equal(part,original) for part in grouped.split(1024))
         weight=torch.arange(6).reshape(3,2)
         assert torch.equal(grouped@weight,probe.repeated(original@weight,rows))
+
+
+def test_bounded_metric_checks_late_chunks_against_the_same_global_RMS():
+    from benchmarks.training_perf import large_sft_rmsnorm_oracle as metrics
+    reference=torch.ones((3,2),dtype=torch.float64)
+    value=reference.to(torch.bfloat16).repeat(4,1)
+    check=probe.geometry_metric(torch,metrics,value,reference)
+    assert probe.gates.passed(check) and check['all_output_rows_checked']==12
+    assert len(check['chunk_checks'])==4
+    value[-1,-1]=100
+    failed=probe.geometry_metric(torch,metrics,value,reference)
+    assert not probe.gates.passed(failed) and failed['significant_outlier_count']==1

@@ -26,7 +26,7 @@ base=gates.base
 
 
 def validate_plan(plan):
-    assert plan['physical_gpu'] in (3,0) and len(plan['captures'])==5
+    assert plan['physical_gpu'] in (3,0) and len(plan['captures']) in (5,8)
     assert plan['rows']==[2048,4096] and plan['packet_rows']==1024
     assert plan['worker_seconds']==180 and plan['GPU_cap_bytes']==8*2**30
     assert plan['host_bound_GiB']==8 and plan['updates']==0
@@ -47,6 +47,18 @@ def operation(torch,spec,card):
 def repeated(value,rows):
     assert value.ndim==2 and 0<value.shape[0]<=rows
     return value.repeat((rows+value.shape[0]-1)//value.shape[0],1)[:rows].contiguous()
+
+
+def geometry_metric(torch,metrics,value,reference):
+    # Every represented reference packet is identical, so each chunk has the
+    # full geometry's RMS. Max chunk relativeL2 is conservative for the whole.
+    assert value.ndim==reference.ndim==2 and value.shape[1]==reference.shape[1]
+    assert value.shape[0]%reference.shape[0]==0
+    checks=[metrics.metric(torch,part,reference) for part in value.split(reference.shape[0])]
+    return dict(finite=all(c['finite'] for c in checks),relative_L2=max(c['relative_L2'] for c in checks),
+        max_representation_excess_over_RMS=max(c['max_representation_excess_over_RMS'] for c in checks),
+        significant_outlier_count=sum(c['significant_outlier_count'] for c in checks),
+        relative_L2_is_conservative_max_chunk=True,all_output_rows_checked=value.shape[0],chunk_checks=checks)
 
 
 def run(plan,output):
@@ -87,7 +99,7 @@ def run(plan,output):
             capture=base.read(path);assert base.sha(capture['path'])==capture['sha256'];spec=capture['spec']
             assert spec['path']==plan['checkpoint_identity']['path'] and spec['checkpoint_stat'][1:]==plan['checkpoint_identity']['stat'][1:]
             retained=load_file(capture['path']);actual=retained['incoming'].cuda();old=retained['native_gradient'].cuda()
-            assert actual.dtype==old.dtype==torch.bfloat16 and actual.ndim==2 and actual.shape[0]==468
+            assert actual.dtype==old.dtype==torch.bfloat16 and actual.ndim==2 and 0<actual.shape[0]<=1024
             with safe_open(spec['path'],framework='pt',device='cpu') as reader:
                 raw=torch.cat([reader.get_tensor(stem+'.weight_packed') for stem in spec['group_stems']]).cuda()
                 scales=torch.cat([reader.get_tensor(stem+'.weight_scale') for stem in spec['group_stems']]).cuda()
@@ -106,14 +118,14 @@ def run(plan,output):
                 group_shape=spec['group_shape'],output_slice=spec['output_slice'],all_BF16_weight_words_exact=True,controls=controls,geometries=[])
             report['cases'].append(row);publish();del reference,old
             for rows in plan['rows']:
-                incoming=repeated(incoming1024,rows);ref=repeated(reference1024,rows);parts=incoming.split(1024)
-                value=mm(incoming,weight);check=metrics.metric(torch,value,ref)
-                separate=torch.cat([mm(part,weight) for part in parts]);correspondence=metrics.metric(torch,value,separate.double())
+                incoming=repeated(incoming1024,rows);parts=incoming.split(1024)
+                value=mm(incoming,weight);check=geometry_metric(torch,metrics,value,reference1024)
+                separate=mm(incoming1024,weight);correspondence=geometry_metric(torch,metrics,value,separate.double())
                 zero=mm(torch.zeros_like(incoming),weight);zero_exact=not bool(zero.count_nonzero())
                 numeric=gates.passed(check) and zero_exact
                 entry=dict(rows=rows,packets=rows//1024,FP64=check,chunked_correspondence=correspondence,zero_exact=zero_exact,passed=numeric)
                 row['geometries'].append(entry);publish();assert numeric,'Original fixedFP64/zero/outlier gate failed'
-                del value,separate,zero,ref
+                del value,separate,zero
                 def chunked(with_decode):
                     for part in parts:value=mm(part,decode() if with_decode else weight)
                     return value
