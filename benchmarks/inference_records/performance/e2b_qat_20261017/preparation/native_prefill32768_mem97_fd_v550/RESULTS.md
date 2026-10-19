@@ -1,0 +1,11 @@
+# Memory97/P32768: invalid work ledger
+
+The GPU worker exits0 after868.60seconds but its original ledger is invalid, with383invalid request observations. Its45.54–46.04% partial credited-work estimate is not a qualified MFU bound or a new best. Terminal native counters contain four cumulative preemptions, all on4090ranks2/3; these can include warmup. Exact invalid-ID counts and attribution remain for the independent forensic audit.
+
+The original120-second measurement reports90,342native-step uncached prefill and16,037sampled tokens/s. Completed calls supply63,816prefill and5,238output tokens/s. Six-board power/energy is2,916.45W/349,974.30J; aggregate DRAM read/write is1,881.40/594.76GB/s. Native partial-work minute estimates are46.55–47.50% and44.15–44.95%. Measured task/context errors are zero, with198summaries and actual prompts716–29,145tokens. See the [explicit unqualified result](unqualified_runner_result_v559.json).
+
+All six native workers admit memory fraction0.97 with graph-memory profiling enabled. DP0logs15.19GiB available KV and884,378equivalent32K tokens. The fraction increase therefore passes startup, but this loaded run does not eliminate preemption or pass the original work gate. Different dynamic trajectories prevent a causal speed comparison with memory95.
+
+The first audit submission is rejected before registration because its manifest names a preparation script directly. The [preserved correction](audit_enqueue_rejection_v558.json) restores the existing bounded retention wrapper, with original positive551/552/553bytes unchanged. Corrected CPU558and separate expected-failure CPU560both pass queue validation and are registered. Their original work/source/retention/native-memory/descriptor/hardware/context/error gates remain. Full completed/partial attempt retention is pending CPU560; runtime evidence stays intact on Alex.
+
+The audited P16384short best remains45.18–45.64%. The graph640/FD4096comparison is a separately owned job. The conditional5second trace remains unqueued. No quality margin, native error/preemption guard or recomputation-credit rule changes; sustained>50%, useful full32K occupancy, zero-loss quality and equivalent-quality time/energy remain unverified.

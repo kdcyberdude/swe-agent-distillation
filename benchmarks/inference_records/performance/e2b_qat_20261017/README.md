@@ -86,11 +86,18 @@ and418archived files are byte-exact in commite7cc61dfff2. The original guard rem
 Physical-total scalar fixtures do not substitute for actual native free-memory
 snapshots. The [memory97 candidate](preparation/native_prefill32768_mem97_fd_v550/README.md)
 uses conservative rounding of those observed startup bounds, with1016pins and
-34unchanged frozen helpers. It is queued with the original1800second bound,
-480/120warmup/measurement and all768actors. Its independent positive closure
-retains all work/conservation/error/quality gates and checks actual0.97memory,
-six native graph-profiling headers and4096descriptor admission. Actual admission,
-dynamic headroom and performance remain unproven. A
+34unchanged frozen helpers. It now exits0 in868.60seconds but fails the original
+work ledger with383invalid observations. Its45.54–46.04%partial estimates are
+unqualified; terminal native counters show four cumulative4090preemptions.
+All six workers admit0.97; this loaded result remains rejected. The original
+positive audit entrypoint preparation error is preserved, and corrected CPU558
+plus separately labeled forensic retention CPU560are registered without changing
+any audit body or quality gate. See the [result](preparation/native_prefill32768_mem97_fd_v550/RESULTS.md).
+The [native KV pool reconstruction](preparation/native_KV_pool_v555/README.md)
+resolves actual per-engine pools from native DP summation and usage fractions:
+the32Kbudget runs allocate about12.1%fewer blocks on4090and6.5–6.7%fewer on5090
+than the16Kcontrol. Shared cache labels describe a DP total, not equal per-rank
+headroom; no causal or future-memory-safety claim follows. A
 [current-control5second trace](preparation/native_P16384_nsys5_fd_v546/README.md)
 is prepared as a conditional fallback and has not been queued.
 
