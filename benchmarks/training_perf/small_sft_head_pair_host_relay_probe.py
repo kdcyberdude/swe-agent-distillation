@@ -14,7 +14,7 @@ EDITS = [
      'pair=HeadPair(torch,dist,group,rank,control,selected,host_group=relay_group)'),
     ('for _ in range(7):', 'for _ in range(21):'),
     ('for i in range(7)]', 'for i in range(21)]'),
-    ('report=dict(rank=rank,', "report=dict(transport_samples=21,group_initialization='lazy_like_SFT',rank=rank,"),
+    ('report=dict(rank=rank,', "report=dict(transport_samples=21,group_initialization='lazy_like_SFT',peer_access=torch.cuda.can_device_access_peer(rank,2 if rank==0 else 0),rank=rank,"),
     ("    finally:\n        for arena in arenas:arena.close()\n        report['external_after_close']=extension.stats()\n        destination.write_text(json.dumps(report,indent=2,allow_nan=False)+'\\n')",
      "    finally:\n        try:pair.close()\n        finally:\n            report['host_relay']=pair.receipt()\n            for arena in arenas:arena.close()\n            report['external_after_close']=extension.stats()\n            destination.write_text(json.dumps(report,indent=2,allow_nan=False)+'\\n')"),
 ]
