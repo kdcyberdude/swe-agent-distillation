@@ -1,0 +1,9 @@
+# Combined input setup with native P16384 scheduling
+
+The native P16384 control closes successfully with runner useful MFU45.18–45.64%,89.1Kuncached prefill tokens/s,16.3Ksampled tokens/s and2.893kW. It has zero measured context/task errors; its independent closure is required before this candidate is admitted. Dynamic trajectories do not establish causal improvement or task quality.
+
+This candidate adds the qualified private pack-free PAX snapshot cache to that exact control. CPU511 passes seven regressions/nine full native/candidate/native setups; CPU512 passes all129original input controls plus immutable cache/seed postverification. CPU513 actual frozen preload passes in103.09seconds with two private async native setups/all16stages/native trees/restoration/singlethread/noTorch. CPU519 repeats the actual new P16384 frozen configuration before GPU admission. All36non-config prepared files remain byte-identical to CPU513; configuration differs from the native P16384 control only in the cache and fresh port/state namespace.
+
+The original QAT/BF16/nativeMTP4 standard verifier/M32/local2D/guardedq5,TP1/PP1/DP6/API6,B128/P16384/.95KV,32768combined ceiling, original14Kinitialstate,setup16/26CPUs/200GiBDocker are retained.180seconds ready includes all immutable validation; startup64GiB/runtime16GiBdisk guards, native task/campaign clocks, original numerical and zero-loss quality gates remain. One1800second outer-bound screen uses exclusive physicalGPUs0–5,26CPUs/208GiBqueueRAM,480seconds warmup/120seconds measurement; GPU6excluded.
+
+All five requested metrics and context/task errors use the same original measurement window. Near-full32K useful occupancy, task quality and sustained600second/all-ten-minute>50% remain unverified. CPU521/522 independent closure retains all original source/ledger/hardware/numerical/context/task/attempt gates plus combined-cache bootstrap and full read-only post-run validation; its exact inversion proofs are retained.

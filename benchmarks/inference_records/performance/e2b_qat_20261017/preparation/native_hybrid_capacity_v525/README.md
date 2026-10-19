@@ -1,0 +1,7 @@
+# Native hybrid KV reservation source check
+
+Retained native logs show16.10→15.58GiB available KV memory as the scheduling budget rises8192→16384, versus reported group-aware token capacity1,384,172→907,014. Native `get_kv_cache_capacity` reports maximum32768-token request concurrency times32768, rather than raw homogeneous token slots. The original installed utils source is pinnedSHA2666c9f113584e52e7521058efd2c0d9598544559dc942d3a3da87001a3fedf2.
+
+Primary-source research finds PP1/async/V2 supports two concurrent batches. Sliding-window worst-case retention includes both in-flight batches and caps at model length. This suggests its reservation may plateau by budget16384; it does not establish actual GPU headroom or justify overriding any guard. CPU525 captures exact installed config/interface/utils files and executes their original methods on scalar fixtures before relying on that inference.
+
+The gate covers8192/16384/24576/32768, asyncFalse control, extra-retained0/4 sensitivity, fixed synthetic pool/group capacity conservation and the unchanged DCP rejection. It imports no Torch or model and uses no GPU/actor/grader/network. Bound60seconds/1CPU/2GiBqueue and40seconds/512MiBreadonlyDocker. It changes no native source or quality/precision/context/error/resource guard. Any larger-budget candidate still needs native CLI/config/source, GPU admission, all measurement/error/numerical and original quality gates.
