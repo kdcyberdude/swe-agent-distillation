@@ -1,6 +1,6 @@
-"""Bounded native host-relay pilot with three additional lossless MLP caches.
+"""Bounded native host-relay pilot with two additional lossless MLP caches.
 
-Layers33/47/52 use the existing integer codec on GPUs1/4/5 respectively.
+Layers47/52 use the existing integer codec on GPUs4/5 respectively.
 The original schedule, arithmetic, objective and hard memory caps remain.
 """
 import argparse
@@ -17,9 +17,9 @@ except ImportError:
     import large_sft_global47_cache as placement
 
 base=parent.base;native=parent.parent
-ADDED=(33,47,52)
+ADDED=(47,52)
 GPU_MLP=tuple(sorted((*native.GPU_MLP,*ADDED)))
-assert len(GPU_MLP)==34 and not set(ADDED)&set(native.GPU_MLP)
+assert len(GPU_MLP)==33 and not set(ADDED)&set(native.GPU_MLP)
 schedule=SimpleNamespace(**{**vars(native.schedule),'GPU_MLP':GPU_MLP})
 make_execution=FunctionType(parent.make_execution.__code__,{**parent.make_execution.__globals__,'GPU_MLP':GPU_MLP},'make_execution')
 _worker=FunctionType(parent._worker.__code__,{**parent._worker.__globals__,'_make_execution':make_execution,'schedule':schedule},'rank_main')
@@ -51,7 +51,7 @@ def validate_plan(plan):
 
 def validator_source():
     return placement.replace(inspect.getsource(native.validate_results),[
-        ('(cached,local,global_scopes)==(558,900,180)','(cached,local,global_scopes)==(612,900,180)')])
+        ('(cached,local,global_scopes)==(558,900,180)','(cached,local,global_scopes)==(594,900,180)')])
 
 
 scope={**native.validate_results.__globals__,'GPU_MLP':GPU_MLP,'schedule':schedule,'validate_plan':validate_plan}
@@ -68,13 +68,13 @@ def validate_results(plan,results):
             for document in row['documents']:
                 for layer in document['execution']['layers']:
                     if layer['index'] not in ADDED:continue
-                    assert rank=={33:1,47:4,52:5}[layer['index']]
+                    assert rank=={47:4,52:5}[layer['index']]
                     cache=layer['value_cache']
                     assert cache['lossless_GPU_MLP'] and not cache['floating_point_cache_arithmetic_changed']
                     assert cache['MLP_codec_encodes']==cache['MLP_codec_decodes']==32
                     assert cache['GPU_MLP_encoded_remaining_bytes']==cache['GPU_MLP_encoded_remaining_blocks']==0
                     checked+=1
-    assert checked==54
+    assert checked==36
     return {**report,'additional_lossless_cache_scopes_checked':checked,'added_cache_layers':list(ADDED)}
 
 
