@@ -22,8 +22,10 @@ def enqueue(plan,current,start):
         state=plan.caches[index]
         assert state.root_plan is plan and state.root_index==index
         assert state.document==current.document and state.total==current.total,'Lookahead crossed document ownership'
-        names=[name for name,_ in state.host_fields] if index==target else (['root','O','down'] if index==anchor else ['O','down'])
-        assert set(names)<={name for name,_ in state.host_fields}
+        needed=('root','O','down') if index==anchor else ('O','down')
+        # Compressed MLP down values are GPU fields. Leave their original
+        # encoded read on the consumer; only actual host fields can prefetch.
+        names=[name for name,_ in state.host_fields if index==target or name in needed]
         missing=[name for name in names if (index,start,name) not in plan.data]
         if missing:requests.append((state,missing))
     fields=bytes_=0
