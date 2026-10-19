@@ -49,14 +49,28 @@ def test_deterministic_flag_and_warn_only_restore_after_failure():
 
 
 def test_native_packet_owner_restores_without_changing_other_rank(tmp_path):
+    original = torch.ops.aten._flash_attention_backward
+    with candidate.binding(torch, rank=1, output=tmp_path):
+        assert torch.ops.aten._flash_attention_backward is original
+        assert torch.equal(torch.ones(3)+torch.ones(3), torch.full((3,), 2.))
+    assert torch.ops.aten._flash_attention_backward is original
+
+
+def test_real_dispatch_forwards_once_without_packet_mutation_and_retires():
     calls = []
+    operation = torch.ops.aten.add.Tensor
+    packet = torch.ops.aten.add
 
-    def original(*args, **kwargs):
+    def record(*args, **kwargs):
         calls.append((args, kwargs))
-        return 'native'
+        return operation(*args, **kwargs)
 
-    namespace = SimpleNamespace(_flash_attention_backward=original)
-    fake = SimpleNamespace(ops=SimpleNamespace(aten=namespace))
-    with candidate.binding(fake, rank=1, output=tmp_path):
-        assert namespace._flash_attention_backward(1, test=2) == 'native'
-    assert namespace._flash_attention_backward is original and calls == [((1,), dict(test=2))]
+    probe = SimpleNamespace(call=record)
+    values = torch.ones(3)
+    with pytest.raises(RuntimeError, match='partial'):
+        with candidate.Observer(operation, probe):
+            assert torch.equal(values+values, torch.full((3,), 2.))
+            assert torch.ops.aten.add is packet
+            raise RuntimeError('partial')
+    assert torch.equal(values+values, torch.full((3,), 2.))
+    assert len(calls) == 1 and torch.ops.aten.add is packet

@@ -5,6 +5,8 @@ import json
 from pathlib import Path
 import statistics
 
+from torch.utils._python_dispatch import TorchDispatchMode
+
 from small_sft_late_storage_gradients import compare
 
 
@@ -169,16 +171,20 @@ class Probe:
         self.persist()
 
 
+class Observer(TorchDispatchMode):
+    def __init__(self, operation, probe):
+        self.operation, self.probe = operation, probe
+
+    def __torch_dispatch__(self, op, types, args=(), kwargs=None):
+        if op is self.operation:
+            return self.probe.call(*args, **(kwargs or {}))
+        return op(*args, **(kwargs or {}))
+
+
 @contextmanager
 def binding(torch, *, rank, output):
-    namespace = torch.ops.aten
-    original = namespace._flash_attention_backward
+    original = torch.ops.aten._flash_attention_backward.default
     probe = Probe(torch, original, rank, output)
-    replacement = probe.call
-    namespace._flash_attention_backward = replacement
-    try:
+    with Observer(original, probe):
         yield probe
-    finally:
-        assert namespace._flash_attention_backward is replacement
-        namespace._flash_attention_backward = original
     probe.finish()
