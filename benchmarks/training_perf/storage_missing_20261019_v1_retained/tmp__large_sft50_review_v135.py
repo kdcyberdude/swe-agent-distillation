@@ -1,0 +1,59 @@
+import hashlib,json
+from datetime import datetime,timezone
+from pathlib import Path
+R=Path('/home/kd/Desktop/proj/gemma_swe');A=R/'benchmarks/results/training_perf/large_sft_mfu40_20261015';H=R/'benchmarks/training_perf'
+def read(p):return json.loads(Path(p).read_text())
+def ref(p):
+    with Path(p).open('rb') as f:d=hashlib.file_digest(f,'sha256').hexdigest()
+    return dict(path=str(p),sha256=d)
+source=A/'research_sources'/Path(__file__).name
+with source.open('xb') as f:f.write(Path(__file__).read_bytes())
+old=read(A/'first_principles_review_v134.json');op=read(A/'local_range_online_operation_readout_v1.json');budget=read(A/'local_range_online_schedule_budget_CPU_v1.json')
+assert op['complete'] and op['complete_physical_GPUs']==[3,0]
+selected=next(r for r in budget['best'] if not r['summary']['cache_in_observed_spare_only'] and r['summary']['order']=='prior_phase_fixed')
+summary=selected['summary'];assert summary['exceeds_both'] and summary['no_additional_host_KV_context_capacity'] and summary['buffer_and_BF16_payload_bookkeeping_fit']
+native=next(r for r in budget['records'] if r['order']=='native_fixed' and not r['cache_in_observed_spare_only'])
+compile=read(A/'local_range_online_CPU_compile_readout_v1.json')
+d=dict(schema='large_sft_first_principles_review_v135',utc=datetime.now(timezone.utc).isoformat(),source=ref(source),previous_review=ref(A/'first_principles_review_v134.json'),
+    previous_goal_turn_classification=old['current_goal_turn_classification'],current_goal_turn_classification='progress',goal_status='active',objective=old['objective'],
+    retained_selected_short_complete_loop_MFU_percent=old['retained_selected_short_complete_loop_MFU_percent'],strict50_mean_complete_loop_below_seconds=old['strict50_mean_complete_loop_below_seconds'],required_mean_saving_seconds=old['required_mean_saving_seconds'],
+    implementation=dict(commits=['54270aec194','a7a154e7a33','f37403c449d'],
+        source=ref(H/'large_sft_local_range_online_forward.py'),probe=ref(H/'large_sft_local_range_online_probe.py'),
+        full_centered_reference=ref(H/'large_sft_centered_dual_forward.py'),
+        behavior='LOCAL ONLY: adaptoldcenteredFP32online max/denominator/numerator anddualBF16PV totoken-range qpointer/absolutequeryposition/KVbase/outputpointer. CurrentFramepublishing/gathers/cursor/version checks remain. D256/GQA2/window1024/M32N64/8warps/1stage unchanged. No globalforward/statistics/VJP/model/optimizer changes. Sourceinverse onall13centering+addressingseams, andremovingrangeseams givesEXACToldscreenedcenteredkernelsource. Oldreference/helpertestpromotedunchanged intoGit; no mutationofqualifiedoldmath.',
+        scope='Runtimeoperation prototype only. Fullrange/centeredwordequalityisexecution-correspondence, notnativealgorithm identity ornewwholemodelgradientqualification.'),
+    CPU_validation=dict(new_unique_tests_this_turn=12,historical_unique_aggregate=978,
+        tests=[ref(H/'test_large_sft_local_range_online_forward.py'),ref(H/'test_large_sft_local_range_online_probe.py')],
+        observed_results='First9checks passed0.56s; threeadditionalreference-correspondence/visit-lifetime/FP64-reference checks passed1.01s. Original9notduplicated. No fresh978suite.',
+        coverage='GeneratedrealTritonindex/maskAST evaluatedonCPU across7natural32Klengths, all32packetstarts,first/lastM32blockperpacket: exactfullcausal/slidingkeysets, validQ/Kloadbounds, paddinglanes/tails. Exactsourceinverse andpreviouscenteredsourcecorrespondence. WrongKVbase/endrejectbeforeallocation. Actualtraversalvisit/lifetime usesweakrefs toreject retainingpreviousoutput; both40-slotreuse visitssafe. IndependentCPUfullcausalFP64attentionmatches selectedreference onall32heads/GQA2.'),
+    offline_codegen=dict(readout=ref(A/'local_range_online_CPU_compile_readout_v1.json'),CPU_seconds=compile['CPU_seconds'],cases=compile['cases'],
+        result='BothSM89/SM120compilewith57,344dynamicsharedbytes;REG237/152,stack/local0,noTF32/atomics. Dynamicquerylength/start/Kbase/keylength, no per-token-startconstexpr. OfflineCPUproofonly, notGPUaccuracy/performance.'),
+    actual_operation=dict(readout=ref(A/'local_range_online_operation_readout_v1.json'),preflight=ref(A/'local_range_online_operation_preflight_v1.json'),
+        admission=ref(A/'local_range_online_operation_admission_boundary_v1.json'),completion=ref(A/'local_range_online_operation_completion_boundary_v1.json'),watcher=ref(A/'local_range_online_operation_watcher_result_v1.json'),
+        worker_seconds=op['worker_seconds'],peak_CPU_RSS_bytes=op['peak_CPU_RSS_bytes'],peak_GPU_reserved_bytes=op['peak_GPU_reserved_bytes'],
+        completed12_card_prefix_cases=True,all_32_packet_centered_full_vs_range_words_exact=True,FP64_forward=op['FP64_forward'],
+        costs=[{k:v for k,v in c.items() if k!='median_packet_seconds'} for c in op['cases']],
+        method='CURRENTproductionlocalringnativeforwardconstructor/sourcefiles checkedagainstselectedhost-relayrecipe pins. SameFramepublishing/copy/windowgather/cursor/version callsbotharms. OriginalretainedQKVlayer0/32212 rebuiltactualstrides. Sixnaturalprefixlengths fromsameactualQKV asgeometryproxies, notsixtrainingdocuments/FLOPs. EverycandidateYwordmatchesunchangedfullcenteredmathatall32packets. FreshF64Yall32heads/11first-boundary-interior-lastpositions/alllegalkeys onactual32212, originalfinite/L2/excess/significantoutlier/zero-leak gates fornativeANDcandidate. Singletonquery0exactV andzeroV3starts pass. Backwardunchanged; nofreshbackwardFP64claim.',
+        warmup='Firstnaturalshape compiles/loads3rangevariants; eachsubsequentnatural-tailKVstrideaddsone, ends8eachcard. Per-case countscompiled==loaded andunchangedduringall7balancedvisits. No compile/lazyload time creditedassteadyperformance.',
+        measured_result='CompleteCURRENT ringFWD ~3.61-3.64x4090 and3.48-3.51x5090. Native~81.6/58.3ms vs~22.4/16.6ms per32packetdocument. These are operation proxies, NOT measuredmodelMFU.'),
+    current_numeric_policy=dict(user_approved='FixedFP64 plusmatchedheldoutqualityacrossseeds; trajectoryfailuresdiagnostic',
+        earlier_centered_model_failure_retained='Oldfull-documentwarmgradient2.5307vs2.2447 failed5percenttrajectorygate; remainsdiagnostic, notdeleted orrewritten. EarlieractualFP64 failures/FlexgQoutliers remainclosed. No numericgate relaxation.',
+        new_FWD_result='All32headfreshFP64YrelativeL2~.001411759 onbothcards/native/candidate, no significantoutliers orzero-rowleaks. Candidateexcess~2.2e-6-3.7e-6RMS vsnative7.8e-6. Matchedlongqualityseeds7/11andend-to-endgradientstabilitystillunqualified.'),
+    full_schedule_budget=dict(readout=ref(A/'local_range_online_schedule_budget_CPU_v1.json'),CPU_seconds=budget['CPU_seconds'],native_fixed_no_cache=native,chosen_phase_only=summary,
+        selection='LOCALrangeFWD plusboundedphase order ONLY, noBF16weightcache/activationoffload/hostcompression/embeddingrowreplacement/first-inputelision/newcontexts. OriginalGPUcaps28/22GiB,host164GiB,data/model/quant/LoRA/masks/AVG6/clip1/AdamW unchanged.',
+        method='SignedmeasuredpacketCURRENT-ringnative-minus-range timesactualLOCALlayercount subtractsoncefromeachof4608retainedFWD/BWDpacketspans(two reps). Samechosenorderonbothtiminginputs. BWD/head/reset/AVG/Adam/reporting unchanged. Newcompiledwireprogramderivedfromalteredservicetrace andchosenfixedcomputeorder, exactCPUwireblockingdrain/color/host/KV/context check;useTHE retainedcompiledartifact, not oldphasewireprogram. Ideal12GB/s/crosslayer/input/cachecontention assumptions meanprojectionnotactualgain orhardwarebound.',
+        findings='Originalnativefixedcomputeorder projects1.98970/1.99542s, below2.24465. Priorphasecomputeorder withnewcompiledwirepostingorder projects2.49233/2.37621s, clearsboth. Itscompiledextrabuffers GPU4/GPU5 one11,010,048bytepacket each, noneGPU2; originalhost/KV/contextcountsfit. Peak+payload bookkeeping isNOTactualallocatorfit; actualwire/cappedstage/modelproof required.',
+        rejected_options='Regeneratedorders needadditionalhost/KV/contextcapacity andarenotadmitted. Optionalspare-onlyBF16cache combinations reportbuffer/payloadbookkeepingfitFALSE; notadmitted. TheirlargerprojectedsavingsmustNOTbeusedascurrentcandidate orjustifycodinghostcompression.',
+        decision='Advancephase-onlylocalforwardcandidate toboundeddecoderexecution/gradient/lifetime andactualwireprogramproof; no immediatefullmodel/quality/sustainedadmission.'),
+    next_bounded_work=dict(
+        decoder_binding='PatchONLYlocalring.Frame.__init__ tosetnewforward_operation; restoreper-framefunctions/globalconstructorafterownedwork. Trackframeswithweakrefs/WeakKeyDictionary toavoidretainingretiredGPUK/Vbuffers acrosscontexts/resets. No patchglobalframe/backward. Forcanonicalreference ONLY wrap localcurrent.create toreplacefull-documentforwardwithunchangedcenteredreference while preserving nativecomputeclosure neededbyconstructor andnativeVJP. Native-windowNonefallback staysoriginal. Testsource/lifetime/restore/failed-scope behavioronCPUfirst.',
+        decoder_proof='Reuse currentcanonical3-local-decoder shared40-slot rolling3-visits fixture: actualcheckpoint/nonzeroLoRAB, nativefull-centeredforward+unchangedVJP reference vsnewtokenrange; compare allY/inputgrad/LoRAgradientwords, resets/live-otherdoc/KVlookahead/owner/rawretirement. OldnativebytecontrolYisNOTthecorrectreferencefornewattentionmath. FreshcomponentFWD FP64alreadypassed; unchangedbackwardcontrolscope retained. Boundedoriginal22/28GPUcaps anddeclaredhostbound, no newmodelweights exports.',
+        wire_proof='Use exactchosencompiledprogramfromlocal_range_online_schedule_budget_CPU_v1.best entry orderprior_phase_fixed/cachefalse. Althoughcomputephasefamilywaspreviouslyplanned, messageposting/bufferlifetimes changedwithnewservicetrace. Existinghost-relayRuntimecanarymustvalidateall1920realmessages/2304tasks/actualbufferbytes/twopasses/allbits/callbackjoins beforemodel. Do not assumeCPUdrain provesCUDA/Gloo lifecycle.',
+        then='Only ifdecoder/wireproofs andcostsurvive, prepareoneoriginalcappedhost-relaymodelpilotwithnewLOCALforward+chosenprogram; keeptrajectoryfailuresdiagnosticunderexplicituserpolicy andfixednumerical/heldoutgates. Reuseunchangedcontrolsevidence; no broadregressionoroldkernelrepeats. Ifmemoryfails, diagnosefirstlocalstate andconsiderseparatelyprovenGPU2frozeninputrowsreclaim; neverraiseoriginalcaps/retryunchanged. Actual>50shortgain isstillnot600s/quality/time-energy qualification.'),
+    unchanged_requirements=old['unchanged_requirements'],
+    resource_actions=dict(new_GPU_jobs=1,GPU_worker_seconds=op['worker_seconds'],new_model_runs=0,new_model_exports=0,new_checkpoints=0,deleted_retained_artifacts=0,
+        FIFO='Queuedbehindalreadyrunningadk-31b-progress-native-20261019-v1; no reorder orinterruption. GPUs0-5exclusive, sequentialphysical3/0only,no6. Admission/completionchecks only;quiet60sreceiptwatcher, nonotifications.',captured_tensor_inputs_duplicated=False,driver_clock_NCCL_changes=False),
+    latest_conclusion='Goalactive/progress. NewLOCALrangeforward operationpassesfullrange/referencewords andfreshall32headFP64,3.5-3.6xcurrentringFWDspeed. Aphase-onlyfull-DAGcandidateconditionallyclears2.24465gap withoutaddingBF16weights/hostformats/contexts. Needscanonicaldecoder plusactualnewwireprogramproof beforeboundedmodel. Selected47.9601shortMFUunchanged; sustained600/alltenwindows/commoncounters-energy andlongmatchedqualityacrossseeds/time-energytoequivalentquality remainoutstanding.')
+out=A/'first_principles_review_v135.json'
+with out.open('x') as f:f.write(json.dumps(d,indent=2,allow_nan=False)+'\n')
+print(json.dumps(dict(output=ref(out),goal_status=d['goal_status'],GPU_seconds=op['worker_seconds'],chosen_savings=summary['savings_seconds'],required=d['required_mean_saving_seconds'],CPU_unique_aggregate=978)))
