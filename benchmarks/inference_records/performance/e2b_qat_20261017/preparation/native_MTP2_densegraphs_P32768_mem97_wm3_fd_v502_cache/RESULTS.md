@@ -26,13 +26,19 @@ dynamic trajectories prevent a causal slowdown claim.
 
 [Terminal records](runner_terminal/) preserve the original launch/receipt,
 measurement, descriptor admission, entry binding and task-failure metadata.
-The original positive and invalid-ledger audits remain unchanged. A separate
-[forensic CPU audit](failed_tasks_job.json) is queued: a genuine task failure is
-mandatory, with `valid_short_screen` and `performance_qualified` forced false.
-Original source/work/hardware/preemption/context guards remain. The
-[archive derivation](failed_task_archive_derivation.json) requires all1,637attempts
-and3,274snapshots. Actual CPU closure and complete archive are pending;
-preparation is not a completed audit.
+The original positive and invalid-ledger audits remain unchanged. The separate
+[forensic CPU audit](closed_failed_tasks_v502_cache.json) completed successfully
+in45.9368seconds. It verifies1,079original GPU source pins,21hardware artifacts,
+zero full-campaign preemptions/context failures, and the genuine task failure.
+It forces `valid_short_screen` and `performance_qualified` false; all original
+source/work/hardware/context and preemption guards remain. The positive per-GPU
+performance helper is deliberately not invoked.
+
+The [complete archive audit](complete_evidence_file_manifest_v502_cache.json)
+passes all1,637attempts/3,274snapshots,35,604payload checks and1,655,375,307payload
+bytes. The CPU archive contains463files/28,524,378bytes. All completed, partial
+and failed attempts remain included. The manifest lists39,900retained files for
+scoped Git retention. Original raw bytes and permissions remain unchanged.
 
 Only CUDA-graph capture buckets and private namespaces changed from the clean
 MTP2 control. All34executable helpers, weights, precision, standard verifier,
