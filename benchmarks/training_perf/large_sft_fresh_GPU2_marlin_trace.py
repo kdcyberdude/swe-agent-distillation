@@ -12,16 +12,22 @@ except ImportError:
 PACKET=re.compile(r'SFT_packet\[phase=backward,document=(\d+),start=(\d+)\]')
 
 
-def assign(kernels,program,indices,windows,runtime):
-    expected=[]
+def assign(kernels,program,indices,windows,runtime,lengths):
+    expected=[];operation=0
     for row in program:
         if row['kind']!='compute':continue
         phase,document,stage,chunk=row['task'];assert phase in ('F','B') and stage==0
+        rows=min(1024,lengths[document]-chunk*1024);assert rows>0
         for layer in (indices if phase=='F' else reversed(indices)):
             for projection in (('QKV','O','gate_up','down') if phase=='F' else ('QKV',)):
-                expected.append(dict(phase=phase,document=document,chunk=chunk,layer=layer,projection=projection))
+                for part in range(1+bool(rows%64)):
+                    expected.append(dict(phase=phase,document=document,chunk=chunk,layer=layer,projection=projection,rows=rows,operation=operation,part=part))
+                operation+=1
     kernels=sorted(kernels,key=lambda row:row['ts']);assert len(kernels)==len(expected) and kernels
     assert len({row['args']['stream'] for row in kernels})==1,'Order attribution requires one compute stream'
+    for kernel,identity in zip(kernels,expected,strict=True):
+        m_blocks=int(kernel['name'].split('marlin::Marlin<',1)[1].split('>',1)[0].split(',')[5])
+        assert m_blocks==(4 if identity['part']==0 else (identity['rows']%64+15)//16),'Marlin bulk/tail variant disagrees with natural rows'
     dispatches=defaultdict(list)
     for row in runtime:
         correlation=row.get('args',{}).get('correlation')
@@ -32,10 +38,13 @@ def assign(kernels,program,indices,windows,runtime):
         observed=[]
         for kernel,identity in zip(kernels,expected,strict=True):
             calls=dispatches[kernel['args'].get('correlation')]
-            if any(call['pid']==window['pid'] and first<=call['ts'] and bounds(call)[1]<=last for call in calls):observed.append(identity)
-        wanted=[dict(phase='B',document=document,chunk=start//1024,layer=layer,projection='QKV') for layer in reversed(indices)]
+            if any(call['pid']==window['pid'] and first<=call['ts'] and bounds(call)[1]<=last for call in calls):
+                observed.append({key:identity[key] for key in ('phase','document','chunk','layer','projection','part')})
+        rows=min(1024,lengths[document]-start)
+        wanted=[dict(phase='B',document=document,chunk=start//1024,layer=layer,projection='QKV',part=part)
+            for layer in reversed(indices) for part in range(1+bool(rows%64))]
         assert observed==wanted,'CPU dispatch witnesses disagree with static Marlin order'
-        matched.append(dict(document=document,start=start,all_backward_layer_QKV_dispatches_matched=len(observed)))
+        matched.append(dict(document=document,start=start,all_backward_layer_QKV_logical_calls_matched=len(indices),all_bulk_and_tail_kernels_matched=len(observed)))
     assert matched,'Independent CPU dispatch witnesses are required'
     return list(zip(kernels,expected,strict=True)),matched
 
@@ -48,13 +57,15 @@ def analyze(trace,compiled):
     runtime=[row for row in events if row.get('cat')=='cuda_runtime']
     windows=[row for row in events if row.get('cat')=='user_annotation' and PACKET.fullmatch(row['name'])]
     assert len(windows)==8 and {(int(PACKET.fullmatch(row['name']).group(1)),int(PACKET.fullmatch(row['name']).group(2))) for row in windows}=={(2,start) for start in range(24*1024,32*1024,1024)}
-    assigned,witnesses=assign(marlin,compiled['programs'][0],list(range(9)),windows,runtime);groups=defaultdict(list)
+    assigned,witnesses=assign(marlin,compiled['programs'][0],list(range(9)),windows,runtime,compiled['lengths']);groups=defaultdict(list);operations=defaultdict(list)
     for kernel,identity in assigned:
-        rows=min(1024,compiled['lengths'][identity['document']]-1024*identity['chunk'])
-        groups[identity['phase'],identity['layer'],identity['projection'],rows].append(kernel['dur'])
+        operations[identity['operation']].append((kernel,identity))
+    for items in operations.values():
+        identity=items[0][1]
+        groups[identity['phase'],identity['layer'],identity['projection'],identity['rows']].append(sum(kernel['dur'] for kernel,_ in items))
     records=[dict(phase=key[0],layer=key[1],projection=key[2],rows=key[3],calls=len(values),median_us=statistics.median(values),
         summed_seconds=sum(values)/1e6) for key,values in sorted(groups.items())]
-    assert len(assigned)==8640 and all(row['calls']==186 for row in records if row['rows']==1024)
+    assert len(assigned)==8910 and len(operations)==8640 and all(row['calls']==186 for row in records if row['rows']==1024)
     devices=[row for row in events if row.get('cat') in ('kernel','gpu_memcpy','gpu_memset')];coverage=Intervals(bounds(row) for row in devices)
     first,last=coverage.rows[0][0],coverage.rows[-1][1]
     gemms=[row for row in kernels if 'marlin::Marlin' in row['name'] or row['name']=='_matmul' or ('cutlass' in row['name'] and 'gemm' in row['name'])]
@@ -67,10 +78,10 @@ def analyze(trace,compiled):
             if amount:overlap[row['name']]+=amount/1e6
         contexts.append(dict(seconds=duration/1e6,start_trace_us=start,end_trace_us=stop,
             after_last_GEMM=start>=last_gemm,CPU_runtime_overlap_sums=sorted([dict(name=name,seconds=value) for name,value in overlap.items()],key=lambda row:row['seconds'],reverse=True)[:5]))
-    return dict(schema='large_sft_GPU2_ordered_Marlin_trace_v1',Marlin_calls=len(assigned),independent_CPU_dispatch_witnesses=witnesses,records=records,
+    return dict(schema='large_sft_GPU2_ordered_Marlin_trace_v2',Marlin_logical_calls=len(operations),Marlin_bulk_and_tail_kernels=len(assigned),independent_CPU_dispatch_witnesses=witnesses,records=records,
         all_post_last_GEMM_envelope_seconds=(last-last_gemm)/1e6,all_post_last_GEMM_activity_union_seconds=coverage.fraction(last_gemm,last)*(last-last_gemm)/1e6,
         longest_gap_runtime_context=contexts,causal_gain_proven=False,hardware_bound_claimed=False,MFU_qualified=False,
-        scope='SingleinstrumentedGPU2update. ExactexecutedF/Bpacketorderassigns4nativeforwardMarlinprojectionsperlayerand1QKVreplayperbackwardlayer;all8independentCPUdispatchwindowsverifytheir9backwardQKVidentities. Coarsenativekernelgridalonecannotidentifymatrixshape. CPUruntimeoverlapwithidleintervalsisdescriptiveandcanincludeprofileroverhead;notadditiveorcausal. Post-last-GEMMenvelopeincludesallreduction/Adam/diagnosticworkandwaits;notafinite-checksavingclaim.')
+        scope='SingleinstrumentedGPU2update. ExactexecutedF/Bpacketorderassigns4nativeforwardMarlinprojectionsperlayerand1QKVreplayperbackwardlayer. Eachnaturalnon64-alignedtailhasbulkpluscleanupkernel;allkernelM-blockvariantsmustmatchrepresentedrows. CostsSUMbothkernelsperlogicalcallbutexcludeinter-launchgaps. All8independentCPUdispatchwindowsverify9backwardQKVlogicalidentitiesincluding18kernelsforthe468-rowtail. Coarsenativekernelgridalonecannotidentifymatrixshape. CPUruntimeoverlapwithidleintervalsisdescriptiveandcanincludeprofileroverhead;notadditiveorcausal. Post-last-GEMMenvelopeincludesallreduction/Adam/diagnosticworkandwaits;notafinite-checksavingclaim.')
 
 
 if __name__=='__main__':
