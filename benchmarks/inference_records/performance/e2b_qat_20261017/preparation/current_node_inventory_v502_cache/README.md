@@ -1,4 +1,4 @@
-# Current graph-node inventory, pending independent campaign closure
+# Graph-node inventory with rejected measurement-clock attribution
 
 This read-only CPU inventory uses the completed V597 five-second node capture,
 130,228,224 bytes, SHA256
@@ -6,8 +6,12 @@ This read-only CPU inventory uses the completed V597 five-second node capture,
 The existing tested node reader clips execution to the recorded interval
 `[0, 5000573227]` ns and rejects whole-graph spans. Its full output is in
 [node_inventory.json](node_inventory.json). The run itself exited zero without
-timeout; its separate original strict campaign closure is queued. This inventory
-does not replace that closure or qualify any performance result.
+timeout. Its separate original strict campaign closure exited1 at the clock
+check requiring the capture to lie inside the intended measured interval.
+The [original rejection and clock metadata](clock_join_rejection.json) remain
+explicit. This inventory does not replace that closure or qualify any
+performance result. Its kernel categories cannot be assigned to the intended
+steady measurement phase from this evidence.
 
 Marlin contributes 35.92–51.24% and attention 34.38–49.48% of summed named
 kernel duration across the six cards. These sums include graph interiors, can
