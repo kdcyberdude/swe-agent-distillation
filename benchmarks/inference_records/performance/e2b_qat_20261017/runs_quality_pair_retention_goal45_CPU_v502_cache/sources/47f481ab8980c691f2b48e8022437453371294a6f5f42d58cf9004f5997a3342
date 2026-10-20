@@ -1,0 +1,9 @@
+# Native 32K scheduling-budget screen
+
+This candidate changes the audited native control's batch-token budget from 16,384 to 32,768. The combined snapshot cache was slower in its audited short screen and is excluded. All 34 frozen executable/helper files, model and assistant weights, BF16 KV, native MTP4 standard verifier, M32/local2D/guardedq5, B128/API6/DP6, task and sampling policies remain identical. The 32,768 combined context ceiling is unchanged. The original 14K adaptive state is byte exact in a fresh namespace.
+
+CPU525 executed six exact installed methods without Torch or a model. For PP1/async/V2, worst-case sliding reservation already reaches the context cap at a 16K scheduling budget. This does not establish actual GPU memory headroom: workspace allocations may increase, and the control has high live KV fractions on 4090s. The existing memory, preemption, context, numerical and quality gates remain. Every rank reaches the control's 16K cap; a loaded GPU screen is needed to measure any gain.
+
+The cost bound is 1,800 seconds on exclusive physical GPUs 0-5, 26 CPUs and 208 GiB queue RAM, with 200 GiB Docker RAM, 480 seconds warmup and 120 seconds measured. GPU6 is excluded. The original 45-second native preload bound and 64/16 GiB startup/runtime disk margins remain. CPU-only bootstrap and two-fork gates are reused because their sources and inputs are unchanged. No quality margin or tolerance changes.
+
+Track useful MFU, native-step prefill/sampled output, completed-call throughput, board power and energy, DRAM/PCIe, context and task failures, actual token budget, KV capacity and preemptions over the original intervals. A short dynamic-trajectory result cannot establish sustained 600-second/all-ten-minute >50%, useful uniformly full32K occupancy, causal speedup, task quality or equivalent-quality job time/energy.
