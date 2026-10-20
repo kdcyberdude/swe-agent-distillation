@@ -12,17 +12,28 @@ except ImportError:
 PACKET=re.compile(r'SFT_packet\[phase=backward,document=(\d+),start=(\d+)\]')
 
 
+def native_calls(phase,document,chunk,indices,lengths):
+    last=(lengths[document]-1)//1024
+    for layer in (indices if phase=='F' else reversed(indices)):
+        if phase=='F':calls=[(projection,chunk) for projection in ('QKV','O','gate_up','down')]
+        elif layer%6==5:calls=[('QKV_current',chunk)]
+        else:
+            # LocalLayer.backward prepares previous K/V before replaying the
+            # current block; only the first (tail) replay lacks a cached base.
+            calls=([('QKV_lookahead',chunk-1)] if chunk else [])+[('QKV_current',chunk)]*(chunk==last)
+        for projection,source_chunk in calls:
+            rows=min(1024,lengths[document]-source_chunk*1024);assert rows>0
+            yield dict(phase=phase,document=document,chunk=chunk,source_chunk=source_chunk,layer=layer,projection=projection,rows=rows)
+
+
 def assign(kernels,program,indices,windows,runtime,lengths):
     expected=[];operation=0
     for row in program:
         if row['kind']!='compute':continue
         phase,document,stage,chunk=row['task'];assert phase in ('F','B') and stage==0
-        rows=min(1024,lengths[document]-chunk*1024);assert rows>0
-        for layer in (indices if phase=='F' else reversed(indices)):
-            for projection in (('QKV','O','gate_up','down') if phase=='F' else ('QKV',)):
-                for part in range(1+bool(rows%64)):
-                    expected.append(dict(phase=phase,document=document,chunk=chunk,layer=layer,projection=projection,rows=rows,operation=operation,part=part))
-                operation+=1
+        for identity in native_calls(phase,document,chunk,indices,lengths):
+            for part in range(1+bool(identity['rows']%64)):expected.append(dict(**identity,operation=operation,part=part))
+            operation+=1
     kernels=sorted(kernels,key=lambda row:row['ts']);assert len(kernels)==len(expected) and kernels
     assert len({row['args']['stream'] for row in kernels})==1,'Order attribution requires one compute stream'
     for kernel,identity in zip(kernels,expected,strict=True):
@@ -39,12 +50,11 @@ def assign(kernels,program,indices,windows,runtime,lengths):
         for kernel,identity in zip(kernels,expected,strict=True):
             calls=dispatches[kernel['args'].get('correlation')]
             if any(call['pid']==window['pid'] and first<=call['ts'] and bounds(call)[1]<=last for call in calls):
-                observed.append({key:identity[key] for key in ('phase','document','chunk','layer','projection','part')})
-        rows=min(1024,lengths[document]-start)
-        wanted=[dict(phase='B',document=document,chunk=start//1024,layer=layer,projection='QKV',part=part)
-            for layer in reversed(indices) for part in range(1+bool(rows%64))]
+                observed.append({key:identity[key] for key in ('phase','document','chunk','source_chunk','layer','projection','rows','part')})
+        calls=list(native_calls('B',document,start//1024,indices,lengths))
+        wanted=[dict(**identity,part=part) for identity in calls for part in range(1+bool(identity['rows']%64))]
         assert observed==wanted,'CPU dispatch witnesses disagree with static Marlin order'
-        matched.append(dict(document=document,start=start,all_backward_layer_QKV_logical_calls_matched=len(indices),all_bulk_and_tail_kernels_matched=len(observed)))
+        matched.append(dict(document=document,start=start,all_backward_layer_QKV_logical_calls_matched=len(calls),all_bulk_and_tail_kernels_matched=len(observed)))
     assert matched,'Independent CPU dispatch witnesses are required'
     return list(zip(kernels,expected,strict=True)),matched
 
@@ -78,10 +88,10 @@ def analyze(trace,compiled):
             if amount:overlap[row['name']]+=amount/1e6
         contexts.append(dict(seconds=duration/1e6,start_trace_us=start,end_trace_us=stop,
             after_last_GEMM=start>=last_gemm,CPU_runtime_overlap_sums=sorted([dict(name=name,seconds=value) for name,value in overlap.items()],key=lambda row:row['seconds'],reverse=True)[:5]))
-    return dict(schema='large_sft_GPU2_ordered_Marlin_trace_v2',Marlin_logical_calls=len(operations),Marlin_bulk_and_tail_kernels=len(assigned),independent_CPU_dispatch_witnesses=witnesses,records=records,
+    return dict(schema='large_sft_GPU2_ordered_Marlin_trace_v3',Marlin_logical_calls=len(operations),Marlin_bulk_and_tail_kernels=len(assigned),independent_CPU_dispatch_witnesses=witnesses,records=records,
         all_post_last_GEMM_envelope_seconds=(last-last_gemm)/1e6,all_post_last_GEMM_activity_union_seconds=coverage.fraction(last_gemm,last)*(last-last_gemm)/1e6,
         longest_gap_runtime_context=contexts,causal_gain_proven=False,hardware_bound_claimed=False,MFU_qualified=False,
-        scope='SingleinstrumentedGPU2update. ExactexecutedF/Bpacketorderassigns4nativeforwardMarlinprojectionsperlayerand1QKVreplayperbackwardlayer. Eachnaturalnon64-alignedtailhasbulkpluscleanupkernel;allkernelM-blockvariantsmustmatchrepresentedrows. CostsSUMbothkernelsperlogicalcallbutexcludeinter-launchgaps. All8independentCPUdispatchwindowsverify9backwardQKVlogicalidentitiesincluding18kernelsforthe468-rowtail. Coarsenativekernelgridalonecannotidentifymatrixshape. CPUruntimeoverlapwithidleintervalsisdescriptiveandcanincludeprofileroverhead;notadditiveorcausal. Post-last-GEMMenvelopeincludesallreduction/Adam/diagnosticworkandwaits;notafinite-checksavingclaim.')
+        scope='SingleinstrumentedGPU2update. ExecutedF/Borderassigns4nativeforwardprojectionsperlayer. Localbackwardfirstpreparesprevious-blockQKV,thenreplaysthecurrentblockusingcachedbaseexceptforfreshcurrenttail;globalbackwardalwayscomputescurrentQKV. All8910bulk/tailvariantsmustmatchtheirrepresentedrows,andall8independentCPUdispatchwindowsmustmatchlookahead/currentidentities(including17logicalcalls/26kernelsforthefirsttail). CostsSUMbothkernelsperlogicalcallbutexcludeinter-launchgaps. Coarsenativekernelgridalonecannotidentifymatrixshape. CPUruntimeoverlapwithidleintervalsisdescriptiveandcanincludeprofileroverhead;notadditiveorcausal. Post-last-GEMMenvelopeincludesallreduction/Adam/diagnosticworkandwaits;notafinite-checksavingclaim.')
 
 
 if __name__=='__main__':

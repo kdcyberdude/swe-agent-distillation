@@ -13,7 +13,7 @@ def fixture():
 
 def test_exact_native_order_is_checked_by_autograd_thread_dispatch():
     assigned,witnesses=analysis.assign(*fixture())
-    assert [identity['projection'] for _,identity in assigned]==['QKV','O','gate_up','down','QKV']
+    assert [identity['projection'] for _,identity in assigned]==['QKV','O','gate_up','down','QKV_current']
     assert [identity['phase'] for _,identity in assigned]==['F']*4+['B']
     assert witnesses==[dict(document=2,start=0,all_backward_layer_QKV_logical_calls_matched=1,all_bulk_and_tail_kernels_matched=1)]
 
@@ -37,3 +37,11 @@ def test_natural_tail_includes_the_cleanup_kernel_in_the_same_logical_projection
     assigned,witnesses=analysis.assign(kernels,program,indices,windows,runtime,lengths)
     assert len(assigned)==10 and len({identity['operation'] for _,identity in assigned})==5
     assert witnesses[0]['all_backward_layer_QKV_logical_calls_matched']==1 and witnesses[0]['all_bulk_and_tail_kernels_matched']==2
+
+
+def test_local_lookahead_moves_previous_full_block_before_fresh_current_tail():
+    lengths=[1024,1024,1358]
+    first=list(analysis.native_calls('B',2,1,[0,5],lengths));last=list(analysis.native_calls('B',2,0,[0,5],lengths))
+    assert [(row['layer'],row['projection'],row['source_chunk'],row['rows']) for row in first]==[
+        (5,'QKV_current',1,334),(0,'QKV_lookahead',0,1024),(0,'QKV_current',1,334)]
+    assert [(row['layer'],row['projection'],row['source_chunk'],row['rows']) for row in last]==[(5,'QKV_current',0,1024)]
