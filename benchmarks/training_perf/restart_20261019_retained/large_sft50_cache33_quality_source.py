@@ -9,8 +9,8 @@ PINS={
     'large_sft50_watch_long_eval_seed7_v1.py':'8bab8a2aa3b96828a438dbf212acde2db8fcc7756f76d49dcb16bce5c0901700'}
 NATIVE=('large-sft50-native-long-quality-seed7-20261020-v1','large-sft50-cache33-native-long-quality-seed7-20261020-v1')
 EVAL=('large-sft50-long-eval-seed7-20261020-v1','large-sft50-cache33-long-eval-seed7-20261020-v1')
-CANDIDATE=('large-sft50-async-sustained-seed7-20261020-v1','large-sft50-cache33-isolatedCPU-sustained-seed7-20261020-v3')
-PROOF=('async_sustained_seed7_readout_v1.json','cache33_sustained_seed7_readout_v3.json')
+CANDIDATE=('large-sft50-async-sustained-seed7-20261020-v1','large-sft50-cache33-isolatedCPU-sustained-seed7-20261020-v4')
+PROOF=('async_sustained_seed7_readout_v1.json','cache33_sustained_seed7_readout_v4.json')
 NATIVE_WATCH=('large_sft50_watch_native_long_seed7_v1.py','large_sft50_watch_cache33_native_seed7_v1.py')
 EVAL_WATCH=('large_sft50_watch_long_eval_seed7_v1.py','large_sft50_watch_cache33_eval_seed7_v1.py')
 QUALITY_READER=('large_sft_fresh_long_retained_quality_readout','large_sft_fresh_cache33_long_retained_quality_readout')

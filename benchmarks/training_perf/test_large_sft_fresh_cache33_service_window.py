@@ -3,6 +3,7 @@ import pytest
 from benchmarks.training_perf import large_sft_GPU6_backend_window as window,large_sft_fresh_cache33_service_isolated_run as runner
 from benchmarks.training_perf.restart_20261019_retained import large_sft50_prepare_cache33_sustained_seed7_v2 as prepare
 from benchmarks.training_perf.restart_20261019_retained import large_sft50_prepare_cache33_sustained_seed7_v3 as recovery
+from benchmarks.training_perf.restart_20261019_retained import large_sft50_prepare_cache33_sustained_seed7_v4 as complete
 
 
 def test_window_rejects_enabled_or_changed_backend_identity():
@@ -29,3 +30,10 @@ def test_reboot_recovery_preserves_counter_readiness_and_versions_only_own_outpu
     assert 'counter_CPU_readiness_v2.json' in text and 'counter_CPU_readiness_v3.json' not in text
     assert 'cache33_sustained_seed7_GPU_completion_v3.json' in text and 'cache33_service_window_v3.json' in text
     assert 'cache33_sustained_seed7_readout_v3.json' in text and '20261020-v2' not in text
+
+
+def test_recovery_has_external_source_bindings_before_any_generated_code_runs():
+    assert complete.window is prepare.window and complete.legacy==prepare.legacy
+    text=complete.source();compile(text,'common600_explicit_bindings_v4','exec')
+    assert 'counter_CPU_readiness_v2.json' in text and 'cache33_service_window_v4.json' in text
+    assert 'cache33_sustained_seed7_GPU_completion_v4.json' in text and '20261020-v3' not in text
