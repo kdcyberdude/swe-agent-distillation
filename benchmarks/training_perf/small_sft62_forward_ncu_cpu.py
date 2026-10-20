@@ -1,11 +1,12 @@
 """Verify installed profiler sections and SM89 metric names without CUDA devices."""
 import argparse
+import hashlib
 import json
 import os
 from pathlib import Path
 import subprocess
 
-from small_sft62_forward_ncu import NCU
+from small_sft62_forward_ncu import NCU, TOOL_RECORD
 
 
 if __name__ == '__main__':
@@ -13,6 +14,9 @@ if __name__ == '__main__':
     p.add_argument('--output', type=Path, required=True)
     a = p.parse_args(); a.output.mkdir(parents=True, exist_ok=False)
     env = dict(os.environ, CUDA_VISIBLE_DEVICES='')
+    tool = json.loads(TOOL_RECORD.read_text())
+    if hashlib.sha256(NCU.read_bytes()).hexdigest() != tool['sha256']:
+        raise ValueError('Installed profiler tool differs from local immutable tool record')
     outputs = {}
     commands = dict(version=['--version'], sections=['--config-file', '0', '--list-sections'],
         metrics=['--config-file', '0', '--query-metrics-mode', 'suffix', '--chips', 'ad102',
@@ -32,4 +36,4 @@ if __name__ == '__main__':
         path = Path(__file__).with_name(name)
         compile(path.read_text(), str(path), 'exec')
     (a.output/'result.json').write_text(json.dumps(dict(passed=True, GPU_calls=0,
-        version=outputs['version'], scope='Installed profiler static section/AD102 metric-name and launcher syntax validation with no visible CUDA devices. Existing native-forward actual FP64 and CPU recipe proofs unchanged; no hardware profiling yet.'), indent=2)+'\n')
+        version=outputs['version'], tool=tool, scope='Installed profiler static section/AD102 metric-name and launcher syntax validation with no visible CUDA devices. Existing native-forward actual FP64 and CPU recipe proofs unchanged; no hardware profiling yet.'), indent=2)+'\n')

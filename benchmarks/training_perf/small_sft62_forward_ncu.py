@@ -1,6 +1,7 @@
 """One bounded Nsight Compute diagnosis; preserve clocks/cache state and raw data."""
 import argparse
 import csv
+import hashlib
 import json
 from pathlib import Path
 import socket
@@ -11,6 +12,7 @@ from small_sft62_all_rms_counters import capability
 
 HERE = Path(__file__).resolve().parent
 NCU = Path('/home/kd/.local/opt/nvidia/nsight-compute/2026.3.1/ncu')
+TOOL_RECORD = HERE.parents[1]/'benchmarks/results/training_perf/small_sft62_20261019/source_forward_NCU_tool_v1.json'
 
 
 if __name__ == '__main__':
@@ -18,6 +20,9 @@ if __name__ == '__main__':
     p.add_argument('--output', type=Path, required=True)
     p.add_argument('--capture', type=Path, required=True)
     a = p.parse_args(); a.output.mkdir(parents=True, exist_ok=False)
+    tool = json.loads(TOOL_RECORD.read_text())
+    if str(NCU) != tool['path'] or hashlib.sha256(NCU.read_bytes()).hexdigest() != tool['sha256']:
+        raise ValueError('Installed profiler tool changed since static admission')
     permission = capability()
     from gpu_queue import UUIDS
     sys.path.insert(0, str(HERE/'research'))
