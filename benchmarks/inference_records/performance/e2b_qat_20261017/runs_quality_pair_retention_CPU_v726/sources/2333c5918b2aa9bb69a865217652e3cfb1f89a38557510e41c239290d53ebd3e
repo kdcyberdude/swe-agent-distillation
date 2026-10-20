@@ -1,0 +1,7 @@
+# Native hybrid reservation formula gate passes
+
+CPU525 exits0 after2.08seconds. It captures and executes six exact installed-image methods, with no Torch/model/GPU import and no native code change. Actual source hashes are retained in `gate.json`; config/interface/utils and extracted method text are preserved under `native_sources/`. The utils hash matches the original pinned native capture.
+
+In the actual PP1/async/V2 layout the native configuration permits two concurrent batches, so worst-case in-flight tokens are twice the scheduling budget. At32768maximum context,512sliding window and16token blocks, the native worst-case per-request sliding reservation is2049blocks at budgets16384,24576and32768. Both extra-retained0and4sensitivity cases pass. The asyncFalse control, synthetic shared-pool/group capacity conservation and original unsupported-DCP assertion also pass.
+
+The earlier8192→16384capacity drop therefore cannot be linearly extrapolated to another doubling: the sliding worst-case term is already capped by model length. This is an inference from validated native formulas, not a measurement of actual pool size, available memory, admission behavior, larger-budget compatibility, performance or quality. Profiled activation/workspace memory can still grow, and the P16384control already has high observed live KV fractions on4090s. No cache-dtype, attention, model, context, numerical, error, resource or quality guard is changed. A future native-budget GPU candidate must still satisfy all original gates.
