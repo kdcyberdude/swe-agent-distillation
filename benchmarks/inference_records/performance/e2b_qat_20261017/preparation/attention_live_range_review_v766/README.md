@@ -1,0 +1,7 @@
+# Attention storage review; no new kernel admitted
+
+The retained compilerIR keeps a32KiBQallocation across the loop and allocates32KiBKandVbuffers beforeQK. A later2KiBPconversion follows. The offline control reserves98304bytes. Merely movingVafterQK would leave at least66KiBforQ/V/P, above half the100KiBshared carveout, so that change alone does not establish two-block residency. Production profile binaries have different geometry/resource receipts; this is a mechanism hypothesis, not causal timing evidence.
+
+A possible later compile-only candidate would keep32query-row reuse and512value outputs while streamingQKover128dimension panels with explicit operands and phase-local buffers. The installed Gluon API exposesmma_v2andDotOperandLayout. MoreQloads, synchronization or register spills may erase any benefit. Existing smaller-query/value candidates remain rejected on actual speed. No compile, GPUoperation, serving change or quality/MFU claim is admitted here.
+
+The [Triton lifetime tutorial](https://triton-lang.org/main/getting-started/tutorials/gluon/persistence.html) explains why explicit buffer scope affects allocation; its Hopper/data-center-Blackwell performance does not transfer to these cards. The [operand-layout API](https://triton-lang.org/main/gluon/api/generated/triton.experimental.gluon.language.DotOperandLayout.html) and [CUDA capability reference](https://docs.nvidia.com/cuda/cuda-programming-guide/05-appendices/compute-capabilities.html) support checking the actual compiler/architecture before implementation.
