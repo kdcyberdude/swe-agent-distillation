@@ -39,7 +39,7 @@ def source():
     return changed
 
 
-namespace={**parent.closed.__globals__,'runner':runner}
+namespace={**parent.closed.__globals__,'runner':runner,'__file__':__file__}
 exec(compile(source(),__file__+':same_native_quality_checks_all_actual_updates','exec'),namespace)
 closed=namespace['closed']
 

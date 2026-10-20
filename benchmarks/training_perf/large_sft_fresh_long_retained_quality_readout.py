@@ -63,7 +63,7 @@ def source():
     return changed
 
 
-namespace={**parent.closed.__globals__,'runner':runner,'native_reader':native_reader,'pilot_reader':pilot_reader,'compare':compare,'__doc__':__doc__}
+namespace={**parent.closed.__globals__,'runner':runner,'native_reader':native_reader,'pilot_reader':pilot_reader,'compare':compare,'__doc__':__doc__,'__file__':__file__}
 exec(compile(source(),__file__+':same_closed_native_evaluation_and_exact_long_endpoint_pair','exec'),namespace)
 closed=namespace['closed']
 

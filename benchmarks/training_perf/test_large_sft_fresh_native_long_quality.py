@@ -24,4 +24,5 @@ def test_long_native_reader_preserves_each_original_quality_source_seed_step_and
     assert reader.closed.__globals__['runner'] is runner
     assert reader.closed.__globals__['payload'] is reader.parent.payload
     assert reader.closed.__globals__['quality'] is reader.parent.quality
+    assert reader.closed.__globals__['__file__']==reader.__file__
     assert 'range(1,updates+1)' in reader.source()

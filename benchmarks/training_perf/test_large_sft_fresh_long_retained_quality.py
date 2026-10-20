@@ -13,6 +13,7 @@ def test_every_original_scorer_restore_and_closed_evaluation_check_is_preserved(
     assert changed==inspect.getsource(reader.parent.closed)
     assert reader.closed.__globals__['native_reader'].closed is reader.native.closed
     assert reader.closed.__globals__['pilot_reader'] is reader.pilot_reader
+    assert reader.closed.__globals__['__file__']==reader.__file__
 
 
 @pytest.mark.parametrize('seed',[7,11])
