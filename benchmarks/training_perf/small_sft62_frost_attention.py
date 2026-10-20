@@ -12,8 +12,7 @@ def build(torch, **kwargs):
         scope='Only full global BF16/F32 D512 primal on SM120; native full score/dP/dQ/dK/dV, prefix order, casts and shared-KV reduction retained.')
     if state['enabled']:
         stream = inspect.getclosurevars(result.forward).nonlocals['stream']
-        native = stream.forward
-        state['original_forward_source_sha256'] = hashlib.sha256(inspect.getsource(native).encode()).hexdigest()
+        state['original_forward_kernel_source_sha256'] = hashlib.sha256(stream.SOURCE.encode()).hexdigest()
         def forward(t, query, key, value, **options):
             if options != dict(tile=64, columns=64, warps=8):
                 raise ValueError('Exact original native primal call contract required')

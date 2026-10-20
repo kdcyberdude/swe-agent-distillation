@@ -11,9 +11,9 @@ import small_sft62_frost_bracket as bracket
 
 @pytest.mark.parametrize('capability', [8, 12])
 def test_only_primal_changes_backward_and_private_storage_owner_preserved(monkeypatch, capability):
-    def native(*args, **kwargs):
-        return 'native'
-    stream = SimpleNamespace(forward=native)
+    dynamic = {}
+    exec(compile("def native(*args, **kwargs):\n    return 'native'\n", '<dynamic-native>', 'exec'), dynamic)
+    stream = SimpleNamespace(forward=dynamic['native'], SOURCE='original BF16/F32 kernel')
     def primal(q, k, v):
         return stream.forward(torch, q, k, v, tile=64, columns=64, warps=8)
     torch = SimpleNamespace(cuda=SimpleNamespace(get_device_capability=lambda:(capability, 0)))
