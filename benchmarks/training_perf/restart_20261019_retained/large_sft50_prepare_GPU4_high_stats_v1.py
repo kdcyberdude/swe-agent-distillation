@@ -25,7 +25,7 @@ why='The previous current GPU4 pending-KV epilogue passed all 24 fixed native/ca
 cost_path=A/'GPU4_high_stats_cost_review_v1.json';write(cost_path,dict(decision=why,CPU_tests=ref(test),profile=ref(profile_path),trace_analysis=ref(trace_path),
     original_FP64_policy=worker.capture.PREDECLARED_POLICY,minimum_GPU4_total_service_saving_seconds=1.25,cost_scope='forward_plus_backward',
     phase_regressions_allowed=False,accuracy_gates_changed=False,actual_model_or_sustained50_qualified=False))
-paths={archive,Path(worker.__file__),H/'test_large_sft_fresh_GPU4_high_stats_probe.py',H/'test_large_sft_pending_KV_epilogue.py',H/'test_large_sft_high_softmax_stats.py',A/'GPU4_pending_KV_readout_v1.json',test,profile_path,trace_path,cost_path}
+paths={archive,Path(worker.__file__),H/'test_large_sft_fresh_GPU4_high_stats.py',H/'test_large_sft_pending_KV_epilogue.py',H/'test_large_sft_high_softmax_stats.py',A/'GPU4_pending_KV_readout_v1.json',test,profile_path,trace_path,cost_path}
 result_root=R/'benchmarks/results'
 def alias(path):
     path=Path(path)
