@@ -40,5 +40,8 @@ One-draft numerical/model witnesses do not establish its frozen-corpus quality.
 
 All 1,666 completed/partial attempts and 3,332 snapshots are retained and
 payload-verified. Git byte verification is recorded separately after commit.
+The initial Git inventory check caught one ignored duplicate source ZIP; its
+exact frozen bytes and a scoped allowlist are added explicitly. The failed
+check remains retained, and every original manifest entry is still required.
 No continuous 600-second/all-ten-minute result above 50%, full task-quality or
 equivalent-quality whole-job cost qualification follows. The goal remains active.
