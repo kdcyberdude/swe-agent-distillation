@@ -1,0 +1,3 @@
+# Current watermark-control graph coverage
+
+CPU1/2GiB/120s, after exclusive GPU583 releases the queue budget. Reuse all four original graph-compatibility regressions and unchanged native512 accounting on the independently audited P32768/.95/watermark.03 control. Preserve every rank's original lower/upper useful FLOPs, steps, sampled and prefill totals. Bins classify admitted token counts only; no committed prefill does not prove every slot is decode and compatible counts do not prove actual replay. CPU interval unions are not GPU times or removable idle. No GPU, serving mutation, quality or MFU promotion.
