@@ -45,7 +45,7 @@ plan=dict(physical_gpu=2,GPU_GiB=8,host_GiB=8,worker_seconds=120,GPU_UUIDs=[queu
 worker.diagnostics.verify_checkpoint(plan['checkpoint_identity']);assert len(worker.rows.tokens(read(plan['inputs'])['examples']))==4531
 path=A/(label+'.plan.json');write(path,plan)
 job=dict(label=label,kind='diagnostic',gpus=list(range(6)),cpu_threads=2,worker_threads=2,max_ram_gib=8,timeout_seconds=150,
-    environment={'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1'},max_gpu_memory_mib={str(rank):10*1024 for rank in range(6)},
+    max_gpu_memory_mib={str(rank):10*1024 for rank in range(6)},
     command=[str(R/'benchmarks/.venv/bin/python'),str(Path(worker.__file__)),'--plan',str(path),'--output','{output}'],source_sha256={**sources,str(path):sha(path)},decision=why)
 queue.validate(job);manifest=A/(label+'.manifest.json');write(manifest,job)
 status=json.loads(subprocess.check_output([sys.executable,str(H/'gpu_queue.py'),'status'],text=True));owners=queue.sample(queue.LAB)
