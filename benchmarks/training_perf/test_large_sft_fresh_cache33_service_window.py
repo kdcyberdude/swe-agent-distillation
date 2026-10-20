@@ -2,6 +2,7 @@ from pathlib import Path
 import pytest
 from benchmarks.training_perf import large_sft_GPU6_backend_window as window,large_sft_fresh_cache33_service_isolated_run as runner
 from benchmarks.training_perf.restart_20261019_retained import large_sft50_prepare_cache33_sustained_seed7_v2 as prepare
+from benchmarks.training_perf.restart_20261019_retained import large_sft50_prepare_cache33_sustained_seed7_v3 as recovery
 
 
 def test_window_rejects_enabled_or_changed_backend_identity():
@@ -21,3 +22,10 @@ def test_actual_admission_guard_keeps_original_controller_and_all_worker_checks(
     assert 'worker.parent.parent.' not in text
     assert 'cache33_sustained_seed7_readout_v2.json' in text and 'cache33_collector_CPU_isolation_v2.json' in text
     assert 'cache33_sustained_seed7_GPU_completion_v2.json' in text and 'cache33_sustained_seed7_GPU_completion_v1.json' not in text
+
+
+def test_reboot_recovery_preserves_counter_readiness_and_versions_only_own_outputs():
+    text=recovery.source();compile(text,'recovered_common600_v3','exec')
+    assert 'counter_CPU_readiness_v2.json' in text and 'counter_CPU_readiness_v3.json' not in text
+    assert 'cache33_sustained_seed7_GPU_completion_v3.json' in text and 'cache33_service_window_v3.json' in text
+    assert 'cache33_sustained_seed7_readout_v3.json' in text and '20261020-v2' not in text
