@@ -1,0 +1,93 @@
+"""Qualify actual fresh dispatch and strict native-MTP2/RPC composition on CPU."""
+from copy import deepcopy
+import json
+from pathlib import Path
+import runpy
+from types import SimpleNamespace
+from unittest.mock import patch
+
+import pytest
+
+import inference_adk_qat_fork_run as fork
+import inference_adk_qat_mtp2_rpc_adk as entry
+
+ROOT = Path(__file__).resolve().parents[2]
+BASE = ROOT/'benchmarks/inference_records/performance/e2b_qat_20261017'
+
+
+def spec():
+    original = BASE/'preparation/native_MTP2_P32768_CG640_mem97_wm3_fd_v502_cache/run_spec.json'
+    value = json.loads(original.read_text())
+    prototype = BASE/'preparation/native_RPC_client_v684/closed_CPU_v700.json'
+    scale = BASE/'runs_native_RPC_scale768_CPU_v704/worker/completion.json'
+    integration = BASE/'preparation/native_RPC_integration_v718/closed_CPU_v728.json'
+    value['native_rpc_transport'] = dict(prototype_report=str(prototype),
+        prototype_report_sha256=entry.sha(prototype), scale_report=str(scale),
+        scale_report_sha256=entry.sha(scale), fork_source_sha256=entry.sha(fork.__file__))
+    value['native_rpc_integration'] = dict(report=str(integration),
+        report_sha256=entry.sha(integration), wrapper_sha256=entry.sha(entry.rpc.__file__),
+        native_entry_sha256=entry.sha(entry.native.__file__))
+    return value
+
+
+def args(tmp_path, value):
+    path = tmp_path/'spec.json'
+    path.write_text(json.dumps(value))
+    return SimpleNamespace(spec=path, output=tmp_path/'worker')
+
+
+def test_actual_fresh_dispatch_keeps_native_entry_and_command_tail(tmp_path):
+    inputs = args(tmp_path, spec())
+    original = runpy.run_module
+    observed = []
+
+    def campaign(options):
+        closure = fork.inspect.getclosurevars(fork.qat.observe_campaign)
+        namespace = closure.globals['with_fork_parent'].__globals__
+        command = namespace['episode_command']('/unchanged/helper', tmp_path, {'instance_id':'fastapi_5077'}, 2)
+        observed.append(command)
+        assert not inputs.output.exists()
+
+    def native_entry():
+        entry.native.validate_joint(spec())
+        with patch.object(fork.qat, 'run', side_effect=campaign), patch.object(fork.qat, 'observe_campaign'):
+            return runpy.run_module('inference_adk_qat_fork_run', run_name='__main__')
+
+    with patch.object(fork.sys, 'argv', ['entry','--spec',str(inputs.spec),'--output',str(inputs.output)]), \
+         patch.object(entry.native, 'main', side_effect=native_entry):
+        result = entry.run(inputs)
+    assert result['__name__'] == '__main__' and runpy.run_module is original
+    binding = json.loads((tmp_path/'native_rpc_binding.json').read_text())
+    dispatch = json.loads((tmp_path/'native_rpc_dispatch.json').read_text())
+    assert binding['native_depth'] == 2 and binding['original_descriptor_and_model_entry_reused']
+    assert not binding['model_policy_changed'] and not binding['known_MTP2_frozen_quality_passed']
+    assert observed[0][0] == binding['binary'] == dispatch['binary']
+    assert observed[0][1:4] == [str(tmp_path), 'fastapi_5077', 'fastapi_5077']
+    assert dispatch['actual_qualified_runpy_dispatch']
+
+
+@pytest.mark.parametrize('field', ['report_sha256','wrapper_sha256','native_entry_sha256'])
+def test_stale_integration_rejected_before_native_entry(tmp_path, field):
+    value = spec();value['native_rpc_integration'][field] = '0'*64
+    with patch.object(entry.native, 'main') as called, pytest.raises(ValueError):
+        entry.run(args(tmp_path, value))
+    called.assert_not_called()
+    assert not (tmp_path/'native_rpc_binding.json').exists()
+
+
+def test_wrong_native_witness_rejected_before_dispatch(tmp_path):
+    value = spec();value['joint_MTP2_M32_witness_sha256'] = '0'*64
+    with patch.object(entry.native, 'main') as called, pytest.raises(ValueError):
+        entry.run(args(tmp_path, value))
+    called.assert_not_called()
+    assert not (tmp_path/'native_rpc_binding.json').exists()
+
+
+def test_exception_restores_original_namespace_without_model_work(tmp_path):
+    inputs = args(tmp_path, spec());original = runpy.run_module
+    with patch.object(entry.native, 'main', side_effect=RuntimeError('retained child failure')):
+        with pytest.raises(RuntimeError, match='retained child failure'):
+            entry.run(inputs)
+    assert runpy.run_module is original
+    assert (tmp_path/'native_rpc_binding.json').is_file()
+    assert not (tmp_path/'native_rpc_dispatch.json').exists()
