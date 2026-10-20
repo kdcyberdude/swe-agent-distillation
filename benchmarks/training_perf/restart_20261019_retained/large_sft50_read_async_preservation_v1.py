@@ -16,7 +16,7 @@ def compare(left,right):
             a,b=first.get_tensor(key),second.get_tensor(key)
             assert a.shape==b.shape and a.dtype==b.dtype
             assert bool(torch.isfinite(a).all()) and bool(torch.isfinite(b).all())
-            values.append(dict(key=key,shape=list(a.shape),dtype=str(a.dtype),bytes_equal=torch.equal(a.contiguous().view(torch.uint8).reshape(-1),b.contiguous().view(torch.uint8).reshape(-1))))
+            values.append(dict(key=key,shape=list(a.shape),dtype=str(a.dtype),bytes_equal=torch.equal(a.contiguous().reshape(-1).view(torch.uint8),b.contiguous().reshape(-1).view(torch.uint8))))
     return dict(left=ref(left),right=ref(right),tensors=values,all_tensor_words_equal=all(row['bytes_equal'] for row in values))
 began=time.monotonic()
 control=Q/'large-sft50-GPU24-VJP-model-20261019-v1';candidate=Q/'large-sft50-async-diagnostics-model-20261020-v1'
