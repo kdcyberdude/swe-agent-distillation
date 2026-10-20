@@ -16,7 +16,8 @@ def rewrite(source):
 
 def source():
     return replace_exact(original.source(), [
-        ('import small_sft_compressed_mlp_scratch_model_run as parent', '')])
+        ('import small_sft_compressed_mlp_scratch_model_run as parent',
+         '# Selected parent supplied by the primal-only wrapper.')])
 
 
 if __name__ == '__main__':
