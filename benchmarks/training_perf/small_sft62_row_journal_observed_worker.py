@@ -9,8 +9,8 @@ def _journal_source(source):
     return replace_exact(source,[
         ('    import small_sft_norm_rope as norm_rope\n',
          '    import small_sft_norm_rope as norm_rope\n    import small_sft62_row_journal as row_journal\n'),
-        ('    source = path.read_text()\n',
-         '    source = path.read_text()\n    source = row_journal.runner_source(source)\n'),
+        ('    source = _install_sustained(source)\n',
+         '    source = _install_sustained(source)\n    source = row_journal.runner_source(source)\n'),
         ('_configure_sustained=_configure_sustained))',
          '_configure_sustained=_configure_sustained, _configure_row_journal=row_journal.install_runner))')])
 
