@@ -7,7 +7,8 @@ from small_sft62_sustained_worker import replace_exact
 
 block=replace_exact(original.BLOCK,[
     ('        gradients = hashlib.sha256()\n','        gradients = None\n'),
-    ('            gradients.update(g.detach().contiguous().view(torch.uint8).cpu().numpy().tobytes())\n','')])
+    ('            gradients.update(g.detach().contiguous().view(torch.uint8).cpu().numpy().tobytes())\n',
+     '            # Diagnostic hash omitted; all native training checks remain.\n')])
 source=('def unhashed(torch,parameters,parameter_names,trajectory,repetition,device):\n'
     '    args = SimpleNamespace(trajectory=trajectory)\n'
     +''.join(line[4:]+'\n' for line in block.splitlines())
