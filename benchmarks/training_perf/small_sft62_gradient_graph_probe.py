@@ -50,7 +50,9 @@ if __name__=='__main__':
         metadata=json.loads((FIXTURE/f'rank{rank}.training-state.json').read_text())
         names=metadata['parameter_names'];parameters=[SimpleNamespace(grad=data[f'parameter_{i}']) for i in range(100)]
         assert len(names)==100
-        for _ in range(3):original.native(torch,parameters,names,True,2,device)
+        for _ in range(3):
+            warmed=original.native(torch,parameters,names,True,2,device)
+            float(warmed[1].sqrt());torch.cuda.synchronize(device)
         before=timing(torch,original.native,parameters,names,device)
         validation=candidate.Validation()
         for repetition in range(3):validation(torch,parameters,names,True,repetition,device)
