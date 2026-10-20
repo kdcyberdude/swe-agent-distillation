@@ -10,7 +10,9 @@ def source():
         ('Reject spilling or oversized native layout before timing',
          'Reject resources exceeding the admitted control-relative budget'),
         ('Original successful no-spill offline resource gate required',
-         'Successful control-relative resource proof and exact admitted CUBIN required')])
+         'Successful control-relative resource proof and exact admitted CUBIN required'),
+        ('two D256 warp groups, Q128register/128shared, eight joint PV fragments; full D512 work retained',
+         'two D256 warp groups,8warps,all Q in64KiB shared,eight joint PV fragments; full D512 work retained')])
 
 
 if __name__ == '__main__':
