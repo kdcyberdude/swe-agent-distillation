@@ -1,0 +1,3 @@
+# Native FP32 target head with exact checkpoint values
+
+The778route resolves actualtargetFP32anddraftBF16, then rejects an invented object-alias guard before any request. IndependentCPU788hashes the full canonical checkpoint and confirms both805306368-byteBF16head/input-embedding tensors equal the original qualified native head. Preserve native storage; no retie. Nine CPUcontrols precede two bounded420sGPUwitnesses with full actualweight hashes and stable pointers perphase, root+textnative override, and every originalMTP2/M32/cache/emittedID/stop/useful-work guard. Original numerical bars/frozenqualityfloors and50%target remain. No fullquality or performance claim.
