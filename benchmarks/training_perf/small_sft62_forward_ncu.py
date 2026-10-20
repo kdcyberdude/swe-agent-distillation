@@ -25,9 +25,12 @@ def readout(folder, output):
         subprocess.run([str(NCU), '--config-file', '0', '--import', str(report), '--page', 'raw', '--csv'],
             stdout=csv_file, stderr=log, timeout=45, check=True)
     with (output/'raw.csv').open() as stream:
-        rows = list(csv.DictReader(stream))
-    if not rows or len({row['ID'] for row in rows}) != 1:
-        raise ValueError('Exactly one profiled launch required')
+        wide = list(csv.DictReader(stream))
+    if len(wide) != 2 or wide[0]['ID'] != '' or wide[1]['ID'] != '0':
+        raise ValueError('One units row and one actual wide kernel row required')
+    units, values = wide
+    rows = [dict(ID='0', **{'Metric Name':name, 'Metric Unit':units[name], 'Metric Value':value})
+            for name, value in values.items() if '__' in name]
     required = {'gpu__time_duration.sum', 'dram__bytes_read.sum', 'dram__bytes_write.sum'}
     if not required <= {row['Metric Name'] for row in rows}:
         raise ValueError('Actual duration and DRAM byte metrics required')

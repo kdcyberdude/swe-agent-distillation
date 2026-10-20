@@ -9,11 +9,13 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+import traceback
 
 
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
+    p.add_argument('--reuse-tests', type=Path)
     a = p.parse_args(); a.output.mkdir(parents=True, exist_ok=False)
     os.environ['CUDA_VISIBLE_DEVICES'] = ''
     here = Path(__file__).resolve().parent
@@ -21,9 +23,19 @@ if __name__ == '__main__':
         '--no-project', '--python', sys.executable, '--with', 'pytest', 'python', '-m', 'pytest',
         '-q', str(here/'test_small_sft62_headsplit.py'), '--junitxml', str(a.output/'pytest.xml'),
         '-o', 'cache_dir='+str(a.output/'pytest-cache')]
-    with (a.output/'pytest.log').open('x') as log:
-        subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=45, check=True,
-            env=dict(os.environ, PYTHONPATH=str(here)+os.pathsep+str(here.parents[1])))
+    if a.reuse_tests:
+        previous = json.loads((a.reuse_tests/'worker/result.json').read_text())
+        pins = json.loads((a.reuse_tests/'job.json').read_text())['source_sha256']
+        if previous['CPU_regressions'] != 2 or not previous['passed']:
+            raise ValueError('Original two successful independent regressions required')
+        for name in ('small_sft62_headsplit_forward.py', 'test_small_sft62_headsplit.py'):
+            path = here/name
+            if hashlib.sha256(path.read_bytes()).hexdigest() != pins[str(path)]:
+                raise ValueError('Only unchanged successful semantic tests may be reused')
+    else:
+        with (a.output/'pytest.log').open('x') as log:
+            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=45, check=True,
+                env=dict(os.environ, PYTHONPATH=str(here)+os.pathsep+str(here.parents[1])))
     import torch
     import triton
     from triton.experimental.gluon._runtime import GluonASTSource
@@ -67,6 +79,7 @@ if __name__ == '__main__':
             proof[key] == 0 for key in ('stack_bytes', 'spill_store_bytes', 'spill_load_bytes'))
     except Exception as error:
         proof['error'] = type(error).__name__+': '+str(error)
+        (a.output/'compile-error.txt').write_text(traceback.format_exc())
     if torch.cuda.is_initialized():
         raise ValueError('No CUDA initialization allowed during offline gate')
     (a.output/'result.json').write_text(json.dumps(proof, indent=2)+'\n')
