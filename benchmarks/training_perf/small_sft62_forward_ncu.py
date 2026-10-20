@@ -15,6 +15,30 @@ NCU = Path('/home/kd/.local/opt/nvidia/nsight-compute/2026.3.1/ncu')
 TOOL_RECORD = HERE.parents[1]/'benchmarks/results/training_perf/small_sft62_20261019/source_forward_NCU_tool_v1.json'
 
 
+def readout(folder, output):
+    reports = [folder/('native_forward'+suffix) for suffix in ('.ncu-rep', '.ncu-repz')]
+    reports = [path for path in reports if path.is_file()]
+    if len(reports) != 1 or reports[0].stat().st_size > 256*2**20:
+        raise ValueError('One bounded raw native-kernel report required')
+    report = reports[0]
+    with (output/'raw.csv').open('x') as csv_file, (output/'import.log').open('x') as log:
+        subprocess.run([str(NCU), '--config-file', '0', '--import', str(report), '--page', 'raw', '--csv'],
+            stdout=csv_file, stderr=log, timeout=45, check=True)
+    with (output/'raw.csv').open() as stream:
+        rows = list(csv.DictReader(stream))
+    if not rows or len({row['ID'] for row in rows}) != 1:
+        raise ValueError('Exactly one profiled launch required')
+    required = {'gpu__time_duration.sum', 'dram__bytes_read.sum', 'dram__bytes_write.sum'}
+    if not required <= {row['Metric Name'] for row in rows}:
+        raise ValueError('Actual duration and DRAM byte metrics required')
+    worker = json.loads((folder/'worker.json').read_text())
+    if not worker['passed']:
+        raise ValueError('Actual native workload proof required')
+    return dict(passed=True, worker=worker, metrics=rows,
+        capability=json.loads((folder/'invocation.json').read_text())['capability'], raw_report=str(report),
+        scope='One profiled native SM89 global primal. Counter replay/serialization is diagnostic; this is not whole-model timing, usefulMFU, sustained-bandwidth or hardware-limit evidence.')
+
+
 if __name__ == '__main__':
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
@@ -44,22 +68,4 @@ if __name__ == '__main__':
     with (a.output/'profile.log').open('x') as log:
         subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=180,
                        check=True, pass_fds=descriptors)
-    report = a.output/'native_forward.ncu-rep'
-    if not report.is_file() or report.stat().st_size > 256*2**20:
-        raise ValueError('Bounded raw native-kernel report required')
-    with (a.output/'raw.csv').open('x') as csv_file, (a.output/'import.log').open('x') as log:
-        subprocess.run([str(NCU), '--config-file', '0', '--import', str(report), '--page', 'raw', '--csv'],
-            stdout=csv_file, stderr=log, timeout=45, check=True)
-    with (a.output/'raw.csv').open() as stream:
-        rows = list(csv.DictReader(stream))
-    if not rows or len({row['ID'] for row in rows}) != 1:
-        raise ValueError('Exactly one profiled launch required')
-    required = {'gpu__time_duration.sum', 'dram__bytes_read.sum', 'dram__bytes_write.sum'}
-    if not required <= {row['Metric Name'] for row in rows}:
-        raise ValueError('Actual duration and DRAM byte metrics required')
-    worker = json.loads((a.output/'worker.json').read_text())
-    if not worker['passed']:
-        raise ValueError('Actual native workload proof required')
-    (a.output/'result.json').write_text(json.dumps(dict(passed=True, worker=worker,
-        metrics=rows, capability=permission, raw_report=str(report),
-        scope='One profiled native SM89 global primal. Counter replay/serialization is diagnostic; this is not whole-model timing, usefulMFU, sustained-bandwidth or hardware-limit evidence.'), indent=2)+'\n')
+    (a.output/'result.json').write_text(json.dumps(readout(a.output, a.output), indent=2)+'\n')
