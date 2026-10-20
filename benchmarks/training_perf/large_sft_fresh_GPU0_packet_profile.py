@@ -28,7 +28,7 @@ annotated=FunctionType(helpers.annotated.__code__,globals(),'annotated')
 
 
 class Cache(parent.NativeCache):
-    def __init__(self,*args,**kwargs):super().__init__(*args,**kwargs);self.GPU0_captured={}
+    def __init__(self,*args,**kwargs):super().__init__(*args,**kwargs);self.capture_open=True;self.GPU0_captured={}
 
     def matmul(self,torch,incoming,weight,spec):
         result=super().matmul(torch,incoming,weight,spec)
@@ -117,11 +117,13 @@ def record_profile(scope):
     if scope['rank']==0 and scope['repetition']==1:stop(scope)
     parent.worker.__globals__['_record_stage_profile'](scope)
     if scope['rank']==0:
-        cache=scope['weight_cache'];assert not cache.capture_open
+        cache=scope['weight_cache']
         if scope['repetition']==0:
-            assert set(cache.GPU0_captured)==STEMS
+            assert cache.capture_open and set(cache.GPU0_captured)==STEMS
+            cache.capture_open=False
             scope['report']['actual_GPU0_VJP_inputs']=dict(cases=list(cache.GPU0_captured.values()),reset_warmup_only=True,measured_update_capture=False,frozen_weights_exported=False)
             start(scope)
+        else:assert not cache.capture_open
 
 
 worker=FunctionType(parent.worker.__code__,{**parent.worker.__globals__,'_make_execution':make_execution,'_record_stage_profile':record_profile,'_resident':SimpleNamespace(binding=weights)},'rank_main')
