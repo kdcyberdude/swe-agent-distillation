@@ -9,6 +9,7 @@ PLAN=A/'large-sft50-cache33-isolatedCPU-sustained-seed7-20261020-v4.plan.json'
 def read(path):return json.loads(Path(path).read_text())
 def ref(path):return dict(path=str(path),sha256=audit.sha(path))
 def write(path,value):
+    Path(path).parent.mkdir(parents=True,exist_ok=True)
     with Path(path).open('x') as file:file.write(json.dumps(value,indent=2,allow_nan=False)+'\n')
 
 
@@ -45,7 +46,7 @@ def analyze(output):
 
 def enqueue():
     from benchmarks.training_perf import gpu_queue as queue
-    label='large-sft50-current-critical-path-CPU-20261020-v1';directory=queue.DEFAULT_QUEUE/'jobs'/label
+    label='large-sft50-current-critical-path-CPU-20261020-v2';directory=queue.DEFAULT_QUEUE/'jobs'/label
     assert not directory.exists()
     program_ref=read(PLAN)['overlap_wire_programs'];paths=[Path(__file__),Path(audit.__file__),PLAN,D/'receipt.json',
         A/'cache33_sustained_seed7_readout_v4.json',Path(program_ref['path']),*(D/f'worker/rank{rank}.result.json' for rank in range(6))]
