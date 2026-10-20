@@ -1,0 +1,7 @@
+# Current native MTP2 host memory screen
+
+Current best48.6593-48.9479% remains below50. Same-window host evidence shows403memory.max events,6,041,438direct page reclaims,130.45GiB mean anon and54.70GiB file memory,23.08average CPU cores and no quota throttling. Test one modest memory relief within the existing208GiB reservation;7GiB remains outside Docker. PSI memory full0.359% alone does not establish recoverable time. Extra cache capacity may help, have no effect or change trajectories/APC. No predicted MFU, causal speedup, resource-budget expansion or automatic follow-up.
+
+Only Docker host memory200->201GiB and fresh port/state/output namespaces differ from the exact native MTP2 uniform128 control. All34 executable/helper files, QAT/BF16/standard verifier,32K ceiling, graph640,P32768,.97KV,watermark.03,M32/local2D/q5, native scheduler, sampling/stopping/task/initial14Kstate and APC remain. FD4096/setup16/26CPU/global768 lanes. Actor nice0 and affinity unchanged. Retain original numerical and no-lower-score quality gates.
+
+One exclusiveGPUs0-5 screen,26CPU/208GiBqueue/201GiBDocker/1800swhole,480warmup/120measured. GPU6/other services excluded. Preserve source/seed/witness/initial-load/native-capacity/64-16GiB disk/zero full-campaign preemption-context-task-error and complete attempt retention gates. Track same-window useful MFU, prefill/generation, power/energy, DRAM/PCIe and APC token hits; cached tokens excluded from executed FLOPs. No600s/all-ten-minute, uniformfull32K, ADK accuracy or equivalent-quality whole-job promotion from this screen.

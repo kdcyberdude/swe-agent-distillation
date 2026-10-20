@@ -1,0 +1,136 @@
+"""Freeze the witnessed setup16 screen on Alex after the authorized cleanup."""
+import ast
+import copy
+import hashlib
+import json
+from pathlib import Path
+import shutil
+import socket
+
+ROOT = Path(__file__).resolve().parents[5]
+BASE = Path(__file__).resolve().parents[1]
+PREP = BASE / 'preparation/host_supply_restored_v476'
+RUNTIME = Path('/alex/gemma_swe_artifacts/adk_e2b_qat_32k_20261017/prepared_setup16_restored_seed_v476')
+
+
+def sha(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def read(path):
+    return json.loads(Path(path).read_text())
+
+
+def write(path, value):
+    with path.open('x') as stream:
+        stream.write(json.dumps(value,indent=2)+'\n')
+
+
+if __name__ == '__main__':
+    PREP.mkdir()
+    old_prep = BASE / 'preparation/scratch_placement_v423'
+    old_spec, old_job = read(old_prep/'run_spec.json'), read(old_prep/'job.json')
+    assert all(sha(path) == digest for path,digest in old_job['source_sha256'].items())
+    source = Path('/alex/gemma_swe_artifacts/adk_e2b_qat_32k_20261017/prepared_root_scratch_v423/prepared')
+    assert all(sha(source/name) == digest for name,digest in old_spec['prepared_sources_sha256'].items())
+    cache_job = ROOT / 'benchmarks/results/training_perf/gpu_queue/jobs/e2b-native-pip-restore-CPU-v474'
+    receipt, cache = read(cache_job/'receipt.json'), read(cache_job/'worker/results/audit.json')
+    assert receipt['exit_code'] == 0 and cache['passed'] and cache['full_bytecode_comparisons'] == 4950
+    seed = Path(cache['seed'])
+    assert sha(seed/'seed.json') == cache['seed_manifest_sha256']
+    seed_manifest = read(seed/'seed.json')
+    assert all(sha(seed/name) == row['sha256'] for name,row in seed_manifest['files'].items())
+    compiler = Path(old_spec['compile_cache']['directory'])
+    assert sha(compiler/'manifest.json') == old_spec['compile_cache']['manifest_sha256']
+    for row in read(compiler/'manifest.json')['files']:
+        path = compiler/row['relative']
+        assert path.stat().st_size == row['bytes'] and sha(path) == row['sha256']
+    RUNTIME.mkdir()
+    prepared = RUNTIME/'prepared'
+    shutil.copytree(source,prepared)
+    state = RUNTIME/'compaction_state';state.mkdir()
+    initial = source.parent/'compaction_state/state.json'
+    assert sha(initial) == read(old_prep/'proposal.json')['state_sha256']
+    shutil.copyfile(initial,state/'state.json')
+    before = read(source/'run-config.json');config=copy.deepcopy(before)
+    config.update(native_pip_seed=str(seed),compaction_state_dir=str(state),port=21476)
+    inverse=copy.deepcopy(config)
+    for key in ('native_pip_seed','compaction_state_dir','port'):inverse[key]=before[key]
+    assert inverse == before
+    (prepared/'run-config.json').write_text(json.dumps(config,indent=2)+'\n')
+    for path in prepared.rglob('*.py'):ast.parse(path.read_text())
+    source_hashes={name:sha(prepared/name) for name in old_spec['prepared_sources_sha256']}
+    assert [name for name,digest in source_hashes.items()
+            if digest != old_spec['prepared_sources_sha256'][name]] == ['run-config.json']
+    shutil.copytree(prepared,PREP/'prepared_sources')
+    for name,value in (('cache_audit_v474.json',cache),('cache_receipt_v474.json',receipt),
+                       ('seed_manifest_v474.json',seed_manifest)):
+        write(PREP/name,value)
+    contract=dict(cost_bound=dict(GPUs=list(range(6)),CPU_threads=26,queue_RAM_GiB=208,
+        Docker_RAM_GiB=200,whole_job_seconds=1800,warmup_seconds=480,measurement_seconds=120,
+        startup_disk_GiB=64,runtime_disk_GiB=16),
+        why='Retained measured setup slots are99.98percent busy, with1.60s native venv bootstrap. '
+            'The rebuilt semantically identical private seed measures0.275s. Actual loaded supply '
+            'and useful FLOPs require a full controlled serving screen; CPU speed alone is insufficient.',
+        policy='Same V402 QAT/BF16/native MTP4 standard verifier/M32/local2D/guardedq5, '
+            'TP1/PP1/DP6/API6/B128/P8192/.95KV/32768ceiling, setup16 and26CPU. '
+            'Original task/tool/prompt/sampling/stopping/cap policies and byte-exact14K initial '
+            'adaptive state remain. Only rebuilt seed identity and fresh port/state/output paths differ.',
+        gates='Fresh actual frozen preload/two-fork CPU witness before admission. Preserve all '
+            'hardware/work/retention guards; independently close complete window, contexts/errors '
+            'and per-GPU conservation. Partial failures retained. No system-disk exception needed.',
+        limits='Single120second screen after480second warmup; no600second/all-ten-minute milestone, '
+            'causal speedup or task-quality promotion. Disk pressure and dynamic trajectories differ '
+            'from historical controls. No new attention/precision/arithmetic policy is enabled.')
+    write(PREP/'prospective_contract_v476.json',contract)
+    spec=copy.deepcopy(old_spec)
+    spec.update(prepared=str(prepared),prepared_sources_sha256=source_hashes,
+        records=str(BASE/'runs_setup16_restored_seed_v476'),
+        native_pip_seed_manifest_sha256=cache['seed_manifest_sha256'],
+        native_pip_seed_witness_sha256=cache['witness_sha256'],
+        user_policy=contract['policy']+' '+contract['limits'])
+    write(PREP/'run_spec_v476.json',spec)
+    module=ast.parse((prepared/'benchmark.py').read_text())
+    node=next(n for n in module.body if isinstance(n,ast.FunctionDef) and n.name=='docker_command')
+    namespace=dict(Path=Path,IMAGE=spec['image'])
+    exec(compile(ast.Module(body=[node],type_ignores=[]),'<frozen-docker-command>','exec'),namespace)
+    argv=namespace['docker_command'](config|dict(submission_dir=str(prepared/'mini-swe-submission')),
+        prepared,RUNTIME/'CPU_argv_only','unused-restored-v476')
+    assert argv[argv.index('--cpus')+1]=='26' and argv[argv.index('--memory')+1]=='200g'
+    assert argv.count(str(seed)+':/native-pip-seed:ro')==1
+    assert argv[argv.index('--gpus')+1]=='"device=0,1,2,3,4,5"'
+    with socket.socket() as probe:probe.bind(('127.0.0.1',21476))
+    proof=dict(passed=True,prepared_files=len(source_hashes),only_source_delta=['run-config.json'],
+        only_config_deltas=['native_pip_seed','compaction_state_dir','port'],exact_inverse=True,
+        initial_state_sha256=sha(state/'state.json'),compiler_cache_verified=True,
+        Docker_argv=argv,cache_equivalence_passed=True,enqueued=False)
+    write(PREP/'CPU_preparation_v476.json',proof)
+    paths=[Path(__file__),PREP/'run_spec_v476.json',PREP/'prospective_contract_v476.json',
+        PREP/'CPU_preparation_v476.json',PREP/'cache_audit_v474.json',PREP/'cache_receipt_v474.json',
+        PREP/'seed_manifest_v474.json',*[p for p in (PREP/'prepared_sources').rglob('*') if p.is_file()]]
+    pins={**old_job['source_sha256'],**{str(p):sha(p) for p in paths}}
+    job=copy.deepcopy(old_job)
+    job.update(label='adk-e2b-qat-setup16-restored-seed-20261019-v476',
+        command=[str(ROOT/'benchmarks/.venv/bin/python'),str(ROOT/'benchmarks/training_perf/inference_adk_qat_seeded_adk.py'),
+                 '--spec',str(PREP/'run_spec_v476.json'),'--output','{output}'],source_sha256=pins,
+        decision=contract['policy']+'480s warmup/120s short screen;26CPU/208GiB/exclusive0–5/1800s. '
+            'Fresh CPU preload must pass first. Keep64/16GiB guards and common-window metrics; '
+            'no arithmetic, precision, quality-margin, serving-policy or sustained promotion.')
+    write(PREP/'job_v476_preload_pending.json',job)
+    preload_pins={**pins,str(ROOT/'benchmarks/training_perf/inference_adk_seeded_preload_witness.py'):
+        sha(ROOT/'benchmarks/training_perf/inference_adk_seeded_preload_witness.py')}
+    plan=dict(work='/alex/gemma_swe_artifacts/adk_e2b_qat_32k_20261017/seeded_preload_restored_v477',
+        prepared=str(prepared),seed=str(seed),seed_manifest_sha256=cache['seed_manifest_sha256'],
+        source_sha256=preload_pins)
+    write(PREP/'preload_plan_v477.json',plan)
+    preload=dict(label='e2b-restored-seeded-preload-CPU-v477',kind='cpu',gpus=[],cpu_threads=2,
+        worker_threads=2,max_ram_gib=7,timeout_seconds=120,
+        command=[str(ROOT/'benchmarks/.venv/bin/python'),str(ROOT/'benchmarks/training_perf/inference_adk_seeded_preload_witness.py'),
+            '--plan',str(PREP/'preload_plan_v477.json'),'--output','{output}/results'],
+        source_sha256={**preload_pins,str(PREP/'preload_plan_v477.json'):sha(PREP/'preload_plan_v477.json')},
+        decision='Actual fresh frozen-source parent preload and two private seed-backed setup forks '
+            'after CPU474 cache equivalence.2CPU/7GiB/120s/no GPU/model/grader. Require single-thread '
+            'parent, no Torch/CUDA, two pip CLI successes and rebuilt seed identity before full serving.')
+    write(PREP/'preload_job_v477.json',preload)
+    print(json.dumps(dict(prepared=True,enqueued=False,source_pins=len(pins),preload_pending=True)))
