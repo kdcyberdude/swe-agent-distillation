@@ -31,9 +31,11 @@ def analyze(trace):
     assert len(windows)==8 and {int(PACKET.fullmatch(row['name']).group(1)) for row in windows}==set(range(24*1024,32*1024,1024))
     assert len({(row['pid'],row['tid']) for row in windows})==1
     window_union=Intervals(bounds(row) for row in windows);assert len(window_union.rows)==8,'Nested/overlapping CPU packet windows'
-    thread=windows[0]['pid'],windows[0]['tid']
+    process=windows[0]['pid']
     def inside(row):
-        return (row['pid'],row['tid'])==thread and window_union.fraction(*bounds(row))>=1-1e-6
+        # CUDA autograd executes on an engine thread while the packet caller
+        # waits. Include that thread, retaining temporal rather than causal scope.
+        return row['pid']==process and window_union.fraction(*bounds(row))>=1-1e-6
     runtime=[row for row in events if row.get('cat')=='cuda_runtime'];selected_runtime=[row for row in runtime if inside(row)]
     labels=[row for row in events if row.get('cat')=='user_annotation' and row['name'].startswith('SFT_') and inside(row)]
     correlations={row.get('args',{}).get('correlation') for row in selected_runtime};correlations.discard(None)
@@ -45,9 +47,10 @@ def analyze(trace):
         longest_gaps_between_traced_device_activities=sorted(gaps,key=lambda row:row['seconds'],reverse=True)[:20],
         CUDA_runtime_calls_entire_trace=grouped(runtime),eight_packet_CPU_runtime_calls=grouped(selected_runtime),
         eight_packet_nested_annotations=grouped(labels),CPU_packet_windows=windows,
+        CPU_runtime_threads_in_packet_windows=sorted({row['tid'] for row in selected_runtime}),
         eight_packet_correlated_kernel_records=len(submitted),eight_packet_correlated_kernel_sums=grouped(submitted),
         causal_slowdown_proven=False,hardware_bound_claimed=False,MFU_qualified=False,speed_promoted=False,
-        scope='OneinstrumentedupdateonGPU2. Intervalunionsdeduplicateoverlap;kernel/runtime/annotationtimesumsarenotadditive. CPUwindowsselect8doc2backwardpackets. CorrelatedGPUkernelssubmittedtherecanexecuteoutsideCPUwindows. Tracegapsdonotidentifyrecoverabletime;pollingkernelsarenotusefulwork. NoCUPTIdatatrafficcounterorsustainedtrainingclaim.')
+        scope='OneinstrumentedupdateonGPU2. Intervalunionsdeduplicateoverlap;kernel/runtime/annotationtimesumsarenotadditive. CPUwindowsselect8doc2backwardpacketsandtemporallycontainedcallsonallthreadsofthisprocess,includingCUDAautogradengine;timingcontainmentdoesnotproveoperationownership. CorrelatedGPUkernelssubmittedtherecanexecuteoutsideCPUwindows. Tracegapsdonotidentifyrecoverabletime;pollingkernelsarenotusefulwork. NoCUPTIdatatrafficcounterorsustainedtrainingclaim.')
 
 
 if __name__=='__main__':
