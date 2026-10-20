@@ -1,4 +1,10 @@
-# Global attention value-column split: source preflight
+# Global attention value-column split: rejected after measured operation
+
+Both bounded GPU577 attempts exit0. All four original numerical cases pass on both architectures, including full-output finite and own-provider graph/eager word checks. The independent CPU581 closure exits0 in22.02seconds and recomputes all saved FP64/error/timing samples from the original represented inputs. Seven CPU regressions pass. See [closed operations](closed_operations_v579.json) and [terminal receipt](CPU_closure_receipt_v582.json).
+
+The candidate fails its predeclared speed gate in every large-query/cache-state combination. M32/candidate graph ratios are0.3263–0.3344on5090and0.3524–0.3535on4090: candidate time is about3.0–3.1times and2.8times the qualified M32control. Both operations reserve only1.141GiB at peak. This is a measured operation rejection; no serving integration or quality evaluation is justified.
+
+The [actual compiled-resource readout](static_resource_readout_v582.json) preserves read-only cubin reports without changing root-owned cache permissions. Candidate metadata uses90,112shared bytes with170/174registers and zero declared stack/local bytes; M32uses100,608shared bytes with255registers and176/64stack bytes. These static declarations do not measure runtime traffic/stalls. Shared-memory fit and fewer declared resources did not predict speed.
 
 The independently closed current P16384/MTP4 trace measures47.43–51.86%Marlin and33.88–41.24%attention among summed named-kernel time. Graph interiors are unlabelled and remain separate. Submission-late gaps occupy5.23–8.31%of the observed per-GPU activity spans, with all correlations matched and no invalid launch clocks. The valid120second diagnostic ledger is44.87–45.41%; its capture is not a sustained performance or quality qualification. See [closed control](../native_P16384_nsys5_fd_v546/closed_diagnostic_v546.json).
 
