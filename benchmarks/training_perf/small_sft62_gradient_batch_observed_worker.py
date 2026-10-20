@@ -1,13 +1,21 @@
 """Original all-six RMS observer with the same batched validation path as the model."""
 from pathlib import Path
-from types import FunctionType,SimpleNamespace
 
 import small_sft62_residual_observed_worker as original
-import small_sft62_gradient_batch_model as model
 from small_sft62_sustained_worker import replace_exact
 
-_gradient_source = FunctionType(model.rewrite.__code__,
-    {**model.rewrite.__globals__,'parent':SimpleNamespace(rewrite=lambda source:source)})
+
+def _gradient_source(source):
+    # The sustained recipe already supplies its own runner configuration.
+    return replace_exact(source,[
+        ('    import small_sft_norm_rope as norm_rope\n',
+         '    import small_sft_norm_rope as norm_rope\n    import small_sft62_gradient_batch as gradient_batch\n'),
+        ('    source = path.read_text()\n',
+         '    source = path.read_text()\n    source = gradient_batch.runner_source(source)\n'),
+        ('_configure_sustained=_configure_sustained))',
+         '_configure_sustained=_configure_sustained, _configure_gradient_validation=gradient_batch.install_runner))')])
+
+
 text = Path(original.__file__).read_text()
 if text.count('small_sft_residual_rms_binding')!=2:
     raise ValueError('Original all-device RMS import seams required')
