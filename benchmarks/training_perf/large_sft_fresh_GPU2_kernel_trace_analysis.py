@@ -4,6 +4,8 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import re
+import resource
+import time
 try:
     from .large_sft_transport_trace_analysis import Intervals,bounds,sha,activity_budget
 except ImportError:
@@ -55,9 +57,12 @@ def analyze(trace):
 
 if __name__=='__main__':
     parser=argparse.ArgumentParser(description=__doc__);parser.add_argument('--readout',type=Path,required=True);parser.add_argument('--output',type=Path,required=True);args=parser.parse_args()
-    proof=json.loads(args.readout.read_text());assert proof['passed'] and proof['instrumented_kernel_trace_closed'] and proof['profile_excluded_from_performance_promotion']
+    began=time.monotonic();proof=json.loads(args.readout.read_text());assert proof['passed'] and proof['instrumented_kernel_trace_closed'] and proof['profile_excluded_from_performance_promotion']
     record=proof['GPU2_kernel_profile']['trace'];path=Path(record['path']);assert sha(path)==record['sha256'] and path.stat().st_size==proof['GPU2_kernel_profile']['bytes']
     with path.open() as file:report=analyze(json.load(file))
     report.update(model_readout=dict(path=str(args.readout),sha256=sha(args.readout)),trace=record,
-        source=dict(path=str(Path(__file__).absolute()),sha256=sha(__file__)))
+        source=dict(path=str(Path(__file__).absolute()),sha256=sha(__file__)),analysis_seconds=time.monotonic()-began,
+        peak_RSS_bytes=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss*1024,
+        CPU_seconds=resource.getrusage(resource.RUSAGE_SELF).ru_utime+resource.getrusage(resource.RUSAGE_SELF).ru_stime,
+        address_space_bound_bytes=resource.getrlimit(resource.RLIMIT_AS)[0],CPU_time_bound_seconds=resource.getrlimit(resource.RLIMIT_CPU)[0])
     with args.output.open('x') as file:file.write(json.dumps(report,indent=2,allow_nan=False)+'\n')
