@@ -1,0 +1,7 @@
+# Native3% admission headroom at P32768
+
+The unqualified nativeP32768screen has7preemptions and149invalid observations; memory97still has measured preemptions on4090ranks2/3. Current-control trace closure is valid with5.2-8.3% submission-late spans and dominant projection/attention operators. Test whether native admission headroom can retain larger-prefill useful work without over-admitting new requests. Three percent is a predeclared bounded headroom trial, not a proven safe or optimal value. Nine exact native CPU allocator cases establish the branch semantics; running requests can still consume headroom. Reject any invalid work/context/task/preemption outcome. No automatic sweep, GPU6 or service termination.
+
+Native P32768/.95KV/QAT/BF16/MTP4 standard verifier/M32/local2D/guardedq5, TP1/PP1/DP6/API6/B128/768actor lanes/setup16/26CPU/200GiB Docker and32K ceiling. All34 executable/helper files, original qualified observer class and canonical14K initial state remain byte exact. Add only native --watermark0.03, the already qualified host4096FD admission wrapper and fresh namespaces. No model, arithmetic, sampling, stopping, task, quality tolerance or memory/preemption/work guard change.
+
+One exclusiveGPUs0-5 screen,26CPU/208GiB queue/200GiB Docker,1800s outer, 480s warmup/120s measured and original64/16GiBdisk guards. Track MFU,prefill/generation, power/energy,DRAM/PCIe,KV/request counters and retained attempts. No600s/all-ten-minute >50%, useful uniformfull32K, quality or equivalent-quality job-cost qualification.
