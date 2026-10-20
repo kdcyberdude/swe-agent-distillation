@@ -1,0 +1,1410 @@
+diff --git a/fix_text.py b/fix_text.py
+new file mode 100644
+index 00000000..d2c338ab
+--- /dev/null
++++ b/fix_text.py
+@@ -0,0 +1,32 @@
++import sys
++import unicodedata
++
++file_path = "/kaggle/working/tmp/swegemma_sandbox_0b298663-d36_k_nj0ce6/workspace/rich/text.py"
++
++try:
++    with open(file_path, "r") as f:
++        content = f.read()
++except FileNotFoundError:
++    print(f"Error: File not found at {file_path}", file=sys.stderr)
++    sys.exit(1)
++
++lines = content.splitlines()
++new_lines = []
++modified = False
++
++for line in lines:
++    if "sanitized_text = strip_control_codes(text)" in line:
++        # Replace the line with the new one, ensuring correct indentation is preserved.
++        # The original line starts with 8 spaces.
++        new_line = "        sanitized_text = strip_control_codes(unicodedata.normalize(\'NFKC\', text))\n"
++        new_lines.append(new_line)
++        modified = True
++    else:
++        new_lines.append(line)
++
++if not modified:
++    print("Warning: Could not find the target line in rich/text.py")
++else:
++    with open(file_path, "w") as f:
++        f.writelines(new_lines)
++    print("Successfully modified rich/text.py")
+diff --git a/rich/text.py b/rich/text.py
+index 7e087a4e..3d34ef9d 100644
+--- a/rich/text.py
++++ b/rich/text.py
+@@ -1,1363 +1,3 @@
+-import re
+-from functools import partial, reduce
+-from math import gcd
+-from operator import itemgetter
+-from typing import (
+-    TYPE_CHECKING,
+-    Any,
+-    Callable,
+-    Dict,
+-    Iterable,
+-    List,
+-    NamedTuple,
+-    Optional,
+-    Pattern,
+-    Tuple,
+-    Union,
+-)
+-
+-from ._loop import loop_last
+-from ._pick import pick_bool
+-from ._wrap import divide_line
+-from .align import AlignMethod
+-from .cells import cell_len, set_cell_size
+-from .containers import Lines
+-from .control import strip_control_codes
+-from .emoji import EmojiVariant
+-from .jupyter import JupyterMixin
+-from .measure import Measurement
+-from .segment import Segment
+-from .style import Style, StyleType
+-
+-if TYPE_CHECKING:  # pragma: no cover
+-    from .console import Console, ConsoleOptions, JustifyMethod, OverflowMethod
+-
+-DEFAULT_JUSTIFY: "JustifyMethod" = "default"
+-DEFAULT_OVERFLOW: "OverflowMethod" = "fold"
+-
+-
+-_re_whitespace = re.compile(r"\s+$")
+-
+-TextType = Union[str, "Text"]
+-"""A plain string or a :class:`Text` instance."""
+-
+-GetStyleCallable = Callable[[str], Optional[StyleType]]
+-
+-
+-class Span(NamedTuple):
+-    """A marked up region in some text."""
+-
+-    start: int
+-    """Span start index."""
+-    end: int
+-    """Span end index."""
+-    style: Union[str, Style]
+-    """Style associated with the span."""
+-
+-    def __repr__(self) -> str:
+-        return f"Span({self.start}, {self.end}, {self.style!r})"
+-
+-    def __bool__(self) -> bool:
+-        return self.end > self.start
+-
+-    def split(self, offset: int) -> Tuple["Span", Optional["Span"]]:
+-        """Split a span in to 2 from a given offset."""
+-
+-        if offset < self.start:
+-            return self, None
+-        if offset >= self.end:
+-            return self, None
+-
+-        start, end, style = self
+-        span1 = Span(start, min(end, offset), style)
+-        span2 = Span(span1.end, end, style)
+-        return span1, span2
+-
+-    def move(self, offset: int) -> "Span":
+-        """Move start and end by a given offset.
+-
+-        Args:
+-            offset (int): Number of characters to add to start and end.
+-
+-        Returns:
+-            TextSpan: A new TextSpan with adjusted position.
+-        """
+-        start, end, style = self
+-        return Span(start + offset, end + offset, style)
+-
+-    def right_crop(self, offset: int) -> "Span":
+-        """Crop the span at the given offset.
+-
+-        Args:
+-            offset (int): A value between start and end.
+-
+-        Returns:
+-            Span: A new (possibly smaller) span.
+-        """
+-        start, end, style = self
+-        if offset >= end:
+-            return self
+-        return Span(start, min(offset, end), style)
+-
+-    def extend(self, cells: int) -> "Span":
+-        """Extend the span by the given number of cells.
+-
+-        Args:
+-            cells (int): Additional space to add to end of span.
+-
+-        Returns:
+-            Span: A span.
+-        """
+-        if cells:
+-            start, end, style = self
+-            return Span(start, end + cells, style)
+-        else:
+-            return self
+-
+-
+-class Text(JupyterMixin):
+-    """Text with color / style.
+-
+-    Args:
+-        text (str, optional): Default unstyled text. Defaults to "".
+-        style (Union[str, Style], optional): Base style for text. Defaults to "".
+-        justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.
+-        overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.
+-        no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.
+-        end (str, optional): Character to end text with. Defaults to "\\\\n".
+-        tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.
+-        spans (List[Span], optional). A list of predefined style spans. Defaults to None.
+-    """
+-
+-    __slots__ = [
+-        "_text",
+-        "style",
+-        "justify",
+-        "overflow",
+-        "no_wrap",
+-        "end",
+-        "tab_size",
+-        "_spans",
+-        "_length",
+-    ]
+-
+-    def __init__(
+-        self,
+-        text: str = "",
+-        style: Union[str, Style] = "",
+-        *,
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-        no_wrap: Optional[bool] = None,
+-        end: str = "\n",
+-        tab_size: Optional[int] = None,
+-        spans: Optional[List[Span]] = None,
+-    ) -> None:
+-        sanitized_text = strip_control_codes(text)
+-        self._text = [sanitized_text]
+-        self.style = style
+-        self.justify: Optional["JustifyMethod"] = justify
+-        self.overflow: Optional["OverflowMethod"] = overflow
+-        self.no_wrap = no_wrap
+-        self.end = end
+-        self.tab_size = tab_size
+-        self._spans: List[Span] = spans or []
+-        self._length: int = len(sanitized_text)
+-
+-    def __len__(self) -> int:
+-        return self._length
+-
+-    def __bool__(self) -> bool:
+-        return bool(self._length)
+-
+-    def __str__(self) -> str:
+-        return self.plain
+-
+-    def __repr__(self) -> str:
+-        return f"<text {self.plain!r} {self._spans!r} {self.style!r}>"
+-
+-    def __add__(self, other: Any) -> "Text":
+-        if isinstance(other, (str, Text)):
+-            result = self.copy()
+-            result.append(other)
+-            return result
+-        return NotImplemented
+-
+-    def __eq__(self, other: object) -> bool:
+-        if not isinstance(other, Text):
+-            return NotImplemented
+-        return self.plain == other.plain and self._spans == other._spans
+-
+-    def __contains__(self, other: object) -> bool:
+-        if isinstance(other, str):
+-            return other in self.plain
+-        elif isinstance(other, Text):
+-            return other.plain in self.plain
+-        return False
+-
+-    def __getitem__(self, slice: Union[int, slice]) -> "Text":
+-        def get_text_at(offset: int) -> "Text":
+-            _Span = Span
+-            text = Text(
+-                self.plain[offset],
+-                spans=[
+-                    _Span(0, 1, style)
+-                    for start, end, style in self._spans
+-                    if end > offset >= start
+-                ],
+-                end="",
+-            )
+-            return text
+-
+-        if isinstance(slice, int):
+-            return get_text_at(slice)
+-        else:
+-            start, stop, step = slice.indices(len(self.plain))
+-            if step == 1:
+-                lines = self.divide([start, stop])
+-                return lines[1]
+-            else:
+-                # This would be a bit of work to implement efficiently
+-                # For now, its not required
+-                raise TypeError("slices with step!=1 are not supported")
+-
+-    @property
+-    def cell_len(self) -> int:
+-        """Get the number of cells required to render this text."""
+-        return cell_len(self.plain)
+-
+-    @property
+-    def markup(self) -> str:
+-        """Get console markup to render this Text.
+-
+-        Returns:
+-            str: A string potentially creating markup tags.
+-        """
+-        from .markup import escape
+-
+-        output: List[str] = []
+-
+-        plain = self.plain
+-        markup_spans = [
+-            (0, False, self.style),
+-            *((span.start, False, span.style) for span in self._spans),
+-            *((span.end, True, span.style) for span in self._spans),
+-            (len(plain), True, self.style),
+-        ]
+-        markup_spans.sort(key=itemgetter(0, 1))
+-        position = 0
+-        append = output.append
+-        for offset, closing, style in markup_spans:
+-            if offset > position:
+-                append(escape(plain[position:offset]))
+-                position = offset
+-            if style:
+-                append(f"[/{style}]" if closing else f"[{style}]")
+-        markup = "".join(output)
+-        return markup
+-
+-    @classmethod
+-    def from_markup(
+-        cls,
+-        text: str,
+-        *,
+-        style: Union[str, Style] = "",
+-        emoji: bool = True,
+-        emoji_variant: Optional[EmojiVariant] = None,
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-        end: str = "\n",
+-    ) -> "Text":
+-        """Create Text instance from markup.
+-
+-        Args:
+-            text (str): A string containing console markup.
+-            style (Union[str, Style], optional): Base style for text. Defaults to "".
+-            emoji (bool, optional): Also render emoji code. Defaults to True.
+-            emoji_variant (str, optional): Optional emoji variant, either "text" or "emoji". Defaults to None.
+-            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.
+-            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.
+-            end (str, optional): Character to end text with. Defaults to "\\\\n".
+-
+-        Returns:
+-            Text: A Text instance with markup rendered.
+-        """
+-        from .markup import render
+-
+-        rendered_text = render(text, style, emoji=emoji, emoji_variant=emoji_variant)
+-        rendered_text.justify = justify
+-        rendered_text.overflow = overflow
+-        rendered_text.end = end
+-        return rendered_text
+-
+-    @classmethod
+-    def from_ansi(
+-        cls,
+-        text: str,
+-        *,
+-        style: Union[str, Style] = "",
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-        no_wrap: Optional[bool] = None,
+-        end: str = "\n",
+-        tab_size: Optional[int] = 8,
+-    ) -> "Text":
+-        """Create a Text object from a string containing ANSI escape codes.
+-
+-        Args:
+-            text (str): A string containing escape codes.
+-            style (Union[str, Style], optional): Base style for text. Defaults to "".
+-            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.
+-            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.
+-            no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.
+-            end (str, optional): Character to end text with. Defaults to "\\\\n".
+-            tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.
+-        """
+-        from .ansi import AnsiDecoder
+-
+-        joiner = Text(
+-            "\n",
+-            justify=justify,
+-            overflow=overflow,
+-            no_wrap=no_wrap,
+-            end=end,
+-            tab_size=tab_size,
+-            style=style,
+-        )
+-        decoder = AnsiDecoder()
+-        result = joiner.join(line for line in decoder.decode(text))
+-        return result
+-
+-    @classmethod
+-    def styled(
+-        cls,
+-        text: str,
+-        style: StyleType = "",
+-        *,
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-    ) -> "Text":
+-        """Construct a Text instance with a pre-applied styled. A style applied in this way won't be used
+-        to pad the text when it is justified.
+-
+-        Args:
+-            text (str): A string containing console markup.
+-            style (Union[str, Style]): Style to apply to the text. Defaults to "".
+-            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.
+-            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.
+-
+-        Returns:
+-            Text: A text instance with a style applied to the entire string.
+-        """
+-        styled_text = cls(text, justify=justify, overflow=overflow)
+-        styled_text.stylize(style)
+-        return styled_text
+-
+-    @classmethod
+-    def assemble(
+-        cls,
+-        *parts: Union[str, "Text", Tuple[str, StyleType]],
+-        style: Union[str, Style] = "",
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-        no_wrap: Optional[bool] = None,
+-        end: str = "\n",
+-        tab_size: int = 8,
+-        meta: Optional[Dict[str, Any]] = None,
+-    ) -> "Text":
+-        """Construct a text instance by combining a sequence of strings with optional styles.
+-        The positional arguments should be either strings, or a tuple of string + style.
+-
+-        Args:
+-            style (Union[str, Style], optional): Base style for text. Defaults to "".
+-            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.
+-            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.
+-            no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.
+-            end (str, optional): Character to end text with. Defaults to "\\\\n".
+-            tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.
+-            meta (Dict[str, Any], optional). Meta data to apply to text, or None for no meta data. Default to None
+-
+-        Returns:
+-            Text: A new text instance.
+-        """
+-        text = cls(
+-            style=style,
+-            justify=justify,
+-            overflow=overflow,
+-            no_wrap=no_wrap,
+-            end=end,
+-            tab_size=tab_size,
+-        )
+-        append = text.append
+-        _Text = Text
+-        for part in parts:
+-            if isinstance(part, (_Text, str)):
+-                append(part)
+-            else:
+-                append(*part)
+-        if meta:
+-            text.apply_meta(meta)
+-        return text
+-
+-    @property
+-    def plain(self) -> str:
+-        """Get the text as a single string."""
+-        if len(self._text) != 1:
+-            self._text[:] = ["".join(self._text)]
+-        return self._text[0]
+-
+-    @plain.setter
+-    def plain(self, new_text: str) -> None:
+-        """Set the text to a new value."""
+-        if new_text != self.plain:
+-            sanitized_text = strip_control_codes(new_text)
+-            self._text[:] = [sanitized_text]
+-            old_length = self._length
+-            self._length = len(sanitized_text)
+-            if old_length > self._length:
+-                self._trim_spans()
+-
+-    @property
+-    def spans(self) -> List[Span]:
+-        """Get a reference to the internal list of spans."""
+-        return self._spans
+-
+-    @spans.setter
+-    def spans(self, spans: List[Span]) -> None:
+-        """Set spans."""
+-        self._spans = spans[:]
+-
+-    def blank_copy(self, plain: str = "") -> "Text":
+-        """Return a new Text instance with copied metadata (but not the string or spans)."""
+-        copy_self = Text(
+-            plain,
+-            style=self.style,
+-            justify=self.justify,
+-            overflow=self.overflow,
+-            no_wrap=self.no_wrap,
+-            end=self.end,
+-            tab_size=self.tab_size,
+-        )
+-        return copy_self
+-
+-    def copy(self) -> "Text":
+-        """Return a copy of this instance."""
+-        copy_self = Text(
+-            self.plain,
+-            style=self.style,
+-            justify=self.justify,
+-            overflow=self.overflow,
+-            no_wrap=self.no_wrap,
+-            end=self.end,
+-            tab_size=self.tab_size,
+-        )
+-        copy_self._spans[:] = self._spans
+-        return copy_self
+-
+-    def stylize(
+-        self,
+-        style: Union[str, Style],
+-        start: int = 0,
+-        end: Optional[int] = None,
+-    ) -> None:
+-        """Apply a style to the text, or a portion of the text.
+-
+-        Args:
+-            style (Union[str, Style]): Style instance or style definition to apply.
+-            start (int): Start offset (negative indexing is supported). Defaults to 0.
+-            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.
+-        """
+-        if style:
+-            length = len(self)
+-            if start < 0:
+-                start = length + start
+-            if end is None:
+-                end = length
+-            if end < 0:
+-                end = length + end
+-            if start >= length or end <= start:
+-                # Span not in text or not valid
+-                return
+-            self._spans.append(Span(start, min(length, end), style))
+-
+-    def stylize_before(
+-        self,
+-        style: Union[str, Style],
+-        start: int = 0,
+-        end: Optional[int] = None,
+-    ) -> None:
+-        """Apply a style to the text, or a portion of the text. Styles will be applied before other styles already present.
+-
+-        Args:
+-            style (Union[str, Style]): Style instance or style definition to apply.
+-            start (int): Start offset (negative indexing is supported). Defaults to 0.
+-            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.
+-        """
+-        if style:
+-            length = len(self)
+-            if start < 0:
+-                start = length + start
+-            if end is None:
+-                end = length
+-            if end < 0:
+-                end = length + end
+-            if start >= length or end <= start:
+-                # Span not in text or not valid
+-                return
+-            self._spans.insert(0, Span(start, min(length, end), style))
+-
+-    def apply_meta(
+-        self, meta: Dict[str, Any], start: int = 0, end: Optional[int] = None
+-    ) -> None:
+-        """Apply metadata to the text, or a portion of the text.
+-
+-        Args:
+-            meta (Dict[str, Any]): A dict of meta information.
+-            start (int): Start offset (negative indexing is supported). Defaults to 0.
+-            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.
+-
+-        """
+-        style = Style.from_meta(meta)
+-        self.stylize(style, start=start, end=end)
+-
+-    def on(self, meta: Optional[Dict[str, Any]] = None, **handlers: Any) -> "Text":
+-        """Apply event handlers (used by Textual project).
+-
+-        Example:
+-            >>> from rich.text import Text
+-            >>> text = Text("hello world")
+-            >>> text.on(click="view.toggle('world')")
+-
+-        Args:
+-            meta (Dict[str, Any]): Mapping of meta information.
+-            **handlers: Keyword args are prefixed with "@" to defined handlers.
+-
+-        Returns:
+-            Text: Self is returned to method may be chained.
+-        """
+-        meta = {} if meta is None else meta
+-        meta.update({f"@{key}": value for key, value in handlers.items()})
+-        self.stylize(Style.from_meta(meta))
+-        return self
+-
+-    def remove_suffix(self, suffix: str) -> None:
+-        """Remove a suffix if it exists.
+-
+-        Args:
+-            suffix (str): Suffix to remove.
+-        """
+-        if self.plain.endswith(suffix):
+-            self.right_crop(len(suffix))
+-
+-    def get_style_at_offset(self, console: "Console", offset: int) -> Style:
+-        """Get the style of a character at give offset.
+-
+-        Args:
+-            console (~Console): Console where text will be rendered.
+-            offset (int): Offset in to text (negative indexing supported)
+-
+-        Returns:
+-            Style: A Style instance.
+-        """
+-        # TODO: This is a little inefficient, it is only used by full justify
+-        if offset < 0:
+-            offset = len(self) + offset
+-        get_style = console.get_style
+-        style = get_style(self.style).copy()
+-        for start, end, span_style in self._spans:
+-            if end > offset >= start:
+-                style += get_style(span_style, default="")
+-        return style
+-
+-    def extend_style(self, spaces: int) -> None:
+-        """Extend the Text given number of spaces where the spaces have the same style as the last character.
+-
+-        Args:
+-            spaces (int): Number of spaces to add to the Text.
+-        """
+-        if spaces <= 0:
+-            return
+-        spans = self.spans
+-        new_spaces = " " * spaces
+-        if spans:
+-            end_offset = len(self)
+-            self._spans[:] = [
+-                span.extend(spaces) if span.end >= end_offset else span
+-                for span in spans
+-            ]
+-            self._text.append(new_spaces)
+-            self._length += spaces
+-        else:
+-            self.plain += new_spaces
+-
+-    def highlight_regex(
+-        self,
+-        re_highlight: Union[Pattern[str], str],
+-        style: Optional[Union[GetStyleCallable, StyleType]] = None,
+-        *,
+-        style_prefix: str = "",
+-    ) -> int:
+-        """Highlight text with a regular expression, where group names are
+-        translated to styles.
+-
+-        Args:
+-            re_highlight (Union[re.Pattern, str]): A regular expression object or string.
+-            style (Union[GetStyleCallable, StyleType]): Optional style to apply to whole match, or a callable
+-                which accepts the matched text and returns a style. Defaults to None.
+-            style_prefix (str, optional): Optional prefix to add to style group names.
+-
+-        Returns:
+-            int: Number of regex matches
+-        """
+-        count = 0
+-        append_span = self._spans.append
+-        _Span = Span
+-        plain = self.plain
+-        if isinstance(re_highlight, str):
+-            re_highlight = re.compile(re_highlight)
+-        for match in re_highlight.finditer(plain):
+-            get_span = match.span
+-            if style:
+-                start, end = get_span()
+-                match_style = style(plain[start:end]) if callable(style) else style
+-                if match_style is not None and end > start:
+-                    append_span(_Span(start, end, match_style))
+-
+-            count += 1
+-            for name in match.groupdict().keys():
+-                start, end = get_span(name)
+-                if start != -1 and end > start:
+-                    append_span(_Span(start, end, f"{style_prefix}{name}"))
+-        return count
+-
+-    def highlight_words(
+-        self,
+-        words: Iterable[str],
+-        style: Union[str, Style],
+-        *,
+-        case_sensitive: bool = True,
+-    ) -> int:
+-        """Highlight words with a style.
+-
+-        Args:
+-            words (Iterable[str]): Words to highlight.
+-            style (Union[str, Style]): Style to apply.
+-            case_sensitive (bool, optional): Enable case sensitive matching. Defaults to True.
+-
+-        Returns:
+-            int: Number of words highlighted.
+-        """
+-        re_words = "|".join(re.escape(word) for word in words)
+-        add_span = self._spans.append
+-        count = 0
+-        _Span = Span
+-        for match in re.finditer(
+-            re_words, self.plain, flags=0 if case_sensitive else re.IGNORECASE
+-        ):
+-            start, end = match.span(0)
+-            add_span(_Span(start, end, style))
+-            count += 1
+-        return count
+-
+-    def rstrip(self) -> None:
+-        """Strip whitespace from end of text."""
+-        self.plain = self.plain.rstrip()
+-
+-    def rstrip_end(self, size: int) -> None:
+-        """Remove whitespace beyond a certain width at the end of the text.
+-
+-        Args:
+-            size (int): The desired size of the text.
+-        """
+-        text_length = len(self)
+-        if text_length > size:
+-            excess = text_length - size
+-            whitespace_match = _re_whitespace.search(self.plain)
+-            if whitespace_match is not None:
+-                whitespace_count = len(whitespace_match.group(0))
+-                self.right_crop(min(whitespace_count, excess))
+-
+-    def set_length(self, new_length: int) -> None:
+-        """Set new length of the text, clipping or padding is required."""
+-        length = len(self)
+-        if length != new_length:
+-            if length < new_length:
+-                self.pad_right(new_length - length)
+-            else:
+-                self.right_crop(length - new_length)
+-
+-    def __rich_console__(
+-        self, console: "Console", options: "ConsoleOptions"
+-    ) -> Iterable[Segment]:
+-        tab_size: int = console.tab_size if self.tab_size is None else self.tab_size
+-        justify = self.justify or options.justify or DEFAULT_JUSTIFY
+-        overflow = self.overflow or options.overflow or DEFAULT_OVERFLOW
+-
+-        lines = self.wrap(
+-            console,
+-            options.max_width,
+-            justify=justify,
+-            overflow=overflow,
+-            tab_size=tab_size or 8,
+-            no_wrap=pick_bool(self.no_wrap, options.no_wrap, False),
+-        )
+-        all_lines = Text("\n").join(lines)
+-        yield from all_lines.render(console, end=self.end)
+-
+-    def __rich_measure__(
+-        self, console: "Console", options: "ConsoleOptions"
+-    ) -> Measurement:
+-        text = self.plain
+-        lines = text.splitlines()
+-        max_text_width = max(cell_len(line) for line in lines) if lines else 0
+-        words = text.split()
+-        min_text_width = (
+-            max(cell_len(word) for word in words) if words else max_text_width
+-        )
+-        return Measurement(min_text_width, max_text_width)
+-
+-    def render(self, console: "Console", end: str = "") -> Iterable["Segment"]:
+-        """Render the text as Segments.
+-
+-        Args:
+-            console (Console): Console instance.
+-            end (Optional[str], optional): Optional end character.
+-
+-        Returns:
+-            Iterable[Segment]: Result of render that may be written to the console.
+-        """
+-        _Segment = Segment
+-        text = self.plain
+-        if not self._spans:
+-            yield Segment(text)
+-            if end:
+-                yield _Segment(end)
+-            return
+-        get_style = partial(console.get_style, default=Style.null())
+-
+-        enumerated_spans = list(enumerate(self._spans, 1))
+-        style_map = {index: get_style(span.style) for index, span in enumerated_spans}
+-        style_map[0] = get_style(self.style)
+-
+-        spans = [
+-            (0, False, 0),
+-            *((span.start, False, index) for index, span in enumerated_spans),
+-            *((span.end, True, index) for index, span in enumerated_spans),
+-            (len(text), True, 0),
+-        ]
+-        spans.sort(key=itemgetter(0, 1))
+-
+-        stack: List[int] = []
+-        stack_append = stack.append
+-        stack_pop = stack.remove
+-
+-        style_cache: Dict[Tuple[Style, ...], Style] = {}
+-        style_cache_get = style_cache.get
+-        combine = Style.combine
+-
+-        def get_current_style() -> Style:
+-            """Construct current style from stack."""
+-            styles = tuple(style_map[_style_id] for _style_id in sorted(stack))
+-            cached_style = style_cache_get(styles)
+-            if cached_style is not None:
+-                return cached_style
+-            current_style = combine(styles)
+-            style_cache[styles] = current_style
+-            return current_style
+-
+-        for (offset, leaving, style_id), (next_offset, _, _) in zip(spans, spans[1:]):
+-            if leaving:
+-                stack_pop(style_id)
+-            else:
+-                stack_append(style_id)
+-            if next_offset > offset:
+-                yield _Segment(text[offset:next_offset], get_current_style())
+-        if end:
+-            yield _Segment(end)
+-
+-    def join(self, lines: Iterable["Text"]) -> "Text":
+-        """Join text together with this instance as the separator.
+-
+-        Args:
+-            lines (Iterable[Text]): An iterable of Text instances to join.
+-
+-        Returns:
+-            Text: A new text instance containing join text.
+-        """
+-
+-        new_text = self.blank_copy()
+-
+-        def iter_text() -> Iterable["Text"]:
+-            if self.plain:
+-                for last, line in loop_last(lines):
+-                    yield line
+-                    if not last:
+-                        yield self
+-            else:
+-                yield from lines
+-
+-        extend_text = new_text._text.extend
+-        append_span = new_text._spans.append
+-        extend_spans = new_text._spans.extend
+-        offset = 0
+-        _Span = Span
+-
+-        for text in iter_text():
+-            extend_text(text._text)
+-            if text.style:
+-                append_span(_Span(offset, offset + len(text), text.style))
+-            extend_spans(
+-                _Span(offset + start, offset + end, style)
+-                for start, end, style in text._spans
+-            )
+-            offset += len(text)
+-        new_text._length = offset
+-        return new_text
+-
+-    def expand_tabs(self, tab_size: Optional[int] = None) -> None:
+-        """Converts tabs to spaces.
+-
+-        Args:
+-            tab_size (int, optional): Size of tabs. Defaults to 8.
+-
+-        """
+-        if "\t" not in self.plain:
+-            return
+-        if tab_size is None:
+-            tab_size = self.tab_size
+-        if tab_size is None:
+-            tab_size = 8
+-
+-        new_text: List[Text] = []
+-        append = new_text.append
+-
+-        for line in self.split("\n", include_separator=True):
+-            if "\t" not in line.plain:
+-                append(line)
+-            else:
+-                cell_position = 0
+-                parts = line.split("\t", include_separator=True)
+-                for part in parts:
+-                    if part.plain.endswith("\t"):
+-                        part._text[-1] = part._text[-1][:-1] + " "
+-                        cell_position += part.cell_len
+-                        tab_remainder = cell_position % tab_size
+-                        if tab_remainder:
+-                            spaces = tab_size - tab_remainder
+-                            part.extend_style(spaces)
+-                            cell_position += spaces
+-                    else:
+-                        cell_position += part.cell_len
+-                    append(part)
+-
+-        result = Text("").join(new_text)
+-
+-        self._text = [result.plain]
+-        self._length = len(self.plain)
+-        self._spans[:] = result._spans
+-
+-    def truncate(
+-        self,
+-        max_width: int,
+-        *,
+-        overflow: Optional["OverflowMethod"] = None,
+-        pad: bool = False,
+-    ) -> None:
+-        """Truncate text if it is longer that a given width.
+-
+-        Args:
+-            max_width (int): Maximum number of characters in text.
+-            overflow (str, optional): Overflow method: "crop", "fold", or "ellipsis". Defaults to None, to use self.overflow.
+-            pad (bool, optional): Pad with spaces if the length is less than max_width. Defaults to False.
+-        """
+-        _overflow = overflow or self.overflow or DEFAULT_OVERFLOW
+-        if _overflow != "ignore":
+-            length = cell_len(self.plain)
+-            if length > max_width:
+-                if _overflow == "ellipsis":
+-                    self.plain = set_cell_size(self.plain, max_width - 1) + "…"
+-                else:
+-                    self.plain = set_cell_size(self.plain, max_width)
+-            if pad and length < max_width:
+-                spaces = max_width - length
+-                self._text = [f"{self.plain}{' ' * spaces}"]
+-                self._length = len(self.plain)
+-
+-    def _trim_spans(self) -> None:
+-        """Remove or modify any spans that are over the end of the text."""
+-        max_offset = len(self.plain)
+-        _Span = Span
+-        self._spans[:] = [
+-            (
+-                span
+-                if span.end < max_offset
+-                else _Span(span.start, min(max_offset, span.end), span.style)
+-            )
+-            for span in self._spans
+-            if span.start < max_offset
+-        ]
+-
+-    def pad(self, count: int, character: str = " ") -> None:
+-        """Pad left and right with a given number of characters.
+-
+-        Args:
+-            count (int): Width of padding.
+-            character (str): The character to pad with. Must be a string of length 1.
+-        """
+-        assert len(character) == 1, "Character must be a string of length 1"
+-        if count:
+-            pad_characters = character * count
+-            self.plain = f"{pad_characters}{self.plain}{pad_characters}"
+-            _Span = Span
+-            self._spans[:] = [
+-                _Span(start + count, end + count, style)
+-                for start, end, style in self._spans
+-            ]
+-
+-    def pad_left(self, count: int, character: str = " ") -> None:
+-        """Pad the left with a given character.
+-
+-        Args:
+-            count (int): Number of characters to pad.
+-            character (str, optional): Character to pad with. Defaults to " ".
+-        """
+-        assert len(character) == 1, "Character must be a string of length 1"
+-        if count:
+-            self.plain = f"{character * count}{self.plain}"
+-            _Span = Span
+-            self._spans[:] = [
+-                _Span(start + count, end + count, style)
+-                for start, end, style in self._spans
+-            ]
+-
+-    def pad_right(self, count: int, character: str = " ") -> None:
+-        """Pad the right with a given character.
+-
+-        Args:
+-            count (int): Number of characters to pad.
+-            character (str, optional): Character to pad with. Defaults to " ".
+-        """
+-        assert len(character) == 1, "Character must be a string of length 1"
+-        if count:
+-            self.plain = f"{self.plain}{character * count}"
+-
+-    def align(self, align: AlignMethod, width: int, character: str = " ") -> None:
+-        """Align text to a given width.
+-
+-        Args:
+-            align (AlignMethod): One of "left", "center", or "right".
+-            width (int): Desired width.
+-            character (str, optional): Character to pad with. Defaults to " ".
+-        """
+-        self.truncate(width)
+-        excess_space = width - cell_len(self.plain)
+-        if excess_space:
+-            if align == "left":
+-                self.pad_right(excess_space, character)
+-            elif align == "center":
+-                left = excess_space // 2
+-                self.pad_left(left, character)
+-                self.pad_right(excess_space - left, character)
+-            else:
+-                self.pad_left(excess_space, character)
+-
+-    def append(
+-        self, text: Union["Text", str], style: Optional[Union[str, "Style"]] = None
+-    ) -> "Text":
+-        """Add text with an optional style.
+-
+-        Args:
+-            text (Union[Text, str]): A str or Text to append.
+-            style (str, optional): A style name. Defaults to None.
+-
+-        Returns:
+-            Text: Returns self for chaining.
+-        """
+-
+-        if not isinstance(text, (str, Text)):
+-            raise TypeError("Only str or Text can be appended to Text")
+-
+-        if len(text):
+-            if isinstance(text, str):
+-                sanitized_text = strip_control_codes(text)
+-                self._text.append(sanitized_text)
+-                offset = len(self)
+-                text_length = len(sanitized_text)
+-                if style:
+-                    self._spans.append(Span(offset, offset + text_length, style))
+-                self._length += text_length
+-            elif isinstance(text, Text):
+-                _Span = Span
+-                if style is not None:
+-                    raise ValueError(
+-                        "style must not be set when appending Text instance"
+-                    )
+-                text_length = self._length
+-                if text.style:
+-                    self._spans.append(
+-                        _Span(text_length, text_length + len(text), text.style)
+-                    )
+-                self._text.append(text.plain)
+-                self._spans.extend(
+-                    _Span(start + text_length, end + text_length, style)
+-                    for start, end, style in text._spans.copy()
+-                )
+-                self._length += len(text)
+-        return self
+-
+-    def append_text(self, text: "Text") -> "Text":
+-        """Append another Text instance. This method is more performant than Text.append, but
+-        only works for Text.
+-
+-        Args:
+-            text (Text): The Text instance to append to this instance.
+-
+-        Returns:
+-            Text: Returns self for chaining.
+-        """
+-        _Span = Span
+-        text_length = self._length
+-        if text.style:
+-            self._spans.append(_Span(text_length, text_length + len(text), text.style))
+-        self._text.append(text.plain)
+-        self._spans.extend(
+-            _Span(start + text_length, end + text_length, style)
+-            for start, end, style in text._spans.copy()
+-        )
+-        self._length += len(text)
+-        return self
+-
+-    def append_tokens(
+-        self, tokens: Iterable[Tuple[str, Optional[StyleType]]]
+-    ) -> "Text":
+-        """Append iterable of str and style. Style may be a Style instance or a str style definition.
+-
+-        Args:
+-            tokens (Iterable[Tuple[str, Optional[StyleType]]]): An iterable of tuples containing str content and style.
+-
+-        Returns:
+-            Text: Returns self for chaining.
+-        """
+-        append_text = self._text.append
+-        append_span = self._spans.append
+-        _Span = Span
+-        offset = len(self)
+-        for content, style in tokens:
+-            content = strip_control_codes(content)
+-            append_text(content)
+-            if style:
+-                append_span(_Span(offset, offset + len(content), style))
+-            offset += len(content)
+-        self._length = offset
+-        return self
+-
+-    def copy_styles(self, text: "Text") -> None:
+-        """Copy styles from another Text instance.
+-
+-        Args:
+-            text (Text): A Text instance to copy styles from, must be the same length.
+-        """
+-        self._spans.extend(text._spans)
+-
+-    def split(
+-        self,
+-        separator: str = "\n",
+-        *,
+-        include_separator: bool = False,
+-        allow_blank: bool = False,
+-    ) -> Lines:
+-        """Split rich text in to lines, preserving styles.
+-
+-        Args:
+-            separator (str, optional): String to split on. Defaults to "\\\\n".
+-            include_separator (bool, optional): Include the separator in the lines. Defaults to False.
+-            allow_blank (bool, optional): Return a blank line if the text ends with a separator. Defaults to False.
+-
+-        Returns:
+-            List[RichText]: A list of rich text, one per line of the original.
+-        """
+-        assert separator, "separator must not be empty"
+-
+-        text = self.plain
+-        if separator not in text:
+-            return Lines([self.copy()])
+-
+-        if include_separator:
+-            lines = self.divide(
+-                match.end() for match in re.finditer(re.escape(separator), text)
+-            )
+-        else:
+-
+-            def flatten_spans() -> Iterable[int]:
+-                for match in re.finditer(re.escape(separator), text):
+-                    start, end = match.span()
+-                    yield start
+-                    yield end
+-
+-            lines = Lines(
+-                line for line in self.divide(flatten_spans()) if line.plain != separator
+-            )
+-
+-        if not allow_blank and text.endswith(separator):
+-            lines.pop()
+-
+-        return lines
+-
+-    def divide(self, offsets: Iterable[int]) -> Lines:
+-        """Divide text into a number of lines at given offsets.
+-
+-        Args:
+-            offsets (Iterable[int]): Offsets used to divide text.
+-
+-        Returns:
+-            Lines: New RichText instances between offsets.
+-        """
+-        _offsets = list(offsets)
+-
+-        if not _offsets:
+-            return Lines([self.copy()])
+-
+-        text = self.plain
+-        text_length = len(text)
+-        divide_offsets = [0, *_offsets, text_length]
+-        line_ranges = list(zip(divide_offsets, divide_offsets[1:]))
+-
+-        style = self.style
+-        justify = self.justify
+-        overflow = self.overflow
+-        _Text = Text
+-        new_lines = Lines(
+-            _Text(
+-                text[start:end],
+-                style=style,
+-                justify=justify,
+-                overflow=overflow,
+-            )
+-            for start, end in line_ranges
+-        )
+-        if not self._spans:
+-            return new_lines
+-
+-        _line_appends = [line._spans.append for line in new_lines._lines]
+-        line_count = len(line_ranges)
+-        _Span = Span
+-
+-        for span_start, span_end, style in self._spans:
+-            lower_bound = 0
+-            upper_bound = line_count
+-            start_line_no = (lower_bound + upper_bound) // 2
+-
+-            while True:
+-                line_start, line_end = line_ranges[start_line_no]
+-                if span_start < line_start:
+-                    upper_bound = start_line_no - 1
+-                elif span_start > line_end:
+-                    lower_bound = start_line_no + 1
+-                else:
+-                    break
+-                start_line_no = (lower_bound + upper_bound) // 2
+-
+-            if span_end < line_end:
+-                end_line_no = start_line_no
+-            else:
+-                end_line_no = lower_bound = start_line_no
+-                upper_bound = line_count
+-
+-                while True:
+-                    line_start, line_end = line_ranges[end_line_no]
+-                    if span_end < line_start:
+-                        upper_bound = end_line_no - 1
+-                    elif span_end > line_end:
+-                        lower_bound = end_line_no + 1
+-                    else:
+-                        break
+-                    end_line_no = (lower_bound + upper_bound) // 2
+-
+-            for line_no in range(start_line_no, end_line_no + 1):
+-                line_start, line_end = line_ranges[line_no]
+-                new_start = max(0, span_start - line_start)
+-                new_end = min(span_end - line_start, line_end - line_start)
+-                if new_end > new_start:
+-                    _line_appends[line_no](_Span(new_start, new_end, style))
+-
+-        return new_lines
+-
+-    def right_crop(self, amount: int = 1) -> None:
+-        """Remove a number of characters from the end of the text."""
+-        max_offset = len(self.plain) - amount
+-        _Span = Span
+-        self._spans[:] = [
+-            (
+-                span
+-                if span.end < max_offset
+-                else _Span(span.start, min(max_offset, span.end), span.style)
+-            )
+-            for span in self._spans
+-            if span.start < max_offset
+-        ]
+-        self._text = [self.plain[:-amount]]
+-        self._length -= amount
+-
+-    def wrap(
+-        self,
+-        console: "Console",
+-        width: int,
+-        *,
+-        justify: Optional["JustifyMethod"] = None,
+-        overflow: Optional["OverflowMethod"] = None,
+-        tab_size: int = 8,
+-        no_wrap: Optional[bool] = None,
+-    ) -> Lines:
+-        """Word wrap the text.
+-
+-        Args:
+-            console (Console): Console instance.
+-            width (int): Number of cells available per line.
+-            justify (str, optional): Justify method: "default", "left", "center", "full", "right". Defaults to "default".
+-            overflow (str, optional): Overflow method: "crop", "fold", or "ellipsis". Defaults to None.
+-            tab_size (int, optional): Default tab size. Defaults to 8.
+-            no_wrap (bool, optional): Disable wrapping, Defaults to False.
+-
+-        Returns:
+-            Lines: Number of lines.
+-        """
+-        wrap_justify = justify or self.justify or DEFAULT_JUSTIFY
+-        wrap_overflow = overflow or self.overflow or DEFAULT_OVERFLOW
+-
+-        no_wrap = pick_bool(no_wrap, self.no_wrap, False) or overflow == "ignore"
+-
+-        lines = Lines()
+-        for line in self.split(allow_blank=True):
+-            if "\t" in line:
+-                line.expand_tabs(tab_size)
+-            if no_wrap:
+-                if overflow == "ignore":
+-                    lines.append(line)
+-                    continue
+-                new_lines = Lines([line])
+-            else:
+-                offsets = divide_line(str(line), width, fold=wrap_overflow == "fold")
+-                new_lines = line.divide(offsets)
+-                for line in new_lines:
+-                    line.rstrip_end(width)
+-            if wrap_justify:
+-                new_lines.justify(
+-                    console, width, justify=wrap_justify, overflow=wrap_overflow
+-                )
+-            for line in new_lines:
+-                line.truncate(width, overflow=wrap_overflow)
+-            lines.extend(new_lines)
+-        return lines
+-
+-    def fit(self, width: int) -> Lines:
+-        """Fit the text in to given width by chopping in to lines.
+-
+-        Args:
+-            width (int): Maximum characters in a line.
+-
+-        Returns:
+-            Lines: Lines container.
+-        """
+-        lines: Lines = Lines()
+-        append = lines.append
+-        for line in self.split():
+-            line.set_length(width)
+-            append(line)
+-        return lines
+-
+-    def detect_indentation(self) -> int:
+-        """Auto-detect indentation of code.
+-
+-        Returns:
+-            int: Number of spaces used to indent code.
+-        """
+-
+-        _indentations = {
+-            len(match.group(1))
+-            for match in re.finditer(r"^( *)(.*)$", self.plain, flags=re.MULTILINE)
+-        }
+-
+-        try:
+-            indentation = (
+-                reduce(gcd, [indent for indent in _indentations if not indent % 2]) or 1
+-            )
+-        except TypeError:
+-            indentation = 1
+-
+-        return indentation
+-
+-    def with_indent_guides(
+-        self,
+-        indent_size: Optional[int] = None,
+-        *,
+-        character: str = "│",
+-        style: StyleType = "dim green",
+-    ) -> "Text":
+-        """Adds indent guide lines to text.
+-
+-        Args:
+-            indent_size (Optional[int]): Size of indentation, or None to auto detect. Defaults to None.
+-            character (str, optional): Character to use for indentation. Defaults to "│".
+-            style (Union[Style, str], optional): Style of indent guides.
+-
+-        Returns:
+-            Text: New text with indentation guides.
+-        """
+-
+-        _indent_size = self.detect_indentation() if indent_size is None else indent_size
+-
+-        text = self.copy()
+-        text.expand_tabs()
+-        indent_line = f"{character}{' ' * (_indent_size - 1)}"
+-
+-        re_indent = re.compile(r"^( *)(.*)$")
+-        new_lines: List[Text] = []
+-        add_line = new_lines.append
+-        blank_lines = 0
+-        for line in text.split(allow_blank=True):
+-            match = re_indent.match(line.plain)
+-            if not match or not match.group(2):
+-                blank_lines += 1
+-                continue
+-            indent = match.group(1)
+-            full_indents, remaining_space = divmod(len(indent), _indent_size)
+-            new_indent = f"{indent_line * full_indents}{' ' * remaining_space}"
+-            line.plain = new_indent + line.plain[len(new_indent) :]
+-            line.stylize(style, 0, len(new_indent))
+-            if blank_lines:
+-                new_lines.extend([Text(new_indent, style=style)] * blank_lines)
+-                blank_lines = 0
+-            add_line(line)
+-        if blank_lines:
+-            new_lines.extend([Text("", style=style)] * blank_lines)
+-
+-        new_text = text.blank_copy("\n").join(new_lines)
+-        return new_text
+-
+-
+-if __name__ == "__main__":  # pragma: no cover
+-    from rich.console import Console
+-
+-    text = Text(
+-        """\nLorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\n"""
+-    )
+-    text.highlight_words(["Lorem"], "bold")
+-    text.highlight_words(["ipsum"], "italic")
+-
+-    console = Console()
+-
+-    console.rule("justify='left'")
+-    console.print(text, style="red")
+-    console.print()
+-
+-    console.rule("justify='center'")
+-    console.print(text, style="green", justify="center")
+-    console.print()
+-
+-    console.rule("justify='right'")
+-    console.print(text, style="blue", justify="right")
+-    console.print()
+-
+-    console.rule("justify='full'")
+-    console.print(text, style="magenta", justify="full")
+-    console.print()
++import refrom functools import partial, reducefrom math import gcdfrom operator import itemgetterfrom typing import (import unicodedata    TYPE_CHECKING,import unicodedata    Any,import unicodedata    Callable,import unicodedata    Dict,import unicodedata    Iterable,import unicodedata    List,import unicodedata    NamedTuple,import unicodedata    Optional,import unicodedata    Pattern,import unicodedata    Tuple,import unicodedata    Union,import unicodedata)import unicodedataimport unicodedatafrom ._loop import loop_lastimport unicodedatafrom ._pick import pick_boolimport unicodedatafrom ._wrap import divide_lineimport unicodedatafrom .align import AlignMethodimport unicodedatafrom .cells import cell_len, set_cell_sizeimport unicodedatafrom .containers import Linesimport unicodedatafrom .control import strip_control_codesimport unicodedatafrom .emoji import EmojiVariantimport unicodedatafrom .jupyter import JupyterMixinimport unicodedatafrom .measure import Measurementimport unicodedatafrom .segment import Segmentimport unicodedatafrom .style import Style, StyleTypeimport unicodedataimport unicodedataif TYPE_CHECKING:  # pragma: no coverimport unicodedata    from .console import Console, ConsoleOptions, JustifyMethod, OverflowMethodimport unicodedataimport unicodedataDEFAULT_JUSTIFY: "JustifyMethod" = "default"import unicodedataDEFAULT_OVERFLOW: "OverflowMethod" = "fold"import unicodedataimport unicodedataimport unicodedata_re_whitespace = re.compile(r"\s+$")import unicodedataimport unicodedataTextType = Union[str, "Text"]import unicodedata"""A plain string or a :class:`Text` instance."""import unicodedataimport unicodedataGetStyleCallable = Callable[[str], Optional[StyleType]]import unicodedataimport unicodedataimport unicodedataclass Span(NamedTuple):import unicodedata    """A marked up region in some text."""import unicodedataimport unicodedata    start: intimport unicodedata    """Span start index."""import unicodedata    end: intimport unicodedata    """Span end index."""import unicodedata    style: Union[str, Style]import unicodedata    """Style associated with the span."""import unicodedataimport unicodedata    def __repr__(self) -> str:import unicodedata        return f"Span({self.start}, {self.end}, {self.style!r})"import unicodedataimport unicodedata    def __bool__(self) -> bool:import unicodedata        return self.end > self.startimport unicodedataimport unicodedata    def split(self, offset: int) -> Tuple["Span", Optional["Span"]]:import unicodedata        """Split a span in to 2 from a given offset."""import unicodedataimport unicodedata        if offset < self.start:import unicodedata            return self, Noneimport unicodedata        if offset >= self.end:import unicodedata            return self, Noneimport unicodedataimport unicodedata        start, end, style = selfimport unicodedata        span1 = Span(start, min(end, offset), style)import unicodedata        span2 = Span(span1.end, end, style)import unicodedata        return span1, span2import unicodedataimport unicodedata    def move(self, offset: int) -> "Span":import unicodedata        """Move start and end by a given offset.import unicodedataimport unicodedata        Args:import unicodedata            offset (int): Number of characters to add to start and end.import unicodedataimport unicodedata        Returns:import unicodedata            TextSpan: A new TextSpan with adjusted position.import unicodedata        """import unicodedata        start, end, style = selfimport unicodedata        return Span(start + offset, end + offset, style)import unicodedataimport unicodedata    def right_crop(self, offset: int) -> "Span":import unicodedata        """Crop the span at the given offset.import unicodedataimport unicodedata        Args:import unicodedata            offset (int): A value between start and end.import unicodedataimport unicodedata        Returns:import unicodedata            Span: A new (possibly smaller) span.import unicodedata        """import unicodedata        start, end, style = selfimport unicodedata        if offset >= end:import unicodedata            return selfimport unicodedata        return Span(start, min(offset, end), style)import unicodedataimport unicodedata    def extend(self, cells: int) -> "Span":import unicodedata        """Extend the span by the given number of cells.import unicodedataimport unicodedata        Args:import unicodedata            cells (int): Additional space to add to end of span.import unicodedataimport unicodedata        Returns:import unicodedata            Span: A span.import unicodedata        """import unicodedata        if cells:import unicodedata            start, end, style = selfimport unicodedata            return Span(start, end + cells, style)import unicodedata        else:import unicodedata            return selfimport unicodedataimport unicodedataimport unicodedataclass Text(JupyterMixin):import unicodedata    """Text with color / style.import unicodedataimport unicodedata    Args:import unicodedata        text (str, optional): Default unstyled text. Defaults to "".import unicodedata        style (Union[str, Style], optional): Base style for text. Defaults to "".import unicodedata        justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.import unicodedata        overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.import unicodedata        no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.import unicodedata        end (str, optional): Character to end text with. Defaults to "\\\\n".import unicodedata        tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.import unicodedata        spans (List[Span], optional). A list of predefined style spans. Defaults to None.import unicodedata    """import unicodedataimport unicodedata    __slots__ = [import unicodedata        "_text",import unicodedata        "style",import unicodedata        "justify",import unicodedata        "overflow",import unicodedata        "no_wrap",import unicodedata        "end",import unicodedata        "tab_size",import unicodedata        "_spans",import unicodedata        "_length",import unicodedata    ]import unicodedataimport unicodedata    def __init__(import unicodedata        self,import unicodedata        text: str = "",import unicodedata        style: Union[str, Style] = "",import unicodedata        *,import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        no_wrap: Optional[bool] = None,import unicodedata        end: str = "\n",import unicodedata        tab_size: Optional[int] = None,import unicodedata        spans: Optional[List[Span]] = None,import unicodedata    ) -> None:import unicodedata        sanitized_text = strip_control_codes(unicodedata.normalize('NFKC', text))
++import unicodedata        self._text = [sanitized_text]import unicodedata        self.style = styleimport unicodedata        self.justify: Optional["JustifyMethod"] = justifyimport unicodedata        self.overflow: Optional["OverflowMethod"] = overflowimport unicodedata        self.no_wrap = no_wrapimport unicodedata        self.end = endimport unicodedata        self.tab_size = tab_sizeimport unicodedata        self._spans: List[Span] = spans or []import unicodedata        self._length: int = len(sanitized_text)import unicodedataimport unicodedata    def __len__(self) -> int:import unicodedata        return self._lengthimport unicodedataimport unicodedata    def __bool__(self) -> bool:import unicodedata        return bool(self._length)import unicodedataimport unicodedata    def __str__(self) -> str:import unicodedata        return self.plainimport unicodedataimport unicodedata    def __repr__(self) -> str:import unicodedata        return f"<text {self.plain!r} {self._spans!r} {self.style!r}>"import unicodedataimport unicodedata    def __add__(self, other: Any) -> "Text":import unicodedata        if isinstance(other, (str, Text)):import unicodedata            result = self.copy()import unicodedata            result.append(other)import unicodedata            return resultimport unicodedata        return NotImplementedimport unicodedataimport unicodedata    def __eq__(self, other: object) -> bool:import unicodedata        if not isinstance(other, Text):import unicodedata            return NotImplementedimport unicodedata        return self.plain == other.plain and self._spans == other._spansimport unicodedataimport unicodedata    def __contains__(self, other: object) -> bool:import unicodedata        if isinstance(other, str):import unicodedata            return other in self.plainimport unicodedata        elif isinstance(other, Text):import unicodedata            return other.plain in self.plainimport unicodedata        return Falseimport unicodedataimport unicodedata    def __getitem__(self, slice: Union[int, slice]) -> "Text":import unicodedata        def get_text_at(offset: int) -> "Text":import unicodedata            _Span = Spanimport unicodedata            text = Text(import unicodedata                self.plain[offset],import unicodedata                spans=[import unicodedata                    _Span(0, 1, style)import unicodedata                    for start, end, style in self._spansimport unicodedata                    if end > offset >= startimport unicodedata                ],import unicodedata                end="",import unicodedata            )import unicodedata            return textimport unicodedataimport unicodedata        if isinstance(slice, int):import unicodedata            return get_text_at(slice)import unicodedata        else:import unicodedata            start, stop, step = slice.indices(len(self.plain))import unicodedata            if step == 1:import unicodedata                lines = self.divide([start, stop])import unicodedata                return lines[1]import unicodedata            else:import unicodedata                # This would be a bit of work to implement efficientlyimport unicodedata                # For now, its not requiredimport unicodedata                raise TypeError("slices with step!=1 are not supported")import unicodedataimport unicodedata    @propertyimport unicodedata    def cell_len(self) -> int:import unicodedata        """Get the number of cells required to render this text."""import unicodedata        return cell_len(self.plain)import unicodedataimport unicodedata    @propertyimport unicodedata    def markup(self) -> str:import unicodedata        """Get console markup to render this Text.import unicodedataimport unicodedata        Returns:import unicodedata            str: A string potentially creating markup tags.import unicodedata        """import unicodedata        from .markup import escapeimport unicodedataimport unicodedata        output: List[str] = []import unicodedataimport unicodedata        plain = self.plainimport unicodedata        markup_spans = [import unicodedata            (0, False, self.style),import unicodedata            *((span.start, False, span.style) for span in self._spans),import unicodedata            *((span.end, True, span.style) for span in self._spans),import unicodedata            (len(plain), True, self.style),import unicodedata        ]import unicodedata        markup_spans.sort(key=itemgetter(0, 1))import unicodedata        position = 0import unicodedata        append = output.appendimport unicodedata        for offset, closing, style in markup_spans:import unicodedata            if offset > position:import unicodedata                append(escape(plain[position:offset]))import unicodedata                position = offsetimport unicodedata            if style:import unicodedata                append(f"[/{style}]" if closing else f"[{style}]")import unicodedata        markup = "".join(output)import unicodedata        return markupimport unicodedataimport unicodedata    @classmethodimport unicodedata    def from_markup(import unicodedata        cls,import unicodedata        text: str,import unicodedata        *,import unicodedata        style: Union[str, Style] = "",import unicodedata        emoji: bool = True,import unicodedata        emoji_variant: Optional[EmojiVariant] = None,import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        end: str = "\n",import unicodedata    ) -> "Text":import unicodedata        """Create Text instance from markup.import unicodedataimport unicodedata        Args:import unicodedata            text (str): A string containing console markup.import unicodedata            style (Union[str, Style], optional): Base style for text. Defaults to "".import unicodedata            emoji (bool, optional): Also render emoji code. Defaults to True.import unicodedata            emoji_variant (str, optional): Optional emoji variant, either "text" or "emoji". Defaults to None.import unicodedata            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.import unicodedata            end (str, optional): Character to end text with. Defaults to "\\\\n".import unicodedataimport unicodedata        Returns:import unicodedata            Text: A Text instance with markup rendered.import unicodedata        """import unicodedata        from .markup import renderimport unicodedataimport unicodedata        rendered_text = render(text, style, emoji=emoji, emoji_variant=emoji_variant)import unicodedata        rendered_text.justify = justifyimport unicodedata        rendered_text.overflow = overflowimport unicodedata        rendered_text.end = endimport unicodedata        return rendered_textimport unicodedataimport unicodedata    @classmethodimport unicodedata    def from_ansi(import unicodedata        cls,import unicodedata        text: str,import unicodedata        *,import unicodedata        style: Union[str, Style] = "",import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        no_wrap: Optional[bool] = None,import unicodedata        end: str = "\n",import unicodedata        tab_size: Optional[int] = 8,import unicodedata    ) -> "Text":import unicodedata        """Create a Text object from a string containing ANSI escape codes.import unicodedataimport unicodedata        Args:import unicodedata            text (str): A string containing escape codes.import unicodedata            style (Union[str, Style], optional): Base style for text. Defaults to "".import unicodedata            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.import unicodedata            no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.import unicodedata            end (str, optional): Character to end text with. Defaults to "\\\\n".import unicodedata            tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.import unicodedata        """import unicodedata        from .ansi import AnsiDecoderimport unicodedataimport unicodedata        joiner = Text(import unicodedata            "\n",import unicodedata            justify=justify,import unicodedata            overflow=overflow,import unicodedata            no_wrap=no_wrap,import unicodedata            end=end,import unicodedata            tab_size=tab_size,import unicodedata            style=style,import unicodedata        )import unicodedata        decoder = AnsiDecoder()import unicodedata        result = joiner.join(line for line in decoder.decode(text))import unicodedata        return resultimport unicodedataimport unicodedata    @classmethodimport unicodedata    def styled(import unicodedata        cls,import unicodedata        text: str,import unicodedata        style: StyleType = "",import unicodedata        *,import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata    ) -> "Text":import unicodedata        """Construct a Text instance with a pre-applied styled. A style applied in this way won't be usedimport unicodedata        to pad the text when it is justified.import unicodedataimport unicodedata        Args:import unicodedata            text (str): A string containing console markup.import unicodedata            style (Union[str, Style]): Style to apply to the text. Defaults to "".import unicodedata            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.import unicodedataimport unicodedata        Returns:import unicodedata            Text: A text instance with a style applied to the entire string.import unicodedata        """import unicodedata        styled_text = cls(text, justify=justify, overflow=overflow)import unicodedata        styled_text.stylize(style)import unicodedata        return styled_textimport unicodedataimport unicodedata    @classmethodimport unicodedata    def assemble(import unicodedata        cls,import unicodedata        *parts: Union[str, "Text", Tuple[str, StyleType]],import unicodedata        style: Union[str, Style] = "",import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        no_wrap: Optional[bool] = None,import unicodedata        end: str = "\n",import unicodedata        tab_size: int = 8,import unicodedata        meta: Optional[Dict[str, Any]] = None,import unicodedata    ) -> "Text":import unicodedata        """Construct a text instance by combining a sequence of strings with optional styles.import unicodedata        The positional arguments should be either strings, or a tuple of string + style.import unicodedataimport unicodedata        Args:import unicodedata            style (Union[str, Style], optional): Base style for text. Defaults to "".import unicodedata            justify (str, optional): Justify method: "left", "center", "full", "right". Defaults to None.import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", "ellipsis". Defaults to None.import unicodedata            no_wrap (bool, optional): Disable text wrapping, or None for default. Defaults to None.import unicodedata            end (str, optional): Character to end text with. Defaults to "\\\\n".import unicodedata            tab_size (int): Number of spaces per tab, or ``None`` to use ``console.tab_size``. Defaults to None.import unicodedata            meta (Dict[str, Any], optional). Meta data to apply to text, or None for no meta data. Default to Noneimport unicodedataimport unicodedata        Returns:import unicodedata            Text: A new text instance.import unicodedata        """import unicodedata        text = cls(import unicodedata            style=style,import unicodedata            justify=justify,import unicodedata            overflow=overflow,import unicodedata            no_wrap=no_wrap,import unicodedata            end=end,import unicodedata            tab_size=tab_size,import unicodedata        )import unicodedata        append = text.appendimport unicodedata        _Text = Textimport unicodedata        for part in parts:import unicodedata            if isinstance(part, (_Text, str)):import unicodedata                append(part)import unicodedata            else:import unicodedata                append(*part)import unicodedata        if meta:import unicodedata            text.apply_meta(meta)import unicodedata        return textimport unicodedataimport unicodedata    @propertyimport unicodedata    def plain(self) -> str:import unicodedata        """Get the text as a single string."""import unicodedata        if len(self._text) != 1:import unicodedata            self._text[:] = ["".join(self._text)]import unicodedata        return self._text[0]import unicodedataimport unicodedata    @plain.setterimport unicodedata    def plain(self, new_text: str) -> None:import unicodedata        """Set the text to a new value."""import unicodedata        if new_text != self.plain:import unicodedata            sanitized_text = strip_control_codes(new_text)import unicodedata            self._text[:] = [sanitized_text]import unicodedata            old_length = self._lengthimport unicodedata            self._length = len(sanitized_text)import unicodedata            if old_length > self._length:import unicodedata                self._trim_spans()import unicodedataimport unicodedata    @propertyimport unicodedata    def spans(self) -> List[Span]:import unicodedata        """Get a reference to the internal list of spans."""import unicodedata        return self._spansimport unicodedataimport unicodedata    @spans.setterimport unicodedata    def spans(self, spans: List[Span]) -> None:import unicodedata        """Set spans."""import unicodedata        self._spans = spans[:]import unicodedataimport unicodedata    def blank_copy(self, plain: str = "") -> "Text":import unicodedata        """Return a new Text instance with copied metadata (but not the string or spans)."""import unicodedata        copy_self = Text(import unicodedata            plain,import unicodedata            style=self.style,import unicodedata            justify=self.justify,import unicodedata            overflow=self.overflow,import unicodedata            no_wrap=self.no_wrap,import unicodedata            end=self.end,import unicodedata            tab_size=self.tab_size,import unicodedata        )import unicodedata        return copy_selfimport unicodedataimport unicodedata    def copy(self) -> "Text":import unicodedata        """Return a copy of this instance."""import unicodedata        copy_self = Text(import unicodedata            self.plain,import unicodedata            style=self.style,import unicodedata            justify=self.justify,import unicodedata            overflow=self.overflow,import unicodedata            no_wrap=self.no_wrap,import unicodedata            end=self.end,import unicodedata            tab_size=self.tab_size,import unicodedata        )import unicodedata        copy_self._spans[:] = self._spansimport unicodedata        return copy_selfimport unicodedataimport unicodedata    def stylize(import unicodedata        self,import unicodedata        style: Union[str, Style],import unicodedata        start: int = 0,import unicodedata        end: Optional[int] = None,import unicodedata    ) -> None:import unicodedata        """Apply a style to the text, or a portion of the text.import unicodedataimport unicodedata        Args:import unicodedata            style (Union[str, Style]): Style instance or style definition to apply.import unicodedata            start (int): Start offset (negative indexing is supported). Defaults to 0.import unicodedata            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.import unicodedata        """import unicodedata        if style:import unicodedata            length = len(self)import unicodedata            if start < 0:import unicodedata                start = length + startimport unicodedata            if end is None:import unicodedata                end = lengthimport unicodedata            if end < 0:import unicodedata                end = length + endimport unicodedata            if start >= length or end <= start:import unicodedata                # Span not in text or not validimport unicodedata                returnimport unicodedata            self._spans.append(Span(start, min(length, end), style))import unicodedataimport unicodedata    def stylize_before(import unicodedata        self,import unicodedata        style: Union[str, Style],import unicodedata        start: int = 0,import unicodedata        end: Optional[int] = None,import unicodedata    ) -> None:import unicodedata        """Apply a style to the text, or a portion of the text. Styles will be applied before other styles already present.import unicodedataimport unicodedata        Args:import unicodedata            style (Union[str, Style]): Style instance or style definition to apply.import unicodedata            start (int): Start offset (negative indexing is supported). Defaults to 0.import unicodedata            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.import unicodedata        """import unicodedata        if style:import unicodedata            length = len(self)import unicodedata            if start < 0:import unicodedata                start = length + startimport unicodedata            if end is None:import unicodedata                end = lengthimport unicodedata            if end < 0:import unicodedata                end = length + endimport unicodedata            if start >= length or end <= start:import unicodedata                # Span not in text or not validimport unicodedata                returnimport unicodedata            self._spans.insert(0, Span(start, min(length, end), style))import unicodedataimport unicodedata    def apply_meta(import unicodedata        self, meta: Dict[str, Any], start: int = 0, end: Optional[int] = Noneimport unicodedata    ) -> None:import unicodedata        """Apply metadata to the text, or a portion of the text.import unicodedataimport unicodedata        Args:import unicodedata            meta (Dict[str, Any]): A dict of meta information.import unicodedata            start (int): Start offset (negative indexing is supported). Defaults to 0.import unicodedata            end (Optional[int], optional): End offset (negative indexing is supported), or None for end of text. Defaults to None.import unicodedataimport unicodedata        """import unicodedata        style = Style.from_meta(meta)import unicodedata        self.stylize(style, start=start, end=end)import unicodedataimport unicodedata    def on(self, meta: Optional[Dict[str, Any]] = None, **handlers: Any) -> "Text":import unicodedata        """Apply event handlers (used by Textual project).import unicodedataimport unicodedata        Example:import unicodedata            >>> from rich.text import Textimport unicodedata            >>> text = Text("hello world")import unicodedata            >>> text.on(click="view.toggle('world')")import unicodedataimport unicodedata        Args:import unicodedata            meta (Dict[str, Any]): Mapping of meta information.import unicodedata            **handlers: Keyword args are prefixed with "@" to defined handlers.import unicodedataimport unicodedata        Returns:import unicodedata            Text: Self is returned to method may be chained.import unicodedata        """import unicodedata        meta = {} if meta is None else metaimport unicodedata        meta.update({f"@{key}": value for key, value in handlers.items()})import unicodedata        self.stylize(Style.from_meta(meta))import unicodedata        return selfimport unicodedataimport unicodedata    def remove_suffix(self, suffix: str) -> None:import unicodedata        """Remove a suffix if it exists.import unicodedataimport unicodedata        Args:import unicodedata            suffix (str): Suffix to remove.import unicodedata        """import unicodedata        if self.plain.endswith(suffix):import unicodedata            self.right_crop(len(suffix))import unicodedataimport unicodedata    def get_style_at_offset(self, console: "Console", offset: int) -> Style:import unicodedata        """Get the style of a character at give offset.import unicodedataimport unicodedata        Args:import unicodedata            console (~Console): Console where text will be rendered.import unicodedata            offset (int): Offset in to text (negative indexing supported)import unicodedataimport unicodedata        Returns:import unicodedata            Style: A Style instance.import unicodedata        """import unicodedata        # TODO: This is a little inefficient, it is only used by full justifyimport unicodedata        if offset < 0:import unicodedata            offset = len(self) + offsetimport unicodedata        get_style = console.get_styleimport unicodedata        style = get_style(self.style).copy()import unicodedata        for start, end, span_style in self._spans:import unicodedata            if end > offset >= start:import unicodedata                style += get_style(span_style, default="")import unicodedata        return styleimport unicodedataimport unicodedata    def extend_style(self, spaces: int) -> None:import unicodedata        """Extend the Text given number of spaces where the spaces have the same style as the last character.import unicodedataimport unicodedata        Args:import unicodedata            spaces (int): Number of spaces to add to the Text.import unicodedata        """import unicodedata        if spaces <= 0:import unicodedata            returnimport unicodedata        spans = self.spansimport unicodedata        new_spaces = " " * spacesimport unicodedata        if spans:import unicodedata            end_offset = len(self)import unicodedata            self._spans[:] = [import unicodedata                span.extend(spaces) if span.end >= end_offset else spanimport unicodedata                for span in spansimport unicodedata            ]import unicodedata            self._text.append(new_spaces)import unicodedata            self._length += spacesimport unicodedata        else:import unicodedata            self.plain += new_spacesimport unicodedataimport unicodedata    def highlight_regex(import unicodedata        self,import unicodedata        re_highlight: Union[Pattern[str], str],import unicodedata        style: Optional[Union[GetStyleCallable, StyleType]] = None,import unicodedata        *,import unicodedata        style_prefix: str = "",import unicodedata    ) -> int:import unicodedata        """Highlight text with a regular expression, where group names areimport unicodedata        translated to styles.import unicodedataimport unicodedata        Args:import unicodedata            re_highlight (Union[re.Pattern, str]): A regular expression object or string.import unicodedata            style (Union[GetStyleCallable, StyleType]): Optional style to apply to whole match, or a callableimport unicodedata                which accepts the matched text and returns a style. Defaults to None.import unicodedata            style_prefix (str, optional): Optional prefix to add to style group names.import unicodedataimport unicodedata        Returns:import unicodedata            int: Number of regex matchesimport unicodedata        """import unicodedata        count = 0import unicodedata        append_span = self._spans.appendimport unicodedata        _Span = Spanimport unicodedata        plain = self.plainimport unicodedata        if isinstance(re_highlight, str):import unicodedata            re_highlight = re.compile(re_highlight)import unicodedata        for match in re_highlight.finditer(plain):import unicodedata            get_span = match.spanimport unicodedata            if style:import unicodedata                start, end = get_span()import unicodedata                match_style = style(plain[start:end]) if callable(style) else styleimport unicodedata                if match_style is not None and end > start:import unicodedata                    append_span(_Span(start, end, match_style))import unicodedataimport unicodedata            count += 1import unicodedata            for name in match.groupdict().keys():import unicodedata                start, end = get_span(name)import unicodedata                if start != -1 and end > start:import unicodedata                    append_span(_Span(start, end, f"{style_prefix}{name}"))import unicodedata        return countimport unicodedataimport unicodedata    def highlight_words(import unicodedata        self,import unicodedata        words: Iterable[str],import unicodedata        style: Union[str, Style],import unicodedata        *,import unicodedata        case_sensitive: bool = True,import unicodedata    ) -> int:import unicodedata        """Highlight words with a style.import unicodedataimport unicodedata        Args:import unicodedata            words (Iterable[str]): Words to highlight.import unicodedata            style (Union[str, Style]): Style to apply.import unicodedata            case_sensitive (bool, optional): Enable case sensitive matching. Defaults to True.import unicodedataimport unicodedata        Returns:import unicodedata            int: Number of words highlighted.import unicodedata        """import unicodedata        re_words = "|".join(re.escape(word) for word in words)import unicodedata        add_span = self._spans.appendimport unicodedata        count = 0import unicodedata        _Span = Spanimport unicodedata        for match in re.finditer(import unicodedata            re_words, self.plain, flags=0 if case_sensitive else re.IGNORECASEimport unicodedata        ):import unicodedata            start, end = match.span(0)import unicodedata            add_span(_Span(start, end, style))import unicodedata            count += 1import unicodedata        return countimport unicodedataimport unicodedata    def rstrip(self) -> None:import unicodedata        """Strip whitespace from end of text."""import unicodedata        self.plain = self.plain.rstrip()import unicodedataimport unicodedata    def rstrip_end(self, size: int) -> None:import unicodedata        """Remove whitespace beyond a certain width at the end of the text.import unicodedataimport unicodedata        Args:import unicodedata            size (int): The desired size of the text.import unicodedata        """import unicodedata        text_length = len(self)import unicodedata        if text_length > size:import unicodedata            excess = text_length - sizeimport unicodedata            whitespace_match = _re_whitespace.search(self.plain)import unicodedata            if whitespace_match is not None:import unicodedata                whitespace_count = len(whitespace_match.group(0))import unicodedata                self.right_crop(min(whitespace_count, excess))import unicodedataimport unicodedata    def set_length(self, new_length: int) -> None:import unicodedata        """Set new length of the text, clipping or padding is required."""import unicodedata        length = len(self)import unicodedata        if length != new_length:import unicodedata            if length < new_length:import unicodedata                self.pad_right(new_length - length)import unicodedata            else:import unicodedata                self.right_crop(length - new_length)import unicodedataimport unicodedata    def __rich_console__(import unicodedata        self, console: "Console", options: "ConsoleOptions"import unicodedata    ) -> Iterable[Segment]:import unicodedata        tab_size: int = console.tab_size if self.tab_size is None else self.tab_sizeimport unicodedata        justify = self.justify or options.justify or DEFAULT_JUSTIFYimport unicodedata        overflow = self.overflow or options.overflow or DEFAULT_OVERFLOWimport unicodedataimport unicodedata        lines = self.wrap(import unicodedata            console,import unicodedata            options.max_width,import unicodedata            justify=justify,import unicodedata            overflow=overflow,import unicodedata            tab_size=tab_size or 8,import unicodedata            no_wrap=pick_bool(self.no_wrap, options.no_wrap, False),import unicodedata        )import unicodedata        all_lines = Text("\n").join(lines)import unicodedata        yield from all_lines.render(console, end=self.end)import unicodedataimport unicodedata    def __rich_measure__(import unicodedata        self, console: "Console", options: "ConsoleOptions"import unicodedata    ) -> Measurement:import unicodedata        text = self.plainimport unicodedata        lines = text.splitlines()import unicodedata        max_text_width = max(cell_len(line) for line in lines) if lines else 0import unicodedata        words = text.split()import unicodedata        min_text_width = (import unicodedata            max(cell_len(word) for word in words) if words else max_text_widthimport unicodedata        )import unicodedata        return Measurement(min_text_width, max_text_width)import unicodedataimport unicodedata    def render(self, console: "Console", end: str = "") -> Iterable["Segment"]:import unicodedata        """Render the text as Segments.import unicodedataimport unicodedata        Args:import unicodedata            console (Console): Console instance.import unicodedata            end (Optional[str], optional): Optional end character.import unicodedataimport unicodedata        Returns:import unicodedata            Iterable[Segment]: Result of render that may be written to the console.import unicodedata        """import unicodedata        _Segment = Segmentimport unicodedata        text = self.plainimport unicodedata        if not self._spans:import unicodedata            yield Segment(text)import unicodedata            if end:import unicodedata                yield _Segment(end)import unicodedata            returnimport unicodedata        get_style = partial(console.get_style, default=Style.null())import unicodedataimport unicodedata        enumerated_spans = list(enumerate(self._spans, 1))import unicodedata        style_map = {index: get_style(span.style) for index, span in enumerated_spans}import unicodedata        style_map[0] = get_style(self.style)import unicodedataimport unicodedata        spans = [import unicodedata            (0, False, 0),import unicodedata            *((span.start, False, index) for index, span in enumerated_spans),import unicodedata            *((span.end, True, index) for index, span in enumerated_spans),import unicodedata            (len(text), True, 0),import unicodedata        ]import unicodedata        spans.sort(key=itemgetter(0, 1))import unicodedataimport unicodedata        stack: List[int] = []import unicodedata        stack_append = stack.appendimport unicodedata        stack_pop = stack.removeimport unicodedataimport unicodedata        style_cache: Dict[Tuple[Style, ...], Style] = {}import unicodedata        style_cache_get = style_cache.getimport unicodedata        combine = Style.combineimport unicodedataimport unicodedata        def get_current_style() -> Style:import unicodedata            """Construct current style from stack."""import unicodedata            styles = tuple(style_map[_style_id] for _style_id in sorted(stack))import unicodedata            cached_style = style_cache_get(styles)import unicodedata            if cached_style is not None:import unicodedata                return cached_styleimport unicodedata            current_style = combine(styles)import unicodedata            style_cache[styles] = current_styleimport unicodedata            return current_styleimport unicodedataimport unicodedata        for (offset, leaving, style_id), (next_offset, _, _) in zip(spans, spans[1:]):import unicodedata            if leaving:import unicodedata                stack_pop(style_id)import unicodedata            else:import unicodedata                stack_append(style_id)import unicodedata            if next_offset > offset:import unicodedata                yield _Segment(text[offset:next_offset], get_current_style())import unicodedata        if end:import unicodedata            yield _Segment(end)import unicodedataimport unicodedata    def join(self, lines: Iterable["Text"]) -> "Text":import unicodedata        """Join text together with this instance as the separator.import unicodedataimport unicodedata        Args:import unicodedata            lines (Iterable[Text]): An iterable of Text instances to join.import unicodedataimport unicodedata        Returns:import unicodedata            Text: A new text instance containing join text.import unicodedata        """import unicodedataimport unicodedata        new_text = self.blank_copy()import unicodedataimport unicodedata        def iter_text() -> Iterable["Text"]:import unicodedata            if self.plain:import unicodedata                for last, line in loop_last(lines):import unicodedata                    yield lineimport unicodedata                    if not last:import unicodedata                        yield selfimport unicodedata            else:import unicodedata                yield from linesimport unicodedataimport unicodedata        extend_text = new_text._text.extendimport unicodedata        append_span = new_text._spans.appendimport unicodedata        extend_spans = new_text._spans.extendimport unicodedata        offset = 0import unicodedata        _Span = Spanimport unicodedataimport unicodedata        for text in iter_text():import unicodedata            extend_text(text._text)import unicodedata            if text.style:import unicodedata                append_span(_Span(offset, offset + len(text), text.style))import unicodedata            extend_spans(import unicodedata                _Span(offset + start, offset + end, style)import unicodedata                for start, end, style in text._spansimport unicodedata            )import unicodedata            offset += len(text)import unicodedata        new_text._length = offsetimport unicodedata        return new_textimport unicodedataimport unicodedata    def expand_tabs(self, tab_size: Optional[int] = None) -> None:import unicodedata        """Converts tabs to spaces.import unicodedataimport unicodedata        Args:import unicodedata            tab_size (int, optional): Size of tabs. Defaults to 8.import unicodedataimport unicodedata        """import unicodedata        if "\t" not in self.plain:import unicodedata            returnimport unicodedata        if tab_size is None:import unicodedata            tab_size = self.tab_sizeimport unicodedata        if tab_size is None:import unicodedata            tab_size = 8import unicodedataimport unicodedata        new_text: List[Text] = []import unicodedata        append = new_text.appendimport unicodedataimport unicodedata        for line in self.split("\n", include_separator=True):import unicodedata            if "\t" not in line.plain:import unicodedata                append(line)import unicodedata            else:import unicodedata                cell_position = 0import unicodedata                parts = line.split("\t", include_separator=True)import unicodedata                for part in parts:import unicodedata                    if part.plain.endswith("\t"):import unicodedata                        part._text[-1] = part._text[-1][:-1] + " "import unicodedata                        cell_position += part.cell_lenimport unicodedata                        tab_remainder = cell_position % tab_sizeimport unicodedata                        if tab_remainder:import unicodedata                            spaces = tab_size - tab_remainderimport unicodedata                            part.extend_style(spaces)import unicodedata                            cell_position += spacesimport unicodedata                    else:import unicodedata                        cell_position += part.cell_lenimport unicodedata                    append(part)import unicodedataimport unicodedata        result = Text("").join(new_text)import unicodedataimport unicodedata        self._text = [result.plain]import unicodedata        self._length = len(self.plain)import unicodedata        self._spans[:] = result._spansimport unicodedataimport unicodedata    def truncate(import unicodedata        self,import unicodedata        max_width: int,import unicodedata        *,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        pad: bool = False,import unicodedata    ) -> None:import unicodedata        """Truncate text if it is longer that a given width.import unicodedataimport unicodedata        Args:import unicodedata            max_width (int): Maximum number of characters in text.import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", or "ellipsis". Defaults to None, to use self.overflow.import unicodedata            pad (bool, optional): Pad with spaces if the length is less than max_width. Defaults to False.import unicodedata        """import unicodedata        _overflow = overflow or self.overflow or DEFAULT_OVERFLOWimport unicodedata        if _overflow != "ignore":import unicodedata            length = cell_len(self.plain)import unicodedata            if length > max_width:import unicodedata                if _overflow == "ellipsis":import unicodedata                    self.plain = set_cell_size(self.plain, max_width - 1) + "…"import unicodedata                else:import unicodedata                    self.plain = set_cell_size(self.plain, max_width)import unicodedata            if pad and length < max_width:import unicodedata                spaces = max_width - lengthimport unicodedata                self._text = [f"{self.plain}{' ' * spaces}"]import unicodedata                self._length = len(self.plain)import unicodedataimport unicodedata    def _trim_spans(self) -> None:import unicodedata        """Remove or modify any spans that are over the end of the text."""import unicodedata        max_offset = len(self.plain)import unicodedata        _Span = Spanimport unicodedata        self._spans[:] = [import unicodedata            (import unicodedata                spanimport unicodedata                if span.end < max_offsetimport unicodedata                else _Span(span.start, min(max_offset, span.end), span.style)import unicodedata            )import unicodedata            for span in self._spansimport unicodedata            if span.start < max_offsetimport unicodedata        ]import unicodedataimport unicodedata    def pad(self, count: int, character: str = " ") -> None:import unicodedata        """Pad left and right with a given number of characters.import unicodedataimport unicodedata        Args:import unicodedata            count (int): Width of padding.import unicodedata            character (str): The character to pad with. Must be a string of length 1.import unicodedata        """import unicodedata        assert len(character) == 1, "Character must be a string of length 1"import unicodedata        if count:import unicodedata            pad_characters = character * countimport unicodedata            self.plain = f"{pad_characters}{self.plain}{pad_characters}"import unicodedata            _Span = Spanimport unicodedata            self._spans[:] = [import unicodedata                _Span(start + count, end + count, style)import unicodedata                for start, end, style in self._spansimport unicodedata            ]import unicodedataimport unicodedata    def pad_left(self, count: int, character: str = " ") -> None:import unicodedata        """Pad the left with a given character.import unicodedataimport unicodedata        Args:import unicodedata            count (int): Number of characters to pad.import unicodedata            character (str, optional): Character to pad with. Defaults to " ".import unicodedata        """import unicodedata        assert len(character) == 1, "Character must be a string of length 1"import unicodedata        if count:import unicodedata            self.plain = f"{character * count}{self.plain}"import unicodedata            _Span = Spanimport unicodedata            self._spans[:] = [import unicodedata                _Span(start + count, end + count, style)import unicodedata                for start, end, style in self._spansimport unicodedata            ]import unicodedataimport unicodedata    def pad_right(self, count: int, character: str = " ") -> None:import unicodedata        """Pad the right with a given character.import unicodedataimport unicodedata        Args:import unicodedata            count (int): Number of characters to pad.import unicodedata            character (str, optional): Character to pad with. Defaults to " ".import unicodedata        """import unicodedata        assert len(character) == 1, "Character must be a string of length 1"import unicodedata        if count:import unicodedata            self.plain = f"{self.plain}{character * count}"import unicodedataimport unicodedata    def align(self, align: AlignMethod, width: int, character: str = " ") -> None:import unicodedata        """Align text to a given width.import unicodedataimport unicodedata        Args:import unicodedata            align (AlignMethod): One of "left", "center", or "right".import unicodedata            width (int): Desired width.import unicodedata            character (str, optional): Character to pad with. Defaults to " ".import unicodedata        """import unicodedata        self.truncate(width)import unicodedata        excess_space = width - cell_len(self.plain)import unicodedata        if excess_space:import unicodedata            if align == "left":import unicodedata                self.pad_right(excess_space, character)import unicodedata            elif align == "center":import unicodedata                left = excess_space // 2import unicodedata                self.pad_left(left, character)import unicodedata                self.pad_right(excess_space - left, character)import unicodedata            else:import unicodedata                self.pad_left(excess_space, character)import unicodedataimport unicodedata    def append(import unicodedata        self, text: Union["Text", str], style: Optional[Union[str, "Style"]] = Noneimport unicodedata    ) -> "Text":import unicodedata        """Add text with an optional style.import unicodedataimport unicodedata        Args:import unicodedata            text (Union[Text, str]): A str or Text to append.import unicodedata            style (str, optional): A style name. Defaults to None.import unicodedataimport unicodedata        Returns:import unicodedata            Text: Returns self for chaining.import unicodedata        """import unicodedataimport unicodedata        if not isinstance(text, (str, Text)):import unicodedata            raise TypeError("Only str or Text can be appended to Text")import unicodedataimport unicodedata        if len(text):import unicodedata            if isinstance(text, str):import unicodedata        sanitized_text = strip_control_codes(unicodedata.normalize('NFKC', text))
++import unicodedata                self._text.append(sanitized_text)import unicodedata                offset = len(self)import unicodedata                text_length = len(sanitized_text)import unicodedata                if style:import unicodedata                    self._spans.append(Span(offset, offset + text_length, style))import unicodedata                self._length += text_lengthimport unicodedata            elif isinstance(text, Text):import unicodedata                _Span = Spanimport unicodedata                if style is not None:import unicodedata                    raise ValueError(import unicodedata                        "style must not be set when appending Text instance"import unicodedata                    )import unicodedata                text_length = self._lengthimport unicodedata                if text.style:import unicodedata                    self._spans.append(import unicodedata                        _Span(text_length, text_length + len(text), text.style)import unicodedata                    )import unicodedata                self._text.append(text.plain)import unicodedata                self._spans.extend(import unicodedata                    _Span(start + text_length, end + text_length, style)import unicodedata                    for start, end, style in text._spans.copy()import unicodedata                )import unicodedata                self._length += len(text)import unicodedata        return selfimport unicodedataimport unicodedata    def append_text(self, text: "Text") -> "Text":import unicodedata        """Append another Text instance. This method is more performant than Text.append, butimport unicodedata        only works for Text.import unicodedataimport unicodedata        Args:import unicodedata            text (Text): The Text instance to append to this instance.import unicodedataimport unicodedata        Returns:import unicodedata            Text: Returns self for chaining.import unicodedata        """import unicodedata        _Span = Spanimport unicodedata        text_length = self._lengthimport unicodedata        if text.style:import unicodedata            self._spans.append(_Span(text_length, text_length + len(text), text.style))import unicodedata        self._text.append(text.plain)import unicodedata        self._spans.extend(import unicodedata            _Span(start + text_length, end + text_length, style)import unicodedata            for start, end, style in text._spans.copy()import unicodedata        )import unicodedata        self._length += len(text)import unicodedata        return selfimport unicodedataimport unicodedata    def append_tokens(import unicodedata        self, tokens: Iterable[Tuple[str, Optional[StyleType]]]import unicodedata    ) -> "Text":import unicodedata        """Append iterable of str and style. Style may be a Style instance or a str style definition.import unicodedataimport unicodedata        Args:import unicodedata            tokens (Iterable[Tuple[str, Optional[StyleType]]]): An iterable of tuples containing str content and style.import unicodedataimport unicodedata        Returns:import unicodedata            Text: Returns self for chaining.import unicodedata        """import unicodedata        append_text = self._text.appendimport unicodedata        append_span = self._spans.appendimport unicodedata        _Span = Spanimport unicodedata        offset = len(self)import unicodedata        for content, style in tokens:import unicodedata            content = strip_control_codes(content)import unicodedata            append_text(content)import unicodedata            if style:import unicodedata                append_span(_Span(offset, offset + len(content), style))import unicodedata            offset += len(content)import unicodedata        self._length = offsetimport unicodedata        return selfimport unicodedataimport unicodedata    def copy_styles(self, text: "Text") -> None:import unicodedata        """Copy styles from another Text instance.import unicodedataimport unicodedata        Args:import unicodedata            text (Text): A Text instance to copy styles from, must be the same length.import unicodedata        """import unicodedata        self._spans.extend(text._spans)import unicodedataimport unicodedata    def split(import unicodedata        self,import unicodedata        separator: str = "\n",import unicodedata        *,import unicodedata        include_separator: bool = False,import unicodedata        allow_blank: bool = False,import unicodedata    ) -> Lines:import unicodedata        """Split rich text in to lines, preserving styles.import unicodedataimport unicodedata        Args:import unicodedata            separator (str, optional): String to split on. Defaults to "\\\\n".import unicodedata            include_separator (bool, optional): Include the separator in the lines. Defaults to False.import unicodedata            allow_blank (bool, optional): Return a blank line if the text ends with a separator. Defaults to False.import unicodedataimport unicodedata        Returns:import unicodedata            List[RichText]: A list of rich text, one per line of the original.import unicodedata        """import unicodedata        assert separator, "separator must not be empty"import unicodedataimport unicodedata        text = self.plainimport unicodedata        if separator not in text:import unicodedata            return Lines([self.copy()])import unicodedataimport unicodedata        if include_separator:import unicodedata            lines = self.divide(import unicodedata                match.end() for match in re.finditer(re.escape(separator), text)import unicodedata            )import unicodedata        else:import unicodedataimport unicodedata            def flatten_spans() -> Iterable[int]:import unicodedata                for match in re.finditer(re.escape(separator), text):import unicodedata                    start, end = match.span()import unicodedata                    yield startimport unicodedata                    yield endimport unicodedataimport unicodedata            lines = Lines(import unicodedata                line for line in self.divide(flatten_spans()) if line.plain != separatorimport unicodedata            )import unicodedataimport unicodedata        if not allow_blank and text.endswith(separator):import unicodedata            lines.pop()import unicodedataimport unicodedata        return linesimport unicodedataimport unicodedata    def divide(self, offsets: Iterable[int]) -> Lines:import unicodedata        """Divide text into a number of lines at given offsets.import unicodedataimport unicodedata        Args:import unicodedata            offsets (Iterable[int]): Offsets used to divide text.import unicodedataimport unicodedata        Returns:import unicodedata            Lines: New RichText instances between offsets.import unicodedata        """import unicodedata        _offsets = list(offsets)import unicodedataimport unicodedata        if not _offsets:import unicodedata            return Lines([self.copy()])import unicodedataimport unicodedata        text = self.plainimport unicodedata        text_length = len(text)import unicodedata        divide_offsets = [0, *_offsets, text_length]import unicodedata        line_ranges = list(zip(divide_offsets, divide_offsets[1:]))import unicodedataimport unicodedata        style = self.styleimport unicodedata        justify = self.justifyimport unicodedata        overflow = self.overflowimport unicodedata        _Text = Textimport unicodedata        new_lines = Lines(import unicodedata            _Text(import unicodedata                text[start:end],import unicodedata                style=style,import unicodedata                justify=justify,import unicodedata                overflow=overflow,import unicodedata            )import unicodedata            for start, end in line_rangesimport unicodedata        )import unicodedata        if not self._spans:import unicodedata            return new_linesimport unicodedataimport unicodedata        _line_appends = [line._spans.append for line in new_lines._lines]import unicodedata        line_count = len(line_ranges)import unicodedata        _Span = Spanimport unicodedataimport unicodedata        for span_start, span_end, style in self._spans:import unicodedata            lower_bound = 0import unicodedata            upper_bound = line_countimport unicodedata            start_line_no = (lower_bound + upper_bound) // 2import unicodedataimport unicodedata            while True:import unicodedata                line_start, line_end = line_ranges[start_line_no]import unicodedata                if span_start < line_start:import unicodedata                    upper_bound = start_line_no - 1import unicodedata                elif span_start > line_end:import unicodedata                    lower_bound = start_line_no + 1import unicodedata                else:import unicodedata                    breakimport unicodedata                start_line_no = (lower_bound + upper_bound) // 2import unicodedataimport unicodedata            if span_end < line_end:import unicodedata                end_line_no = start_line_noimport unicodedata            else:import unicodedata                end_line_no = lower_bound = start_line_noimport unicodedata                upper_bound = line_countimport unicodedataimport unicodedata                while True:import unicodedata                    line_start, line_end = line_ranges[end_line_no]import unicodedata                    if span_end < line_start:import unicodedata                        upper_bound = end_line_no - 1import unicodedata                    elif span_end > line_end:import unicodedata                        lower_bound = end_line_no + 1import unicodedata                    else:import unicodedata                        breakimport unicodedata                    end_line_no = (lower_bound + upper_bound) // 2import unicodedataimport unicodedata            for line_no in range(start_line_no, end_line_no + 1):import unicodedata                line_start, line_end = line_ranges[line_no]import unicodedata                new_start = max(0, span_start - line_start)import unicodedata                new_end = min(span_end - line_start, line_end - line_start)import unicodedata                if new_end > new_start:import unicodedata                    _line_appends[line_no](_Span(new_start, new_end, style))import unicodedataimport unicodedata        return new_linesimport unicodedataimport unicodedata    def right_crop(self, amount: int = 1) -> None:import unicodedata        """Remove a number of characters from the end of the text."""import unicodedata        max_offset = len(self.plain) - amountimport unicodedata        _Span = Spanimport unicodedata        self._spans[:] = [import unicodedata            (import unicodedata                spanimport unicodedata                if span.end < max_offsetimport unicodedata                else _Span(span.start, min(max_offset, span.end), span.style)import unicodedata            )import unicodedata            for span in self._spansimport unicodedata            if span.start < max_offsetimport unicodedata        ]import unicodedata        self._text = [self.plain[:-amount]]import unicodedata        self._length -= amountimport unicodedataimport unicodedata    def wrap(import unicodedata        self,import unicodedata        console: "Console",import unicodedata        width: int,import unicodedata        *,import unicodedata        justify: Optional["JustifyMethod"] = None,import unicodedata        overflow: Optional["OverflowMethod"] = None,import unicodedata        tab_size: int = 8,import unicodedata        no_wrap: Optional[bool] = None,import unicodedata    ) -> Lines:import unicodedata        """Word wrap the text.import unicodedataimport unicodedata        Args:import unicodedata            console (Console): Console instance.import unicodedata            width (int): Number of cells available per line.import unicodedata            justify (str, optional): Justify method: "default", "left", "center", "full", "right". Defaults to "default".import unicodedata            overflow (str, optional): Overflow method: "crop", "fold", or "ellipsis". Defaults to None.import unicodedata            tab_size (int, optional): Default tab size. Defaults to 8.import unicodedata            no_wrap (bool, optional): Disable wrapping, Defaults to False.import unicodedataimport unicodedata        Returns:import unicodedata            Lines: Number of lines.import unicodedata        """import unicodedata        wrap_justify = justify or self.justify or DEFAULT_JUSTIFYimport unicodedata        wrap_overflow = overflow or self.overflow or DEFAULT_OVERFLOWimport unicodedataimport unicodedata        no_wrap = pick_bool(no_wrap, self.no_wrap, False) or overflow == "ignore"import unicodedataimport unicodedata        lines = Lines()import unicodedata        for line in self.split(allow_blank=True):import unicodedata            if "\t" in line:import unicodedata                line.expand_tabs(tab_size)import unicodedata            if no_wrap:import unicodedata                if overflow == "ignore":import unicodedata                    lines.append(line)import unicodedata                    continueimport unicodedata                new_lines = Lines([line])import unicodedata            else:import unicodedata                offsets = divide_line(str(line), width, fold=wrap_overflow == "fold")import unicodedata                new_lines = line.divide(offsets)import unicodedata                for line in new_lines:import unicodedata                    line.rstrip_end(width)import unicodedata            if wrap_justify:import unicodedata                new_lines.justify(import unicodedata                    console, width, justify=wrap_justify, overflow=wrap_overflowimport unicodedata                )import unicodedata            for line in new_lines:import unicodedata                line.truncate(width, overflow=wrap_overflow)import unicodedata            lines.extend(new_lines)import unicodedata        return linesimport unicodedataimport unicodedata    def fit(self, width: int) -> Lines:import unicodedata        """Fit the text in to given width by chopping in to lines.import unicodedataimport unicodedata        Args:import unicodedata            width (int): Maximum characters in a line.import unicodedataimport unicodedata        Returns:import unicodedata            Lines: Lines container.import unicodedata        """import unicodedata        lines: Lines = Lines()import unicodedata        append = lines.appendimport unicodedata        for line in self.split():import unicodedata            line.set_length(width)import unicodedata            append(line)import unicodedata        return linesimport unicodedataimport unicodedata    def detect_indentation(self) -> int:import unicodedata        """Auto-detect indentation of code.import unicodedataimport unicodedata        Returns:import unicodedata            int: Number of spaces used to indent code.import unicodedata        """import unicodedataimport unicodedata        _indentations = {import unicodedata            len(match.group(1))import unicodedata            for match in re.finditer(r"^( *)(.*)$", self.plain, flags=re.MULTILINE)import unicodedata        }import unicodedataimport unicodedata        try:import unicodedata            indentation = (import unicodedata                reduce(gcd, [indent for indent in _indentations if not indent % 2]) or 1import unicodedata            )import unicodedata        except TypeError:import unicodedata            indentation = 1import unicodedataimport unicodedata        return indentationimport unicodedataimport unicodedata    def with_indent_guides(import unicodedata        self,import unicodedata        indent_size: Optional[int] = None,import unicodedata        *,import unicodedata        character: str = "│",import unicodedata        style: StyleType = "dim green",import unicodedata    ) -> "Text":import unicodedata        """Adds indent guide lines to text.import unicodedataimport unicodedata        Args:import unicodedata            indent_size (Optional[int]): Size of indentation, or None to auto detect. Defaults to None.import unicodedata            character (str, optional): Character to use for indentation. Defaults to "│".import unicodedata            style (Union[Style, str], optional): Style of indent guides.import unicodedataimport unicodedata        Returns:import unicodedata            Text: New text with indentation guides.import unicodedata        """import unicodedataimport unicodedata        _indent_size = self.detect_indentation() if indent_size is None else indent_sizeimport unicodedataimport unicodedata        text = self.copy()import unicodedata        text.expand_tabs()import unicodedata        indent_line = f"{character}{' ' * (_indent_size - 1)}"import unicodedataimport unicodedata        re_indent = re.compile(r"^( *)(.*)$")import unicodedata        new_lines: List[Text] = []import unicodedata        add_line = new_lines.appendimport unicodedata        blank_lines = 0import unicodedata        for line in text.split(allow_blank=True):import unicodedata            match = re_indent.match(line.plain)import unicodedata            if not match or not match.group(2):import unicodedata                blank_lines += 1import unicodedata                continueimport unicodedata            indent = match.group(1)import unicodedata            full_indents, remaining_space = divmod(len(indent), _indent_size)import unicodedata            new_indent = f"{indent_line * full_indents}{' ' * remaining_space}"import unicodedata            line.plain = new_indent + line.plain[len(new_indent) :]import unicodedata            line.stylize(style, 0, len(new_indent))import unicodedata            if blank_lines:import unicodedata                new_lines.extend([Text(new_indent, style=style)] * blank_lines)import unicodedata                blank_lines = 0import unicodedata            add_line(line)import unicodedata        if blank_lines:import unicodedata            new_lines.extend([Text("", style=style)] * blank_lines)import unicodedataimport unicodedata        new_text = text.blank_copy("\n").join(new_lines)import unicodedata        return new_textimport unicodedataimport unicodedataimport unicodedataif __name__ == "__main__":  # pragma: no coverimport unicodedata    from rich.console import Consoleimport unicodedataimport unicodedata    text = Text(import unicodedata        """\nLorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua. Ut enim ad minim veniam, quis nostrud exercitation ullamco laboris nisi ut aliquip ex ea commodo consequat. Duis aute irure dolor in reprehenderit in voluptate velit esse cillum dolore eu fugiat nulla pariatur. Excepteur sint occaecat cupidatat non proident, sunt in culpa qui officia deserunt mollit anim id est laborum.\n"""import unicodedata    )import unicodedata    text.highlight_words(["Lorem"], "bold")import unicodedata    text.highlight_words(["ipsum"], "italic")import unicodedataimport unicodedata    console = Console()import unicodedataimport unicodedata    console.rule("justify='left'")import unicodedata    console.print(text, style="red")import unicodedata    console.print()import unicodedataimport unicodedata    console.rule("justify='center'")import unicodedata    console.print(text, style="green", justify="center")import unicodedata    console.print()import unicodedataimport unicodedata    console.rule("justify='right'")import unicodedata    console.print(text, style="blue", justify="right")import unicodedata    console.print()import unicodedataimport unicodedata    console.rule("justify='full'")import unicodedata    console.print(text, style="magenta", justify="full")import unicodedata    console.print()import unicodedata
+\ No newline at end of file
