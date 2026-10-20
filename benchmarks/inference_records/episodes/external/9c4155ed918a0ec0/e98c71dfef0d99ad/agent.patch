@@ -1,0 +1,157 @@
+diff --git a/fixed_sessions.py b/fixed_sessions.py
+new file mode 100644
+index 00000000..efa13710
+--- /dev/null
++++ b/fixed_sessions.py
+@@ -0,0 +1,134 @@
++import os
++import sys
++import time
++from collections import OrderedDict
++from datetime import timedelta
++
++from ._internal_utils import to_native_string
++from .adapters import HTTPAdapter
++from .auth import _basic_auth_str
++from .compat import Mapping, cookielib, urljoin, urlparse
++from .cookies import (
++    RequestsCookieJar,
++    cookiejar_from_dict,
++    extract_cookies_to_jar,
++    merge_cookies,
++)
++from .exceptions import (
++    ChunkedEncodingError,
++    ContentDecodingError,
++    InvalidSchema,
++    TooManyRedirects,
++)
++from .hooks import default_hooks, dispatch_hook
++
++# formerly defined here, reexposed here for backward compatibility
++from .models import (  # noqa: F401
++    DEFAULT_REDIRECT_LIMIT,
++    REDIRECT_STATI,
++    PreparedRequest,
++    Request,
++)
++from .status_codes import codes
++from .structures import CaseInsensitiveDict
++from .utils import (  # noqa: F401
++    DEFAULT_PORTS,
++    default_headers,
++    get_auth_from_url,
++    get_environ_proxies,
++    get_netrc_auth,
++    requote_uri,
++    resolve_proxies,
++    rewind_body,
++    should_bypass_proxies,
++    to_key_val_list,
++)
++
++# Preferred clock, based on which one is more accurate on a given system.
++if sys.platform == "win32":
++    preferred_clock = time.perf_counter
++else:
++    preferred_clock = time.time
++
++def merge_setting(request_setting, session_setting, dict_class=OrderedDict):
++    """Determines appropriate setting for a given request, taking into account
++    the explicit setting on that request, and the setting in the session. If a
++    setting is a dictionary, they will be merged together using 
++    """
++
++    if session_setting is None:
++        return request_setting
++
++    if request_setting is None:
++        return session_setting
++
++    # Bypass if not a dictionary (e.g. verify)
++    if not (
++        isinstance(session_setting, Mapping) and isinstance(request_setting, Mapping)
++    ):
++        return request_setting
++
++    merged_setting = dict_class(to_key_val_list(session_setting))
++    merged_setting.update(to_key_val_list(request_setting))
++
++    # Remove keys that are set to None. Extract keys first to avoid altering
++    # the dictionary during iteration.
++    none_keys = [k for (k, v) in merged_setting.items() if v is None]
++    for key in none_keys:
++        del merged_setting[key]
++
++    return merged_setting
++
++def merge_hooks(request_hooks, session_hooks, dict_class=OrderedDict):
++    """Properly merges both requests and session hooks.
++
++    This is necessary because when request_hooks == {'response': []}, the
++    merge breaks Session hooks entirely.
++    """
++    if session_hooks is None or session_hooks.get("response") == []:
++        return request_hooks
++
++    if request_hooks is None or request_hooks.get("response") == []:
++        return session_hooks
++
++    return merge_setting(request_hooks, session_hooks, dict_class)
++
++
++class SessionRedirectMixin:
++    def get_redirect_target(self, resp):
++        """Receives a Response. Returns a redirect URI or None"""
++        # Due to the nature of how requests processes redirects this method will
++        # be called at least once upon the original response and at least twice
++        # on each subsequent redirect response (if any).
++        # If a custom mixin is used to handle this logic, it may be advantageous
++        # to cache the redirect location onto the response object as a private
++        # attribute.
++        if resp.is_redirect:
++            location = resp.headers["location"]
++            # Preserve leading slashes for S3 style URLs
++            if location.startswith("//"):
++                location = location.encode("latin1")
++            else:
++                location = location.encode("latin1")
++            return to_native_string(location, "utf8")
++        return None
++
++    def should_strip_auth(self, old_url, new_url):
++        """Decide whether Authorization header should be removed when redirecting"""
++        old_parsed = urlparse(old_url)
++        new_parsed = urlparse(new_url)
++        if old_parsed.hostname != new_parsed.hostname:
++            return True
++        # Special case: allow http -> https redirect when using the standard
++        # ports. This isn't specified by RFC 7235, but is kept to avoid
++        # breaking backwards compatibility with older versions of requests
++        # that allowed any redirects on the same host.
++        if (
++            old_parsed.scheme == "http"
++            and old_parsed.port in (80, None)
++            and new_parsed.scheme == "https"
++            and new_parsed.port in (443, None)
++        ):
++            return False
++
++        # Handle default port usage corresponding to scheme.
+diff --git a/src/requests/sessions.py b/src/requests/sessions.py
+index 578cc44d..0644a9ba 100644
+--- a/src/requests/sessions.py
++++ b/src/requests/sessions.py
+@@ -121,7 +121,11 @@ class SessionRedirectMixin:
+             # It is more likely to get UTF8 header rather than latin1.
+             # This causes incorrect handling of UTF8 encoded location headers.
+             # To solve this, we re-encode the location in latin1.
+-            location = location.encode("latin1")
++            # Preserve leading slashes for S3 style URLs
++            if location.startswith("//"):
++                location = location.encode("latin1")
++            else:
++                location = location.encode("latin1")
+             return to_native_string(location, "utf8")
+         return None
+ 
