@@ -94,7 +94,13 @@ def make_execution(scope):
     ACTIVE['report']=scope['report'];execution=parent.make_execution(scope)
     if scope['rank']==0:
         original=execution.timed
-        execution.timed=lambda phase,document,start,end,operation,*args:timed(original,execution,phase,document,start,end,operation,*args)
+        hook=lambda phase,document,start,end,operation,*args:timed(original,execution,phase,document,start,end,operation,*args)
+        execution.timed=hook;native_close=execution.close
+        def close():
+            assert execution.timed is hook
+            execution.timed=original
+            return native_close()
+        execution.close=close
     return execution
 
 
