@@ -164,3 +164,26 @@ UV_CACHE_DIR=/tmp/gemma-swe-official-adk-test-cache \
 ```
 
 The runtime integration tests run when the actual organizer ADK/compiler/evaluator packages are installed; otherwise they skip. They construct official agents, server commands and evaluator configs with fixture model responses, without GPU inference. These checks do not validate the Docker build, GPU serving, hidden-task scoring or compaction quality.
+
+## Finite evaluation on one RTX 5090
+
+`single_gpu.py` runs the full published cohort once per selected original E2B/E4B QAT checkpoint. It takes an exclusive UUID lease, checks live compute owners and lab registration, and runs each model with continuous batching and isolated ADK task processes. The default concurrency is 32 for E2B and 12 for E4B. Models run sequentially on the same card. Runtime sources, the task-file hash, canonical IDs, actual submissions, model calls, patches and grading receipts are retained.
+
+```sh
+uv run --no-project --python benchmarks/.venv/bin/python python \
+  benchmarks/official_adk/single_gpu.py \
+  --repository-root /absolute/path/to/gemma_swe \
+  --output /alex/gemma_swe_artifacts/unique-evaluation-name \
+  --gpu-uuid GPU-YOUR-ALLOWED-5090-UUID --models e2b e4b \
+  --task-minutes 180
+```
+
+The served context is 32,768 combined input/output tokens. The declarative Mini-SWE ADK profile, organizer compactor, generation defaults, 100 tool calls and 500 model turns remain fixed. The requested 180 minutes measures agent time; a separate 210-minute safety limit includes setup and verification. No adapter is loaded. This uses the pinned organizer evaluation core and the prebuilt native vLLM 0.30.0 split image; it is a local public-train evaluation with different hardware/runtime from private scoring.
+
+The runner disables the Docker network, keeps task/reference inputs and verifier packages private, and runs model shell commands under per-task UIDs. Immutable snapshots and offline wheels are shared read-only; workspaces remain private. Serving and actor CPU affinity are separate. Defaults bound the container to 24 CPU cores and 128 GiB RAM, with four concurrent workspace setups and a 64 GiB scratch margin.
+
+`--e2b-concurrency`, `--e4b-concurrency`, `--max-num-seqs`, `--max-num-batched-tokens` and `--setup-slots` control batching and admission. `--history PREVIOUS/progress.jsonl` orders the same complete cohort by median observed task runtime, longest first; it ignores outcomes and preserves canonical numbers. These are performance controls, and a change needs a measured full-cohort comparison before promotion.
+
+`single_gpu_readout.py` validates a closed cohort and reports wall time, resolved tasks, context rejections, native token counts, cache-aware useful matrix MFU and observed power. It rejects incomplete or inconsistent evidence. If per-request cache details are missing, complete aggregate native counters provide conservative attention-work bounds; missing details are never interpreted as zero cache hits. GPU busy and power are separate diagnostics. A short finite cohort does not establish a sustained 600-second MFU milestone.
+
+`measure_single_gpu.py` runs both models with only the knobs in `single_gpu_tuning.json`, compares exact prompt/generation settings with a frozen baseline, and checks completed cases, quality and context limits. It has a 2,400-second experiment bound and cleans only its own labeled containers. Tuning samples and baseline accuracy remain separate runs.

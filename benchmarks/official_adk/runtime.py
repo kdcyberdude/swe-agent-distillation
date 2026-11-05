@@ -18,7 +18,7 @@ from agent_profiles import archive_submission, write_evaluation_budget
 
 
 WORK = Path('/kaggle/working')
-DATA = Path('/kaggle/input/competitions/gemma-4-developer-agent')
+DATA = Path(os.environ.get('GEMMA_SWE_DATA_DIR', '/kaggle/input/competitions/gemma-4-developer-agent'))
 SUBMISSION = WORK / 'submission'
 SOURCE = Path('/submission-source')
 
@@ -143,7 +143,12 @@ def server_objects(c):
 
 def serve(c):
     import hashlib
-    import torch
+    if c.get('expected_gpu_count', 6) == 1:
+        probe = "import torch,json; print(json.dumps([torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]))"
+        gpu_names = json.loads(subprocess.check_output([c['native_vllm_python'], '-c', probe], text=True))
+    else:
+        import torch
+        gpu_names = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
 
     lock = json.loads(Path('/reproduction/source-lock.json').read_text())
     wh = Path('/wheelhouse')
@@ -152,15 +157,21 @@ def serve(c):
     for name, digest in lock['wheelhouse']['inspected_sha256'].items():
         if hashlib.sha256((wh / name).read_bytes()).hexdigest() != digest:
             raise ValueError(f'Inspected wheel changed: {name}')
+    checked = set(c.get('package_validation_names', lock['package_versions']))
+    actual = {}
     for package, expected in lock['package_versions'].items():
-        if importlib.metadata.version(package) != expected:
+        try:
+            actual[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            actual[package] = None
+        if package in checked and actual[package] != expected:
             raise ValueError(f'Unexpected installed version: {package}')
-    if torch.cuda.device_count() != 6:
-        raise ValueError('Expected exactly the six selected GPUs')
+    if len(gpu_names) != c.get('expected_gpu_count', 6):
+        raise ValueError('Unexpected allocated GPU count')
     prepare_submission(c)
     server, adapters = server_objects(c)
-    provenance = dict(c, packages=lock['package_versions'],
-                      gpu_names=[torch.cuda.get_device_name(i) for i in range(6)],
+    provenance = dict(c, packages=actual, reference_package_versions=lock['package_versions'],
+                      gpu_names=gpu_names,
                       adapters=sorted(adapters.adapters) if adapters is not None else [],
                       native_server_log_path=server.log_path,
                       server_command=server.build_cmd())
@@ -302,6 +313,9 @@ def evaluate(c, instance, episode_key=None):
                             **({'token_trace':True} if c.get('trace_provider_token_ids') else {}))
     elif c.get('observe_provider_calls'):
         guard_output_budget(episode, c['context_length'], enforce=False)
+    if c.get('isolate_actor'):
+        from actor_isolation import install
+        install(episode)
     record_model_calls(episode)
     class DurableTrace(SessionTrace):
         def record_event(self, event):
@@ -321,7 +335,7 @@ def evaluate(c, instance, episode_key=None):
     limits, constraints = submission_limits(c)
     config = EvalConfig(
         tasks_path=DATA / 'tasks.jsonl', snapshots_dir=DATA / 'snapshots', results_dir=episode / 'official',
-        submission_dir=SUBMISSION, models=models, sandbox='subprocess', wheels_dir=DATA / 'wheels',
+        submission_dir=SUBMISSION, models=models, sandbox='subprocess', wheels_dir=Path(c.get('wheels_dir') or DATA / 'wheels'),
         graph_dir=str(DATA / 'graphs'), embeddings_dir=str(DATA / 'embeddings'),
         timeout_seconds=c['command_timeout'], verification_timeout_seconds=c['verification_timeout'],
         max_time_minutes=c['task_minutes'], max_tool_calls=c['max_tool_calls'] or 200,
