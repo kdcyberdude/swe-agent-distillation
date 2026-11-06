@@ -30,10 +30,10 @@ def test_split_preserves_canonical_numbers_and_ignores_answers():
     assert 'private answer' not in json.dumps(split)
 
 
-@pytest.mark.parametrize('numbers', [[], [True], [1.0], [2, 2], [99], '2'])
+@pytest.mark.parametrize('numbers', [[], [True], [1.0], [21, 21], [99], '21'])
 def test_selection_rejects_ambiguous_or_unknown_numbers(numbers):
     with pytest.raises(ValueError):
-        select_tasks([dict(number=2, instance_id='fastapi_5077')], numbers)
+        select_tasks([dict(number=21, instance_id='fastapi_5077')], numbers)
 
 
 def test_selection_keeps_published_order_and_ids():
