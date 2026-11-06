@@ -64,5 +64,5 @@ prompt, native file tools, and 8K output allowance; it is not a measured skill g
 
 The workflow samples take 631.31 and 996.49 seconds after readiness and average
 429.15 and 363.04 W sampled serving power. Broad public-test commands and
-candidate-introduced test loops contribute long tails. The category-skill
+bounded verification timeouts occur in the long tails. The category-skill
 comparisons are in progress; no held-out improvement has been established yet.
