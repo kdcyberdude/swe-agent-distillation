@@ -54,5 +54,15 @@ mean sampled serving power; this finite run is not an isolated decode benchmark.
 
 Direct checks of the selected official file tools verify bounded reading, exact
 editing, new-file execution, and rejection of an outside-workspace path. The
-workflow and category-skill comparisons are still in progress. No skill gain or
-held-out improvement has been established yet.
+workflow resolves 11/84 and 9/84 raw, or 10/61 and 8/61 qualified tasks in two
+fresh development samples. Its qualified mean is 14.75%, versus the reference's
+8.20% (+6.56 percentage points). The configured paired decision considers this
+promising and requests held-out confirmation. Canonical task #95 (`fastapi_9753`)
+passes both reference runs but fails the workflow repeat, so the development
+gain does not establish absence of regressions. This change combines the shared
+prompt, native file tools, and 8K output allowance; it is not a measured skill gain.
+
+The workflow samples take 631.31 and 996.49 seconds after readiness and average
+429.15 and 363.04 W sampled serving power. Broad public-test commands and
+candidate-introduced test loops contribute long tails. The category-skill
+comparisons are in progress; no held-out improvement has been established yet.
