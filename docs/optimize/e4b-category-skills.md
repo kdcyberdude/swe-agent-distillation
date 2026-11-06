@@ -64,5 +64,22 @@ prompt, native file tools, and 8K output allowance; it is not a measured skill g
 
 The workflow samples take 631.31 and 996.49 seconds after readiness and average
 429.15 and 363.04 W sampled serving power. Broad public-test commands and
-bounded verification timeouts occur in the long tails. The category-skill
-comparisons are in progress; no held-out improvement has been established yet.
+bounded verification timeouts occur in the long tails.
+
+The seed skills resolve 5/61 and 6/61 qualified tasks (7/84 and 8/84 raw).
+Their paired result against the reference is inconclusive; against the workflow
+it is a regression. Only 24/84 and 28/84 actors actually load skills. Refined
+skill bodies and explicit first-call routing increase loading to 77/84 and
+76/84, but resolve 6/61 twice (8/84 raw twice). That is also inconclusive against
+the reference and below the workflow. No qualified category shows a repeated
+advantage over the workflow in these comparisons. HTTP remains unqualified.
+
+The final development candidate combines the trace-derived skills, explicit
+bounded-read/exact-edit semantics, a narrower four-tool selection, and Google's
+recommended temperature 1.0 / top-p 0.95 / top-k 64. This is a combined
+configuration test; it cannot identify the separate contribution of sampling.
+Actual E4B provider requests record temperature 1.0 and 8K output / 4K thinking;
+ADK request records contain top-k 64 and an earlier HTTP-body probe verifies its
+forwarding. The provider telemetry's fixed parameter allowlist omits top-k.
+The strongest repeated candidate will be frozen before held-out model feedback;
+no held-out improvement has been established yet.
