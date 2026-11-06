@@ -1,0 +1,43 @@
+# E4B category skills: accuracy experiment
+
+The goal is to improve the original Gemma 4 E4B QAT agent's task resolution using a declarative ADK submission with reusable skills. No model weights or adapters change. The competition host's tools, compactor, 32,768-token combined context, and private verifier remain unchanged. Agent time remains capped at 180 minutes, with 100 tool calls and 500 model turns.
+
+The user authorized research, implementation, and local iteration on 2026-11-06 ("Do whatever needs to be done"). This first round is bounded to six candidate configurations, four active experiment hours, and six wall hours after the experiment baseline is established. It uses the existing single RTX 5090 UUID lease and at most 24 CPUs / 128 GiB. It does not call paid model APIs. These are experiment limits, not an ETA or a promise of optimal accuracy.
+
+## Work and verification
+
+1. Repair reproducible local dependency setup issues; verify with private reference controls and empty-patch controls. Preserve the original grader and report remaining failures separately.
+2. Freeze a public-input-only, category-stratified development / holdout split. Canonical task numbers remain unchanged. Prior aggregate scores exist for these public tasks, so this is an optimization holdout, not a claim of an unseen benchmark.
+3. Build native ADK skills and validate their loading with the official compiler. Run baseline and candidate agents under identical evaluation environments, and inspect development trajectories for reusable failure patterns.
+4. Compare skills by category, refine the promising candidate, and evaluate the frozen final candidate against a fresh baseline on held-out tasks. Retain all attempts, errors, patches, calls, timings, and grading results.
+5. Report raw all-task and held-out resolution, scoring coverage, regressions, elapsed time, token throughput, and serving power. A higher score caused solely by fixing the environment is not a skill gain.
+
+## Research provenance
+
+- Requested recording: [Beating RL With Reflection: GEPA and Optimize Anything](https://www.youtube.com/watch?v=OA-Mc60Rboo), Lakshya A. Agrawal. Direct video/caption access failed (YouTube HTTP 429); no claim of having watched the recording.
+- [Author's talk slides](https://docs.google.com/presentation/d/1vIauqn55WfdgJjwU0IDjvaqpv1QHhvhPaLAKdrCFAEg/htmlpresent).
+- [GEPA paper](https://arxiv.org/abs/2507.19457).
+- [Automatically Learning Skills for Coding Agents](https://gepa-ai.github.io/gepa/blog/2026/02/18/automatically-learning-skills-for-coding-agents/).
+
+The applied ideas are reflection on execution feedback, reusable skill decomposition, category-level comparisons, complementary candidates, and selection separated from final held-out measurement. The local Codex agent proposes the text; the actual E4B checkpoint executes and is scored. Unless the GEPA package itself is used, results are described as GEPA-inspired experiments, not a GEPA optimizer run.
+
+## Initial evidence
+
+Before changes, the pinned organizer image passes all 78 relevant CPU harness regression tests. The prior 129-task E4B sample resolved 7 tasks (5.43%) with 120 graded; 55/129 reference-solution controls fail in that environment. Its score is historical context, not the fresh baseline for the repaired environment.
+
+The completed setup repair passes 104/129 reference controls with no existing
+package upgrades. Unchanged source passes five tasks, and one further negative
+control is unavailable. The fixed primary comparison consequently uses 98 tasks
+with passing references and rejected unchanged source: 61 development / 37 held
+out. Raw results still include all 84 development / 45 held-out tasks. There are
+92 passing CPU checks for the complete measurement foundation. See the
+[environment qualification](e4b-grading-environment.md).
+
+Historical development-only trace inspection covered 84 attempts: 19 context
+rejections, 17 empty patches, and 17 cases repeating an identical command at least
+three times. Representative failures include full-file reads, broad `pytest`
+invocations, and blind source replacements. This supports separate tests of
+output reservation, bounded file tools, and category guidance. No held-out model
+trajectory was used for these hypotheses.
+
+Runtime outputs and experiment state: `/alex/gemma_swe_artifacts/e4b_skill_accuracy_20261106/`. Reference patches and private verifier contents are never included in skill text, candidate inputs, or committed reports.

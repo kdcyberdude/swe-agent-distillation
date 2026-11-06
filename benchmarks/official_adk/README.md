@@ -192,4 +192,66 @@ With both models in one invocation, the runner stops a finished model's vLLM pro
 
 `single_gpu_readout.py` validates a closed cohort and reports wall time, resolved tasks, context rejections, native token counts, cache-aware useful matrix MFU and observed power. It rejects incomplete or inconsistent evidence. If per-request cache details are missing, complete aggregate native counters provide conservative attention-work bounds; missing details are never interpreted as zero cache hits. GPU busy and power are separate diagnostics. A short finite cohort does not establish a sustained 600-second MFU milestone.
 
+## E4B category-skill experiments
+
+`skill_accuracy.py` materializes declarative E4B submissions and measures them with
+the same official runner. The frozen `skill_eval/` split contains 84 development
+and 45 held-out tasks, selected from public titles/repositories without reading
+answers or prior outcomes. Canonical numbers stay unchanged. These are public
+training tasks with previous aggregate measurements, not a new hidden benchmark.
+
+Preparation does not start inference:
+
+```sh
+uv run --no-project benchmarks/official_adk/skill_accuracy.py prepare \
+  --variant skills --output /alex/gemma_swe_artifacts/NEW-UNUSED-submission
+```
+
+The seed has five native ADK skills: API schema/validation, API lifecycle,
+terminal rendering, HTTP clients and repository automation/docs. ADK exposes
+their metadata; E4B chooses and calls `load_skill`. Only the requested skill's
+instructions enter its context. The workflow/skills variants also select the
+host's existing `read_file`, `edit_file`, `write_file` and `get_status` tools;
+their implementations remain unchanged. `reference` reproduces the Mini-SWE
+prompt with 16K output allowance, `compact` changes only that allowance to 8K,
+and `workflow` tests the shared instructions/file tools without category skills.
+All retain the 32K combined context, 4K thinking allowance, 180-minute agent cap,
+100 tool calls and 500 turns. No adapter or fine-tuning is used.
+
+`single_gpu.py --submission-dir PATH --models e4b` snapshots a custom declarative
+submission before starting. `--task-selection JSON` filters by canonical numbers;
+omitting it still evaluates all 129 tasks. Every selected task remains in the raw
+accuracy denominator, including errors and ungraded attempts. An explicit
+`--records-root` controls both campaign receipts and retained episode evidence,
+even when `--repository-root` points to another checkout's data/lab state.
+
+The evaluation CLI is bounded and retains the original runner's cleanup:
+
+```sh
+uv run --no-project --python /path/to/existing/runner/python python \
+  benchmarks/official_adk/skill_accuracy.py evaluate \
+  --run /alex/gemma_swe_artifacts/NEW-UNUSED-run \
+  --submission /alex/gemma_swe_artifacts/NEW-UNUSED-submission \
+  --split benchmarks/official_adk/skill_eval/split.json --partition development \
+  --repository /path/to/data-and-lab-checkout --gpu-uuid GPU-ALLOWED-5090-UUID \
+  --image IMMUTABLE-QUALIFIED-IMAGE-ID \
+  --scoring-mask /path/to/frozen/scoring-mask.json \
+  --output /alex/gemma_swe_artifacts/NEW-UNUSED-metrics.json
+```
+
+`--partition holdout` measures only the held-out tasks; `all` measures the complete
+cohort. The readout rejects a cohort differing from the frozen requested partition.
+It reports raw resolution and, when a scoring mask is supplied, a separate
+regression-test resolution rate on tasks where reference code passes and
+unchanged code fails. The mask is evaluator-side metadata, never agent context;
+the underlying competition verifier and all-task raw score are unchanged.
+Skills must not learn from held-out trajectories or private reference/verifier
+contents. Category tables and paired task regressions accompany each result.
+
+The local scoring environment requires qualification separately from the agent.
+See [the skill experiment](../../docs/optimize/e4b-category-skills.md) and
+[dependency-control results](../../docs/optimize/e4b-grading-environment.md).
+These files describe measured local limits; the seed skills are not an
+accuracy-qualified improvement until the agent comparisons and confirmation run.
+
 `measure_single_gpu.py` runs both models with only the knobs in `single_gpu_tuning.json`, compares exact prompt/generation settings with a frozen baseline, and checks completed cases, quality and context limits. It has a 2,400-second experiment bound and cleans only its own labeled containers. Tuning samples and baseline accuracy remain separate runs.

@@ -53,12 +53,18 @@ def prepare():
            'setup_admission.py','source-lock.json','actor_isolation.py','single_gpu_runtime.py','single_gpu.py']
     for name in names:shutil.copyfile(HERE/name,SOURCE/name)
     shutil.copytree(HERE/'profiles',SOURCE/'profiles')
+    if OPTIONS.submission_dir:
+        if any(path.is_symlink() for path in OPTIONS.submission_dir.rglob('*')):
+            raise ValueError('Custom submissions must not contain symlinks')
+        shutil.copytree(OPTIONS.submission_dir,SOURCE/'candidate-submission')
     ids=json.loads((ROOT/'benchmarks/task_ids.json').read_text())
     raw=(ROOT/'data/tasks.jsonl').read_bytes()
     tasks=[json.loads(line) for line in raw.splitlines() if line.strip()]
     assert len(tasks)==len({t['instance_id'] for t in tasks})
     cohort=[dict(number=ids.index(t['instance_id'])+1,instance_id=t['instance_id'],
                  repo=t['repo'],base_commit=t['base_commit']) for t in tasks]
+    if OPTIONS.task_selection:
+        cohort=select_tasks(cohort,json.loads(OPTIONS.task_selection.read_text()))
     history=[]
     for path in OPTIONS.history:
         history.extend(json.loads(line) for line in path.read_text().splitlines() if line.strip())
@@ -67,6 +73,8 @@ def prepare():
     write(BASE/'cohort_provenance.json',dict(count=len(cohort),tasks_sha256=hashlib.sha256(raw).hexdigest(),
         task_ids_sha256=hashlib.sha256((ROOT/'benchmarks/task_ids.json').read_bytes()).hexdigest(),
         attempts_per_task_per_model=1,order='runtime_history' if history else 'published',
+        task_selection_sha256=hashlib.sha256(OPTIONS.task_selection.read_bytes()).hexdigest()
+            if OPTIONS.task_selection else None,
         history=[dict(path=str(p),sha256=hashlib.sha256(p.read_bytes()).hexdigest()) for p in OPTIONS.history]))
     write(BASE/'checkpoint_provenance.json',dict(models_root=str(OPTIONS.models_root),
         model_configs={size:hashlib.sha256((OPTIONS.models_root/f'gemma-4-{size}-it-qat-w4a16-ct/config.json').read_bytes()).hexdigest()
@@ -78,6 +86,18 @@ def write(path,value):
     temporary=path.with_suffix(path.suffix+'.tmp')
     temporary.write_text(json.dumps(value,indent=2,default=str)+'\n')
     temporary.replace(path)
+
+
+def select_tasks(cohort,numbers):
+    """Filter a fixed public cohort without changing its canonical numbering."""
+    if (not isinstance(numbers,list) or not numbers or
+            any(type(number) is not int for number in numbers) or len(set(numbers))!=len(numbers)):
+        raise ValueError('Task selection must be a nonempty list of unique canonical integers')
+    available={task['number'] for task in cohort}
+    if not set(numbers)<=available:
+        raise ValueError('Task selection contains unknown canonical numbers')
+    selected=set(numbers)
+    return [task for task in cohort if task['number'] in selected]
 
 def call(command,**kwargs):
     return subprocess.check_output(command,text=True,timeout=kwargs.pop('timeout',30),**kwargs).strip()
@@ -92,7 +112,10 @@ def retain_run(directory):
 
 def episode(directory,name,task):
     sys.path.insert(0,str(ROOT/'benchmarks'))
-    from retain_inference import retain_episode
+    import retain_inference
+    # Data/lab roots can belong to another checkout; evidence follows the
+    # explicit records root selected for this experiment.
+    retain_inference.RECORDS=RECORDS.parent
     ep=directory/'episodes'/task['instance_id'];ep.mkdir()
     shutil.copyfile(directory/'server_config.json',ep/'server_config.json')
     command=[sys.executable,str(SOURCE/'fork_worker.py'),'task','--directory',str(directory),
@@ -113,7 +136,7 @@ def episode(directory,name,task):
     row.update(instance_id=task['instance_id'],task_number=task['number'],model=directory.name,
         elapsed_seconds=time.monotonic()-began,attempt=1)
     write(output,row)
-    retained=retain_episode(ep)
+    retained=retain_inference.retain_episode(ep)
     # Preserve additional isolation/worker receipts with the same episode.
     if retained:
         for file in ['actor_isolation.json','actor_stderr.log','actor_finished.json']:
@@ -169,7 +192,11 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
         allow_inference_drain=release is not None,
         vllm_extra_args=['--language-model-only','--max-num-seqs',str(OPTIONS.max_num_seqs),'--max-num-batched-tokens',str(OPTIONS.max_num_batched_tokens),
                         '--enable-prefix-caching','--enable-prompt-tokens-details','--generation-config','vllm','--seed','42'])
-    write_mini_submission(source_submission,config)
+    if OPTIONS.submission_dir:
+        shutil.copytree(SOURCE/'candidate-submission',source_submission)
+        config.update(builtin_submission=False,agent_profile='custom')
+    else:
+        write_mini_submission(source_submission,config)
     write(directory/'config.json',config);(directory/'config.json').chmod(0o600)
     for p in ['tmp','cache']:(directory/p).mkdir()
     name='gemma-train-baseline-'+size+'-'+str(os.getpid())
@@ -344,6 +371,10 @@ def main():
     parser.add_argument('--e4b-concurrency',type=int,default=48)
     parser.add_argument('--task-minutes',type=float,default=180)
     parser.add_argument('--history',type=Path,nargs='*',default=[])
+    parser.add_argument('--task-selection',type=Path,
+        help='JSON list of canonical task numbers; omitted means the complete public cohort')
+    parser.add_argument('--submission-dir',type=Path,
+        help='Declarative submission to snapshot and evaluate with one selected model')
     parser.add_argument('--cpu-count',type=int,default=24)
     parser.add_argument('--server-cpus',type=int,default=8)
     parser.add_argument('--memory-gib',type=int,default=128)
@@ -353,6 +384,8 @@ def main():
     parser.add_argument('--max-num-batched-tokens',type=int,default=8192)
     parser.add_argument('--image',default=IMAGE)
     OPTIONS=parser.parse_args()
+    if OPTIONS.submission_dir and len(OPTIONS.models)!=1:
+        parser.error('A custom submission requires exactly one selected model')
     if len(set(OPTIONS.models))!=len(OPTIONS.models):parser.error('Select each model once')
     positive=[OPTIONS.e2b_concurrency,OPTIONS.e4b_concurrency,OPTIONS.task_minutes,OPTIONS.cpu_count,
               OPTIONS.server_cpus,OPTIONS.memory_gib,OPTIONS.setup_slots,OPTIONS.max_num_seqs,OPTIONS.max_num_batched_tokens]
