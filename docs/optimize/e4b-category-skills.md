@@ -30,7 +30,7 @@ package upgrades. Unchanged source passes five tasks, and one further negative
 control is unavailable. The fixed primary comparison consequently uses 98 tasks
 with passing references and rejected unchanged source: 61 development / 37 held
 out. Raw results still include all 84 development / 45 held-out tasks. There are
-92 passing CPU checks for the complete measurement foundation. See the
+93 passing CPU checks for the complete measurement foundation. See the
 [environment qualification](e4b-grading-environment.md).
 
 Historical development-only trace inspection covered 84 attempts: 19 context
@@ -41,3 +41,18 @@ output reservation, bounded file tools, and category guidance. No held-out model
 trajectory was used for these hypotheses.
 
 Runtime outputs and experiment state: `/alex/gemma_swe_artifacts/e4b_skill_accuracy_20261106/`. Reference patches and private verifier contents are never included in skill text, candidate inputs, or committed reports.
+
+## Development measurements
+
+The original submission's two fresh development runs resolve 6/84 and 9/84 raw
+tasks, or 4/61 and 6/61 qualified regression tasks. Their qualified mean is
+8.20%; the variation requires repeated comparisons and held-out confirmation.
+Reducing only the output allowance from 16K to 8K resolves 4/84 raw and 2/61
+qualified tasks in its exploratory run. The paired decision rejects that
+standalone change. It takes 610.86 seconds after model readiness, with 385.26 W
+mean sampled serving power; this finite run is not an isolated decode benchmark.
+
+Direct checks of the selected official file tools verify bounded reading, exact
+editing, new-file execution, and rejection of an outside-workspace path. The
+workflow and category-skill comparisons are still in progress. No skill gain or
+held-out improvement has been established yet.
