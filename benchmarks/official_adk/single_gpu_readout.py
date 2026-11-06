@@ -74,6 +74,11 @@ def readout(run, model, repository):
         if 'gpu_csv' in row:
             telemetry.append(row|{'gpu':[float(v) for v in row['gpu_csv'].split(',')]})
     seconds=summary['elapsed_seconds']
+    inference_seconds=None
+    if (directory/'inference_finished.json').exists():
+        inference_seconds=json.loads((directory/'inference_finished.json').read_text())['elapsed_seconds']
+        if not 0<inference_seconds<=seconds:
+            raise ValueError('Inference phase must be within the complete evaluation interval')
     graded=sum(r.get('verification',{}).get('pytest_exit_code',-1)>=0 for r in rows)
     resolved=sum(bool(r.get('verification',{}).get('resolved')) for r in rows)
     power=weighted_samples(telemetry,3)
@@ -108,11 +113,15 @@ def readout(run, model, repository):
         graded=graded,context_rejection_tasks=failures['context_rejection_tasks'],
         context_rejection_ungraded=context_ungraded,other_ungraded=len(rows)-graded-context_ungraded,
         elapsed_seconds=seconds,graded_tasks_per_hour=graded*3600/seconds,
+        inference_elapsed_seconds=inference_seconds,
+        grading_tail_seconds=seconds-inference_seconds if inference_seconds else None,
         finished_attempts_per_hour=len(rows)*3600/seconds,
         returned_prompt_tokens=prompt,cached_prompt_tokens=cached if cache_source!='unavailable' else None,cache_accounting=cache_source,returned_output_tokens=generated,
         output_tokens_per_second=generated/seconds,uncached_input_tokens_per_second=(prompt-cached)/seconds if cache_source!='unavailable' else None,
         useful_matrix_flops=total_flops if cache_complete else None,
         useful_matrix_mfu_percent=mfu_lower if cache_complete else None,
+        inference_useful_matrix_mfu_percent=total_flops/inference_seconds/(209.5e12)*100
+            if cache_complete and inference_seconds else None,
         useful_matrix_mfu_lower_percent=mfu_lower,useful_matrix_mfu_upper_percent=mfu_upper,
         max_served_combined_context=max_context,unfinished_provider_calls=unfinished,
         mean_power_w=power,mean_gpu_busy_percent=weighted_samples(telemetry,0),

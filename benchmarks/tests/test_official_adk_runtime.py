@@ -24,6 +24,41 @@ runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
 
 
+def test_gpu_drain_keeps_cpu_grading_alive_and_preserves_shutdown_log(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(runtime,'WORK',tmp_path)
+    log=tmp_path/'native.log';log.write_text('inference\n')
+    calls=[]
+    server=SimpleNamespace(log_path=str(log),process=SimpleNamespace(poll=lambda:None))
+    def stop():
+        calls.append('stop')
+        with log.open('a') as stream:stream.write('shutdown\n')
+        log.unlink();server.process=None
+    server.stop=stop
+    (tmp_path/'drain-inference.json').write_text('{}')
+    ticks=[]
+    def tick(seconds):
+        assert json.loads((tmp_path/'inference-drained.json').read_text())['server_stopped']
+        ticks.append(seconds)
+        if len(ticks)==2:raise SystemExit
+    monkeypatch.setattr(runtime.time,'sleep',tick)
+    with pytest.raises(SystemExit):runtime.wait_for_serving(server,True)
+    assert calls==['stop'] and ticks==[1,1]
+    assert (tmp_path/'vllm_native.log').read_text()=='inference\nshutdown\n'
+
+
+def test_drain_requires_explicit_runtime_opt_in(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(runtime,'WORK',tmp_path)
+    (tmp_path/'drain-inference.json').write_text('{}')
+    def forbidden():raise AssertionError('Legacy runtime must not drain')
+    server=SimpleNamespace(process=SimpleNamespace(poll=lambda:None),stop=forbidden)
+    def stop_wait(seconds):raise SystemExit
+    monkeypatch.setattr(runtime.time,'sleep',stop_wait)
+    with pytest.raises(SystemExit):runtime.wait_for_serving(server,False)
+    assert not (tmp_path/'inference-drained.json').exists()
+
+
 @pytest.fixture
 def submission(tmp_path, monkeypatch):
     source = tmp_path / 'source'
@@ -456,6 +491,8 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     submission['competition_settings'] = competition_settings
     submission['compaction_tokens'] = 14336 if competition_settings else 24576
     submission['workspace_setup_slots'] = setup_slots
+    submission['allow_inference_drain'] = True
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES','0')
     original_setup = agent_runner.setup_container_wheels, agent_runner.setup_baseline_commit
     guarded = []
     monkeypatch.setattr(runtime, 'guard_output_budget', lambda *args: guarded.append(args))
@@ -469,7 +506,19 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     trace = tmp_path / 'upstream-trace.json'
     trace.write_bytes(b'{"fixture":"upstream trace"}\n')
     episode = runtime.WORK / 'episodes' / (episode_key or 'fixture')
+    async def fake_actor(self, task, **kwargs):
+        import os
+        assert os.environ['CUDA_VISIBLE_DEVICES']=='0'
+        assert task.instance_id=='fixture' and kwargs=={'unchanged':True}
+        assert not (episode/'actor_finished.json').exists()
+        return 'actor patch',None,'actor trace'
+    monkeypatch.setattr(Evaluator,'_run_agent_sandbox',fake_actor)
     async def fake_evaluation(self, task, **kwargs):
+        assert await self._run_agent_sandbox(task,unchanged=True)==('actor patch',None,'actor trace')
+        import os
+        assert os.environ['CUDA_VISIBLE_DEVICES']==''
+        boundary=json.loads((episode/'actor_finished.json').read_text())
+        assert boundary['instance_id']=='fixture' and boundary['finished_ns']>=boundary['started_ns']
         assert ((agent_runner.setup_container_wheels, agent_runner.setup_baseline_commit) == original_setup) == (setup_slots is None)
         assert self.config.events_compaction_config.token_threshold == submission['compaction_tokens']
         assert self.config.events_compaction_config.event_retention_size == 5

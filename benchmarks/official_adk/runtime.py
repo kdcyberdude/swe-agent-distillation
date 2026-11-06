@@ -141,6 +141,34 @@ def server_objects(c):
     return server, adapters
 
 
+def stop_serving(server):
+    # The official stop method unlinks its log. Keep an open descriptor so
+    # shutdown messages are retained too.
+    path = Path(server.log_path)
+    source = path.open('rb') if path.is_file() else None
+    try:
+        server.stop()
+    finally:
+        if source is not None:
+            with source, (WORK / 'vllm_native.log').open('wb') as destination:
+                shutil.copyfileobj(source, destination)
+
+
+def wait_for_serving(server, allow_drain=False):
+    drained = False
+    while True:
+        if not drained:
+            if allow_drain and (WORK / 'drain-inference.json').exists():
+                stop_serving(server)
+                drained = True
+                (WORK / 'inference-drained.json').write_text(json.dumps(dict(
+                    monotonic=time.monotonic(),server_stopped=True)) + '\n')
+            elif server.process.poll() is not None:
+                raise RuntimeError('vLLM exited')
+        # Keep this PID namespace alive for independent CPU verifiers.
+        time.sleep(1)
+
+
 def serve(c):
     import hashlib
     if c.get('expected_gpu_count', 6) == 1:
@@ -183,16 +211,9 @@ def serve(c):
     try:
         server.start()
         (WORK / 'server-ready.json').write_text(json.dumps({'ready_at': time.time()}))
-        while True:
-            if server.process.poll() is not None:
-                raise RuntimeError('vLLM exited')
-            time.sleep(1)
+        wait_for_serving(server, c.get('allow_inference_drain',False))
     finally:
-        try:
-            if Path(server.log_path).is_file():
-                shutil.copyfile(server.log_path, WORK / 'vllm_native.log')
-        finally:
-            server.stop()
+        stop_serving(server)
 
 
 def tokenize_completion(model, messages, tools, kwargs):
@@ -347,6 +368,24 @@ def evaluate(c, instance, episode_key=None):
             token_threshold=c['compaction_tokens'], event_retention_size=c['compaction_retain_events']),
     )
     evaluator = Evaluator(config)
+    # The official actor returns before verification begins. Record that
+    # boundary without changing either its inputs or the verifier's behavior.
+    original_run_agent = evaluator._run_agent_sandbox
+    async def observed_run_agent(*args, **kwargs):
+        started_ns = time.monotonic_ns()
+        try:
+            return await original_run_agent(*args, **kwargs)
+        finally:
+            if c.get('allow_inference_drain'):
+                # Only this task child changes environment; serving and other
+                # actors retain their GPU visibility. Verification stays CPU-only.
+                os.environ['CUDA_VISIBLE_DEVICES'] = ''
+            marker = episode / 'actor_finished.json'
+            temporary = marker.with_suffix('.tmp')
+            temporary.write_text(json.dumps(dict(instance_id=instance,
+                started_ns=started_ns, finished_ns=time.monotonic_ns())) + '\n')
+            temporary.replace(marker)
+    evaluator._run_agent_sandbox = observed_run_agent
     task = next(t for t in load_tasks(config.tasks_path) if t.instance_id == instance)
     context = SwegemmaContext(docker_manager=evaluator.sandbox, container_id='',
         problem_statement=task.problem_statement, hints_text=task.hints_text or '', task=task, repo=task.repo,

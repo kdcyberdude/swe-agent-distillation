@@ -1,6 +1,6 @@
 """Finite original-QAT public-train evaluation on one UUID-leased RTX 5090."""
 import argparse
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from datetime import datetime, timezone
 import contextlib
 import hashlib
@@ -35,6 +35,15 @@ def order_tasks(tasks, history):
             times.setdefault(row['instance_id'],[]).append(elapsed)
     estimate={key:statistics.median(values) for key,values in times.items()}
     return sorted(tasks,key=lambda task:-estimate.get(task['instance_id'],0))
+
+
+def fill_actor_slots(pool, pending, remaining, capacity, evaluate, actor_finished):
+    """A verifier keeps its process, but releases its model admission slot."""
+    active=sum(not future.done() and not actor_finished(task) for future,task in pending.items())
+    while remaining and active<capacity:
+        task=remaining.pop(0)
+        pending[pool.submit(evaluate,task)]=task
+        active+=1
 
 
 def prepare():
@@ -75,9 +84,10 @@ def call(command,**kwargs):
 
 def retain_run(directory):
     target=RECORDS/directory.name;target.mkdir(parents=True,exist_ok=True)
-    for name in ['config.json','server_config.json','summary.json','progress.jsonl','episode_index.jsonl',
+    for name in ['config.json','server_config.json','launch.json','summary.json','progress.jsonl','episode_index.jsonl',
                  'server.log','vllm_native.log','fork_server.log','fork_ready.json','telemetry.jsonl',
-                 'serving_cpu_affinity.json','resource_stop.json','submission.zip']:
+                 'serving_cpu_affinity.json','resource_stop.json','submission.zip','inference_finished.json',
+                 'drain-inference.json','inference-drained.json','gpu_released.json','grading_resources.json','timing.json']:
         if (directory/name).is_file():shutil.copyfile(directory/name,target/name)
 
 def episode(directory,name,task):
@@ -106,7 +116,7 @@ def episode(directory,name,task):
     retained=retain_episode(ep)
     # Preserve additional isolation/worker receipts with the same episode.
     if retained:
-        for file in ['actor_isolation.json','actor_stderr.log']:
+        for file in ['actor_isolation.json','actor_stderr.log','actor_finished.json']:
             if (ep/file).exists():shutil.copyfile(ep/file,retained/file)
     row['retained_directory']=str(retained)
     return row
@@ -134,12 +144,15 @@ def monitor(name,directory,stopped,limited):
             with (directory/'telemetry.jsonl').open('a') as f:f.write(json.dumps(dict(at=time.time(),error=str(error)))+'\n')
         stopped.wait(3)
 
-def evaluate_model(size,capacity,image_id,cpus):
+def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,grading_resources=None,cancelled=None):
     sys.path.insert(0,str(HERE))
     from local_settings import DEFAULTS
     from agent_profiles import write_mini_submission
     model='gemma-4-'+size+'-it-qat-w4a16-ct'
     directory=BASE/model;directory.mkdir()
+    tasks=json.loads((BASE/'cohort.json').read_text())
+    worker_capacity=len(tasks) if OPTIONS.overlap_grading else capacity
+    memory_gib=memory_gib or OPTIONS.memory_gib
     source_submission=directory/'submission-source'
     config=DEFAULTS|dict(repository_root=str(ROOT),model=model,
         model_dir=str(OPTIONS.models_root/model),harness='adk',agent_profile='mini-swe',
@@ -149,10 +162,11 @@ def evaluate_model(size,capacity,image_id,cpus):
         adaptive_compaction=False,tensor_parallel=1,pipeline_parallel=1,data_parallel=1,
         observe_provider_calls=True,tool_call_parser='gemma4',reasoning_parser='gemma4',
         native_vllm_python='/usr/bin/python3',native_vllm_cli=True,
-        cpu_threads=len(cpus),memory_gib=OPTIONS.memory_gib,workspace_setup_slots=OPTIONS.setup_slots,actor_cpus=cpus[OPTIONS.server_cpus:],
+        cpu_threads=len(cpus),memory_gib=memory_gib,workspace_setup_slots=OPTIONS.setup_slots,actor_cpus=cpus[OPTIONS.server_cpus:],
         expected_gpu_count=1,isolate_actor=True,wheels_dir='/public-wheels',
         package_validation_names=['swegemma','adk-submission','adk-eval-core','google-adk','google-genai'],
-        concurrent_tasks=capacity,serving_image_id=image_id,
+        concurrent_tasks=capacity,overlap_grading=OPTIONS.overlap_grading,serving_image_id=image_id,
+        allow_inference_drain=release is not None,
         vllm_extra_args=['--language-model-only','--max-num-seqs',str(OPTIONS.max_num_seqs),'--max-num-batched-tokens',str(OPTIONS.max_num_batched_tokens),
                         '--enable-prefix-caching','--enable-prompt-tokens-details','--generation-config','vllm','--seed','42'])
     write_mini_submission(source_submission,config)
@@ -160,7 +174,7 @@ def evaluate_model(size,capacity,image_id,cpus):
     for p in ['tmp','cache']:(directory/p).mkdir()
     name='gemma-train-baseline-'+size+'-'+str(os.getpid())
     command=['docker','run','-d','--label','gemma_eval_campaign='+BASE.name,'--name',name,'--gpus','device='+UUID,'--network','none',
-        '--cpuset-cpus',','.join(map(str,cpus)),'--cpus',str(len(cpus)),'--memory',str(OPTIONS.memory_gib)+'g','--memory-swap',str(OPTIONS.memory_gib)+'g',
+        '--cpuset-cpus',','.join(map(str,cpus)),'--cpus',str(len(cpus)),'--memory',str(memory_gib)+'g','--memory-swap',str(memory_gib)+'g',
         '--shm-size','8g','-e','CUDA_VISIBLE_DEVICES=0','-e','OMP_NUM_THREADS='+str(OPTIONS.server_cpus),
         '-e','OPENBLAS_NUM_THREADS=1','-e','MKL_NUM_THREADS='+str(OPTIONS.server_cpus),
         '-e','GEMMA_SWE_DATA_DIR=/private-input/data','-e','GEMMA_SWE_WHEELS_DIR=/public-wheels','-e','PYTHONDONTWRITEBYTECODE=1',
@@ -173,13 +187,15 @@ def evaluate_model(size,capacity,image_id,cpus):
         '-v',str(ROOT/'data/wheels')+':/public-wheels:ro',
         '-v',config['model_dir']+':/model:ro','-v',str(source_submission)+':/submission-source:ro',
         '--entrypoint','/opt/adk/bin/python',image_id,'/reproduction/single_gpu_runtime.py','serve']
-    write(directory/'launch.json',dict(command=command,started_utc=datetime.now(timezone.utc).isoformat()))
+    write(directory/'launch.json',dict(command=command,started_utc=datetime.now(timezone.utc).isoformat(),
+        started_monotonic=time.monotonic()))
     parent=None;stopped=threading.Event();limited=threading.Event();thread=None
     rows=[];started=None
     try:
         print('START_SERVER',model,flush=True);call(command,timeout=30)
         ready_by=time.monotonic()+1200
         while not (directory/'server-ready.json').exists():
+            if cancelled and cancelled.is_set():raise RuntimeError('Campaign interrupted')
             if call(['docker','inspect','-f','{{.State.Running}}',name])!='true':
                 raise RuntimeError('Serving container exited before readiness')
             if time.monotonic()>ready_by:raise TimeoutError('Serving readiness budget exhausted')
@@ -189,18 +205,44 @@ def evaluate_model(size,capacity,image_id,cpus):
         write(directory/'serving_cpu_affinity.json',json.loads(report))
         parent_log=(directory/'fork_server.log').open('w')
         parent=subprocess.Popen(['docker','exec',name,'/opt/adk/bin/python','/reproduction/fork_worker.py',
-            'serve','--capacity',str(capacity),'--seconds',str(math.ceil(len(json.loads((BASE/'cohort.json').read_text()))/capacity)*TASK_SECONDS+600)],
+            'serve','--capacity',str(worker_capacity),'--seconds',str(math.ceil(len(tasks)/capacity)*TASK_SECONDS+600)],
             stdout=parent_log,stderr=subprocess.STDOUT)
         ready_by=time.monotonic()+90
         while not (directory/'fork_ready.json').exists():
+            if cancelled and cancelled.is_set():raise RuntimeError('Campaign interrupted')
             if parent.poll() is not None or time.monotonic()>ready_by:raise RuntimeError('ADK preload failed')
             time.sleep(.1)
         thread=threading.Thread(target=monitor,args=(name,directory,stopped,limited),daemon=True);thread.start()
         started=time.monotonic()
-        tasks=json.loads((BASE/'cohort.json').read_text())
+        write(directory/'timing.json',dict(started_monotonic=started))
+        release_requested=None
+        def release_gpu():
+            nonlocal release_requested
+            if release is None or release.is_set():return
+            if release_requested is None:
+                release_requested=time.monotonic()
+                write(directory/'drain-inference.json',dict(all_actor_slots_released=True,
+                    requested_monotonic=release_requested))
+            if not (directory/'inference-drained.json').exists():
+                if time.monotonic()-release_requested>60:raise TimeoutError('Inference drain timed out')
+                return
+            owners=call(['nvidia-smi','--query-compute-apps=gpu_uuid','--format=csv,noheader'])
+            if UUID in owners:
+                if time.monotonic()-release_requested>60:raise TimeoutError('CUDA owners remain after drain')
+                return
+            if grading_resources:
+                grade_cpus,grade_memory=grading_resources
+                call(['docker','update','--cpus',str(len(grade_cpus)),
+                    '--cpuset-cpus',','.join(map(str,grade_cpus)),
+                    '--memory',str(grade_memory)+'g','--memory-swap',str(grade_memory)+'g',name])
+                write(directory/'grading_resources.json',dict(cpus=grade_cpus,memory_gib=grade_memory))
+            stopped.set()
+            thread.join(timeout=10)
+            write(directory/'gpu_released.json',dict(monotonic=time.monotonic(),uuid=UUID,no_compute_owners=True))
+            release.set()
         # First two tasks validate isolated actor startup and a real model return.
         # They remain part of the same single-attempt cohort.
-        first=tasks[:2]
+        first=tasks[:min(2,capacity)]
         def record(row):
             rows.append(row)
             with (directory/'progress.jsonl').open('a') as f:f.write(json.dumps(row,default=str)+'\n')
@@ -216,7 +258,7 @@ def evaluate_model(size,capacity,image_id,cpus):
             write(directory/'summary.json',summary)
             retain_run(directory)
             print(json.dumps({k:row.get(k) for k in ['task_number','instance_id','status','verification','elapsed_seconds']}),flush=True)
-        with ThreadPoolExecutor(max_workers=capacity) as pool:
+        with ThreadPoolExecutor(max_workers=worker_capacity) as pool:
             futures=[]
             try:
                 futures=[pool.submit(episode,directory,name,t) for t in first]
@@ -233,15 +275,36 @@ def evaluate_model(size,capacity,image_id,cpus):
                                 except json.JSONDecodeError:continue
                                 returned |= r.get('type')=='finish' and bool(r.get('usage'))
                     return isolated and returned
-                while not ready() and not all(f.done() for f in futures):time.sleep(1)
+                while not ready() and not all(f.done() for f in futures):
+                    if cancelled and cancelled.is_set():raise RuntimeError('Campaign interrupted')
+                    time.sleep(1)
                 if not ready():
                     for f in as_completed(futures):record(f.result())
                     raise RuntimeError('Initial real model/isolated-actor check failed; remaining tasks withheld')
                 print('FULL_COHORT',model,'concurrency',capacity,flush=True)
-                futures.extend(pool.submit(episode,directory,name,t) for t in tasks[2:])
-                for future in as_completed(futures):
-                    record(future.result())
+                pending=dict(zip(futures,first));remaining=list(tasks[len(first):])
+                def actor_finished(task):
+                    return OPTIONS.overlap_grading and (directory/'episodes'/task['instance_id']/'actor_finished.json').exists()
+                while pending or remaining:
+                    if cancelled and cancelled.is_set():raise RuntimeError('Campaign interrupted')
+                    fill_actor_slots(pool,pending,remaining,capacity,
+                        lambda task:episode(directory,name,task),actor_finished)
+                    futures=list(pending)
+                    if not remaining and not (directory/'inference_finished.json').exists() and all(
+                            future.done() or actor_finished(task) for future,task in pending.items()):
+                        write(directory/'inference_finished.json',dict(
+                            elapsed_seconds=time.monotonic()-started,
+                            monotonic=time.monotonic(),all_actor_slots_released=True))
+                    if (directory/'inference_finished.json').exists():release_gpu()
+                    finished,_=wait(pending,timeout=.25,return_when=FIRST_COMPLETED)
+                    for future in finished:
+                        pending.pop(future)
+                        record(future.result())
                     if limited.is_set():raise RuntimeError('Scratch safety stop')
+                if not (directory/'inference_finished.json').exists():
+                    write(directory/'inference_finished.json',dict(elapsed_seconds=json.loads(
+                        (directory/'summary.json').read_text())['elapsed_seconds'],
+                        monotonic=time.monotonic(),all_actor_slots_released=True))
             except BaseException:
                 for future in futures:future.cancel()
                 if (directory/'fork_ready.json').exists():
@@ -263,6 +326,8 @@ def evaluate_model(size,capacity,image_id,cpus):
         with (directory/'server.log').open('w') as log:
             subprocess.run(['docker','logs',name],stdout=log,stderr=subprocess.STDOUT,timeout=30)
         subprocess.run(['docker','rm',name],capture_output=True,timeout=30)
+        if started is not None:
+            write(directory/'timing.json',dict(started_monotonic=started,finished_monotonic=time.monotonic()))
         retain_run(directory)
     return json.loads((directory/'summary.json').read_text())
 
@@ -275,15 +340,16 @@ def main():
     parser.add_argument('--records-root',type=Path)
     parser.add_argument('--gpu-uuid',required=True)
     parser.add_argument('--models',nargs='+',choices=['e2b','e4b'],default=['e2b','e4b'])
-    parser.add_argument('--e2b-concurrency',type=int,default=32)
-    parser.add_argument('--e4b-concurrency',type=int,default=12)
+    parser.add_argument('--e2b-concurrency',type=int,default=128)
+    parser.add_argument('--e4b-concurrency',type=int,default=48)
     parser.add_argument('--task-minutes',type=float,default=180)
     parser.add_argument('--history',type=Path,nargs='*',default=[])
     parser.add_argument('--cpu-count',type=int,default=24)
     parser.add_argument('--server-cpus',type=int,default=8)
     parser.add_argument('--memory-gib',type=int,default=128)
     parser.add_argument('--setup-slots',type=int,default=4)
-    parser.add_argument('--max-num-seqs',type=int,default=64)
+    parser.add_argument('--overlap-grading',action=argparse.BooleanOptionalAction,default=True)
+    parser.add_argument('--max-num-seqs',type=int,default=128)
     parser.add_argument('--max-num-batched-tokens',type=int,default=8192)
     parser.add_argument('--image',default=IMAGE)
     OPTIONS=parser.parse_args()
@@ -305,6 +371,12 @@ def main():
         parser.error('Select an allowed RTX 5090 by exact UUID')
     cpus=sorted(os.sched_getaffinity(0))[:OPTIONS.cpu_count]
     if len(cpus)!=OPTIONS.cpu_count:parser.error('Requested CPU affinity is unavailable')
+    pipeline=OPTIONS.overlap_grading and len(OPTIONS.models)>1
+    if pipeline and (len(cpus)<=OPTIONS.server_cpus+4 or OPTIONS.memory_gib<8):
+        parser.error('Model handoff requires four reserved grading CPUs and at least8GiB RAM')
+    active_cpus=cpus[:-4] if pipeline else cpus
+    active_memory=OPTIONS.memory_gib*3//4 if pipeline else OPTIONS.memory_gib
+    campaign_started=time.monotonic()
     prepare()
     sys.path.insert(0,str(ROOT/'benchmarks/training_perf'))
     spec=importlib.util.spec_from_file_location('uuid_lease_launcher',ROOT/'benchmarks/training_perf/run.py')
@@ -316,7 +388,8 @@ def main():
     image_id=call(['docker','image','inspect','-f','{{.Id}}',IMAGE])
     def interrupted(signum,frame):raise KeyboardInterrupt
     signal.signal(signal.SIGTERM,interrupted)
-    summaries=[]
+    summaries=[];model_futures=[];cancelled=threading.Event()
+    model_pool=ThreadPoolExecutor(max_workers=len(OPTIONS.models))
     try:
         with launcher.gpu_leases(lab,[UUID]) as leases:
             assert not json.loads((lab/'state.json').read_text()).get('active_lab_jobs'),'Active lab owner'
@@ -324,20 +397,49 @@ def main():
             admission=dict(uuid=UUID,leases=leases,image=IMAGE,image_id=image_id,cpu_affinity=cpus,
                 host_memory_cap_GiB=OPTIONS.memory_gib,model_order=OPTIONS.models,
                 concurrency={'e2b':OPTIONS.e2b_concurrency,'e4b':OPTIONS.e4b_concurrency},
+                pipeline_grading=pipeline,active_model_cpus=active_cpus,active_model_memory_gib=active_memory,
                 source_sha256={str(p.relative_to(SOURCE)):hashlib.sha256(p.read_bytes()).hexdigest()
                                for p in SOURCE.rglob('*') if p.is_file()},
                 gpu_before=call(['nvidia-smi','--id='+UUID,'--query-gpu=name,memory.total,power.limit','--format=csv']),
                 started_utc=datetime.now(timezone.utc).isoformat())
             write(BASE/'admission.json',admission);write(RECORDS/'admission.json',admission)
-            for size in OPTIONS.models:
-                capacity=OPTIONS.e2b_concurrency if size=='e2b' else OPTIONS.e4b_concurrency
-                summaries.append(evaluate_model(size,capacity,image_id,cpus))
-            write(BASE/'completion.json',dict(complete=True,summaries=summaries))
+            try:
+                for index,size in enumerate(OPTIONS.models):
+                    assert UUID not in call(['nvidia-smi','--query-compute-apps=gpu_uuid','--format=csv,noheader']),'GPU still owned'
+                    capacity=OPTIONS.e2b_concurrency if size=='e2b' else OPTIONS.e4b_concurrency
+                    release=threading.Event() if OPTIONS.overlap_grading else None
+                    grading=(cpus[-4:],OPTIONS.memory_gib-active_memory) if pipeline and index<len(OPTIONS.models)-1 else None
+                    future=model_pool.submit(evaluate_model,size,capacity,image_id,active_cpus,
+                        memory_gib=active_memory,release=release,grading_resources=grading,cancelled=cancelled)
+                    model_futures.append(future)
+                    while not future.done():
+                        if release is not None:
+                            if release.wait(.25):break
+                        else:time.sleep(.25)
+                    if future.done():future.result()
+                if UUID in call(['nvidia-smi','--query-compute-apps=gpu_uuid','--format=csv,noheader']):
+                    raise RuntimeError('CUDA owner remains before GPU lease release')
+                write(BASE/'gpu_campaign_finished.json',dict(monotonic=time.monotonic(),
+                    no_compute_owners=UUID not in call(['nvidia-smi','--query-compute-apps=gpu_uuid','--format=csv,noheader'])))
+            except BaseException:
+                cancelled.set()
+                for future in model_futures:
+                    with contextlib.suppress(BaseException):future.result()
+                raise
+        # Remaining CPU grades do not hold the GPU lease once all servers drain.
+        queue=subprocess.run([sys.executable,str(ROOT/'benchmarks/training_perf/gpu_queue.py'),'status'],capture_output=True,text=True)
+        write(BASE/'queue_at_gpu_release.json',dict(returncode=queue.returncode,stdout=queue.stdout,stderr=queue.stderr))
+        summaries=[future.result() for future in model_futures]
+        write(BASE/'completion.json',dict(complete=True,summaries=summaries,
+            wall_seconds=time.monotonic()-campaign_started))
     except BaseException as error:
+        cancelled.set()
         write(BASE/'completion.json',dict(complete=False,error=repr(error),summaries=summaries))
         raise
     finally:
-        if (BASE/'completion.json').exists():shutil.copyfile(BASE/'completion.json',RECORDS/'completion.json')
+        model_pool.shutdown(wait=True,cancel_futures=True)
+        for name in ['completion.json','gpu_campaign_finished.json','queue_at_gpu_release.json']:
+            if (BASE/name).exists():shutil.copyfile(BASE/name,RECORDS/name)
         result=subprocess.run([sys.executable,str(ROOT/'benchmarks/training_perf/gpu_queue.py'),'status'],capture_output=True,text=True)
         (BASE/'queue_at_completion.json').write_text(result.stdout)
     print('CAMPAIGN_COMPLETE',flush=True)

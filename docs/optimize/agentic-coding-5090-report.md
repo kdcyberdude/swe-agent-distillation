@@ -1,5 +1,7 @@
 # Single RTX 5090 agentic-coding optimization
 
+This is the receipt for the original four-configuration pass. Its retained reference was 32/12 actors. The later user-directed throughput defaults and verified GPU/CPU handoff are described in [the follow-up report](agentic-coding-5090-pipeline.md); the original batching control is preserved in `single_gpu_reference_tuning.json`. Statements about retained defaults below refer to the original pass.
+
 The fastest measured configuration completed the two full public-train cohorts in **19.16 minutes after serving readiness**, versus **25.21 minutes** for the frozen reference (24.0% less time, 1.32× throughput). It was **not promoted**: E4B had seven ungraded attempts versus two. The reusable configuration remains 32 E2B agents, 12 E4B agents, 64 maximum sequences and an 8,192-token scheduler budget.
 
 These are local public-train measurements, not certified private competition accuracy. All 129 canonical tasks were attempted once per model in every complete comparison, with original checkpoints, no adapters and no fine-tuning.

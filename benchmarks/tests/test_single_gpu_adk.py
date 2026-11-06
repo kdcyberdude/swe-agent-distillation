@@ -1,9 +1,11 @@
 import json
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
+import threading
 
 import pytest
 
-from benchmarks.official_adk.single_gpu import order_tasks
+from benchmarks.official_adk.single_gpu import order_tasks,fill_actor_slots
 from benchmarks.official_adk.single_gpu_readout import readout,weighted_samples
 from benchmarks.training_perf.inference_adk_flops import coefficients,request_flops
 
@@ -23,6 +25,35 @@ def test_runtime_estimates_use_medians_and_ignore_invalid_times():
     history=[dict(instance_id='a',elapsed_seconds=x) for x in [2,2,1000]]
     history += [dict(instance_id='b',elapsed_seconds=x) for x in [5,float('nan'),-1]]
     assert order_tasks(tasks,history)==list(reversed(tasks))
+
+
+def test_next_actor_starts_while_previous_patch_is_still_grading():
+    actor_started=threading.Event();finish_actor=threading.Event()
+    actor_done=threading.Event();finish_grade=threading.Event();next_started=threading.Event()
+    def evaluate(task):
+        if task=='first':
+            actor_started.set()
+            assert finish_actor.wait(5)
+            actor_done.set()
+            assert finish_grade.wait(5)
+        else:next_started.set()
+        return task
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        pending={};remaining=['first','second']
+        try:
+            finished=lambda task:task=='first' and actor_done.is_set()
+            fill_actor_slots(pool,pending,remaining,1,evaluate,finished)
+            assert actor_started.wait(2)
+            fill_actor_slots(pool,pending,remaining,1,evaluate,finished)
+            assert remaining==['second'] and not next_started.is_set()
+            finish_actor.set();assert actor_done.wait(2)
+            assert not next(iter(pending)).done()
+            fill_actor_slots(pool,pending,remaining,1,evaluate,finished)
+            assert next_started.wait(2)
+            assert not remaining and not next(iter(pending)).done()
+        finally:
+            finish_actor.set();finish_grade.set()
+        assert {future.result() for future in pending}=={'first','second'}
 
 
 def test_power_average_uses_elapsed_time_and_rejects_backward_clocks():
@@ -90,3 +121,23 @@ def test_unmatched_aggregate_counters_do_not_invent_mfu(closed_run):
     result=readout(run,model,Path(__file__).resolve().parents[2])
     assert result['cache_accounting']=='unavailable'
     assert result['useful_matrix_mfu_lower_percent'] is None
+
+
+def test_inference_and_grading_intervals_remain_separate(closed_run):
+    run,model,_=closed_run
+    path=run/model/'inference_finished.json'
+    path.write_text(json.dumps(dict(elapsed_seconds=6)))
+    result=readout(run,model,Path(__file__).resolve().parents[2])
+    assert result['inference_elapsed_seconds']==6
+    assert result['grading_tail_seconds']==4
+    # This fixture has aggregate-only cache evidence; never invent exact MFU.
+    assert result['inference_useful_matrix_mfu_percent'] is None
+    calls=run/model/'episodes/fastapi_5077/provider_calls.jsonl'
+    rows=[json.loads(line) for line in calls.read_text().splitlines()]
+    rows[-1]['usage']['prompt_tokens_details']={'cached_tokens':3}
+    calls.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    exact=readout(run,model,Path(__file__).resolve().parents[2])
+    assert exact['inference_useful_matrix_mfu_percent']==pytest.approx(
+        exact['useful_matrix_mfu_percent']*10/6)
+    path.write_text(json.dumps(dict(elapsed_seconds=11)))
+    with pytest.raises(ValueError,match='Inference phase'):readout(run,model,Path(__file__).resolve().parents[2])
