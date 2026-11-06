@@ -8,6 +8,7 @@ Tools for small/large Gemma SFT, complete-cycle GRPO experiments, and measuremen
 | --- | --- |
 | `prepare.py`, `prepare_varying.py` | Freeze admitted external SFT fixtures with exact tokenizer and target-mask checks |
 | `sft.py` | Small/large SFT runs, profiling, and optional adapter/quality readouts |
+| `e4b_distill.py` | Bounded original-CT E4B rank32 PEFT pilot on admitted ADK action windows; see [data preparation](../sft_data/README.md#e4b-adk-distillation) and [measured limitations](../../docs/optimize/e4b-distillation-research.md) |
 | `small_sft_run.py`, `small_sft_*attention*.py`, `small_sft_mlp_replay.py`, `small_sft_rmsnorm.py` | Resident E2B natural-32K SFT; opt-in optimized/global-cache7 recipe sustains41.45% useful MFU, with every minute above40%; see [usage and qualification](small_sft_README.md) |
 | `small_sft_readout.py` | Validate closed small-SFT600 evidence, common-window counters/energy, and matched held-out checkpoint provenance |
 | `small_sft_mixed_run.py`, `small_sft_mixed_readout.py` | Opt-in E2B FP16 frozen MLP/BF16 state: sustains 50.64% BF16-reference MFU with every minute above 50%, versus 38.90% precision-normalized efficiency; see [arithmetic, quality and whole-job evidence](small_sft_README.md) |

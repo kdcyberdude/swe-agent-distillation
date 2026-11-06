@@ -41,6 +41,37 @@ Use the [training-performance entrypoints](../training_perf/README.md) for SFT. 
 
 Freeze checkpoint, prompt, harness, decoding, and sampling policy before the protected 129-task evaluation. Repeated selection against those outcomes turns the holdout into development data even without gradient exposure. Report strict grader results separately from environment-exclusion results.
 
+## E4B ADK distillation
+
+`build_adk_distillation.py` prepares a separate, pinned NVIDIA mini-SWE-agent corpus from **Qwen3.8-Flash-Next, xhigh**. `e4b_distillation_source.json` fixes the revision and both shard hashes. The builder requires published successful Python trajectories, permissive repository licenses, unambiguous single Bash actions and an exact terminal submission marker. It excludes all protected repositories, deduplicates source tasks and splits by repository. Reference/model-patch metadata is projected out of the Parquet reader. Publisher success labels are not locally replayed verification.
+
+`adk_distillation.py` maps Bash actions to `run_command`, `/testbed` paths to `/workspace`, and the terminal marker to `submit_patch`. Historical observations remain teacher conditioning, not invented ADK responses. Unsupported protocols are rejected. Teacher reasoning fields are omitted. This teaches action behavior; it does not teach the other native file tools merely because their schemas are available.
+
+`prepare_adk_windows.py` uses the exact E4B tokenizer and task-free declarations of the six official tools. It keeps complete prefixes, rejects windows over 32,768 combined tokens, caps targets at 8,192 tokens and records exact masks/hashes. It never drops history to manufacture a fitting example. These complete-prefix windows do not reproduce the host compactor's summaries.
+
+The `adk-native-prefix-v2` serialization uses the actual inference generation prefix. After a tool result, it supervises an empty thought-channel closure before the action rather than inserting teacher reasoning. The trainer rejects earlier serialization. This mode is opt-in in the shared window helper; the older corpus workflow keeps its existing behavior.
+
+Example preparation, with new artifact directories and the benchmark Python environment:
+
+```sh
+uv run --no-project --python /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python \
+  --with pyarrow==22.0.0 --with huggingface-hub==1.33.0 \
+  python benchmarks/sft_data/build_adk_distillation.py \
+  --repository-root /home/kd/Desktop/proj/gemma_swe \
+  --system-prompt benchmarks/official_adk/profiles/e4b-skills/validated-workflow/prompts/system.md \
+  --cache /alex/gemma_swe_artifacts/NEW/hf-cache \
+  --output /alex/gemma_swe_artifacts/NEW/corpus
+uv run --no-project --python /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python \
+  python benchmarks/sft_data/prepare_adk_windows.py \
+  --repository-root /home/kd/Desktop/proj/gemma_swe \
+  --corpus /alex/gemma_swe_artifacts/NEW/corpus \
+  --tokenizer /alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct \
+  --tools /alex/gemma_swe_artifacts/e4b_distillation_20261106/adk-tools.json \
+  --output /alex/gemma_swe_artifacts/NEW/windows
+```
+
+The repository root supplied to preparation must contain the canonical index and local task file. Tool declarations must come from a generic official-tool fixture, not a protected task request. Run the existing lexical similarity audit as an additional holdout screen. Use [`e4b_distill.py`](../training_perf/e4b_distill.py) only through the UUID-leased launcher; it dequantizes the exact CT checkpoint to a frozen BF16 training base and exports a standard rank32 PEFT adapter. The original CT model remains the serving base. The [research and measured pilot report](../../docs/optimize/e4b-distillation-research.md) distinguishes short training, long-context fit, serving compatibility and task accuracy.
+
 ```sh
 uv run --no-project --python benchmarks/.venv/bin/python --with pytest python -m pytest benchmarks/sft_data
 ```
