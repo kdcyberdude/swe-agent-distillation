@@ -13,6 +13,7 @@ To replay the complete 129-task cohort from this managed checkout, choose a new 
   --python /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python python \
   benchmarks/official_adk/single_gpu.py \
   --repository-root /home/kd/Desktop/proj/gemma_swe \
+  --records-root /home/kd/.codex/worktrees/agentic-inference-speed/gemma_swe/benchmarks/inference_records \
   --output /alex/gemma_swe_artifacts/e4b_workflow_replay_NEW \
   --gpu-uuid GPU-1738707b-dfa6-96df-839a-a291d4272011 --models e4b \
   --task-minutes 180 \

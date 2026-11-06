@@ -81,5 +81,16 @@ configuration test; it cannot identify the separate contribution of sampling.
 Actual E4B provider requests record temperature 1.0 and 8K output / 4K thinking;
 ADK request records contain top-k 64 and an earlier HTTP-body probe verifies its
 forwarding. The provider telemetry's fixed parameter allowlist omits top-k.
-The strongest repeated candidate will be frozen before held-out model feedback;
-no held-out improvement has been established yet.
+The workflow was frozen before held-out model feedback. It resolves 2/37
+qualified held-out tasks in both fresh samples, versus 1/37 twice for the original
+submission (5.41% versus 2.70%, +2.70 percentage points). The predeclared paired
+rule accepts this modest gain. The sixth, tool-only configuration has one valid
+6/61 sample; its repeat was interrupted by its controller with one grade
+unavailable and was not eligible for promotion. All original evidence remains.
+
+The accepted source and evaluated archive are linked from the
+[profile README](../../benchmarks/official_adk/profiles/e4b-skills/README.md).
+The [final report](e4b-category-skills-report.md) covers all 129 tasks through the
+frozen 84/45 partitions, both kinds of regression accounting, and observed speed,
+power and MFU. The source uses original weights, 32K combined context and the
+180-minute agent limit; no category-skill accuracy gain is claimed.

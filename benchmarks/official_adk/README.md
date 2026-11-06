@@ -251,7 +251,14 @@ contents. Category tables and paired task regressions accompany each result.
 The local scoring environment requires qualification separately from the agent.
 See [the skill experiment](../../docs/optimize/e4b-category-skills.md) and
 [dependency-control results](../../docs/optimize/e4b-grading-environment.md).
-These files describe measured local limits; the seed skills are not an
-accuracy-qualified improvement until the agent comparisons and confirmation run.
+The completed comparison accepts a
+[workflow profile](profiles/e4b-skills/README.md): two fresh held-out samples
+resolve 2/37 qualified tasks each, versus 1/37 each for the original submission.
+The five-skill variants do not beat that workflow. The complete tested source and
+evaluated ZIP are linked from the profile README; use its explicit
+`--submission-dir` with `--models e4b`. The seed returned by `prepare --variant
+skills` remains experimental. See the
+[final measurements](../../docs/optimize/e4b-category-skills-report.md) for the
+small-sample limits, all-task coverage and performance tradeoffs.
 
 `measure_single_gpu.py` runs both models with only the knobs in `single_gpu_tuning.json`, compares exact prompt/generation settings with a frozen baseline, and checks completed cases, quality and context limits. It has a 2,400-second experiment bound and cleans only its own labeled containers. Tuning samples and baseline accuracy remain separate runs.
