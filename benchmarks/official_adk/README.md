@@ -112,6 +112,8 @@ The local `Qwen3.8-27B-FP8` ADK registry sends `xhigh` through the final HTTP re
 
 The approved local **24,576-token** trigger remains an experimental default and has not been benchmarked for task quality. For submission-representative context handling, use **`--competition-settings`**: 32,768 context, 14,336 trigger, interval 15, overlap 2, retention 5, and no custom output-budget guard. Conflicting host overrides and models outside the four permitted Gemma 4 QAT variants are rejected. These settings do not imply identical hardware or private evaluation scheduling.
 
+The single-GPU runner now also defaults to local24,576-token compaction (75% of32,768) with the remaining-context output guard. `--competition-settings` explicitly restores the public14,336 trigger. `skill_accuracy.py evaluate` and the fixed-control `measure_single_gpu.py` select that mode explicitly so matched competition campaigns retain their host contract. Frozen running sources and previous results keep their recorded settings. The native trigger observes the last reported prompt count; an oversized new observation can still exceed the context before the next call, so this default is not an overflow-recovery guarantee.
+
 For local adaptive experiments, use `--no-competition-settings --adaptive-compaction
 --compaction-tokens 24000 --context-length 32768`. The monitor checks actual summary
 input/output tokens and natural completion, then lowers the trigger by1,000 after
@@ -124,7 +126,7 @@ and threshold changes; missing summary coverage is not a successful stability
 test. The QAT performance runner starts directly at12 concurrent requests perGPU
 for the10-minute ADK window; it performs no separate batch-size sweep.
 
-With **`--no-competition-settings`**, local ADK requests, including summary calls, are tokenized by vLLM with their messages, tools and chat-template options. The runner limits requested output to the smaller of its configured allowance (16,384 when absent) and the remaining context minus 256 tokens. It records decisions in `llm_requests.jsonl` and refuses a request leaving fewer than 512 output tokens. This local guard does not add a custom summarizer or guarantee recovery from every oversized history.
+With **`--no-competition-settings`**, local ADK requests, including summary calls, are tokenized by vLLM with their messages, tools and chat-template options. The runner limits output to the smaller of an explicit allowance and the remaining shared context. An absent allowance permits the entire remainder; no fixed output reservation or extra headroom is subtracted. It records decisions in `llm_requests.jsonl` and refuses a prompt leaving no output tokens. The official compactor runs automatically at its configured trigger; this guard does not replace it or guarantee recovery from a single oversized observation.
 
 ADK context caching retains `min_tokens=2048`, `ttl_seconds=1800`, `cache_intervals=10`. ADK compaction uses the official implementation and default prompt unchanged. The trigger is configurable in this local host wrapper; a competition submission cannot set these host `App` settings through agent YAML. The higher trigger and per-request output guard are local overrides of the reference configuration.
 
@@ -164,3 +166,101 @@ UV_CACHE_DIR=/tmp/gemma-swe-official-adk-test-cache \
 ```
 
 The runtime integration tests run when the actual organizer ADK/compiler/evaluator packages are installed; otherwise they skip. They construct official agents, server commands and evaluator configs with fixture model responses, without GPU inference. These checks do not validate the Docker build, GPU serving, hidden-task scoring or compaction quality.
+
+## Finite evaluation on one RTX 5090
+
+`single_gpu.py` runs the full published cohort once per selected original E2B/E4B QAT checkpoint. It takes an exclusive UUID lease, checks live compute owners and lab registration, and runs each model with continuous batching and isolated ADK task processes. The throughput defaults are 128 E2B / 48 E4B actors, 128 maximum sequences and 8,192 scheduler tokens. One model occupies the GPU at a time; CPU grading can overlap model loading. Runtime sources, the task-file hash, canonical IDs, actual submissions, model calls, patches and grading receipts are retained.
+
+These throughput defaults follow the request to maximize useful GPU work. They are **not an accuracy-qualified winner** from the original four-configuration pass: the fresh handoff sample resolved 6/129 E2B and 7/129 E4B tasks, with 102/120 graded, and failed the original E4B raw-resolution/ungraded gates. The local scorer also fails 55 supplied-reference controls. Sampling and batching change trajectories, so no quality-preservation claim is made. See [measurements and limitations](../../docs/optimize/agentic-coding-5090-pipeline.md). `single_gpu_reference_tuning.json` preserves the original 32/12, seq64 batching control. For the original admission behavior, also pass `--no-overlap-grading`.
+
+```sh
+uv run --no-project --python benchmarks/.venv/bin/python python \
+  benchmarks/official_adk/single_gpu.py \
+  --repository-root /absolute/path/to/gemma_swe \
+  --output /alex/gemma_swe_artifacts/unique-evaluation-name \
+  --gpu-uuid GPU-YOUR-ALLOWED-5090-UUID --models e2b e4b \
+  --task-minutes 180
+```
+
+The served context is 32,768 combined input/output tokens. The declarative Mini-SWE ADK profile, organizer compactor, generation defaults, 100 tool calls and 500 model turns remain fixed. The requested 180 minutes measures agent time; a separate 210-minute safety limit includes setup and verification. No adapter is loaded. This uses the pinned organizer evaluation core and the prebuilt native vLLM 0.30.0 split image; it is a local public-train evaluation with different hardware/runtime from private scoring.
+
+The runner disables the Docker network, keeps task/reference inputs and verifier packages private, and runs model shell commands under per-task UIDs. Immutable snapshots and offline wheels are shared read-only; workspaces remain private. Serving and actor CPU affinity are separate. Defaults bound the container to 24 CPU cores and 128 GiB RAM, with four concurrent workspace setups and a 64 GiB scratch margin.
+
+`--e2b-concurrency`, `--e4b-concurrency`, `--max-num-seqs`, `--max-num-batched-tokens` and `--setup-slots` control batching and admission. `--history PREVIOUS/progress.jsonl` orders the same complete cohort by median observed task runtime, longest first; it ignores outcomes and preserves canonical numbers. These are performance controls, and a change needs a measured full-cohort comparison before promotion.
+
+By default, `--overlap-grading` admits a waiting task when an official actor finishes generating its patch, even if that patch is still being verified. Concurrency limits active actors; completed actors keep their independent verifier processes. The complete cohort bounds the total number of processes, and the existing container CPU/RAM and workspace setup limits still apply. `--no-overlap-grading` reproduces admission that holds each slot through verification. Atomic `actor_finished.json` receipts record the official actor return boundary without changing its output or verification. `inference_finished.json` marks release of every actor slot. The readout reports inference elapsed time and the remaining grading tail alongside the original complete-evaluation MFU and throughput.
+
+With both models in one invocation, the runner stops a finished model's vLLM process after every actor has returned, verifies that CUDA owners are gone, and starts loading the next model while the earlier CPU verifiers finish. The serving container stays alive for those verifiers. Under the default 24-CPU/128-GiB campaign limit, active model work gets 20 CPUs/96 GiB; earlier-model grading gets four separate CPUs/32 GiB while the next model runs. The last model keeps its CPU/RAM cap until grading ends. Remaining CPU grades do not hold the GPU lease after all model servers drain. `gpu_released.json`, `grading_resources.json`, `timing.json` and the campaign completion receipt preserve this handoff. A single-model invocation also releases the GPU early. Model windows can overlap in CPU grading: use campaign `wall_seconds` for total elapsed time instead of summing model durations. Cold startup is included in that campaign clock. GPU telemetry ends at model release, so sampled power describes that serving window rather than the remaining CPU-only interval.
+
+`single_gpu_readout.py` validates a closed cohort and reports wall time, resolved tasks, context rejections, native token counts, cache-aware useful matrix MFU and observed power. It rejects incomplete or inconsistent evidence. If per-request cache details are missing, complete aggregate native counters provide conservative attention-work bounds; missing details are never interpreted as zero cache hits. GPU busy and power are separate diagnostics. A short finite cohort does not establish a sustained 600-second MFU milestone.
+
+## E4B category-skill experiments
+
+`skill_accuracy.py` materializes declarative E4B submissions and measures them with
+the same official runner. The frozen `skill_eval/` split contains 84 development
+and 45 held-out tasks, selected from public titles/repositories without reading
+answers or prior outcomes. Canonical numbers stay unchanged. These are public
+training tasks with previous aggregate measurements, not a new hidden benchmark.
+
+Preparation does not start inference:
+
+```sh
+uv run --no-project benchmarks/official_adk/skill_accuracy.py prepare \
+  --variant skills --output /alex/gemma_swe_artifacts/NEW-UNUSED-submission
+```
+
+The seed has five native ADK skills: API schema/validation, API lifecycle,
+terminal rendering, HTTP clients and repository automation/docs. ADK exposes
+their metadata; E4B chooses and calls `load_skill`. Only the requested skill's
+instructions enter its context. The workflow/skills variants also select the
+host's existing `read_file`, `edit_file`, `write_file` and `get_status` tools;
+their implementations remain unchanged. `reference` reproduces the Mini-SWE
+prompt with 16K output allowance, `compact` changes only that allowance to 8K,
+and `workflow` tests the shared instructions/file tools without category skills.
+All retain the 32K combined context, 4K thinking allowance, 180-minute agent cap,
+100 tool calls and 500 turns. No adapter or fine-tuning is used.
+
+`single_gpu.py --submission-dir PATH --models e4b` snapshots a custom declarative
+submission before starting. `--task-selection JSON` filters by canonical numbers;
+omitting it still evaluates all 129 tasks. Every selected task remains in the raw
+accuracy denominator, including errors and ungraded attempts. An explicit
+`--records-root` controls both campaign receipts and retained episode evidence,
+even when `--repository-root` points to another checkout's data/lab state.
+
+The evaluation CLI is bounded and retains the original runner's cleanup:
+
+```sh
+uv run --no-project --python /path/to/existing/runner/python python \
+  benchmarks/official_adk/skill_accuracy.py evaluate \
+  --run /alex/gemma_swe_artifacts/NEW-UNUSED-run \
+  --submission /alex/gemma_swe_artifacts/NEW-UNUSED-submission \
+  --split benchmarks/official_adk/skill_eval/split.json --partition development \
+  --repository /path/to/data-and-lab-checkout --gpu-uuid GPU-ALLOWED-5090-UUID \
+  --image IMMUTABLE-QUALIFIED-IMAGE-ID \
+  --scoring-mask /path/to/frozen/scoring-mask.json \
+  --output /alex/gemma_swe_artifacts/NEW-UNUSED-metrics.json
+```
+
+`--partition holdout` measures only the held-out tasks; `all` measures the complete
+cohort. The readout rejects a cohort differing from the frozen requested partition.
+It reports raw resolution and, when a scoring mask is supplied, a separate
+regression-test resolution rate on tasks where reference code passes and
+unchanged code fails. The mask is evaluator-side metadata, never agent context;
+the underlying competition verifier and all-task raw score are unchanged.
+Skills must not learn from held-out trajectories or private reference/verifier
+contents. Category tables and paired task regressions accompany each result.
+
+The local scoring environment requires qualification separately from the agent.
+See [the skill experiment](../../docs/optimize/e4b-category-skills.md) and
+[dependency-control results](../../docs/optimize/e4b-grading-environment.md).
+The completed comparison accepts a
+[workflow profile](profiles/e4b-skills/README.md): two fresh held-out samples
+resolve 2/37 qualified tasks each, versus 1/37 each for the original submission.
+The five-skill variants do not beat that workflow. The complete tested source and
+evaluated ZIP are linked from the profile README; use its explicit
+`--submission-dir` with `--models e4b`. The seed returned by `prepare --variant
+skills` remains experimental. See the
+[final measurements](../../docs/optimize/e4b-category-skills-report.md) for the
+small-sample limits, all-task coverage and performance tradeoffs.
+
+`measure_single_gpu.py` runs both models with only the knobs in `single_gpu_tuning.json`, compares exact prompt/generation settings with a frozen baseline, and checks completed cases, quality and context limits. It has a 2,400-second experiment bound and cleans only its own labeled containers. Tuning samples and baseline accuracy remain separate runs.

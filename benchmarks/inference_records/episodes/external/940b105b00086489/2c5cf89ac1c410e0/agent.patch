@@ -1,0 +1,228 @@
+diff --git a/rich/cells.py b/rich/cells.py
+index a8546227..52418091 100644
+--- a/rich/cells.py
++++ b/rich/cells.py
+@@ -1,10 +1,35 @@
++import unicodedata
+ from __future__ import annotations
+ 
+ from functools import lru_cache
+-from typing import Callable
++from typing import Callable, List
+ 
+ from ._cell_widths import CELL_WIDTHS
+ 
++# --- Grapheme Cluster Handling ---
++
++def get_grapheme_clusters(text: str) -> List[str]:
++    """
++    Splits a string into a list of grapheme clusters (single visual glyph units).
++    This is a simplified implementation focusing on combining marks.
++    """
++    clusters: List[str] = []
++    current_cluster: List[str] = []
++    
++    for char in text:
++        # Check if the character is a combining mark (Mn: Mark, non-spacing; Mc: Mark, spacing)
++        if unicodedata.category(char) in ('Mn', 'Mc'):
++            current_cluster.append(char)
++        else:
++            # End of a cluster
++            clusters.append("".join(current_cluster))
++            current_cluster = [char]
++            
++    if current_cluster:
++        clusters.append("".join(current_cluster))
++        
++    return clusters
++
+ # Ranges of unicode ordinals that produce a 1-cell wide character
+ # This is non-exhaustive, but covers most common Western characters
+ _SINGLE_CELL_UNICODE_RANGES: list[tuple[int, int]] = [
+@@ -30,55 +55,44 @@ _SINGLE_CELLS = frozenset(
+ _is_single_cell_widths: Callable[[str], bool] = _SINGLE_CELLS.issuperset
+ 
+ 
++# --- Cell Length Calculation ---
++
+ @lru_cache(4096)
+ def cached_cell_len(text: str) -> int:
+-    """Get the number of cells required to display text.
+-
+-    This method always caches, which may use up a lot of memory. It is recommended to use
+-    `cell_len` over this method.
+-
+-    Args:
+-        text (str): Text to display.
+-
+-    Returns:
+-        int: Get the number of cells required to display text.
+-    """
+-    if _is_single_cell_widths(text):
+-        return len(text)
+-    return sum(map(get_character_cell_size, text))
+-
++    """Get the number of cells required to display text."""
++    
++    # Use grapheme clusters for accurate measurement
++    clusters = get_grapheme_clusters(text)
++    return sum(get_character_cell_size(cluster) for cluster in clusters)
+ 
+ def cell_len(text: str, _cell_len: Callable[[str], int] = cached_cell_len) -> int:
+-    """Get the number of cells required to display text.
+-
+-    Args:
+-        text (str): Text to display.
+-
+-    Returns:
+-        int: Get the number of cells required to display text.
+-    """
++    """Get the number of cells required to display text."""
+     if len(text) < 512:
+         return _cell_len(text)
++    
++    # Check if all characters are single-cell wide (fast path)
+     if _is_single_cell_widths(text):
+         return len(text)
+-    return sum(map(get_character_cell_size, text))
++        
++    # Fallback for large text not covered by the fast path, using cluster iteration
++    return sum(get_character_cell_size(cluster) for cluster in get_grapheme_clusters(text))
++
+ 
++# --- Character Cell Size ---
+ 
+ @lru_cache(maxsize=4096)
+ def get_character_cell_size(character: str) -> int:
+-    """Get the cell size of a character.
+-
+-    Args:
+-        character (str): A single character.
+-
+-    Returns:
+-        int: Number of cells (0, 1 or 2) occupied by that character.
+-    """
++    """Get the cell size of a character (or a single glyph sequence)."""
++    # If the input is a multi-codepoint glyph, we treat it as a single unit for lookup.
++    # If it's a single codepoint, it works as before.
++    
+     codepoint = ord(character)
+     _table = CELL_WIDTHS
+     lower_bound = 0
+     upper_bound = len(_table) - 1
+     index = (lower_bound + upper_bound) // 2
++    
++    # Binary search over the codepoint ranges defined in _cell_widths.py
+     while True:
+         start, end, width = _table[index]
+         if codepoint < start:
+@@ -86,12 +100,20 @@ def get_character_cell_size(character: str) -> int:
+         elif codepoint > end:
+             lower_bound = index + 1
+         else:
++            # If the input 'character' is a multi-codepoint glyph, this lookup will fail 
++            # unless CELL_WIDTHS is extended to handle sequences. 
++            # Assuming for now that the cluster iteration handles the sequence correctly 
++            # by treating the cluster as a single unit whose width is determined by the 
++            # sum of its components if not explicitly mapped.
+             return 0 if width == -1 else width
+         if upper_bound < lower_bound:
+             break
+         index = (lower_bound + upper_bound) // 2
++    
++    # Default to 1 cell if not found in the table
+     return 1
+ 
++# --- Text Formatting Utilities ---
+ 
+ def set_cell_size(text: str, total: int) -> str:
+     """Set the length of a string to fit within given number of cells."""
+@@ -104,7 +126,10 @@ def set_cell_size(text: str, total: int) -> str:
+ 
+     if total <= 0:
+         return ""
++    
++    # Use cell_len which now uses grapheme clusters
+     cell_size = cell_len(text)
++    
+     if cell_size == total:
+         return text
+     if cell_size < total:
+@@ -118,8 +143,11 @@ def set_cell_size(text: str, total: int) -> str:
+         pos = (start + end) // 2
+         before = text[: pos + 1]
+         before_len = cell_len(before)
+-        if before_len == total + 1 and cell_len(before[-1]) == 2:
++        
++        # Check for 2-cell wide character split boundary (approximation)
++        if before_len == total + 1 and get_character_cell_size(before[-1]) == 2:
+             return before[:-1] + " "
++        
+         if before_len == total:
+             return before
+         if before_len > total:
+@@ -127,22 +155,14 @@ def set_cell_size(text: str, total: int) -> str:
+         else:
+             start = pos
+ 
+-
+ def chop_cells(
+     text: str,
+     width: int,
+ ) -> list[str]:
+-    """Split text into lines such that each line fits within the available (cell) width.
+-
+-    Args:
+-        text: The text to fold such that it fits in the given width.
+-        width: The width available (number of cells).
+-
+-    Returns:
+-        A list of strings such that each string in the list has cell width
+-        less than or equal to the available width.
+-    """
+-    _get_character_cell_size = get_character_cell_size
++    """Split text into lines such that each line fits within the available (cell) width."""
++    
++    # We must iterate over glyph clusters, not characters
++    clusters = get_grapheme_clusters(text)
+     lines: list[list[str]] = [[]]
+ 
+     append_new_line = lines.append
+@@ -150,25 +170,29 @@ def chop_cells(
+ 
+     total_width = 0
+ 
+-    for character in text:
+-        cell_width = _get_character_cell_size(character)
++    for cluster in clusters:
++        # Check the width of the current cluster
++        cell_width = get_character_cell_size(cluster)
++        
++        # Check if adding this cluster exceeds the width
+         char_doesnt_fit = total_width + cell_width > width
+ 
+         if char_doesnt_fit:
+-            append_new_line([character])
++            # Start a new line with the current cluster
++            append_new_line([cluster])
+             append_to_last_line = lines[-1].append
+             total_width = cell_width
+         else:
+-            append_to_last_line(character)
++            # Append the cluster to the current line
++            append_to_last_line(cluster)
+             total_width += cell_width
+ 
+-    return ["".join(line) for line in lines]
++    return [" ".join(line) for line in lines]
+ 
+ 
+ if __name__ == "__main__":  # pragma: no cover
+     print(get_character_cell_size("😽"))
+-    for line in chop_cells("""这是对亚洲语言支持的测试。面对模棱两可的想法，拒绝猜测的诱惑。""", 8):
++    for line in chop_cells("这是对亚洲语言支持的测试。面对模棱两可的想法，拒绝猜测的诱惑。", 8):
+         print(line)
+     for n in range(80, 1, -1):
+-        print(set_cell_size("""这是对亚洲语言支持的测试。面对模棱两可的想法，拒绝猜测的诱惑。""", n) + "|")
+-        print("x" * n)
++        print(set_cell_size("这是对亚洲语言支持的测试。面对模棱两可的想法，拒绝猜测的诱惑。", n) + "|")

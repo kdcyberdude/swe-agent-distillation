@@ -5,7 +5,7 @@ from pathlib import Path
 import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from admission import admit_records, protected_index, rejection_reason
+from admission import admit_records, protected_index, rejection_reason, external_rejection_reason
 
 
 TASK = {"instance_id": "fastapi_5077", "repo": "fastapi/fastapi",
@@ -23,6 +23,15 @@ def row(**updates):
 
 
 class AdmissionTest(unittest.TestCase):
+    def test_external_distillation_rejects_different_tasks_in_eval_repositories_and_forks(self):
+        for repo in ('fastapi/fastapi','tiangolo/fastapi','https://github.com/fork/FastAPI.git',
+                     'https://github.com/fork/FastAPI.git/','https://github.com/fork/FastAPI.git?source=fixture'):
+            candidate=row(repo=repo)
+            self.assertIsNone(rejection_reason(candidate,PROTECTED))
+            self.assertEqual(external_rejection_reason(candidate,PROTECTED),'eval_repository')
+        self.assertIsNone(external_rejection_reason(row(repo='outside/project'),PROTECTED))
+        self.assertEqual(external_rejection_reason(row(instance_id='fastapi_5077'),PROTECTED),'eval_instance_id')
+
     def test_protected_variants(self):
         cases = [
             (row(instance_id="fastapi_5077"), "eval_instance_id"),

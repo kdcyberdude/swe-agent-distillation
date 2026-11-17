@@ -24,6 +24,41 @@ runtime = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(runtime)
 
 
+def test_gpu_drain_keeps_cpu_grading_alive_and_preserves_shutdown_log(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(runtime,'WORK',tmp_path)
+    log=tmp_path/'native.log';log.write_text('inference\n')
+    calls=[]
+    server=SimpleNamespace(log_path=str(log),process=SimpleNamespace(poll=lambda:None))
+    def stop():
+        calls.append('stop')
+        with log.open('a') as stream:stream.write('shutdown\n')
+        log.unlink();server.process=None
+    server.stop=stop
+    (tmp_path/'drain-inference.json').write_text('{}')
+    ticks=[]
+    def tick(seconds):
+        assert json.loads((tmp_path/'inference-drained.json').read_text())['server_stopped']
+        ticks.append(seconds)
+        if len(ticks)==2:raise SystemExit
+    monkeypatch.setattr(runtime.time,'sleep',tick)
+    with pytest.raises(SystemExit):runtime.wait_for_serving(server,True)
+    assert calls==['stop'] and ticks==[1,1]
+    assert (tmp_path/'vllm_native.log').read_text()=='inference\nshutdown\n'
+
+
+def test_drain_requires_explicit_runtime_opt_in(tmp_path,monkeypatch):
+    from types import SimpleNamespace
+    monkeypatch.setattr(runtime,'WORK',tmp_path)
+    (tmp_path/'drain-inference.json').write_text('{}')
+    def forbidden():raise AssertionError('Legacy runtime must not drain')
+    server=SimpleNamespace(process=SimpleNamespace(poll=lambda:None),stop=forbidden)
+    def stop_wait(seconds):raise SystemExit
+    monkeypatch.setattr(runtime.time,'sleep',stop_wait)
+    with pytest.raises(SystemExit):runtime.wait_for_serving(server,False)
+    assert not (tmp_path/'inference-drained.json').exists()
+
+
 @pytest.fixture
 def submission(tmp_path, monkeypatch):
     source = tmp_path / 'source'
@@ -213,8 +248,9 @@ def test_call_recording_preserves_real_adk_request_and_response(tmp_path, monkey
 
 
 @pytest.mark.parametrize('count,requested,expected', [
-    (1000, 16384, 16384), (24576, 16384, 7936), (24576, 2048, 2048),
-    (24576, None, 7936), (32000, 16384, 512), (32512, 16384, None),
+    (1000, 16384, 16384), (24576, 16384, 8192), (24576, 2048, 2048),
+    (24576, None, 8192), (1000, None, 31768), (32000, 16384, 768),
+    (32512, 16384, 256), (32768, 16384, None),
 ])
 def test_output_guard_bounds_real_adk_client_calls(tmp_path, monkeypatch, count, requested, expected):
     from google.adk.models.lite_llm import LiteLLMClient
@@ -235,16 +271,77 @@ def test_output_guard_bounds_real_adk_client_calls(tmp_path, monkeypatch, count,
     kwargs = {} if requested is None else {'max_tokens': requested}
     call = LiteLLMClient().acompletion(model='openai/fixture', messages=messages, tools=tools, **kwargs)
     if expected is None:
-        with pytest.raises(ValueError, match='fewer than 512'):
+        with pytest.raises(ValueError, match='no output tokens'):
             asyncio.run(call)
         assert calls == []
     else:
         assert asyncio.run(call) == 'fixture response'
         assert calls[0]['max_tokens'] == expected
-        assert count + expected + 256 <= 32768
+        assert count + expected <= 32768
     record = json.loads((tmp_path / 'llm_requests.jsonl').read_text())
     assert record['type'] == 'context_budget'
     assert record['input_tokens'] == count
+
+
+@pytest.mark.parametrize('adapter',[False,True])
+def test_competition_profile_compiles_and_compacts_with_the_same_model(tmp_path, monkeypatch,adapter):
+    from adk_submission import compile_submission, validate_directory
+    from swegemma.config import build_submission_limits
+    from google.adk.models.llm_request import LlmRequest
+    from google.adk.models.lite_llm import LiteLLMClient
+    from google.genai import types
+    from litellm import ModelResponse
+    from google.adk.apps.app import EventsCompactionConfig
+    from google.adk.apps.compaction import _ensure_compaction_summarizer
+    from google.adk.events import Event
+
+    profile = Path(__file__).resolve().parents[1] / 'official_adk/profiles/e4b-skills/competition-context'
+    if adapter:
+        import shutil
+        import numpy as np
+        from safetensors.numpy import save_file
+        destination=tmp_path/'adapter-profile'
+        shutil.copytree(profile,destination)
+        profile=destination
+        weights=profile/'adapters/distilled'
+        weights.mkdir(parents=True)
+        (weights/'adapter_config.json').write_text(json.dumps(dict(peft_type='LORA',r=1,lora_alpha=1,
+            target_modules=['q_proj'],task_type='CAUSAL_LM')))
+        save_file({'base_model.model.q_proj.lora_A.weight':np.zeros((1,2),dtype=np.float32),
+                   'base_model.model.q_proj.lora_B.weight':np.zeros((2,1),dtype=np.float32)},str(weights/'adapter_model.safetensors'))
+        with (profile/'agent.yaml').open('a') as stream:stream.write('\nadapter: distilled\n')
+    monkeypatch.setattr(runtime, 'SUBMISSION', profile)
+    c = DEFAULTS | dict(model='gemma-4-e4b-it-qat-w4a16-ct', tool_call_parser='gemma4', reasoning_parser='gemma4')
+    server, adapters = runtime.server_objects(c)
+    models = server.create_model_registry(aliases={c['model']:c['model']},model_prefix='openai/',api_key='EMPTY')
+    limits, constraints = build_submission_limits()
+    validate_directory(profile,limits=limits)
+    def fixture_tool(name):
+        def tool():
+            raise AssertionError('no tool should execute')
+        tool.__name__ = name
+        return tool
+    tools = {name:fixture_tool(name) for name in ('run_command','read_file','edit_file','write_file','get_status','submit_patch')}
+    agent = compile_submission(profile,tools,models,limits=limits,generation_constraints=constraints,adapter_manifest=adapters)
+    assert agent.generate_content_config.max_output_tokens == 8192
+    observed = []
+    async def provider(self,**kwargs):
+        observed.append(kwargs)
+        return ModelResponse(choices=[dict(index=0,finish_reason='stop',message=dict(role='assistant',content='OK'))])
+    monkeypatch.setattr(LiteLLMClient,'acompletion',provider)
+    async def generate():
+        return [r async for r in agent.model.generate_content_async(LlmRequest(model=agent.model.model,
+            config=agent.generate_content_config,contents=[types.Content(role='user',parts=[types.Part(text='fixture')])]))]
+    asyncio.run(generate())
+    assert observed and observed[0].get('max_completion_tokens') == 8192
+    compaction=EventsCompactionConfig(compaction_interval=15,overlap_size=2,token_threshold=14336,event_retention_size=5)
+    _ensure_compaction_summarizer(config=compaction,agent=agent)
+    event=Event(author='user',content=types.Content(role='user',parts=[types.Part(text='Repair fixture.')]))
+    asyncio.run(compaction.summarizer.maybe_summarize_events(events=[event]))
+    expected='openai/distilled' if adapter else 'openai/'+c['model']
+    assert observed[0]['model']==observed[-1]['model']==agent.canonical_model.model==expected
+    assert observed[-1].get('max_completion_tokens') is None
+    assert observed[-1]['extra_body']==dict(chat_template_kwargs=dict(enable_thinking=True),thinking_token_budget=16384)
 
 
 def test_provider_observation_keeps_sampling_and_returns_the_same_real_response(tmp_path, monkeypatch):
@@ -456,6 +553,8 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     submission['competition_settings'] = competition_settings
     submission['compaction_tokens'] = 14336 if competition_settings else 24576
     submission['workspace_setup_slots'] = setup_slots
+    submission['allow_inference_drain'] = True
+    monkeypatch.setenv('CUDA_VISIBLE_DEVICES','0')
     original_setup = agent_runner.setup_container_wheels, agent_runner.setup_baseline_commit
     guarded = []
     monkeypatch.setattr(runtime, 'guard_output_budget', lambda *args: guarded.append(args))
@@ -469,7 +568,19 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     trace = tmp_path / 'upstream-trace.json'
     trace.write_bytes(b'{"fixture":"upstream trace"}\n')
     episode = runtime.WORK / 'episodes' / (episode_key or 'fixture')
+    async def fake_actor(self, task, **kwargs):
+        import os
+        assert os.environ['CUDA_VISIBLE_DEVICES']=='0'
+        assert task.instance_id=='fixture' and kwargs=={'unchanged':True}
+        assert not (episode/'actor_finished.json').exists()
+        return 'actor patch',None,'actor trace'
+    monkeypatch.setattr(Evaluator,'_run_agent_sandbox',fake_actor)
     async def fake_evaluation(self, task, **kwargs):
+        assert await self._run_agent_sandbox(task,unchanged=True)==('actor patch',None,'actor trace')
+        import os
+        assert os.environ['CUDA_VISIBLE_DEVICES']==''
+        boundary=json.loads((episode/'actor_finished.json').read_text())
+        assert boundary['instance_id']=='fixture' and boundary['finished_ns']>=boundary['started_ns']
         assert ((agent_runner.setup_container_wheels, agent_runner.setup_baseline_commit) == original_setup) == (setup_slots is None)
         assert self.config.events_compaction_config.token_threshold == submission['compaction_tokens']
         assert self.config.events_compaction_config.event_retention_size == 5

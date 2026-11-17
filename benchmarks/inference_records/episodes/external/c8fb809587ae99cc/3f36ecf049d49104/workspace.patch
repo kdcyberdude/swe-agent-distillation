@@ -1,0 +1,103 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index 418c1172..3aa1fbf2 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -13,6 +13,21 @@ class SecurityRequirement:
+ 
+ @dataclass
+ class Dependant:
++    path_params: List[ModelField] = field(default_factory=list)
++    query_params: List[ModelField] = field(default_factory=list)
++    header_params: List[ModelField] = field(default_factory=list)
++    cookie_params: List[ModelField] = field(default_factory=list)
++    body_params: List[ModelField] = field(default_factory=list)
++    dependencies: List["Dependant"] = field(default_factory=list)
++    security_requirements: List[SecurityRequirement] = field(default_factory=list)
++    name: Optional[str] = None
++    call: Optional[Callable[..., Any]] = None
++    request_param_name: Optional[str] = None
++    websocket_param_name: Optional[str] = None
++    http_connection_param_name: Optional[str] = None
++    response_param_name: Optional[str] = None
++    background_tasks_param_name: Optional[str] = None
++    security_scopes_param_name: Optional[str] = None
+     path_params: List[ModelField] = field(default_factory=list)
+     query_params: List[ModelField] = field(default_factory=list)
+     header_params: List[ModelField] = field(default_factory=list)
+@@ -29,9 +44,10 @@ class Dependant:
+     background_tasks_param_name: Optional[str] = None
+     security_scopes_param_name: Optional[str] = None
+     security_scopes: Optional[List[str]] = None
+-    use_cache: bool = True
+-    path: Optional[str] = None
++    scope: Optional[str] = "request",
++    scope: Optional[str] = "request",,
++    path: Optional[str] = None,
+     cache_key: Tuple[Optional[Callable[..., Any]], Tuple[str, ...]] = field(init=False)
+ 
+     def __post_init__(self) -> None:
+-        self.cache_key = (self.call, tuple(sorted(set(self.security_scopes or []))))
++        self.cache_key = (self.call, self.scope, tuple(sorted(set(self.security_scopes or []))))
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 6477a2cb..7012d775 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -572,6 +572,7 @@ class SolvedDependency:
+     background_tasks: Optional[StarletteBackgroundTasks]
+     response: Response
+     dependency_cache: Dict[Tuple[Callable[..., Any], Tuple[str]], Any]
++    deferred_dependencies: List[Tuple[Callable[..., Any], Dict[str, Any]]] = field(default_factory=list)
+ 
+ 
+ async def solve_dependencies(
+@@ -594,6 +595,7 @@ async def solve_dependencies(
+         response.status_code = None  # type: ignore
+     if dependency_cache is None:
+         dependency_cache = {}
++    deferred_calls: List[Tuple[Callable[..., Any], Dict[str, Any], str, Tuple[str]]] = []
+     sub_dependant: Dependant
+     for sub_dependant in dependant.dependencies:
+         sub_dependant.call = cast(Callable[..., Any], sub_dependant.call)
+@@ -633,6 +635,11 @@ async def solve_dependencies(
+         if solved_result.errors:
+             errors.extend(solved_result.errors)
+             continue
++        if sub_dependant.scope == "request":
++            # Defer execution for request scope
++            deferred_calls.append((call, solved_result.values, sub_dependant.name, sub_dependant.cache_key))
++            continue
++
+         if sub_dependant.use_cache and sub_dependant.cache_key in dependency_cache:
+             solved = dependency_cache[sub_dependant.cache_key]
+         elif is_gen_callable(call) or is_async_gen_callable(call):
+@@ -691,13 +698,23 @@ async def solve_dependencies(
+         values[dependant.security_scopes_param_name] = SecurityScopes(
+             scopes=dependant.security_scopes
+         )
+-    return SolvedDependency(
+-        values=values,
+-        errors=errors,
+-        background_tasks=background_tasks,
+-        response=response,
+-        dependency_cache=dependency_cache,
+-    )
++    # Execute deferred dependencies
++    for call, values_to_pass, name, cache_key in deferred_calls:
++        if cache_key in dependency_cache:
++            solved = dependency_cache[cache_key]
++        elif is_gen_callable(call) or is_async_gen_callable(call):
++            solved = await solve_generator(
++                call=call, stack=async_exit_stack, sub_values=values_to_pass
++            )
++        elif is_coroutine_callable(call):
++            solved = await call(**values_to_pass)
++        else:
++            solved = await run_in_threadpool(call, **values_to_pass)
++        
++        if name is not None:
++            values[name] = solved
++        if cache_key not in dependency_cache:
++            dependency_cache[cache_key] = solved
+ 
+ 
+ def _validate_value_with_model_field(

@@ -18,7 +18,7 @@ from agent_profiles import archive_submission, write_evaluation_budget
 
 
 WORK = Path('/kaggle/working')
-DATA = Path('/kaggle/input/competitions/gemma-4-developer-agent')
+DATA = Path(os.environ.get('GEMMA_SWE_DATA_DIR', '/kaggle/input/competitions/gemma-4-developer-agent'))
 SUBMISSION = WORK / 'submission'
 SOURCE = Path('/submission-source')
 
@@ -141,9 +141,42 @@ def server_objects(c):
     return server, adapters
 
 
+def stop_serving(server):
+    # The official stop method unlinks its log. Keep an open descriptor so
+    # shutdown messages are retained too.
+    path = Path(server.log_path)
+    source = path.open('rb') if path.is_file() else None
+    try:
+        server.stop()
+    finally:
+        if source is not None:
+            with source, (WORK / 'vllm_native.log').open('wb') as destination:
+                shutil.copyfileobj(source, destination)
+
+
+def wait_for_serving(server, allow_drain=False):
+    drained = False
+    while True:
+        if not drained:
+            if allow_drain and (WORK / 'drain-inference.json').exists():
+                stop_serving(server)
+                drained = True
+                (WORK / 'inference-drained.json').write_text(json.dumps(dict(
+                    monotonic=time.monotonic(),server_stopped=True)) + '\n')
+            elif server.process.poll() is not None:
+                raise RuntimeError('vLLM exited')
+        # Keep this PID namespace alive for independent CPU verifiers.
+        time.sleep(1)
+
+
 def serve(c):
     import hashlib
-    import torch
+    if c.get('expected_gpu_count', 6) == 1:
+        probe = "import torch,json; print(json.dumps([torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]))"
+        gpu_names = json.loads(subprocess.check_output([c['native_vllm_python'], '-c', probe], text=True))
+    else:
+        import torch
+        gpu_names = [torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]
 
     lock = json.loads(Path('/reproduction/source-lock.json').read_text())
     wh = Path('/wheelhouse')
@@ -152,15 +185,21 @@ def serve(c):
     for name, digest in lock['wheelhouse']['inspected_sha256'].items():
         if hashlib.sha256((wh / name).read_bytes()).hexdigest() != digest:
             raise ValueError(f'Inspected wheel changed: {name}')
+    checked = set(c.get('package_validation_names', lock['package_versions']))
+    actual = {}
     for package, expected in lock['package_versions'].items():
-        if importlib.metadata.version(package) != expected:
+        try:
+            actual[package] = importlib.metadata.version(package)
+        except importlib.metadata.PackageNotFoundError:
+            actual[package] = None
+        if package in checked and actual[package] != expected:
             raise ValueError(f'Unexpected installed version: {package}')
-    if torch.cuda.device_count() != 6:
-        raise ValueError('Expected exactly the six selected GPUs')
+    if len(gpu_names) != c.get('expected_gpu_count', 6):
+        raise ValueError('Unexpected allocated GPU count')
     prepare_submission(c)
     server, adapters = server_objects(c)
-    provenance = dict(c, packages=lock['package_versions'],
-                      gpu_names=[torch.cuda.get_device_name(i) for i in range(6)],
+    provenance = dict(c, packages=actual, reference_package_versions=lock['package_versions'],
+                      gpu_names=gpu_names,
                       adapters=sorted(adapters.adapters) if adapters is not None else [],
                       native_server_log_path=server.log_path,
                       server_command=server.build_cmd())
@@ -172,16 +211,9 @@ def serve(c):
     try:
         server.start()
         (WORK / 'server-ready.json').write_text(json.dumps({'ready_at': time.time()}))
-        while True:
-            if server.process.poll() is not None:
-                raise RuntimeError('vLLM exited')
-            time.sleep(1)
+        wait_for_serving(server, c.get('allow_inference_drain',False))
     finally:
-        try:
-            if Path(server.log_path).is_file():
-                shutil.copyfile(server.log_path, WORK / 'vllm_native.log')
-        finally:
-            server.stop()
+        stop_serving(server)
 
 
 def tokenize_completion(model, messages, tools, kwargs):
@@ -213,13 +245,13 @@ def guard_output_budget(episode, context_length, enforce=True, monitor=None, tok
             monitor.preflight(count)
         if enforce:
             key = 'max_completion_tokens' if kwargs.get('max_completion_tokens') is not None else 'max_tokens'
-            requested = kwargs.get(key) or 16384
-            available = context_length - count - 256
+            requested = kwargs.get(key) or context_length
+            available = context_length - count
             append(episode / 'llm_requests.jsonl', dict(type='context_budget', input_tokens=count,
                    context_length=context_length, requested_output_tokens=requested,
                    allowed_output_tokens=max(0, min(requested, available))))
-            if available < 512:
-                raise ValueError(f'Tokenized ADK prompt ({count}) leaves fewer than 512 output tokens')
+            if available <= 0:
+                raise ValueError(f'Tokenized ADK prompt ({count}) leaves no output tokens')
             kwargs[key] = min(requested, available)
         trace_this_call=token_trace and not trace_started and count>=8192 and not kwargs.get('stream')
         if trace_this_call:
@@ -302,6 +334,9 @@ def evaluate(c, instance, episode_key=None):
                             **({'token_trace':True} if c.get('trace_provider_token_ids') else {}))
     elif c.get('observe_provider_calls'):
         guard_output_budget(episode, c['context_length'], enforce=False)
+    if c.get('isolate_actor'):
+        from actor_isolation import install
+        install(episode)
     record_model_calls(episode)
     class DurableTrace(SessionTrace):
         def record_event(self, event):
@@ -321,7 +356,7 @@ def evaluate(c, instance, episode_key=None):
     limits, constraints = submission_limits(c)
     config = EvalConfig(
         tasks_path=DATA / 'tasks.jsonl', snapshots_dir=DATA / 'snapshots', results_dir=episode / 'official',
-        submission_dir=SUBMISSION, models=models, sandbox='subprocess', wheels_dir=DATA / 'wheels',
+        submission_dir=SUBMISSION, models=models, sandbox='subprocess', wheels_dir=Path(c.get('wheels_dir') or DATA / 'wheels'),
         graph_dir=str(DATA / 'graphs'), embeddings_dir=str(DATA / 'embeddings'),
         timeout_seconds=c['command_timeout'], verification_timeout_seconds=c['verification_timeout'],
         max_time_minutes=c['task_minutes'], max_tool_calls=c['max_tool_calls'] or 200,
@@ -333,6 +368,24 @@ def evaluate(c, instance, episode_key=None):
             token_threshold=c['compaction_tokens'], event_retention_size=c['compaction_retain_events']),
     )
     evaluator = Evaluator(config)
+    # The official actor returns before verification begins. Record that
+    # boundary without changing either its inputs or the verifier's behavior.
+    original_run_agent = evaluator._run_agent_sandbox
+    async def observed_run_agent(*args, **kwargs):
+        started_ns = time.monotonic_ns()
+        try:
+            return await original_run_agent(*args, **kwargs)
+        finally:
+            if c.get('allow_inference_drain'):
+                # Only this task child changes environment; serving and other
+                # actors retain their GPU visibility. Verification stays CPU-only.
+                os.environ['CUDA_VISIBLE_DEVICES'] = ''
+            marker = episode / 'actor_finished.json'
+            temporary = marker.with_suffix('.tmp')
+            temporary.write_text(json.dumps(dict(instance_id=instance,
+                started_ns=started_ns, finished_ns=time.monotonic_ns())) + '\n')
+            temporary.replace(marker)
+    evaluator._run_agent_sandbox = observed_run_agent
     task = next(t for t in load_tasks(config.tasks_path) if t.instance_id == instance)
     context = SwegemmaContext(docker_manager=evaluator.sandbox, container_id='',
         problem_statement=task.problem_statement, hints_text=task.hints_text or '', task=task, repo=task.repo,

@@ -30,7 +30,9 @@ def chosen_assistant_indexes(messages: list[dict], samples: int = 5) -> list[int
     return [indexes[position] for position in sorted(positions)]
 
 
-def make_window(tokenizer, episode: dict, target_index: int, max_tokens: int) -> dict | None:
+def make_window(tokenizer, episode: dict, target_index: int, max_tokens: int, *,
+                template_kwargs: dict | None = None, allow_history_drop: bool = True,
+                align_inference_prefix: bool = False) -> dict | None:
     messages = episode["messages"]
     if len(messages) < 3 or [m["role"] for m in messages[:2]] != ["system", "user"]:
         return None
@@ -41,28 +43,45 @@ def make_window(tokenizer, episode: dict, target_index: int, max_tokens: int) ->
     while True:
         context = messages[:initial_end] + messages[start:target_index]
         full = context + [messages[target_index]]
-        full_text = tokenizer.apply_chat_template(full, tokenize=False, add_generation_prompt=False)
+        full_text = tokenizer.apply_chat_template(full, tokenize=False, add_generation_prompt=False,
+                                                  **(template_kwargs or {}))
         full_ids = tokenizer(full_text, add_special_tokens=False)["input_ids"]
         if len(full_ids) <= max_tokens:
             # Gemma's template forward-scans for a following assistant turn, so
             # rendering context alone can differ at the prior tool boundary.
             sentinel = "SFT_TARGET_START_" + episode["source"]["record_id"].replace("-", "")
             dummy = context + [{"role": "assistant", "content": sentinel}]
-            dummy_text = tokenizer.apply_chat_template(dummy, tokenize=False, add_generation_prompt=False)
+            dummy_text = tokenizer.apply_chat_template(dummy, tokenize=False, add_generation_prompt=False,
+                                                       **(template_kwargs or {}))
             if dummy_text.count(sentinel) != 1:
                 return None
             prefix_text = dummy_text[:dummy_text.index(sentinel)]
             if not full_text.startswith(prefix_text):
                 return None
+            if align_inference_prefix:
+                continuation = full_text[len(prefix_text):]
+                prefix_text = tokenizer.apply_chat_template(context, tokenize=False,
+                    add_generation_prompt=True, **(template_kwargs or {}))
+                # Native Gemma tool continuation opens thought at inference.
+                # Close an empty channel; teacher reasoning remains excluded.
+                if prefix_text.endswith('<|channel>thought\n'):
+                    continuation = '<channel|>' + continuation
+                full_text = prefix_text + continuation
+                full_ids = tokenizer(full_text, add_special_tokens=False)['input_ids']
+                if len(full_ids) > max_tokens:
+                    return None
             prefix_ids = tokenizer(prefix_text, add_special_tokens=False)["input_ids"]
             if full_ids[:len(prefix_ids)] != prefix_ids or len(full_ids) == len(prefix_ids):
                 return None
-            return {"source": episode["source"], "axes": episode["axes"],
+            result = {"source": episode["source"], "axes": episode["axes"],
                     "messages": full, "target_turn_index": target_index,
                     "loss_start": len(prefix_ids), "token_count": len(full_ids),
                     "target_tokens": len(full_ids) - len(prefix_ids),
                     "history_messages_dropped": start - initial_end}
-        if start >= target_index:
+            if align_inference_prefix:
+                result['rendered_text'] = full_text
+            return result
+        if not allow_history_drop or start >= target_index:
             return None
         # A source episode alternates assistant action and tool observation.
         # Drop one complete older action/observation pair at a time.

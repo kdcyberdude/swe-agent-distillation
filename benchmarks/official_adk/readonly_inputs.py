@@ -10,8 +10,9 @@ import uuid
 
 
 class InputCopies:
-    def __init__(self, data):
+    def __init__(self, data, wheels=None):
         self.data = Path(data).resolve()
+        self.wheels = Path(wheels).resolve() if wheels is not None else self.data / 'wheels'
 
     def __getattr__(self, name):
         return getattr(shutil, name)
@@ -19,7 +20,7 @@ class InputCopies:
     def copy2(self, source, destination, *args, **kwargs):
         resolved = Path(source).resolve()
         snapshot = resolved.parent == self.data / 'snapshots' and resolved.suffix == '.tgz'
-        wheel = resolved.is_relative_to(self.data / 'wheels') and resolved.suffix == '.whl'
+        wheel = resolved.is_relative_to(self.wheels) and resolved.suffix == '.whl'
         if (snapshot or wheel) and os.statvfs(resolved).f_flag & os.ST_RDONLY:
             destination = Path(destination)
             if destination.is_dir():
@@ -35,6 +36,6 @@ class InputCopies:
         return shutil.copytree(source, destination, *args, **kwargs)
 
 
-def install(data):
+def install(data, wheels=None):
     from swegemma.sandbox import subprocess as sandbox
-    sandbox.shutil = InputCopies(data)
+    sandbox.shutil = InputCopies(data, wheels)

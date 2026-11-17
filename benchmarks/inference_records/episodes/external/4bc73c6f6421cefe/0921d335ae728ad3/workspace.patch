@@ -1,0 +1,306 @@
+diff --git a/utils_head.txt b/utils_head.txt
+new file mode 100644
+index 00000000..51d30537
+--- /dev/null
++++ b/utils_head.txt
+@@ -0,0 +1,300 @@
++import dataclasses
++import inspect
++from contextlib import AsyncExitStack, contextmanager
++from copy import copy, deepcopy
++from dataclasses import dataclass
++from typing import (
++    Any,
++    Callable,
++    Coroutine,
++    Dict,
++    ForwardRef,
++    List,
++    Mapping,
++    Optional,
++    Sequence,
++    Tuple,
++    Type,
++    Union,
++    cast,
++)
++
++import anyio
++from fastapi import params
++from fastapi._compat import (
++    PYDANTIC_V2,
++    ModelField,
++    RequiredParam,
++    Undefined,
++    _is_error_wrapper,
++    _is_model_class,
++    copy_field_info,
++    create_body_model,
++    evaluate_forwardref,
++    field_annotation_is_scalar,
++    get_annotation_from_field_info,
++    get_cached_model_fields,
++    get_missing_field_error,
++    is_bytes_field,
++    is_bytes_sequence_field,
++    is_scalar_field,
++    is_scalar_sequence_field,
++    is_sequence_field,
++    is_uploadfile_or_nonable_uploadfile_annotation,
++    is_uploadfile_sequence_annotation,
++    lenient_issubclass,
++    may_v1,
++    sequence_types,
++    serialize_sequence_value,
++    value_is_sequence,
++)
++from fastapi._compat.shared import annotation_is_pydantic_v1
++from fastapi.background import BackgroundTasks
++from fastapi.concurrency import (
++    asynccontextmanager,
++    contextmanager_in_threadpool,
++)
++from fastapi.dependencies.models import Dependant, SecurityRequirement
++from fastapi.exceptions import DependencyScopeError
++from fastapi.logger import logger
++from fastapi.security.base import SecurityBase
++from fastapi.security.oauth2 import SecurityScopes
++from fastapi.types import DependencyCacheKey
++from fastapi.utils import create_model_field, get_path_param_names
++from pydantic import BaseModel
++from pydantic.fields import FieldInfo
++from starlette.background import BackgroundTasks as StarletteBackgroundTasks
++from starlette.concurrency import run_in_threadpool
++from starlette.datastructures import (
++    FormData,
++    Headers,
++    ImmutableMultiDict,
++    QueryParams,
++    UploadFile,
++)
++from starlette.requests import HTTPConnection, Request
++from starlette.responses import Response
++from starlette.websockets import WebSocket
++from typing_extensions import Annotated, Literal, get_args, get_origin
++
++from .. import temp_pydantic_v1_params
++
++multipart_not_installed_error = (
++    'Form data requires "python-multipart" to be installed. \n'
++    'You can install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++multipart_incorrect_install_error = (
++    'Form data requires "python-multipart" to be installed. '
++    'It seems you installed "multipart" instead. \n'
++    'You can remove "multipart" with: \n\n'
++    "pip uninstall multipart\n\n"
++    'And then install "python-multipart" with: \n\n'
++    "pip install python-multipart\n"
++)
++
++
++def ensure_multipart_is_installed() -> None:
++    try:
++        from python_multipart import __version__
++
++        # Import an attribute that can be mocked/deleted in testing
++        assert __version__ > "0.0.12"
++    except (ImportError, AssertionError):
++        try:
++            # __version__ is available in both multiparts, and can be mocked
++            from multipart import __version__  # type: ignore[no-redef,import-untyped]
++
++            assert __version__
++            try:
++                # parse_options_header is only available in the right multipart
++                from multipart.multipart import (  # type: ignore[import-untyped]
++                    parse_options_header,
++                )
++
++                assert parse_options_header
++            except ImportError:
++                logger.error(multipart_incorrect_install_error)
++                raise RuntimeError(multipart_incorrect_install_error) from None
++        except ImportError:
++            logger.error(multipart_not_installed_error)
++            raise RuntimeError(multipart_not_installed_error) from None
++
++
++def get_parameterless_sub_dependant(*, depends: params.Depends, path: str) -> Dependant:
++    assert callable(depends.dependency), (
++        "A parameter-less dependency must have a callable dependency"
++    )
++    own_oauth_scopes: List[str] = []
++    if isinstance(depends, params.Security) and depends.scopes:
++        own_oauth_scopes.extend(depends.scopes)
++    return get_dependant(
++        path=path,
++        call=depends.dependency,
++        scope=depends.scope,
++        own_oauth_scopes=own_oauth_scopes,
++    )
++
++
++def get_flat_dependant(
++    dependant: Dependant,
++    *,
++    skip_repeats: bool = False,
++    visited: Optional[List[DependencyCacheKey]] = None,
++) -> Dependant:
++    if visited is None:
++        visited = []
++    visited.append(dependant.cache_key)
++
++    flat_dependant = Dependant(
++        path_params=dependant.path_params.copy(),
++        query_params=dependant.query_params.copy(),
++        header_params=dependant.header_params.copy(),
++        cookie_params=dependant.cookie_params.copy(),
++        body_params=dependant.body_params.copy(),
++        security_requirements=dependant.security_requirements.copy(),
++        use_cache=dependant.use_cache,
++        path=dependant.path,
++    )
++    for sub_dependant in dependant.dependencies:
++        if skip_repeats and sub_dependant.cache_key in visited:
++            continue
++        flat_sub = get_flat_dependant(
++            sub_dependant, skip_repeats=skip_repeats, visited=visited
++        )
++        flat_dependant.path_params.extend(flat_sub.path_params)
++        flat_dependant.query_params.extend(flat_sub.query_params)
++        flat_dependant.header_params.extend(flat_sub.header_params)
++        flat_dependant.cookie_params.extend(flat_sub.cookie_params)
++        flat_dependant.body_params.extend(flat_sub.body_params)
++        flat_dependant.security_requirements.extend(flat_sub.security_requirements)
++    return flat_dependant
++
++
++def _get_flat_fields_from_params(fields: List[ModelField]) -> List[ModelField]:
++    if not fields:
++        return fields
++    first_field = fields[0]
++    if len(fields) == 1 and _is_model_class(first_field.type_):
++        fields_to_extract = get_cached_model_fields(first_field.type_)
++        return fields_to_extract
++    return fields
++
++
++def get_flat_params(dependant: Dependant) -> List[ModelField]:
++    flat_dependant = get_flat_dependant(dependant, skip_repeats=True)
++    path_params = _get_flat_fields_from_params(flat_dependant.path_params)
++    query_params = _get_flat_fields_from_params(flat_dependant.query_params)
++    header_params = _get_flat_fields_from_params(flat_dependant.header_params)
++    cookie_params = _get_flat_fields_from_params(flat_dependant.cookie_params)
++    return path_params + query_params + header_params + cookie_params
++
++
++def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
++    signature = inspect.signature(call)
++    globalns = getattr(call, "__globals__", {})
++    typed_params = [
++        inspect.Parameter(
++            name=param.name,
++            kind=param.kind,
++            default=param.default,
++            annotation=get_typed_annotation(param.annotation, globalns),
++        )
++        for param in signature.parameters.values()
++    ]
++    typed_signature = inspect.Signature(typed_params)
++    return typed_signature
++
++
++def get_typed_annotation(annotation: Any, globalns: Dict[str, Any]) -> Any:
++    if isinstance(annotation, str):
++        annotation = ForwardRef(annotation)
++        annotation = evaluate_forwardref(annotation, globalns, globalns)
++        if annotation is type(None):
++            return None
++    return annotation
++
++
++def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
++    signature = inspect.signature(call)
++    annotation = signature.return_annotation
++
++    if annotation is inspect.Signature.empty:
++        return None
++
++    globalns = getattr(call, "__globals__", {})
++    return get_typed_annotation(annotation, globalns)
++
++
++def get_dependant(
++    *,
++    path: str,
++    call: Callable[..., Any],
++    name: Optional[str] = None,
++    own_oauth_scopes: Optional[List[str]] = None,
++    parent_oauth_scopes: Optional[List[str]] = None,
++    use_cache: bool = True,
++    scope: Union[Literal["function", "request"], None] = None,
++) -> Dependant:
++    dependant = Dependant(
++        call=call,
++        name=name,
++        path=path,
++        use_cache=use_cache,
++        scope=scope,
++        own_oauth_scopes=own_oauth_scopes,
++        parent_oauth_scopes=parent_oauth_scopes,
++    )
++    current_scopes = (parent_oauth_scopes or []) + (own_oauth_scopes or [])
++    path_param_names = get_path_param_names(path)
++    endpoint_signature = get_typed_signature(call)
++    signature_params = endpoint_signature.parameters
++    if isinstance(call, SecurityBase):
++        security_requirement = SecurityRequirement(
++            security_scheme=call, scopes=current_scopes
++        )
++        dependant.security_requirements.append(security_requirement)
++    for param_name, param in signature_params.items():
++        is_path_param = param_name in path_param_names
++        param_details = analyze_param(
++            param_name=param_name,
++            annotation=param.annotation,
++            value=param.default,
++            is_path_param=is_path_param,
++        )
++        if param_details.depends is not None:
++            assert param_details.depends.dependency
++            if (
++                (dependant.is_gen_callable or dependant.is_async_gen_callable)
++                and dependant.computed_scope == "request"
++                and param_details.depends.scope == "function"
++            ):
++                assert dependant.call
++                raise DependencyScopeError(
++                    f'The dependency "{dependant.call.__name__}" has a scope of '
++                    '"request", it cannot depend on dependencies with scope "function".'
++                )
++            sub_own_oauth_scopes: List[str] = []
++            if isinstance(param_details.depends, params.Security):
++                if param_details.depends.scopes:
++                    sub_own_oauth_scopes = list(param_details.depends.scopes)
++            sub_dependant = get_dependant(
++                path=path,
++                call=param_details.depends.dependency,
++                name=param_name,
++                own_oauth_scopes=sub_own_oauth_scopes,
++                parent_oauth_scopes=current_scopes,
++                use_cache=param_details.depends.use_cache,
++                scope=param_details.depends.scope,
++            )
++            dependant.dependencies.append(sub_dependant)
++            continue
++        if add_non_field_param_to_dependency(
++            param_name=param_name,
++            type_annotation=param_details.type_annotation,
++            dependant=dependant,
++        ):
++            assert param_details.field is None, (
++                f"Cannot specify multiple FastAPI annotations for {param_name!r}"
++            )
++            continue

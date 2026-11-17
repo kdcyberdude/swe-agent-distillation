@@ -45,7 +45,7 @@ def preload():
     from google.adk.models.lite_llm import LiteLLMClient, LiteLlm
     from adk_submission import VllmConfig, VllmServer, discover_adapters
     from readonly_inputs import install
-    install(runtime.DATA)
+    install(runtime.DATA, Path(os.environ.get('GEMMA_SWE_WHEELS_DIR', runtime.DATA / 'wheels')))
     if len(list(Path('/proc/self/task').iterdir())) != 1 or 'torch' in sys.modules:
         raise RuntimeError('ADK preload must remain single-threaded and independent of CUDA')
     gc.freeze()
@@ -55,7 +55,8 @@ def preload():
 def isolate_serving(cpus):
     """Pin existing serving threads inside this owned runtime PID namespace."""
     command=Path('/proc/1/cmdline').read_bytes().split(b'\0')
-    if b'/reproduction/runtime.py' not in command or b'serve' not in command:
+    entrypoints = {b'/reproduction/runtime.py', b'/reproduction/single_gpu_runtime.py'}
+    if not entrypoints.intersection(command) or b'serve' not in command:
         raise RuntimeError('Require the owned serving-container PID namespace')
     allowed=os.sched_getaffinity(0)
     if (not cpus or any(type(cpu) is not int for cpu in cpus)

@@ -1,0 +1,221 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index e49380cb..064f8481 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -53,6 +53,34 @@ from fastapi.concurrency import (
+     contextmanager_in_threadpool,
+ )
+ from fastapi.dependencies.models import Dependant, SecurityRequirement
++
++def unwrap_type_hint(annotation: Any) -> Any:
++    """
++    Recursively unwraps Annotated and Union types to expose the underlying types.
++    This helps in correctly identifying complex types used in request bodies.
++    """
++    if annotation is Undefined:
++        return Undefined
++
++    origin = get_origin(annotation)
++    args = get_args(annotation)
++
++    # Handle Annotated[T, ...]
++    if origin is Annotated:
++        if not args:
++            return annotation
++        # Recursively unwrap the first argument (the type)
++        base_type = unwrap_type_hint(args[0])
++        # Return a new Annotated type with the unwrapped base type and original metadata
++        return Annotated[base_type, *args[1:]]
++
++    # Handle Union[T1, T2, ...]
++    if origin is Union:
++        unwrapped_args = [unwrap_type_hint(arg) for arg in args]
++        # Reconstruct the Union with unwrapped types
++        return Union[tuple(unwrapped_args)] if len(unwrapped_args) > 1 else unwrapped_args[0]
++
++from fastapi.dependencies.models import Dependant, SecurityRequirement
+ from fastapi.logger import logger
+ from fastapi.security.base import SecurityBase
+ from fastapi.security.oauth2 import OAuth2, SecurityScopes
+diff --git a/fastapi/param_functions.py b/fastapi/param_functions.py
+index b3621626..c27123e2 100644
+--- a/fastapi/param_functions.py
++++ b/fastapi/param_functions.py
+@@ -1,6 +1,5 @@
+ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+ 
+-from fastapi import params
+ from fastapi._compat import Undefined
+ from fastapi.openapi.models import Example
+ from typing_extensions import Annotated, Doc, deprecated
+@@ -9,6 +8,7 @@ _Unset: Any = Undefined
+ 
+ 
+ def Path(  # noqa: N802
++from fastapi.params import Param, Form
+     default: Annotated[
+         Any,
+         Doc(
+diff --git a/fastapi/params.py b/fastapi/params.py
+index e8537501..dcb36cd1 100644
+--- a/fastapi/params.py
++++ b/fastapi/params.py
+@@ -5,6 +5,7 @@ from typing import Any, Callable, Dict, List, Optional, Sequence, Union
+ from fastapi.openapi.models import Example
+ from pydantic.fields import FieldInfo
+ from typing_extensions import Annotated, deprecated
++from fastapi.dependencies.utils import unwrap_type_hint
+ 
+ from ._compat import (
+     PYDANTIC_V2,
+@@ -116,7 +117,7 @@ class Param(FieldInfo):  # type: ignore[misc]
+         if PYDANTIC_V2:
+             kwargs.update(
+                 {
+-                    "annotation": annotation,
++                    "annotation": resolved_annotation,
+                     "alias_priority": alias_priority,
+                     "validation_alias": validation_alias,
+                     "serialization_alias": serialization_alias,
+@@ -530,10 +531,11 @@ class Body(FieldInfo):  # type: ignore[misc]
+         self.media_type = media_type
+         if example is not _Unset:
+             warnings.warn(
+-                "`example` has been deprecated, please use `examples` instead",
++                " `example` has been deprecated, please use `examples` instead",
+                 category=DeprecationWarning,
+                 stacklevel=4,
+             )
++        resolved_annotation = unwrap_type_hint(annotation)
+         self.example = example
+         self.include_in_schema = include_in_schema
+         self.openapi_examples = openapi_examples
+@@ -572,7 +574,7 @@ class Body(FieldInfo):  # type: ignore[misc]
+         if PYDANTIC_V2:
+             kwargs.update(
+                 {
+-                    "annotation": annotation,
++                    "annotation": resolved_annotation,
+                     "alias_priority": alias_priority,
+                     "validation_alias": validation_alias,
+                     "serialization_alias": serialization_alias,
+@@ -584,7 +586,6 @@ class Body(FieldInfo):  # type: ignore[misc]
+         else:
+             kwargs["regex"] = pattern or regex
+             kwargs.update(**current_json_schema_extra)
+-
+         use_kwargs = {k: v for k, v in kwargs.items() if v is not _Unset}
+ 
+         super().__init__(**use_kwargs)
+diff --git a/fastapi/security/oauth2.py b/fastapi/security/oauth2.py
+index fdedbc2d..3cb0076a 100644
+--- a/fastapi/security/oauth2.py
++++ b/fastapi/security/oauth2.py
+@@ -63,7 +63,7 @@ class OAuth2PasswordRequestForm:
+         *,
+         grant_type: Annotated[
+             Union[str, None],
+-            Form(pattern="^password$"),
++            (lambda: __import__('fastapi.param_functions').Form)(pattern="^password$"),
+             Doc(
+                 """
+                 The OAuth2 spec says it is required and MUST be the fixed string
+@@ -75,7 +75,7 @@ class OAuth2PasswordRequestForm:
+         ] = None,
+         username: Annotated[
+             str,
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 `username` string. The OAuth2 spec requires the exact field name
+@@ -85,7 +85,7 @@ class OAuth2PasswordRequestForm:
+         ],
+         password: Annotated[
+             str,
+-            Form(json_schema_extra={"format": "password"}),
++            (lambda: __import__('fastapi.param_functions').Form)(json_schema_extra={"format": "password"}),
+             Doc(
+                 """
+                 `password` string. The OAuth2 spec requires the exact field name
+@@ -95,7 +95,7 @@ class OAuth2PasswordRequestForm:
+         ],
+         scope: Annotated[
+             str,
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 A single string with actually several scopes separated by spaces. Each
+@@ -119,7 +119,7 @@ class OAuth2PasswordRequestForm:
+         ] = "",
+         client_id: Annotated[
+             Union[str, None],
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 If there's a `client_id`, it can be sent as part of the form fields.
+@@ -130,7 +130,7 @@ class OAuth2PasswordRequestForm:
+         ] = None,
+         client_secret: Annotated[
+             Union[str, None],
+-            Form(json_schema_extra={"format": "password"}),
++            (lambda: __import__('fastapi.param_functions').Form)(json_schema_extra={"format": "password"}),
+             Doc(
+                 """
+                 If there's a `client_password` (and a `client_id`), they can be sent
+@@ -217,7 +217,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         self,
+         grant_type: Annotated[
+             str,
+-            Form(pattern="^password$"),
++            (lambda: __import__('fastapi.param_functions').Form)(pattern="^password$"),
+             Doc(
+                 """
+                 The OAuth2 spec says it is required and MUST be the fixed string
+@@ -229,7 +229,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         ],
+         username: Annotated[
+             str,
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 `username` string. The OAuth2 spec requires the exact field name
+@@ -239,7 +239,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         ],
+         password: Annotated[
+             str,
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 `password` string. The OAuth2 spec requires the exact field name
+@@ -249,7 +249,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         ],
+         scope: Annotated[
+             str,
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 A single string with actually several scopes separated by spaces. Each
+@@ -273,7 +273,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         ] = "",
+         client_id: Annotated[
+             Union[str, None],
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 If there's a `client_id`, it can be sent as part of the form fields.
+@@ -284,7 +284,7 @@ class OAuth2PasswordRequestFormStrict(OAuth2PasswordRequestForm):
+         ] = None,
+         client_secret: Annotated[
+             Union[str, None],
+-            Form(),
++            (lambda: __import__('fastapi.param_functions').Form)(),
+             Doc(
+                 """
+                 If there's a `client_password` (and a `client_id`), they can be sent

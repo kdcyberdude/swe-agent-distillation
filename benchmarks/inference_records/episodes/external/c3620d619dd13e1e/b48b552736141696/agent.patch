@@ -1,0 +1,121 @@
+diff --git a/fastapi/exceptions.py b/fastapi/exceptions.py
+index 0620428b..2f849c53 100644
+--- a/fastapi/exceptions.py
++++ b/fastapi/exceptions.py
+@@ -155,30 +155,61 @@ class DependencyScopeError(FastAPIError):
+ 
+ 
+ class ValidationException(Exception):
+-    def __init__(self, errors: Sequence[Any]) -> None:
++    def __init__(self, errors: Sequence[Any], endpoint_context: Optional[dict] = None) -> None:
+         self._errors = errors
++        self.endpoint_context = endpoint_context
++        super().__init__(f"{self.__class__.__name__}: {len(errors)} validation errors")
+ 
+     def errors(self) -> Sequence[Any]:
+         return self._errors
+ 
++    def __str__(self) -> str:
++        base_message = f"{len(self._errors)} validation errors:"
++        context_suffix = ""
++        if self.endpoint_context:
++            context_suffix = "\n\n" + self._format_context(self.endpoint_context)
++        
++        error_list_message = "\n".join([f"  {err}" for err in self._errors])
++        
++        return f"{base_message}\n{error_list_message}{context_suffix}"
++
++    def _format_context(self, context: dict) -> str:
++        # Format context into a string resembling a traceback footer
++        lines = []
++        
++        # File path and line number
++        if context.get("file_path") and context.get("line_number"):
++            lines.append(f"File \"{context['file_path']}\", line {context['line_number']}")
++        
++        # Function name and HTTP method/Route
++        if context.get("function_name"):
++            lines.append(f"in {context['function_name']}")
++        
++        if context.get("http_method") and context.get("route"):
++            lines.append(f"{context['http_method']} {context['route']}")
++        elif context.get("http_method"):
++             lines.append(f"{context['http_method']}")
++        elif context.get("route"):
++             lines.append(f"Route {context['route']}")
++
++        return "\n".join(lines)
++
+ 
+ class RequestValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[dict] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+ 
+ class WebSocketRequestValidationError(ValidationException):
+-    pass
++    def __init__(self, errors: Sequence[Any], endpoint_context: Optional[dict] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+ 
+ 
+ class ResponseValidationError(ValidationException):
+-    def __init__(self, errors: Sequence[Any], *, body: Any = None) -> None:
+-        super().__init__(errors)
++    def __init__(self, errors: Sequence[Any], *, body: Any = None, endpoint_context: Optional[dict] = None) -> None:
++        super().__init__(errors, endpoint_context=endpoint_context)
+         self.body = body
+ 
+     def __str__(self) -> str:
+-        message = f"{len(self._errors)} validation errors:\n"
+-        for err in self._errors:
+-            message += f"  {err}\n"
+-        return message
++        return super().__str__()
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..af1df376 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -98,11 +98,35 @@ def request_response(
+         async def app(scope: Scope, receive: Receive, send: Send) -> None:
+             # Starts customization
+             response_awaited = False
+-            async with AsyncExitStack() as request_stack:
+-                scope["fastapi_inner_astack"] = request_stack
+-                async with AsyncExitStack() as function_stack:
+-                    scope["fastapi_function_astack"] = function_stack
+-                    response = await f(request)
++            context = {
++                "function_name": func.__name__,
++                "http_method": request.method,
++                "route": request.url.path,
++                # file_path and line_number are not available at this level,
++                # they would typically come from the traceback if we were to capture it.
++                # We rely on the exception handler to provide this if possible, or leave them out.
++            }
++            try:
++                async with AsyncExitStack() as request_stack:
++                    scope["fastapi_inner_astack"] = request_stack
++                    async with AsyncExitStack() as function_stack:
++                        scope["fastapi_function_astack"] = function_stack
++                        response = await f(request)
++                await response(scope, receive, send)
++                # Continues customization
++                response_awaited = True
++            except (RequestValidationError, ResponseValidationError, WebSocketRequestValidationError) as e:
++                # Catch validation errors and inject context before re-raising
++                if isinstance(e, (RequestValidationError, ResponseValidationError, WebSocketRequestValidationError)):
++                    e.endpoint_context = context
++                raise e
++            except Exception as e:
++                # Original logic for other exceptions
++                async with AsyncExitStack() as request_stack:
++                    scope["fastapi_inner_astack"] = request_stack
++                    async with AsyncExitStack() as function_stack:
++                        scope["fastapi_function_astack"] = function_stack
++                        response = await f(request)
+                 await response(scope, receive, send)
+                 # Continues customization
+                 response_awaited = True

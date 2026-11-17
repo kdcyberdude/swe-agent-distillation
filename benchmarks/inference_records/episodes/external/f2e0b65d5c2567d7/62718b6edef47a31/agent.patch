@@ -1,0 +1,84 @@
+diff --git a/fastapi/exception_handlers.py b/fastapi/exception_handlers.py
+index 475dd7bd..71217ede 100644
+--- a/fastapi/exception_handlers.py
++++ b/fastapi/exception_handlers.py
+@@ -20,9 +20,21 @@ async def http_exception_handler(request: Request, exc: HTTPException) -> Respon
+ async def request_validation_exception_handler(
+     request: Request, exc: RequestValidationError
+ ) -> JSONResponse:
++    context = getattr(request.state, "endpoint_context", None)
++    detail = {"errors": jsonable_encoder(exc.errors())}
++    
++    if context:
++        context_info = "\n\n--- Endpoint Context ---\n"
++        context_info += f"File: {context['filename']}\n"
++        context_info += f"Line: {context['line']}\n"
++        context_info += f"Function: {context['function_name']}\n"
++        context_info += f"HTTP Method: {context['http_method']}\n"
++        context_info += f"Route: {context['route']}\n"
++        detail["endpoint_context"] = context_info
++        
+     return JSONResponse(
+         status_code=422,
+-        content={"detail": jsonable_encoder(exc.errors())},
++        content=detail,
+     )
+ 
+ 
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..eba3a499 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -101,8 +101,50 @@ def request_response(
+             async with AsyncExitStack() as request_stack:
+                 scope["fastapi_inner_astack"] = request_stack
+                 async with AsyncExitStack() as function_stack:
+-                    scope["fastapi_function_astack"] = function_stack
+-                    response = await f(request)
++                                scope["fastapi_function_astack"] = function_stack
++
++                                # --- Start Metadata Collection ---
++                                try:
++                                    import inspect
++
++                                    # Get the actual function object, stripping wrappers
++                                    if hasattr(f, "__wrapped__"):
++                                        endpoint_func = f.__wrapped__
++                                    else:
++                                        endpoint_func = f
++
++                                    # Extract source file and line number
++                                    source_file = inspect.getsourcefile(endpoint_func)
++                                    lines, start_line = inspect.getsourcelines(endpoint_func)
++
++                                    # Extract function name and module path
++                                    func_name = endpoint_func.__name__
++
++                                    # Note: Method and Route are usually known from router/decorator, 
++                                    # but we approximate based on function context for now. 
++                                    # Full route path/method requires context from route registration, 
++                                    # but filename/line/func_name are intrinsic to f.
++
++                                    # Create context payload
++                                    endpoint_context = {
++                                        "filename": source_file,
++                                        "line": start_line,
++                                        "function_name": func_name,
++                                        # HTTP Method and Route would need to be attached during route definition, 
++                                        # but we will initialize them here as placeholders or rely on later injection.
++                                        "http_method": "N/A", 
++                                        "route": "N/A"
++                                    }
++
++                                    # Attach context to request state for later use during error handling
++                                    request.state.endpoint_context = endpoint_context
++                                except (AttributeError, TypeError, FileNotFoundError) as e:
++                                    # Fallback for built-in functions or dynamically generated code
++                                    print(f"Warning: Could not retrieve endpoint context: {e}")
++                                    request.state.endpoint_context = None
++                                # --- End Metadata Collection ---
++
++                                response = await f(request)
+                 await response(scope, receive, send)
+                 # Continues customization
+                 response_awaited = True
