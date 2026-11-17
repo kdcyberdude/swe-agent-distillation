@@ -248,8 +248,9 @@ def test_call_recording_preserves_real_adk_request_and_response(tmp_path, monkey
 
 
 @pytest.mark.parametrize('count,requested,expected', [
-    (1000, 16384, 16384), (24576, 16384, 7936), (24576, 2048, 2048),
-    (24576, None, 7936), (32000, 16384, 512), (32512, 16384, None),
+    (1000, 16384, 16384), (24576, 16384, 8192), (24576, 2048, 2048),
+    (24576, None, 8192), (1000, None, 31768), (32000, 16384, 768),
+    (32512, 16384, 256), (32768, 16384, None),
 ])
 def test_output_guard_bounds_real_adk_client_calls(tmp_path, monkeypatch, count, requested, expected):
     from google.adk.models.lite_llm import LiteLLMClient
@@ -270,16 +271,77 @@ def test_output_guard_bounds_real_adk_client_calls(tmp_path, monkeypatch, count,
     kwargs = {} if requested is None else {'max_tokens': requested}
     call = LiteLLMClient().acompletion(model='openai/fixture', messages=messages, tools=tools, **kwargs)
     if expected is None:
-        with pytest.raises(ValueError, match='fewer than 512'):
+        with pytest.raises(ValueError, match='no output tokens'):
             asyncio.run(call)
         assert calls == []
     else:
         assert asyncio.run(call) == 'fixture response'
         assert calls[0]['max_tokens'] == expected
-        assert count + expected + 256 <= 32768
+        assert count + expected <= 32768
     record = json.loads((tmp_path / 'llm_requests.jsonl').read_text())
     assert record['type'] == 'context_budget'
     assert record['input_tokens'] == count
+
+
+@pytest.mark.parametrize('adapter',[False,True])
+def test_competition_profile_compiles_and_compacts_with_the_same_model(tmp_path, monkeypatch,adapter):
+    from adk_submission import compile_submission, validate_directory
+    from swegemma.config import build_submission_limits
+    from google.adk.models.llm_request import LlmRequest
+    from google.adk.models.lite_llm import LiteLLMClient
+    from google.genai import types
+    from litellm import ModelResponse
+    from google.adk.apps.app import EventsCompactionConfig
+    from google.adk.apps.compaction import _ensure_compaction_summarizer
+    from google.adk.events import Event
+
+    profile = Path(__file__).resolve().parents[1] / 'official_adk/profiles/e4b-skills/competition-context'
+    if adapter:
+        import shutil
+        import numpy as np
+        from safetensors.numpy import save_file
+        destination=tmp_path/'adapter-profile'
+        shutil.copytree(profile,destination)
+        profile=destination
+        weights=profile/'adapters/distilled'
+        weights.mkdir(parents=True)
+        (weights/'adapter_config.json').write_text(json.dumps(dict(peft_type='LORA',r=1,lora_alpha=1,
+            target_modules=['q_proj'],task_type='CAUSAL_LM')))
+        save_file({'base_model.model.q_proj.lora_A.weight':np.zeros((1,2),dtype=np.float32),
+                   'base_model.model.q_proj.lora_B.weight':np.zeros((2,1),dtype=np.float32)},str(weights/'adapter_model.safetensors'))
+        with (profile/'agent.yaml').open('a') as stream:stream.write('\nadapter: distilled\n')
+    monkeypatch.setattr(runtime, 'SUBMISSION', profile)
+    c = DEFAULTS | dict(model='gemma-4-e4b-it-qat-w4a16-ct', tool_call_parser='gemma4', reasoning_parser='gemma4')
+    server, adapters = runtime.server_objects(c)
+    models = server.create_model_registry(aliases={c['model']:c['model']},model_prefix='openai/',api_key='EMPTY')
+    limits, constraints = build_submission_limits()
+    validate_directory(profile,limits=limits)
+    def fixture_tool(name):
+        def tool():
+            raise AssertionError('no tool should execute')
+        tool.__name__ = name
+        return tool
+    tools = {name:fixture_tool(name) for name in ('run_command','read_file','edit_file','write_file','get_status','submit_patch')}
+    agent = compile_submission(profile,tools,models,limits=limits,generation_constraints=constraints,adapter_manifest=adapters)
+    assert agent.generate_content_config.max_output_tokens == 8192
+    observed = []
+    async def provider(self,**kwargs):
+        observed.append(kwargs)
+        return ModelResponse(choices=[dict(index=0,finish_reason='stop',message=dict(role='assistant',content='OK'))])
+    monkeypatch.setattr(LiteLLMClient,'acompletion',provider)
+    async def generate():
+        return [r async for r in agent.model.generate_content_async(LlmRequest(model=agent.model.model,
+            config=agent.generate_content_config,contents=[types.Content(role='user',parts=[types.Part(text='fixture')])]))]
+    asyncio.run(generate())
+    assert observed and observed[0].get('max_completion_tokens') == 8192
+    compaction=EventsCompactionConfig(compaction_interval=15,overlap_size=2,token_threshold=14336,event_retention_size=5)
+    _ensure_compaction_summarizer(config=compaction,agent=agent)
+    event=Event(author='user',content=types.Content(role='user',parts=[types.Part(text='Repair fixture.')]))
+    asyncio.run(compaction.summarizer.maybe_summarize_events(events=[event]))
+    expected='openai/distilled' if adapter else 'openai/'+c['model']
+    assert observed[0]['model']==observed[-1]['model']==agent.canonical_model.model==expected
+    assert observed[-1].get('max_completion_tokens') is None
+    assert observed[-1]['extra_body']==dict(chat_template_kwargs=dict(enable_thinking=True),thinking_token_budget=16384)
 
 
 def test_provider_observation_keeps_sampling_and_returns_the_same_real_response(tmp_path, monkeypatch):

@@ -1,4 +1,4 @@
-"""Finite original-QAT public-train evaluation on one UUID-leased RTX 5090."""
+"""Finite QAT/LoRA public-train evaluation on one UUID-leased RTX 5090."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor, as_completed, wait, FIRST_COMPLETED
 from datetime import datetime, timezone
@@ -47,10 +47,14 @@ def fill_actor_slots(pool, pending, remaining, capacity, evaluate, actor_finishe
 
 
 def prepare():
+    if OPTIONS.submission_dir:
+        candidate=OPTIONS.submission_dir/'candidate.json'
+        if candidate.exists() and json.loads(candidate.read_text()).get('requires_local_output_guard') and OPTIONS.competition_settings:
+            raise ValueError('This submission requires --no-competition-settings for its local output guard')
     BASE.mkdir(parents=True,exist_ok=False)
     SOURCE.mkdir(mode=0o700)
     names=['runtime.py','agent_profiles.py','context_monitor.py','fork_worker.py','readonly_inputs.py',
-           'setup_admission.py','source-lock.json','actor_isolation.py','single_gpu_runtime.py','single_gpu.py']
+           'setup_admission.py','source-lock.json','actor_isolation.py','single_gpu_runtime.py','single_gpu.py','single_gpu_readout.py']
     for name in names:shutil.copyfile(HERE/name,SOURCE/name)
     shutil.copytree(HERE/'profiles',SOURCE/'profiles')
     if OPTIONS.submission_dir:
@@ -171,6 +175,7 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
     sys.path.insert(0,str(HERE))
     from local_settings import DEFAULTS
     from agent_profiles import write_mini_submission
+    from single_gpu_readout import load_lines,served_model_names,model_identity
     model='gemma-4-'+size+'-it-qat-w4a16-ct'
     directory=BASE/model;directory.mkdir()
     tasks=json.loads((BASE/'cohort.json').read_text())
@@ -180,8 +185,8 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
     config=DEFAULTS|dict(repository_root=str(ROOT),model=model,
         model_dir=str(OPTIONS.models_root/model),harness='adk',agent_profile='mini-swe',
         builtin_submission=True,submission_dir=str(source_submission),task_minutes=OPTIONS.task_minutes,
-        max_tool_calls=100,max_turns=500,context_length=32768,competition_settings=True,
-        compaction_tokens=14336,compaction_interval=15,compaction_overlap=2,compaction_retain_events=5,
+        max_tool_calls=200,max_turns=500,context_length=32768,competition_settings=OPTIONS.competition_settings,
+        compaction_tokens=OPTIONS.compaction_tokens,compaction_interval=15,compaction_overlap=2,compaction_retain_events=5,
         adaptive_compaction=False,tensor_parallel=1,pipeline_parallel=1,data_parallel=1,
         observe_provider_calls=True,tool_call_parser='gemma4',reasoning_parser='gemma4',
         native_vllm_python='/usr/bin/python3',native_vllm_cli=True,
@@ -227,6 +232,9 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
                 raise RuntimeError('Serving container exited before readiness')
             if time.monotonic()>ready_by:raise TimeoutError('Serving readiness budget exhausted')
             time.sleep(2)
+        serving=json.loads((directory/'server_config.json').read_text())
+        adapters=serving['adapters']
+        models_served=set();unknown_model=False
         report=call(['docker','exec',name,'/opt/adk/bin/python','/reproduction/fork_worker.py',
             'isolate-serving','--cpus',*map(str,cpus[:OPTIONS.server_cpus])],timeout=30)
         write(directory/'serving_cpu_affinity.json',json.loads(report))
@@ -271,7 +279,10 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
         # They remain part of the same single-attempt cohort.
         first=tasks[:min(2,capacity)]
         def record(row):
+            nonlocal unknown_model
             rows.append(row)
+            names,unknown=served_model_names(load_lines(directory/'episodes'/row['instance_id']/'provider_calls.jsonl'))
+            models_served.update(names);unknown_model |= unknown
             with (directory/'progress.jsonl').open('a') as f:f.write(json.dumps(row,default=str)+'\n')
             with (directory/'episode_index.jsonl').open('a') as f:f.write(json.dumps({k:row.get(k) for k in
                 ['task_number','instance_id','status','retained_directory']})+'\n')
@@ -280,7 +291,8 @@ def evaluate_model(size,capacity,image_id,cpus,*,memory_gib=None,release=None,gr
                 resolved=sum(bool(r.get('verification',{}).get('resolved')) for r in rows),
                 errors=sum(r.get('status') not in ['complete'] for r in rows),
                 elapsed_seconds=time.monotonic()-started,complete=len(rows)==len(tasks),
-                accuracy_denominator=len(tasks),concurrent_tasks=capacity,finetuning=False,adapters=[])
+                accuracy_denominator=len(tasks),concurrent_tasks=capacity,
+                **model_identity(models_served,adapters,unknown_model),competition_settings=serving['competition_settings'])
             summary['resolved_percent']=100*summary['resolved']/len(tasks)
             write(directory/'summary.json',summary)
             retain_run(directory)
@@ -380,10 +392,13 @@ def main():
     parser.add_argument('--memory-gib',type=int,default=128)
     parser.add_argument('--setup-slots',type=int,default=4)
     parser.add_argument('--overlap-grading',action=argparse.BooleanOptionalAction,default=True)
+    parser.add_argument('--competition-settings',action=argparse.BooleanOptionalAction,default=False,
+        help='Opt into public14,336-token compaction; default local mode uses24,576 and a dynamic output guard')
     parser.add_argument('--max-num-seqs',type=int,default=128)
     parser.add_argument('--max-num-batched-tokens',type=int,default=8192)
     parser.add_argument('--image',default=IMAGE)
     OPTIONS=parser.parse_args()
+    OPTIONS.compaction_tokens=14336 if OPTIONS.competition_settings else 24576
     if OPTIONS.submission_dir and len(OPTIONS.models)!=1:
         parser.error('A custom submission requires exactly one selected model')
     if len(set(OPTIONS.models))!=len(OPTIONS.models):parser.error('Select each model once')

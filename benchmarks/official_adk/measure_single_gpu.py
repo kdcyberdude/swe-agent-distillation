@@ -76,6 +76,7 @@ def main():
         for size in ['e2b','e4b']:
             run=output/('agentic-'+size+'-'+output.name);runs[size]=run
             command=[sys.executable,str(HERE/'single_gpu.py'),'--output',str(run),
+                '--competition-settings',
                 '--repository-root',str(args.repository_root),'--gpu-uuid',args.gpu_uuid,'--models',size,
                 '--task-minutes','180','--e2b-concurrency',str(config['e2b_concurrency']),
                 '--e4b-concurrency',str(config['e4b_concurrency']),'--max-num-seqs',str(config['max_num_seqs']),

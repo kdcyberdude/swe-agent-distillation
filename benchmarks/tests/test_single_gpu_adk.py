@@ -10,6 +10,26 @@ from benchmarks.official_adk.single_gpu_readout import readout,weighted_samples
 from benchmarks.training_perf.inference_adk_flops import coefficients,request_flops
 
 
+@pytest.mark.parametrize('flags,competition,threshold', [
+    ([],False,24576), (['--no-competition-settings'],False,24576),
+    (['--competition-settings'],True,14336),
+])
+def test_cli_resolves_compaction_policy_before_hardware_access(monkeypatch, flags, competition, threshold):
+    import sys
+    from benchmarks.official_adk import single_gpu
+    class BeforeHardware(Exception):pass
+    for name in ('ROOT','BASE','SOURCE','RECORDS','UUID','IMAGE','TASK_SECONDS','OPTIONS'):
+        monkeypatch.setattr(single_gpu,name,getattr(single_gpu,name))
+    monkeypatch.setattr(sys,'argv',['single_gpu.py','--output',
+        '/alex/gemma_swe_artifacts/compaction-default-test','--gpu-uuid','fixture',*flags])
+    def hardware_boundary(command):
+        assert single_gpu.OPTIONS.competition_settings is competition
+        assert single_gpu.OPTIONS.compaction_tokens == threshold
+        raise BeforeHardware
+    monkeypatch.setattr(single_gpu,'call',hardware_boundary)
+    with pytest.raises(BeforeHardware):single_gpu.main()
+
+
 def test_runtime_order_keeps_every_canonical_task_and_ignores_outcomes():
     tasks=[dict(number=21,instance_id='fastapi_5077'),dict(number=129,instance_id='rich_4079'),
            dict(number=9,instance_id='fastapi_14492')]
@@ -81,7 +101,7 @@ def closed_run(tmp_path):
     write(directory/'server_config.json',dict(context_length=32768,task_minutes=180,model_dir=str(tmp_path/'model')))
     write(tmp_path/'admission.json',dict(source_sha256={}))
     ep=directory/'episodes/fastapi_5077';write(ep/'actor_isolation.json',dict(uid=20001))
-    calls=[dict(type='start',call_id=1,prompt_tokens=4,model_started_ns=100),
+    calls=[dict(type='start',call_id=1,prompt_tokens=4,model_started_ns=100,model='openai/'+model),
            dict(type='finish',call_id=1,finished_ns=1000000000,
                 usage=dict(prompt_tokens=4,completion_tokens=2,prompt_tokens_details=None))]
     (ep/'provider_calls.jsonl').write_text(''.join(json.dumps(r)+'\n' for r in calls))
@@ -121,6 +141,31 @@ def test_unmatched_aggregate_counters_do_not_invent_mfu(closed_run):
     result=readout(run,model,Path(__file__).resolve().parents[2])
     assert result['cache_accounting']=='unavailable'
     assert result['useful_matrix_mfu_lower_percent'] is None
+
+
+def test_readout_uses_actual_served_adapter_metadata(closed_run):
+    run,model,_=closed_run
+    repository=Path(__file__).resolve().parents[2]
+    assert readout(run,model,repository)['finetuning'] is None
+    path=run/model/'server_config.json'
+    server=json.loads(path.read_text())
+    server.update(adapters=['distilled'],competition_settings=False)
+    path.write_text(json.dumps(server))
+    unused=readout(run,model,repository)
+    assert unused['finetuning'] is False and unused['adapters']==[] and unused['available_adapters']==['distilled']
+    calls=run/model/'episodes/fastapi_5077/provider_calls.jsonl'
+    rows=[json.loads(line) for line in calls.read_text().splitlines()]
+    rows[0]['model']='openai/distilled'
+    calls.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    result=readout(run,model,repository)
+    assert result['finetuning'] is True and result['adapters']==['distilled']
+    assert result['competition_settings'] is False
+    assert 'LoRA matrix work excluded' in result['matrix_work_scope']
+    server['adapters']=[]
+    rows[0]['model']='openai/'+model
+    calls.write_text(''.join(json.dumps(row)+'\n' for row in rows))
+    path.write_text(json.dumps(server))
+    assert readout(run,model,repository)['finetuning'] is False
 
 
 def test_inference_and_grading_intervals_remain_separate(closed_run):

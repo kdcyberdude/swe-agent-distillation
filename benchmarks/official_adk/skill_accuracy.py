@@ -164,7 +164,7 @@ def evaluate(args):
     command = [sys.executable, str(HERE/'single_gpu.py'), '--repository-root', str(args.repository),
         '--records-root', str(args.records_root), '--output', str(run), '--gpu-uuid', args.gpu_uuid,
         '--models', 'e4b', '--task-minutes', '180', '--submission-dir', str(args.submission),
-        '--image', args.image]
+        '--image', args.image, '--competition-settings']
     if args.partition != 'all':
         command += ['--task-selection', str(args.split.parent/(args.partition + '.json'))]
     def interrupted(signum, frame):

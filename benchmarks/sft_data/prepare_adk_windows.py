@@ -63,9 +63,6 @@ def main():
                     if window is None:
                         counts['rejected_oversize_or_prefix_mismatch'] += 1
                         continue
-                    if window['target_tokens'] > 8192:
-                        counts['rejected_output_over_8192'] += 1
-                        continue
                     text = window['rendered_text']
                     input_ids = tokenizer(text, add_special_tokens=False)['input_ids']
                     assert len(input_ids) == window['token_count'] and window['history_messages_dropped'] == 0
@@ -89,7 +86,8 @@ def main():
         reports[split] = dict(counts=counts, full_tokens=sum(lengths), supervised_tokens=sum(target_lengths),
                               max_tokens=max(lengths), median_tokens=statistics.median(lengths),
                               input_sha256=sha(source), output_sha256=sha(destination))
-    report = dict(splits=reports, max_context=args.max_tokens, max_output_tokens=8192,
+    report = dict(splits=reports, max_context=args.max_tokens,
+                  output_budget_policy='Remaining combined context; no fixed output reservation.',
                   tools=names, tools_sha256=sha(args.tools), enable_thinking=True,
                   tokenizer_sha256={name: sha(args.tokenizer / name) for name in
                                     ['config.json', 'tokenizer_config.json', 'tokenizer.json', 'chat_template.jinja']},

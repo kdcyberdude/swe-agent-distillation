@@ -34,10 +34,10 @@ def text_digest(value: str) -> str:
 
 
 def normalized_repo(value: str) -> str:
-    value = value.strip().lower().removesuffix(".git")
+    value = value.strip().lower()
     if "://" in value:
         value = urlparse(value).path.strip("/")
-    return value.strip("/")
+    return value.strip("/").removesuffix(".git")
 
 
 def url_identity(value: str) -> tuple[str, str] | None:
@@ -159,6 +159,8 @@ def rejection_reason(row: dict, protected: dict) -> str | None:
             return "eval_reference_patch"
     message_text = "\n".join(
         (message.get("content") or "") + "\n" +
+        (message.get('reasoning') or '') + '\n' +
+        (message.get('reasoning_content') or '') + '\n' +
         json.dumps(message.get("tool_calls") or [], ensure_ascii=False)
         for message in row["messages"])
     if protected["id_pattern"].search(message_text.lower()):
@@ -166,6 +168,16 @@ def rejection_reason(row: dict, protected: dict) -> str | None:
     normalized_messages = normalized_text(message_text)
     if any(issue in normalized_messages for issue in protected["long_issue_texts"]):
         return "eval_issue_text_in_messages"
+    return None
+
+
+def external_rejection_reason(row: dict, protected: dict) -> str | None:
+    """The external distillation corpus excludes entire evaluation repositories."""
+    reason = rejection_reason(row, protected)
+    if reason:
+        return reason
+    if normalized_repo(row['source']['repo']).rsplit('/', 1)[-1] in protected['repo_by_name']:
+        return 'eval_repository'
     return None
 
 

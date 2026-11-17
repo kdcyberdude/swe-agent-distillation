@@ -1,0 +1,32 @@
+# Measured E4B workflow and experimental skills
+
+`validated-workflow/` is the strongest fully measured candidate in the 2026-11-06 local comparison. It uses native ADK file tools and a focused repair prompt. Its two fresh optimization-holdout runs solve 2/37 qualified tasks each, versus 1/37 each for the original submission. This meets the predeclared paired rule; the small sample does not establish private competition accuracy.
+
+The [full report](../../../../docs/optimize/e4b-category-skills-report.md) includes all 129 tasks across the frozen 84-development / 45-held-out partitions, raw scores, control qualification, regressions, speed and power. Source hashes and the evaluated archive hash are in `release.json`.
+
+The source folder is byte-identical to the frozen candidate. The unchanged, actually evaluated [submission ZIP](../../../inference_records/final-candidate-holdout-b/gemma-4-e4b-it-qat-w4a16-ct/submission.zip) is retained with the benchmark records.
+
+To replay the complete 129-task cohort from this managed checkout, choose a new output directory:
+
+```sh
+/home/kd/.local/bin/uv --cache-dir /tmp/gemma-harness-read-cache run --no-project \
+  --python /home/kd/Desktop/proj/gemma_swe/benchmarks/.venv/bin/python python \
+  benchmarks/official_adk/single_gpu.py \
+  --repository-root /home/kd/Desktop/proj/gemma_swe \
+  --records-root /home/kd/.codex/worktrees/agentic-inference-speed/gemma_swe/benchmarks/inference_records \
+  --output /alex/gemma_swe_artifacts/e4b_workflow_replay_NEW \
+  --gpu-uuid GPU-1738707b-dfa6-96df-839a-a291d4272011 --models e4b \
+  --task-minutes 180 \
+  --submission-dir benchmarks/official_adk/profiles/e4b-skills/validated-workflow \
+  --image sha256:825ec35eb69b3c93537c481698ffaaef33443a4450b6a5a0e9a0be1ddda93cf9
+```
+
+The runner checks shared lab ownership and takes its normal exclusive UUID lease. It allows up to 48 active actors, seq128/scheduler8192, 32,768 combined input/reasoning/output context, an 8K generation allowance including 4K thinking, 180 agent minutes, 100 tools and 500 turns. The official host compactor, registered tool implementations and verifier are unchanged. It uses the original weights with no adapters or fine-tuning.
+
+`experimental-refined-skills/` is the complete tested submission containing the five native skills and first-call routing. It resolves 6/61 qualified development tasks in both samples and does not beat the workflow. Its loading succeeds for 77/84 and 76/84 actors. It is preserved for further experiments, not recommended as an accuracy improvement.
+
+The parent `skills/`, `system.md` and `tools.json` remain the seed used by `skill_accuracy.py prepare --variant skills`. These seed assets differ from the validated workflow. All candidate attempts, including the interrupted sixth repeat, remain in the inference records.
+
+`competition-context/` reuses the frozen workflow prompt/tools with a16K output cap, matching the public compiler's default. `dynamic-context/` requests up to32K and requires `single_gpu.py --no-competition-settings`; the local host tokenizes each request and clamps output to the remaining shared context. Both retain the public14,336 compaction trigger and are experimental, not accuracy-qualified replacements. The8K cap belongs only to the historical frozen workflow. It is not a competition-required reservation.
+
+For a trained submission, add a standard PEFT adapter and declare it on the root agent. The official compactor uses that agent's canonical model, including the adapter, so solving and summarization share the same trained E4B. The finite runner/readout separates available adapters from those used by completed provider calls; LoRA runs report base-model matrix work separately because the FLOP estimator does not count added LoRA operations.

@@ -12,6 +12,26 @@ def load_lines(path):
     return [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
 
 
+def served_model_names(calls):
+    starts, models, unknown = {}, set(), False
+    for call in calls:
+        key=call['call_id']
+        if call['type']=='start':starts[key]=call.get('model')
+        elif call['type']=='error':starts.pop(key,None)
+        elif call['type']=='finish':
+            model=starts.pop(key,None)
+            if call.get('usage'):
+                if model:models.add(model.removeprefix('openai/'))
+                else:unknown=True
+    return models,unknown
+
+
+def model_identity(models, available, unknown=False):
+    used=sorted(set(available)&models) if available is not None else None
+    return dict(served_models=sorted(models),available_adapters=available,adapters=used,
+        finetuning=bool(used) if models and available is not None and not unknown else None)
+
+
 def weighted_samples(rows, index):
     if len(rows)<2:return None
     area=seconds=0.
@@ -35,13 +55,13 @@ def readout(run, model, repository):
     server=json.loads((directory/'server_config.json').read_text())
     if server['context_length']!=32768 or server['task_minutes']!=180:
         raise ValueError('Require the fixed 32K/180-minute comparison')
-    if server.get('adapters'):raise ValueError('Original checkpoints must not load adapters')
     for name,digest in json.loads((run/'admission.json').read_text())['source_sha256'].items():
         if hashlib.sha256((run/'sources'/name).read_bytes()).hexdigest()!=digest:
             raise ValueError('Pinned source changed: '+name)
     ledger=coefficients(json.loads((Path(server['model_dir'])/'config.json').read_text()))
     total_flops=prompt=cached=generated=max_context=0
     failures=Counter();latencies=[];unfinished=0;isolation=0;cache_records=[];context_ungraded=0
+    models_served=set();unknown_model=False
     for row in rows:
         ep=directory/'episodes'/row['instance_id']
         isolation+=(ep/'actor_isolation.json').exists()
@@ -49,7 +69,10 @@ def readout(run, model, repository):
             failures['context_rejection_tasks']+=1
             context_ungraded+=row.get('verification',{}).get('pytest_exit_code',-1)<0
         starts={}
-        for call in load_lines(ep/'provider_calls.jsonl'):
+        calls=load_lines(ep/'provider_calls.jsonl')
+        names,unknown=served_model_names(calls)
+        models_served.update(names);unknown_model |= unknown
+        for call in calls:
             cid=call['call_id']
             if call['type']=='start':starts[cid]=call
             elif call['type']=='error':
@@ -133,6 +156,9 @@ def readout(run, model, repository):
         worst_cases=sorted([{k:r.get(k) for k in ['task_number','instance_id','elapsed_seconds','status']}
                             for r in rows],key=lambda r:-r['elapsed_seconds'])[:8])
     if isolation!=len(rows):raise ValueError('An acting isolation witness is missing')
+    metrics.update(model_identity(models_served,server.get('adapters'),unknown_model))
+    metrics.update(competition_settings=server.get('competition_settings'),
+        matrix_work_scope='Base model only; LoRA matrix work excluded' if metrics.get('adapters') else 'Base model')
     return metrics
 
 

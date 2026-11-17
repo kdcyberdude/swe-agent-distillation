@@ -73,7 +73,7 @@ def issue_text(messages: list[dict]) -> str:
     return re.sub(r"^Consider the following PR description:\s*", "", text, flags=re.IGNORECASE).strip()
 
 
-def normalize_messages(raw: list[dict]) -> list[dict] | None:
+def normalize_messages(raw: list[dict], *, preserve_reasoning=False) -> list[dict] | None:
     result = []
     for message in raw:
         role = message.get("role")
@@ -90,6 +90,13 @@ def normalize_messages(raw: list[dict]) -> list[dict] | None:
         if not isinstance(content, str):
             return None
         normalized = {"role": role, "content": content}
+        if preserve_reasoning and role == 'assistant':
+            for field in ('reasoning', 'reasoning_content'):
+                value = message.get(field)
+                if value is not None and not isinstance(value, str):
+                    return None
+                if value:
+                    normalized[field] = value
         if role == "assistant" and message.get("tool_calls"):
             calls = []
             for call in message["tool_calls"]:

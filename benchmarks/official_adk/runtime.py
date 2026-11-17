@@ -245,13 +245,13 @@ def guard_output_budget(episode, context_length, enforce=True, monitor=None, tok
             monitor.preflight(count)
         if enforce:
             key = 'max_completion_tokens' if kwargs.get('max_completion_tokens') is not None else 'max_tokens'
-            requested = kwargs.get(key) or 16384
-            available = context_length - count - 256
+            requested = kwargs.get(key) or context_length
+            available = context_length - count
             append(episode / 'llm_requests.jsonl', dict(type='context_budget', input_tokens=count,
                    context_length=context_length, requested_output_tokens=requested,
                    allowed_output_tokens=max(0, min(requested, available))))
-            if available < 512:
-                raise ValueError(f'Tokenized ADK prompt ({count}) leaves fewer than 512 output tokens')
+            if available <= 0:
+                raise ValueError(f'Tokenized ADK prompt ({count}) leaves no output tokens')
             kwargs[key] = min(requested, available)
         trace_this_call=token_trace and not trace_started and count>=8192 and not kwargs.get('stream')
         if trace_this_call:

@@ -112,6 +112,8 @@ The local `Qwen3.8-27B-FP8` ADK registry sends `xhigh` through the final HTTP re
 
 The approved local **24,576-token** trigger remains an experimental default and has not been benchmarked for task quality. For submission-representative context handling, use **`--competition-settings`**: 32,768 context, 14,336 trigger, interval 15, overlap 2, retention 5, and no custom output-budget guard. Conflicting host overrides and models outside the four permitted Gemma 4 QAT variants are rejected. These settings do not imply identical hardware or private evaluation scheduling.
 
+The single-GPU runner now also defaults to local24,576-token compaction (75% of32,768) with the remaining-context output guard. `--competition-settings` explicitly restores the public14,336 trigger. `skill_accuracy.py evaluate` and the fixed-control `measure_single_gpu.py` select that mode explicitly so matched competition campaigns retain their host contract. Frozen running sources and previous results keep their recorded settings. The native trigger observes the last reported prompt count; an oversized new observation can still exceed the context before the next call, so this default is not an overflow-recovery guarantee.
+
 For local adaptive experiments, use `--no-competition-settings --adaptive-compaction
 --compaction-tokens 24000 --context-length 32768`. The monitor checks actual summary
 input/output tokens and natural completion, then lowers the trigger by1,000 after
@@ -124,7 +126,7 @@ and threshold changes; missing summary coverage is not a successful stability
 test. The QAT performance runner starts directly at12 concurrent requests perGPU
 for the10-minute ADK window; it performs no separate batch-size sweep.
 
-With **`--no-competition-settings`**, local ADK requests, including summary calls, are tokenized by vLLM with their messages, tools and chat-template options. The runner limits requested output to the smaller of its configured allowance (16,384 when absent) and the remaining context minus 256 tokens. It records decisions in `llm_requests.jsonl` and refuses a request leaving fewer than 512 output tokens. This local guard does not add a custom summarizer or guarantee recovery from every oversized history.
+With **`--no-competition-settings`**, local ADK requests, including summary calls, are tokenized by vLLM with their messages, tools and chat-template options. The runner limits output to the smaller of an explicit allowance and the remaining shared context. An absent allowance permits the entire remainder; no fixed output reservation or extra headroom is subtracted. It records decisions in `llm_requests.jsonl` and refuses a prompt leaving no output tokens. The official compactor runs automatically at its configured trigger; this guard does not replace it or guarantee recovery from a single oversized observation.
 
 ADK context caching retains `min_tokens=2048`, `ttl_seconds=1800`, `cache_intervals=10`. ADK compaction uses the official implementation and default prompt unchanged. The trigger is configurable in this local host wrapper; a competition submission cannot set these host `App` settings through agent YAML. The higher trigger and per-request output guard are local overrides of the reference configuration.
 
