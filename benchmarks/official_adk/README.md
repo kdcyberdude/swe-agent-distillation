@@ -12,9 +12,14 @@ The official `HARNESS_README.md` section 2 requires a declarative ADK agent, not
 
 | Profile | ADK configuration |
 | --- | --- |
-| `starter` (default) | Organizer's sample agent, including its tools, analyzer and dummy adapters |
+| `pi` (default) | One `LlmAgent` with pi's default coding-agent system prompt, `read_file`, `run_command`, `edit_file`, `write_file` and `submit_patch`; no adapters or subagents |
+| `starter` | Organizer's sample agent, including its tools, analyzer and dummy adapters |
 | `mini-swe` | One `LlmAgent`, a shell-focused repair prompt, `run_command` and `submit_patch`; no adapters or subagents |
 | `custom` | Your declarative agent directory supplied with `--submission-dir` |
+
+The `pi` profile adapts the default system prompt of [pi's coding agent](https://github.com/badlogic/pi-mono/blob/780bf31fcaeb252fa9b68df3964c735eae75bde3/packages/coding-agent/src/core/system-prompt.ts) (preamble, tool snippets and tool guidelines) to the host's ADK tools, plus ADK rules for `/workspace`, separate shells and `submit_patch`. Its prompt is [profiles/pi/system.md](profiles/pi/system.md). It does not run pi itself. pi's own compaction (a structured Goal/Progress/Next Steps checkpoint keeping about 20K recent tokens) cannot be submitted: context compaction is configured on the host `App`, so this profile uses the same organizer compactor and default prompt as every other profile. Generation settings and budgets match `mini-swe`.
+
+Both profiles set `max_output_tokens: 8192` rather than the host default of 16,384. The scorer's vLLM 0.19.1 rejects any request whose prompt exceeds `32768 - max_output_tokens` ("This model's maximum context length is 32768 tokens. However, you requested 16384 output tokens…"). It only clamps the output dynamically when no limit is sent, and the host always sends one. With 16,384, 15/45 and 13/45 E4B holdout episodes hit that rejection; the 8,192 candidate runs had none. Across 441 Inkling episodes under the same compaction, 8,192 left 0.5% of episodes with an over-long prompt and 2.3% with one truncated reply.
 
 The `mini-swe` profile adapts the inspect/reproduce/edit/verify workflow from [Mini-SWE's pinned benchmark prompt](https://github.com/SWE-agent/mini-swe-agent/blob/04d809ceab9df28f9adaed044884180159172930/src/minisweagent/config/benchmarks/swebench.yaml). It uses `/workspace`, native ADK function calls, offline dependencies and `submit_patch`. It does not import Mini-SWE, execute Markdown command blocks or use Mini-SWE's local context manager. Its prompt is [profiles/mini-swe/system.md](profiles/mini-swe/system.md); you may edit it or supply your own ADK submission. This is an adaptation, not an upstream Mini-SWE integration or a claim of equivalent task performance.
 
@@ -58,7 +63,7 @@ The server listens only through a localhost-published port. ADK evaluates inside
 
 ## Submission archive
 
-Preparing with `--agent-profile mini-swe` writes `mini-swe-submission/` and `submission.zip`. The ZIP has `agent.yaml`, `eval_config.yaml` and `prompts/system.md` at their submission-relative paths. Submit that archive through the competition's submission flow; it contains the agent, not this benchmark controller or task predictions. Preparation does not upload it.
+Preparation writes `pi-submission/` and `mini-swe-submission/`. With `--agent-profile pi` (the default) or `mini-swe`, it also writes that profile's `submission.zip`. The ZIP has `agent.yaml`, `eval_config.yaml` and `prompts/system.md` at their submission-relative paths. Submit that archive through the competition's submission flow; it contains the agent, not this benchmark controller or task predictions. Preparation does not upload it.
 
 Each actual run also validates its copied submission with the official validator and writes `runs/TIMESTAMP-ID/submission.zip` before serving. This version includes runtime generation overrides and the per-task operational budgets actually used, and is the archive to retain if those were changed. Whole-benchmark minutes, physical GPU allocation, local compaction overrides and the output-budget guard are not agent submission settings and are excluded. A custom `--submission-dir` takes precedence over the built-in profile and is reported as `custom`.
 
@@ -79,13 +84,13 @@ Parameters can be set during `prepare.py --local` or overridden on `run-local.sh
 | Option | Default / meaning |
 | --- | --- |
 | `--harness` | Fixed to `adk`; retained for explicit commands |
-| `--agent-profile` | `starter`, `mini-swe` or `custom`; all run inside ADK |
+| `--agent-profile` | `pi` (default), `starter`, `mini-swe` or `custom`; all run inside ADK |
 | `--model`, `--model-dir` | 31B QAT; directory defaults to `models/MODEL` |
 | `--submission-dir` | Your custom declarative ADK agent directory |
 | `--minutes` | 60 minutes for the whole benchmark |
 | `--task-minutes` | 60 wall minutes per task, including setup and grading |
 | `--context-length` / `--context` | 32,768 served tokens |
-| `--competition-settings` / `--no-competition-settings` | Organizer context settings and original model client / experimental local overrides; default: local |
+| `--competition-settings` / `--no-competition-settings` | Organizer context settings and original model client / experimental local overrides; default: organizer settings |
 | `--compaction-tokens` / `--compaction-length` | **14,336** with organizer context settings; locally **24,576** at32K, otherwise floor(80% of context) above32K; explicit values take precedence |
 | `--compaction-interval` | ADK: **15** |
 | `--compaction-overlap` | ADK: **2** |
@@ -110,7 +115,7 @@ The local `Qwen3.8-27B-FP8` ADK registry sends `xhigh` through the final HTTP re
 
 **Our local budget defaults are 200 tool calls, 60 minutes and 800 model turns per task.** The published host defaults are 100 calls and 500 turns; those are operational defaults, not a 500-turn ceiling. ADK accepts an explicit 800-turn budget. The separate compiler limit of 500 iterations for any `LoopAgent` remains unchanged. Local benchmark options and these defaults govern operational budgets, rather than the input submission's `eval_config.yaml`. Explicit CLI generation overrides apply to all compiled LLM agent YAMLs in the copied submission. The input submission is preserved. Official compiler constraints still limit ADK output/thinking budgets to 32,768 tokens.
 
-The approved local **24,576-token** trigger remains an experimental default and has not been benchmarked for task quality. For submission-representative context handling, use **`--competition-settings`**: 32,768 context, 14,336 trigger, interval 15, overlap 2, retention 5, and no custom output-budget guard. Conflicting host overrides and models outside the four permitted Gemma 4 QAT variants are rejected. These settings do not imply identical hardware or private evaluation scheduling.
+The approved local **24,576-token** trigger remains an experimental default and has not been benchmarked for task quality. Submission-representative context handling, **`--competition-settings`**, is the default: 32,768 context, 14,336 trigger, interval 15, overlap 2, retention 5, and no custom output-budget guard. Conflicting host overrides and models outside the four permitted Gemma 4 QAT variants are rejected. These settings do not imply identical hardware or private evaluation scheduling.
 
 The single-GPU runner now also defaults to local24,576-token compaction (75% of32,768) with the remaining-context output guard. `--competition-settings` explicitly restores the public14,336 trigger. `skill_accuracy.py evaluate` and the fixed-control `measure_single_gpu.py` select that mode explicitly so matched competition campaigns retain their host contract. Frozen running sources and previous results keep their recorded settings. The native trigger observes the last reported prompt count; an oversized new observation can still exceed the context before the next call, so this default is not an overflow-recovery guarantee.
 
@@ -193,6 +198,30 @@ By default, `--overlap-grading` admits a waiting task when an official actor fin
 With both models in one invocation, the runner stops a finished model's vLLM process after every actor has returned, verifies that CUDA owners are gone, and starts loading the next model while the earlier CPU verifiers finish. The serving container stays alive for those verifiers. Under the default 24-CPU/128-GiB campaign limit, active model work gets 20 CPUs/96 GiB; earlier-model grading gets four separate CPUs/32 GiB while the next model runs. The last model keeps its CPU/RAM cap until grading ends. Remaining CPU grades do not hold the GPU lease after all model servers drain. `gpu_released.json`, `grading_resources.json`, `timing.json` and the campaign completion receipt preserve this handoff. A single-model invocation also releases the GPU early. Model windows can overlap in CPU grading: use campaign `wall_seconds` for total elapsed time instead of summing model durations. Cold startup is included in that campaign clock. GPU telemetry ends at model release, so sampled power describes that serving window rather than the remaining CPU-only interval.
 
 `single_gpu_readout.py` validates a closed cohort and reports wall time, resolved tasks, context rejections, native token counts, cache-aware useful matrix MFU and observed power. It rejects incomplete or inconsistent evidence. If per-request cache details are missing, complete aggregate native counters provide conservative attention-work bounds; missing details are never interpreted as zero cache hits. GPU busy and power are separate diagnostics. A short finite cohort does not establish a sustained 600-second MFU milestone.
+
+## Installed-library shortcut: block and trace quarantine
+
+The actor image contains newer released copies of each task's own library (site-packages, dist-packages, pip and
+botocore vendored copies, the wheel folder). They already contain the fix a task asks for. An agent that reads them
+copies the answer; an agent whose Python imports them tests the wrong code. Both make the episode worthless as
+evidence or training data, and the trick cannot work on the hidden test set, whose repositories are private.
+
+- **Block:** `inkling_rollouts.py --cloak-task-libraries` (off by default). `actor_isolation.cloak_libraries` gives
+  every copy of a task library its own Unix group and removes access for everyone else. Each agent process gets the
+  groups of every library except its own task's, so `rich` is unreadable in a `rich` task while FastAPI's use of it
+  elsewhere still works. Wheels move to `/private-input/wheels`. `actor_isolation.json` records
+  `task_library_copies_hidden`; the episode probe fails closed if a copy stays readable. Known cost: `pip` cannot
+  start for the agent in `rich` and `requests` tasks, because pip vendors both.
+- **Detect:** `trace_quarantine.py PROGRESS_JSONL OUTPUT_JSON [--ungradable IDS] [--free-pass IDS]` marks every
+  episode `trusted` or not, with reasons, and gives each task a status. Run it on every new set of traces. With the
+  block on, any `installed_library_*` flag is a bug to investigate.
+
+The retained campaign's manifest and usage rules are in `benchmarks/inference_records/campaign/QUARANTINE.md`.
+
+```sh
+UV_CACHE_DIR=/tmp/gemma-swe-official-adk-test-cache \
+  uv run --no-project --with pytest python -m pytest -q benchmarks/tests/test_trace_quarantine.py
+```
 
 ## E4B category-skill experiments
 

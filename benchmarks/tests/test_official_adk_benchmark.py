@@ -97,9 +97,16 @@ def test_prebuilt_serving_image_skips_download_build_and_still_cleans_up(tmp_pat
     assert commands[-1][:3] == ['docker', 'rm', '-f']
 
 
-@pytest.mark.parametrize('profile', ['starter', 'mini-swe'])
+def test_default_is_pi_profile_with_organizer_context_settings():
+    c = validate(DEFAULTS)
+    assert c['agent_profile'] == 'pi'
+    assert c['competition_settings'] is True
+    assert c['compaction_tokens'] == 14336
+
+
+@pytest.mark.parametrize('profile', ['pi', 'starter', 'mini-swe'])
 def test_profiles_share_adk_and_approved_local_default(profile):
-    c = validate(DEFAULTS | {'agent_profile': profile})
+    c = validate(DEFAULTS | {'agent_profile': profile, 'competition_settings': False})
     assert c['harness'] == 'adk'
     assert c['agent_profile'] == profile
     assert c['compaction_tokens'] == 24576
@@ -123,8 +130,9 @@ def test_competition_context_settings_are_explicit_and_not_silently_overridden()
     (184320, 147456), (225280, 180224), (262144, 209715),
 ])
 def test_local_compaction_scales_with_context_and_preserves_explicit_override(context, threshold):
-    assert validate(DEFAULTS | {'context_length': context})['compaction_tokens'] == threshold
-    assert validate(DEFAULTS | {'context_length': context, 'compaction_tokens': 20000})['compaction_tokens'] == 20000
+    local = DEFAULTS | {'competition_settings': False}
+    assert validate(local | {'context_length': context})['compaction_tokens'] == threshold
+    assert validate(local | {'context_length': context, 'compaction_tokens': 20000})['compaction_tokens'] == 20000
 
 
 @pytest.mark.parametrize('overrides', [

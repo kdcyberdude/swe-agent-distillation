@@ -128,9 +128,10 @@ _repro_gpus = [_repro_torch.cuda.get_device_name(i) for i in range(_repro_torch.
 def write_local_files(output, selection, settings):
     for name in ("benchmark.py", "runtime.py", "local_settings.py", "agent_profiles.py", "context_monitor.py", "source-lock.json"):
         shutil.copyfile(HERE / name, output / name)
-    write_mini_submission(output / 'mini-swe-submission', settings)
-    if settings['agent_profile'] == 'mini-swe' and settings['submission_dir'] is None:
-        archive_submission(output / 'mini-swe-submission', output / 'submission.zip')
+    for profile in ('mini-swe', 'pi'):
+        write_mini_submission(output / f'{profile}-submission', settings, profile)
+    if settings['agent_profile'] in ('mini-swe', 'pi') and settings['submission_dir'] is None:
+        archive_submission(output / f"{settings['agent_profile']}-submission", output / 'submission.zip')
     settings = dict(settings, repository_root=str(ROOT))
     (output / "run-config.json").write_text(json.dumps(settings, indent=2) + "\n")
     (output / "selected-tasks.json").write_text(json.dumps(selection, indent=2) + "\n")

@@ -15,5 +15,8 @@ for name in ['swegemma','adk_eval_core','adk_submission']:
     os.chmod(Path('/opt/adk/lib/python3.12/site-packages')/name,0o700)
 subprocess.run(['git','config','--system','--add','safe.directory','*'],check=True)
 config=json.loads((work/'config.json').read_text())
+if config.get('cloak_task_libraries'):
+    from actor_isolation import cloak_libraries
+    cloak_libraries(config['cloak_task_libraries'])
 runtime.setup_environment()
 runtime.serve(config)

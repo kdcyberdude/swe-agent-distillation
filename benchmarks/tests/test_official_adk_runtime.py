@@ -109,6 +109,32 @@ def test_overrides_compile_through_official_agent_and_server(submission):
     assert (runtime.WORK / 'submission.zip').is_file()
 
 
+def test_default_pi_profile_compiles_through_official_validator(tmp_path):
+    from adk_submission import compile_submission, validate_directory
+    from swegemma.config import build_submission_limits
+
+    c = validate(DEFAULTS)
+    c.update(tool_call_parser='gemma4', reasoning_parser='gemma4')
+    source = tmp_path / 'pi'
+    write_mini_submission(source, c, 'pi')
+    limits, constraints = build_submission_limits()
+    validate_directory(source, limits=limits)
+    server, adapters = runtime.server_objects(c)
+    models = server.create_model_registry(aliases={c['model']: c['model']}, model_prefix='openai/', api_key='EMPTY')
+    names = ['read_file', 'run_command', 'edit_file', 'write_file', 'submit_patch']
+    def tool(name):
+        def call(value: str) -> str:
+            """CPU fixture tool."""
+            raise AssertionError('Tools must not execute during this CPU check')
+        call.__name__ = name
+        return call
+    agent = compile_submission(source, {name: tool(name) for name in names}, models,
+        limits=limits, generation_constraints=constraints, adapter_manifest=adapters)
+    assert agent.name == 'pi'
+    assert [t.__name__ if callable(t) else t.name for t in agent.tools] == names
+    assert agent.instruction.startswith('You are a coding assistant running inside pi')
+
+
 def test_separate_adk_interpreter_preserves_native_server_arguments(submission):
     stock, _ = runtime.server_objects(submission)
     separate, _ = runtime.server_objects(submission | {'native_vllm_python': '/native/python3'})
@@ -141,7 +167,7 @@ def test_qwen_xhigh_survives_real_adk_compilation_and_tool_history(tmp_path, mon
     import litellm
     from swegemma.config import build_submission_limits
 
-    c = validate(DEFAULTS | dict(model='Qwen3.8-27B-FP8'))
+    c = validate(DEFAULTS | dict(model='Qwen3.8-27B-FP8', competition_settings=False))
     c.update(tool_call_parser='qwen3_xml', reasoning_parser='qwen3')
     source = tmp_path / 'qwen'
     write_mini_submission(source, c)
@@ -557,7 +583,7 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     monkeypatch.setenv('CUDA_VISIBLE_DEVICES','0')
     original_setup = agent_runner.setup_container_wheels, agent_runner.setup_baseline_commit
     guarded = []
-    monkeypatch.setattr(runtime, 'guard_output_budget', lambda *args: guarded.append(args))
+    monkeypatch.setattr(runtime, 'guard_output_budget', lambda *args, **kwargs: guarded.append(args))
 
     data = tmp_path / 'data'
     data.mkdir()
@@ -626,3 +652,62 @@ def test_official_evaluator_wiring_and_result_retention(submission, tmp_path, mo
     assert (episode / 'agent.patch').read_text() == 'fixture diff'
     if episode_key:
         assert not (runtime.WORK / 'episodes/fixture').exists()
+
+
+def test_inkling_external_sglang_registry_and_logprob_recording(tmp_path, monkeypatch):
+    import asyncio
+    import inkling_rollouts
+    from google.adk.models.lite_llm import LiteLLMClient
+    from swegemma.config import build_submission_limits
+
+    options = type('O', (), dict(model_dir=tmp_path, task_minutes=60, reasoning_effort=0.0, top_logprobs=5,
+                                 memory_gib=96, setup_slots=4, concurrency=16, max_output_tokens=8192, dynamic_output_budget=False, max_tool_calls=200,
+                                 cloak_task_libraries=False))()
+    c = inkling_rollouts.config_for(options, [0, 1])
+    assert c['cloak_task_libraries'] == [] and c['wheels_dir'] == '/public-wheels'
+    options.cloak_task_libraries = True
+    cloaked = inkling_rollouts.config_for(options, [0, 1])
+    assert {'fastapi', 'rich', 'requests', 'httpx'} <= set(cloaked['cloak_task_libraries'])
+    assert cloaked['wheels_dir'] == '/private-input/wheels'  # /private-input is unreadable to acting UIDs
+    source = tmp_path / 'inkling'
+    write_mini_submission(source, c, 'pi')
+    assert 'thinking_budget' not in (source / 'agent.yaml').read_text()
+    assert '"max_output_tokens": 8192' in (source / 'agent.yaml').read_text()
+    monkeypatch.setattr(runtime, 'SUBMISSION', source)
+    server, adapters = runtime.server_objects(c)
+    assert server.base_url == 'http://inkling-sglang:30000/v1'
+    model = server.create_model_registry(aliases={c['model']: c['model']}, model_prefix='openai/',
+                                         api_key='EMPTY').get(c['model'])
+    assert model._additional_args['extra_body'] == dict(
+        chat_template_kwargs=dict(reasoning_effort=0.0), logprobs=True, top_logprobs=5)
+    limits, constraints = runtime.submission_limits(c)
+    assert 'thinking_config' not in constraints.defaults
+
+    async def fake(self, model, messages, tools, **kwargs):
+        return dict(choices=[dict(logprobs=dict(content=[dict(token='a', logprob=-.1)]))])
+    monkeypatch.setattr(LiteLLMClient, 'acompletion', fake)
+    runtime.record_provider_logprobs(tmp_path)
+    asyncio.run(LiteLLMClient().acompletion(model='openai/x', messages=[{'role': 'user', 'content': 'hi'}],
+                                            tools=None, api_key='secret'))
+    row = json.loads((tmp_path / 'provider_logprobs.jsonl').read_text())
+    assert row['response']['choices'][0]['logprobs']['content'][0]['logprob'] == -.1
+    assert 'api_key' not in row['request']['parameters']
+
+    # The guard wraps the recorder, so records hold the clamped allowance actually sent.
+    (tmp_path / 'provider_logprobs.jsonl').unlink()
+    monkeypatch.setattr(runtime, 'tokenize_completion', lambda *args: 30000)
+    runtime.guard_output_budget(tmp_path, 32768)
+    asyncio.run(LiteLLMClient().acompletion(model='openai/x', messages=[{'role': 'user', 'content': 'hi'}],
+                                            tools=None, api_key='secret', max_completion_tokens=32768))
+    row = json.loads((tmp_path / 'provider_logprobs.jsonl').read_text())
+    assert row['request']['parameters']['max_completion_tokens'] == 2768
+
+    # Submission-faithful mode: budgets are recorded, but the static allowance is sent unchanged.
+    monkeypatch.setattr(LiteLLMClient, 'acompletion', fake)
+    (tmp_path / 'provider_logprobs.jsonl').unlink()
+    runtime.record_provider_logprobs(tmp_path)
+    runtime.guard_output_budget(tmp_path, 32768, enforce=False)
+    asyncio.run(LiteLLMClient().acompletion(model='openai/x', messages=[{'role': 'user', 'content': 'hi'}],
+                                            tools=None, api_key='secret', max_completion_tokens=8192))
+    row = json.loads((tmp_path / 'provider_logprobs.jsonl').read_text())
+    assert row['request']['parameters']['max_completion_tokens'] == 8192

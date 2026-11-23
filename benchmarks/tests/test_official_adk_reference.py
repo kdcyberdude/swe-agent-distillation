@@ -107,7 +107,8 @@ def test_local_rejects_invalid_task_counts(local_data, limit):
 
 def test_local_prepares_all_tasks_with_runtime_overrides_and_no_execution(local_data):
     output = local_data / "run"
-    prepare.prepare(None, output, local=True, options={'minutes': 15, 'context_length': 65536})
+    prepare.prepare(None, output, local=True, options={'minutes': 15, 'context_length': 65536,
+                                                                 'competition_settings': False})
     for name in ('runtime.py', 'benchmark.py', 'local_settings.py', 'agent_profiles.py'):
         assert (output / name).read_bytes() == (REFERENCE / name).read_bytes()
         compile((output / name).read_text(), name, 'exec')
@@ -141,3 +142,18 @@ def test_mini_profile_packages_only_submission_inputs(local_data):
     assert budgets['max_tool_calls'] == 200
     assert budgets['max_time_minutes'] == 60
     assert budgets['max_turns'] == 800
+
+
+def test_default_prepare_packages_pi_profile(local_data):
+    import zipfile
+
+    output = local_data / 'pi-run'
+    prepare.prepare(None, output, local=True, options={})
+    source = output / 'pi-submission'
+    agent = (source / 'agent.yaml').read_text()
+    assert 'name: pi\n' in agent
+    assert 'tools: [read_file, run_command, edit_file, write_file, submit_patch]' in agent
+    assert (source / 'prompts/system.md').read_bytes() == (REFERENCE / 'profiles/pi/system.md').read_bytes()
+    with zipfile.ZipFile(output / 'submission.zip') as archive:
+        assert set(archive.namelist()) == {'agent.yaml', 'eval_config.yaml', 'prompts/system.md'}
+        assert archive.read('agent.yaml') == (source / 'agent.yaml').read_bytes()

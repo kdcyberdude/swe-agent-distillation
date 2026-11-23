@@ -77,8 +77,8 @@ def normalize(c, prepared=None):
     c['builtin_submission'] = c['submission_dir'] is None
     if c['submission_dir'] is not None:
         c['agent_profile'] = 'custom'
-    elif c['agent_profile'] == 'mini-swe':
-        c['submission_dir'] = (prepared or Path(__file__).resolve().parent) / 'mini-swe-submission'
+    elif c['agent_profile'] in ('mini-swe', 'pi'):
+        c['submission_dir'] = (prepared or Path(__file__).resolve().parent) / f"{c['agent_profile']}-submission"
     else:
         c['submission_dir'] = root / 'data/sample_submission'
     c['submission_dir'] = str(Path(c['submission_dir']).resolve())

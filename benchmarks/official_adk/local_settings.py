@@ -7,13 +7,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 HARNESSES = ("adk",)
-AGENT_PROFILES = ("starter", "mini-swe", "custom")
+AGENT_PROFILES = ("pi", "starter", "mini-swe", "custom")
 COMPETITION_MODELS = tuple(f'gemma-4-{size}-it-qat-w4a16-ct' for size in ('31b', '12b', 'e4b', 'e2b'))
 DEFAULTS = dict(
-    harness="adk", agent_profile="starter", model="gemma-4-31b-it-qat-w4a16-ct", model_dir=None,
+    harness="adk", agent_profile="pi", model="gemma-4-31b-it-qat-w4a16-ct", model_dir=None,
     submission_dir=None, minutes=60.0, task_minutes=60.0, context_length=32768,
     compaction_tokens=None, compaction_interval=15, compaction_overlap=2,
-    compaction_retain_events=5, no_compaction=False, competition_settings=False,
+    compaction_retain_events=5, no_compaction=False, competition_settings=True,
     adaptive_compaction=False, compaction_state_dir=None,
     max_output_tokens=None, thinking_budget=None, temperature=None, top_p=None, seed=None,
     max_tool_calls=200, max_turns=800, command_timeout=300, verification_timeout=300,
@@ -27,7 +27,7 @@ def add_options(parser, defaults=None):
     defaults = DEFAULTS | (defaults or {})
     parser.add_argument("--harness", choices=HARNESSES)
     parser.add_argument("--agent-profile", choices=AGENT_PROFILES,
-                        help="ADK agent configuration: starter, Mini-SWE-inspired Bash agent, or custom YAML")
+                        help="ADK agent configuration: pi-style agent (default), starter, Mini-SWE-inspired Bash agent, or custom YAML")
     parser.add_argument("--model")
     for key in ("model-dir", "submission-dir", "tool-call-parser", "reasoning-parser", "compaction-state-dir"):
         parser.add_argument(f"--{key}")
@@ -47,7 +47,7 @@ def add_options(parser, defaults=None):
     parser.add_argument('--adaptive-compaction', action='store_true',
                         help='Monitor summary context and persist1000-token threshold backoffs')
     parser.add_argument("--competition-settings", action=argparse.BooleanOptionalAction,
-                        help="Use organizer context/compaction settings and disable the local output-budget guard")
+                        help="Use organizer context/compaction settings and disable the local output-budget guard (default)")
     parser.set_defaults(**defaults)
 
 

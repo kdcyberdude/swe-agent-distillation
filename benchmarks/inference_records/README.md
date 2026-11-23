@@ -5,6 +5,7 @@ This directory is tracked in Git. Include new records in benchmark commits and r
 | Location | Preserved evidence |
 | --- | --- |
 | `episodes/` | Byte-exact runtime snapshots retained by `benchmarks/retain_inference.py`, with hashes and canonical task numbers. |
+| `campaign/` | Inkling-2-Mini rollouts of the 129 public tasks. **Read `campaign/QUARANTINE.md` first:** only episodes marked `trusted` in `campaign/quarantine.json` are valid evidence or training data. |
 | `performance/mirage_20261015/` | Six-GPU vLLM/Mirage comparison receipts, configurations, outputs, and retained startup failures. Runtime caches and profiler artifacts stay on `/alex`. |
 | `repeat_20261014_manifest.json` | Index of the 176 episode/partial-attempt snapshots from the automatic October 14 repeat. |
 | `recovered_pre_cleanup_20261013/` | 1,149 generated patch files recovered from the October 13 source archive, with their original archive paths and hashes. |

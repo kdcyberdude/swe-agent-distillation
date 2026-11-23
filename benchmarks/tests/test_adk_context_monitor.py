@@ -75,7 +75,7 @@ def test_actor_calls_are_not_mistaken_for_summaries_and_floor_is_bounded(tmp_pat
 
 def test_adaptive_local_settings_start_at24000_without_changing_competition_defaults():
     from local_settings import validate, DEFAULTS
-    assert validate(DEFAULTS | dict(adaptive_compaction=True))['compaction_tokens'] == 24000
+    assert validate(DEFAULTS | dict(adaptive_compaction=True, competition_settings=False))['compaction_tokens'] == 24000
     assert validate(DEFAULTS | dict(competition_settings=True))['compaction_tokens'] == 14336
     with pytest.raises(ValueError, match='local host settings'):
         validate(DEFAULTS | dict(adaptive_compaction=True, competition_settings=True))

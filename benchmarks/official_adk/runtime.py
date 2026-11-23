@@ -46,7 +46,7 @@ def submission_limits(c):
     from swegemma.config import build_submission_limits
 
     limits, constraints = build_submission_limits()
-    if c['model'] == 'Qwen3.8-27B-FP8':
+    if c['model'] in ('Qwen3.8-27B-FP8', 'Inkling-2-Mini'):
         constraints = replace(constraints, thinking_budget=None,
                               defaults={k: v for k, v in constraints.defaults.items() if k != 'thinking_config'})
     return limits, constraints
@@ -57,6 +57,7 @@ def prepare_submission(c):
     from adk_submission.yaml_loader import load_yaml
     import yaml
 
+    shutil.rmtree(SUBMISSION, ignore_errors=True)  # A resumed run reuses its working directory.
     shutil.copytree(SOURCE, SUBMISSION)
     declared = discover_declared_models(SUBMISSION)
     if not c['builtin_submission'] and declared != {c['model']}:
@@ -126,12 +127,19 @@ def server_objects(c):
                     model._additional_args.update(extra_body=dict(reasoning_effort='xhigh', top_k=20,
                         chat_template_kwargs=dict(enable_thinking=True, reasoning_effort='xhigh',
                                                   preserve_thinking=True)))
+            if c.get('extra_body'):
+                # External OpenAI-compatible servers (e.g. SGLang): reasoning effort, logprobs.
+                for model in models.get_all():
+                    model._additional_args['extra_body'] = dict(
+                        model._additional_args.get('extra_body') or {}, **c['extra_body'])
             if c.get('data_parallel_rank') is not None:
                 for model in models.get_all():
                     model._additional_args['extra_headers'] = {'X-data-parallel-rank': str(c['data_parallel_rank'])}
             return models
+    external = c.get('external_server')  # {'host', 'port'} of an already-running server
     server = RuntimeServer(VllmConfig(
-        model='/model', host='0.0.0.0', port=8000, tool_call_parser=c['tool_call_parser'],
+        model='/model', host=external['host'] if external else '0.0.0.0',
+        port=external['port'] if external else 8000, tool_call_parser=c['tool_call_parser'],
         reasoning_parser=c['reasoning_parser'], max_model_len=c['context_length'], dtype='bfloat16',
         gpu_memory_utilization=c['gpu_memory_utilization'], enable_auto_tool_choice=True,
         enable_lora=bool(entries), max_loras=max(1, len(entries)), max_lora_rank=max(ranks, default=128),
@@ -171,7 +179,9 @@ def wait_for_serving(server, allow_drain=False):
 
 def serve(c):
     import hashlib
-    if c.get('expected_gpu_count', 6) == 1:
+    if c.get('external_server'):
+        gpu_names = []
+    elif c.get('expected_gpu_count', 6) == 1:
         probe = "import torch,json; print(json.dumps([torch.cuda.get_device_name(i) for i in range(torch.cuda.device_count())]))"
         gpu_names = json.loads(subprocess.check_output([c['native_vllm_python'], '-c', probe], text=True))
     else:
@@ -194,7 +204,7 @@ def serve(c):
             actual[package] = None
         if package in checked and actual[package] != expected:
             raise ValueError(f'Unexpected installed version: {package}')
-    if len(gpu_names) != c.get('expected_gpu_count', 6):
+    if not c.get('external_server') and len(gpu_names) != c.get('expected_gpu_count', 6):
         raise ValueError('Unexpected allocated GPU count')
     prepare_submission(c)
     server, adapters = server_objects(c)
@@ -208,6 +218,22 @@ def serve(c):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
+    if c.get('external_server'):
+        # The model runs in its own container; this process only keeps the
+        # actor PID namespace alive once the external endpoint answers.
+        deadline = time.monotonic() + c['startup_timeout']
+        while True:
+            try:
+                with urlopen(server.base_url + '/models', timeout=5) as response:
+                    (WORK / 'server-ready.json').write_text(json.dumps(dict(
+                        ready_at=time.time(), external_models=json.load(response))))
+                break
+            except OSError:
+                if time.monotonic() > deadline:
+                    raise RuntimeError('External model server did not become ready')
+                time.sleep(5)
+        while True:
+            time.sleep(60)
     try:
         server.start()
         (WORK / 'server-ready.json').write_text(json.dumps({'ready_at': time.time()}))
@@ -294,6 +320,36 @@ def guard_output_budget(episode, context_length, enforce=True, monitor=None, tok
     LiteLLMClient.acompletion = bounded
 
 
+def record_provider_logprobs(episode):
+    """Keep each provider request and full response, including token logprobs."""
+    from google.adk.models.lite_llm import LiteLLMClient
+
+    original = LiteLLMClient.acompletion
+    path = episode / 'provider_logprobs.jsonl'
+    def dump(value):
+        return value.model_dump(mode='json') if hasattr(value, 'model_dump') else value
+    async def recorded(self, model, messages, tools, **kwargs):
+        call_id = time.time_ns()
+        request = dict(model=model, messages=messages, tools=tools,
+                       parameters={k: v for k, v in kwargs.items() if k not in ('api_key',)})
+        response = await original(self, model=model, messages=messages, tools=tools, **kwargs)
+        if not kwargs.get('stream'):
+            append(path, dict(call_id=call_id, finished_ns=time.monotonic_ns(),
+                              request=request, response=dump(response)))
+            return response
+        async def chunks():
+            collected = []
+            try:
+                async for chunk in response:
+                    collected.append(dump(chunk))
+                    yield chunk
+            finally:
+                append(path, dict(call_id=call_id, finished_ns=time.monotonic_ns(),
+                                  request=request, stream_chunks=collected))
+        return chunks()
+    LiteLLMClient.acompletion = recorded
+
+
 def record_model_calls(episode):
     from google.adk.models.lite_llm import LiteLlm
     original = LiteLlm.generate_content_async
@@ -323,6 +379,9 @@ def evaluate(c, instance, episode_key=None):
         raise ValueError('Episode key must be a single safe directory name')
     episode = WORK / 'episodes' / key
     episode.mkdir(parents=True, exist_ok=True)
+    if c.get('record_logprobs'):
+        # Installed before the output guard so records show the clamped max_tokens actually sent.
+        record_provider_logprobs(episode)
     if c.get('adaptive_compaction'):
         from context_monitor import ContextMonitor, install
         monitor = ContextMonitor('/compaction-state', episode, c['model'], c['context_length'], c['compaction_tokens'])
@@ -330,13 +389,14 @@ def evaluate(c, instance, episode_key=None):
         guard_output_budget(episode, c['context_length'], monitor=monitor,
                             **({'token_trace':True} if c.get('trace_provider_token_ids') else {}))
     elif not c['competition_settings']:
-        guard_output_budget(episode, c['context_length'],
+        # enforce=False records budgets but sends the static allowance, as the organizer host does.
+        guard_output_budget(episode, c['context_length'], enforce=c.get('dynamic_output_budget', True),
                             **({'token_trace':True} if c.get('trace_provider_token_ids') else {}))
     elif c.get('observe_provider_calls'):
         guard_output_budget(episode, c['context_length'], enforce=False)
     if c.get('isolate_actor'):
         from actor_isolation import install
-        install(episode)
+        install(episode, instance.rsplit('_', 1)[0].lower().replace('-', '_'), c.get('cloak_task_libraries') or ())
     record_model_calls(episode)
     class DurableTrace(SessionTrace):
         def record_event(self, event):
@@ -351,7 +411,8 @@ def evaluate(c, instance, episode_key=None):
                policy='Stable SHA256 task affinity for actor and compaction calls'))
     server, adapters = server_objects(c)  # Client registry only; does not start another server.
     # Internal clients connect to loopback, using the same model and adapter registry.
-    server.config.host = '127.0.0.1'
+    if not c.get('external_server'):
+        server.config.host = '127.0.0.1'
     models = server.create_model_registry(aliases={c['model']: c['model']}, model_prefix='openai/', api_key='EMPTY')
     limits, constraints = submission_limits(c)
     config = EvalConfig(
