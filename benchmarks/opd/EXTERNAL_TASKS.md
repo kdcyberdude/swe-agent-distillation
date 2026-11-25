@@ -77,7 +77,7 @@ benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_ar
 - The order started with 2 pool tasks. `mkdocs_click_29` was appended to the order and status files after group 0.
 - It was served first in group 1, in its own actor from the archive, and graded.
 - Its status then turned not-ok and it was dropped on resume. Group 2 continued the saved round.
-- 3 updates in total.
+- 3 updates in total. `PIPELINE_GROW_TEST_PASSED` (2026-11-25, run `/alex/gemma_swe_artifacts/opd/pipeline-grow-20261126T012404`).
 
 **Known limits.**
 - Docker Hub allows 100 anonymous pulls per hour. Pulls wait it out while builds continue.
