@@ -272,6 +272,12 @@ PROXPI_CACHE_DIR=$ENV/pypi_cache PROXPI_CACHE_SIZE=60000000000 nohup taskset -c 
   --timeout 1800 proxpi.server:app > $ENV/pypi_proxy.log 2>&1 &
 ```
 
+Network failures of git, pip, apt or a pull (DNS, connection, timeouts) are retried with backoff
+(`env/infra_errors.jsonl`) and never become a task's status; at start the validator appends a `requeued` row
+for each earlier such failure, which clears the task for `latest_status` and `v2/order.py`. Work pauses while
+`/` or `/alex` is below `--floor-gib` / `--alex-floor-gib` (`env/pauses.jsonl`). `--lent-cpus 0-23` (inside
+`--cpus 0-47`) uses those CPUs only while no `opd-actors-*`/`opd-student*` container runs (`env/cpus.jsonl`).
+
 Train on them in order:
 
 ```sh
