@@ -552,7 +552,9 @@ def validate(instance, out, timeout):
         problems = mounts()
         if problems:
             raise Failed('mounts: ' + '; '.join(problems))
-        prepare(found['python'], found['repo'], tops, set(tops) | {task_row['repo'].split('/')[-1]})
+        # The environment is checked as published or built: nothing of the task's own package is removed here
+        # (detection only; an installed copy outside the workspace skips the task in the scan below).
+        prepare(found['python'], found['repo'])
         result['sanitized'] = prepare.sanitized
         # Grader-side scan of the container outside the workspace, after prepare (caches cleared, .git removed).
         scan = leak_scan('/', distinctive, set(tops), set(tops) | {task_row['repo'].split('/')[-1]},

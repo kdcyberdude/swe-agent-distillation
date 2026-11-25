@@ -1,7 +1,12 @@
 """Admission checks for external OPD tasks, in a given order, resumable.
 
-For each task: pull its published image (or build it: build_env.py, for OpenSWE Dockerfiles and tasks
-without a recipe), then one container (the image plus the ADK runtime bundle, no
+Environments are used the official way only: a task with a published image (SWE-rebench, V2, SWE-Gym) is
+checked on that image as published; an OpenSWE task on its Dockerfile built unmodified (build_env.py). The only
+changes made inside the check are the generic anti-cheat ones (own-package copies outside the workspace
+removed, git history after the base commit dropped, no network). A task that fails a check is skipped with its
+reason and never fixed or checked again; only infrastructure failures are retried. Tasks are taken by order
+file relevance (A, B, then C) and order position. For each task: pull its published image (or build it), then
+one container (the image plus the ADK runtime bundle, no
 network, 2 CPUs, 8 GiB) runs entry.py validate: find the image's interpreter and repository, build the
 official-layout snapshot at the base commit, prepare the environment as a training actor would, and check
   (a) the acting UID gets a shell and Python with pytest in the workspace, imports the task's code from the
@@ -39,7 +44,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (ENV, INDEX, RUNTIME, STATUS, TASKS, archived, bundle_mounts, image_id, latest_status,  # noqa: E402
-                    load, pull, save)
+                    pull, save)
 import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
@@ -57,6 +62,9 @@ DAEMON = re.compile(r'cannot connect to the docker daemon|error response from da
                     r'context deadline exceeded|docker: .*(failed|error)|oci runtime|no space left on device', re.I)
 # Admission pipeline version: failed rows of an older pipeline are checked again.
 PIPELINE = 2
+# Recipes of environments made here rather than published (no longer used): a task that failed on one is checked
+# on its published image.
+CUSTOM = ('rebench_rebuild', 'training_env_derived')
 # Reasons that are the task's under any pipeline: such rows are not checked again.
 GENUINE = ('fail_to_pass_passes_without_fix', 'control_resolves', 'git_history_beyond_base', 'no_task_row')
 FETCHING = ('checkout_failed', 'pull_failed', 'build_failed', 'base_build_failed', 'disk_floor')
@@ -85,6 +93,18 @@ def ratelimit():
             return dict(limit=response.headers.get('ratelimit-limit'), remaining=response.headers.get('ratelimit-remaining'))
     except Exception as error:  # noqa: BLE001
         return dict(error=str(error)[:200])
+
+
+def relevance(paths):
+    """task -> relevance rank from order-file rows (A 0, B 1, C 2; rows without one: 1)."""
+    out = {}
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                out.setdefault(row.get('task_id') or row['instance_id'],
+                               {'A': 0, 'B': 1, 'C': 2}.get(row.get('relevance'), 1))
+    return out
 
 
 def order(paths):
@@ -157,6 +177,8 @@ def infra(task, reason):
         with log.open('rb') as stream:  # pip and apt log their network retries long before the final error.
             stream.seek(max(0, log.stat().st_size - 2**20))
             text += stream.read().decode(errors='replace')
+    if 'mirrors.cloud.aliyuncs.com' in text:
+        return False  # The Dockerfile installs from a mirror reachable only inside Alibaba Cloud: the task's.
     return bool(NETWORK.search(text))
 
 
@@ -325,10 +347,9 @@ def main():
     parser.add_argument('--floor-gib', type=float, default=250, help='pause pulls and builds below this free space on /')
     parser.add_argument('--alex-floor-gib', type=float, default=200,
                         help='pause pulls and builds below this free space on /alex (the archives)')
+    parser.add_argument('--alex-c-margin-gib', type=float, default=60,
+                        help='relevance-C tasks are not started while /alex is within this of its floor')
     parser.add_argument('--keep-gib', type=float, default=250, help='validated images kept locally, in total')
-    parser.add_argument('--fallback-first', type=int, default=10**9,
-                        help='a published image is pulled only for tasks in the first N of --order, when the task has '
-                        'no rebuild recipe or its rebuild fails the checks (default: every task)')
     parser.add_argument('--keep-failed-images', action='store_true', help='for debugging the validator')
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
@@ -349,45 +370,31 @@ def main():
     refs = images(args.images or args.order, args.recipes)
     published_refs = dict(refs)
     recipes = build_env.recipes(candidates(args.images or args.order, args.recipes))
-    refs.update({task: build_env.tag(task) for task in recipes})
-    rebuilt = {task for task, recipe in recipes.items() if recipe['recipe'] == 'rebench_rebuild'}
+    refs.update({task: build_env.tag(task) for task in recipes if task not in published_refs})
     position = {task: index for index, task in enumerate(order(args.order))}
+    rank = relevance(args.order)
     bases = threading.Lock()
 
     def due(task):
+        """Unchecked tasks; a task that failed on an environment made here (no longer used) and has a published
+        image; with --retry, infrastructure failures. Every other failed task stays skipped; ok tasks stay ok."""
         row = status.get(task)
         if args.only or row is None:
             return True
-        if task in rebuilt and row.get('recipe') != 'rebench_rebuild' and not row.get('fallback'):
-            return True  # Checked from its published image: rebuilt now (the published image is removed after).
-        if row.get('ok') and not row.get('leak_scan'):
-            return True  # Validated before the leak checks existed.
-        reason = str(row.get('reason'))
-        if (not row.get('ok') and (row.get('pipeline') or 0) < PIPELINE and not reason.startswith(GENUINE)
-                and not (reason.startswith(('build_failed', 'base_build_failed')) and not (task in rebuilt and published_refs.get(task)))):
-            return True  # Failed under an older admission pipeline (interpreter, generated files, sanitizing).
-        if (not row.get('ok') and task in rebuilt and not row.get('fallback') and published_refs.get(task)
-                and position.get(task, len(position)) < args.fallback_first):
-            return True  # The rebuild failed and the published image was not checked yet.
+        if row.get('ok'):
+            return not row.get('leak_scan')  # Validated before the leak checks existed.
+        if row.get('recipe') in CUSTOM and task in published_refs:
+            return True
         return args.retry and str(row['reason']).startswith(RETRY)
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
-    todo = [t for t in todo if due(t)]
-    for task in [t for t in todo if t in published_refs and t not in recipes and position[t] >= args.fallback_first]:
-        todo.remove(task)  # No install recipe, and too far down the order to pull ~2 GB for it.
-        append(STATUS, dict(instance_id=task, ok=False, image=published_refs[task], checked_at=now(),
-                            reason=f'no_env_recipe: no install recipe to rebuild; published image not pulled '
-                            f'(order position {position[task] + 1} > {args.fallback_first})'))
+    todo = sorted((t for t in todo if due(t)), key=lambda t: (rank.get(t, 1), position[t]))
     todo = [t for t in args.recheck if t in refs] + [t for t in todo if t not in args.recheck]
-    # A rebuild that failed to build goes straight to its published image; building it again would fail again.
-    direct = {t for t in todo if t in rebuilt and status.get(t) and not status[t].get('ok')
-              and str(status[t].get('reason')).startswith(('build_failed', 'base_build_failed')) and published_refs.get(t)
-              and position.get(t, len(position)) < args.fallback_first and t not in (args.only or ())}
     todo = todo[:args.limit] if args.limit else todo
     pulled_before = {json.loads(line)['image'] for line in PULLED.read_text().splitlines()} if PULLED.exists() else set()
     bundle = json.loads((RUNTIME / 'bundle.json').read_text())
     limit = ratelimit()
     append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='start', **limit))
-    print(json.dumps(dict(todo=len(todo), requeued=len(requeue), fallback_direct=len(direct), workers=workers,
+    print(json.dumps(dict(todo=len(todo), requeued=len(requeue), workers=workers,
                           ratelimit=limit)), flush=True)
     kept = dict(bytes=sum(r.get('image_bytes', 0) for r in status.values() if r.get('ok') and r.get('image_kept')))
     pulls = dict(count=0)
@@ -444,14 +451,9 @@ def main():
                              f'rate={rate:.0f}/h checked_this_run={checked} builds={builds} cpu={busy:.0f}% '
                              f'rx={mb_s:.1f}MB/s eta={remaining / rate if rate else float("inf"):.1f}h\n')
     def pending_recheck(task, row):
-        """A failed task that this run will still check: an older pipeline, or a rebuild whose published image
-        is not checked yet, or one named in ENV/recheck.txt and not done since."""
-        reason = str(row.get('reason'))
-        if (row.get('pipeline') or 0) < PIPELINE and not reason.startswith(GENUINE):
-            return True
-        if task in rebuilt and not row.get('fallback') and published_refs.get(task):
-            return True
-        return task in hot_queue
+        """A failed task that this run will still check: failed on an environment made here and has a published
+        image, or named in ENV/recheck.txt and not done since."""
+        return (row.get('recipe') in CUSTOM and task in published_refs) or task in hot_queue
 
     rounds = {}
     hot_queue = set()
@@ -496,6 +498,23 @@ def main():
                 print(json.dumps(dict(paused=low)), flush=True)
             time.sleep(60)
 
+    held_c = set()
+
+    def admit(task):
+        """Relevance-C tasks are not started while /alex is within --alex-c-margin-gib of its floor."""
+        free = shutil.disk_usage('/alex').free / 2**30
+        if rank.get(task, 1) < 2 or free >= args.alex_floor_gib + args.alex_c_margin_gib:
+            return True
+        with LOCK:
+            first = not held_c
+            held_c.add(task)
+        if first:
+            message = f'/alex {free:.0f} GiB free: relevance-C tasks are no longer started'
+            with (ENV / 'progress.log').open('a') as stream:
+                stream.write(f'{now()[:16]}Z {message}\n')
+            print(json.dumps(dict(c_admission_stopped=message)), flush=True)
+        return False
+
     def backfill():
         """Validated images from before archiving existed: archive those still on this machine."""
         index = archived()
@@ -522,13 +541,17 @@ def main():
             return dict(pulled=True, built=True, pull_seconds=round(time.monotonic() - began, 1))
         with gate:
             began = time.monotonic()
-            ok, message = pull(image, timeout=args.pull_timeout)
-            pulls['count'] += 1
-            if pulls['count'] % 25 == 0:
-                append(ENV / 'ratelimit.jsonl', dict(utc=now(), when=f'after {pulls["count"]} pulls', **ratelimit()))
+            while True:
+                ok, message = pull(image, timeout=args.pull_timeout)
+                pulls['count'] += 1
+                if pulls['count'] % 25 == 0:
+                    append(ENV / 'ratelimit.jsonl', dict(utc=now(), when=f'after {pulls["count"]} pulls', **ratelimit()))
+                if ok or not ('toomanyrequests' in message or 'rate limit' in message.lower()):
+                    break
+                # Docker Hub's anonymous pull allowance: wait for it (builds go on meanwhile).
+                append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='rate limited', message=message[-200:], **ratelimit()))
+                time.sleep(600)
         if not ok:
-            if 'toomanyrequests' in message or 'rate limit' in message.lower():
-                append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='rate limited', message=message, **ratelimit()))
             return dict(error='pull_failed: ' + message)
         append(PULLED, dict(image=image, utc=now()))
         return dict(pulled=True, pull_seconds=round(time.monotonic() - began, 1))
@@ -562,20 +585,17 @@ def main():
             rounds[task] = rounds.get(task, 0) + 1
             futures.append(pool.submit(work, task, False))
 
-    def one(task, got, image=None):
-        fallback = image is not None  # The published image of a task whose rebuild failed.
-        image = image or refs.get(task)
+    def one(task, got):
+        image = refs.get(task)
         row = dict(instance_id=task, ok=False, reason=None, image=image, image_digest=None, actor_image=None,
                    test_seconds=None, checked_at=None, runtime=bundle['files_digest'], pipeline=PIPELINE)
         if task not in rows or not image:
             row.update(reason='no_task_row' if task not in rows else 'no_image', checked_at=now())
             append(STATUS, row)
             return row
-        if task in recipes:
-            row.update(recipe=recipes[task]['recipe'])
-        if fallback:
-            row.update(recipe='published_image', fallback=True)
-        derived = not fallback and task in recipes and recipes[task]['recipe'] == 'training_env_derived'
+        row.update(recipe=recipes[task]['recipe'] if task in recipes and task not in published_refs
+                   else 'published_image')
+        derived = row['recipe'] == 'training_env_derived'
         if got.get('infra'):  # Still the network after the backoff: no status row, the next run checks it.
             print(json.dumps(dict(instance_id=task, infra=got['error'][-200:])), flush=True)
             return row
@@ -628,57 +648,33 @@ def main():
         finished()
         return row
 
-    def mine(ref):
-        return ref in {json.loads(line)['image'] for line in PULLED.read_text().splitlines()}
-
-    def settle(task, row):
-        """After a rebuild: a failed one falls back to the published image (first --fallback-first tasks only);
-        otherwise the published image, if this validator pulled it, leaves this machine."""
-        ref = published_refs.get(task)
-        if not ref:
-            return
-        if not row['ok'] and position.get(task, len(position)) < args.fallback_first:
-            entry = archived().get(task)  # Validated from its published image before: loaded, not pulled.
-            if not image_id(ref) and entry and Path(entry['manifest']).is_file():
-                load(entry['manifest'])
-            futures.append(puller.submit(fallback, task, ref))
-            return
-        if image_id(ref) and mine(ref):
-            subprocess.run(['docker', 'image', 'rm', ref], capture_output=True)
-
-    def fallback(task, ref):
-        got = fetch_retrying(task, ref)
-        if not got.get('infra'):
-            one(task, got, image=ref)
-
     def built(task, counted=True):
+        if not admit(task):
+            return None
         got = fetch_retrying(task) if task in rows else None
         again(task, got, builder, built)
-        row = one(task, got)
-        if task in rebuilt and got and not got.get('infra') and row.get('checked_at'):
-            settle(task, row)
-        return row
+        return one(task, got)
 
     waiting = threading.Semaphore(0)  # pulls started whose image is not yet checked, beyond the active pulls
 
     def pulled(task, counted=True):
         try:
-            image = published_refs[task] if task in direct else None
-            got = fetch_retrying(task, image) if task in rows else None
+            if not admit(task):
+                return None
+            got = fetch_retrying(task) if task in rows else None
             again(task, got, puller, pulled)
-            return one(task, got, image=image)
+            return one(task, got)
         finally:
             if counted:
                 waiting.release()
 
     futures = []
     first_tasks = [t for t in todo if t in args.recheck]
-    queued = [t for t in todo if t in recipes and t not in first_tasks and t not in direct]
-    published = first_tasks + grouped([t for t in todo if (t not in recipes or t in direct) and t not in first_tasks],
-                                      {**refs, **{t: published_refs[t] for t in direct}})
+    queued = [t for t in todo if t not in published_refs and t not in first_tasks]
+    published = first_tasks + grouped([t for t in todo if t in published_refs and t not in first_tasks], refs)
     with ThreadPoolExecutor(building) as builder, ThreadPoolExecutor(args.max_pulls) as puller:
-        # Builds run in task order on their own threads; pulls start while fewer than ENV/pull_workers + 4
-        # pulled images wait for their check, so unvalidated images stay few on /.
+        # Builds run in task order on their own threads; pulls start while fewer than 2 * ENV/pull_workers + 4
+        # pulled images wait for their check, so the pulls stay busy and unvalidated images stay few on /.
         futures.extend(builder.submit(built, task) for task in queued)
 
         def rechecks():
@@ -690,7 +686,7 @@ def main():
                     if task not in rows or task not in refs:
                         continue
                     hot_queue.add(task)
-                    work = (builder.submit(lambda t=task: (built(t), hot_queue.discard(t))) if task in recipes
+                    work = (builder.submit(lambda t=task: (built(t), hot_queue.discard(t))) if task not in published_refs
                             else puller.submit(lambda t=task: (pulled(t, False), hot_queue.discard(t))))
                     futures.append(work)
                     print(json.dumps(dict(recheck_queued=task)), flush=True)
@@ -698,7 +694,7 @@ def main():
         threading.Thread(target=rechecks, daemon=True).start()
         started = 0
         for task in published:
-            while started >= gate.size() + 4:
+            while started >= 2 * gate.size() + 4:
                 waiting.acquire()
                 started -= 1
             started += 1

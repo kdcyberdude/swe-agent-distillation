@@ -742,20 +742,18 @@ def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_pat
     assert not validate.infra('t', "checkout_failed: fatal: couldn't find remote ref abc")
     assert not validate.infra('t', 'reference_unresolved: connection refused in a test')
     assert not validate.infra('no_such_task_log', 'build_failed: timed out after 3600s')
-    dockerfile = validate.build_env.unmirrored(
-        "RUN sed -i 's|deb.debian.org|mirrors.cloud.aliyuncs.com|g' /etc/apt/sources.list.d/debian.sources\n"
-        'RUN pip install -i https://mirrors.cloud.aliyuncs.com/pypi/simple/ --trusted-host mirrors.cloud.aliyuncs.com x\n')
-    assert 'aliyuncs' not in dockerfile and "s|deb.debian.org|deb.debian.org|g" in dockerfile
-    assert '-i https://pypi.org/simple/ --trusted-host pypi.org x' in dockerfile
-    v1 = validate.build_env.rebuild_dockerfile(dict(
-        python='3.9', packages='requirements.txt', reqs_path=['req s.txt'], pip_packages=['pytest', 'a[b]'],
-        pre_install=['apt-get update', 'apt-get install -y gcc'], install='pip install -e .', env_vars={'X': '1'}))
-    assert v1.startswith('FROM opd-rebuild-python-3.9\nCOPY repo /testbed\n') and 'ENV X="1"' in v1
-    assert '"apt-get update && apt-get install -y gcc && rm -rf /var/lib/apt/lists/*"' in v1
-    assert "pip install -r 'req s.txt'" in v1 and "pip install pytest 'a[b]'" in v1 and '"pip install -e ."' in v1
-    v2 = validate.build_env.rebuild_dockerfile(dict(base_image_name='python_base_310', install=['pip install -e .']))
-    assert v2.startswith('FROM opd-rebuild-python-3.10\n')
-    assert validate.build_env.rebuild_dockerfile(dict(base_image_name='node_20', install=['npm ci'])) is None
+    build, validate.build_env.BUILD = validate.build_env.BUILD, tmp_path
+    (tmp_path / 'logs').mkdir()
+    (tmp_path / 'logs/t.log').write_text('Could not resolve host: mirrors.cloud.aliyuncs.com\n')
+    try:  # A Dockerfile that installs from Alibaba's internal mirror fails as published: the task's, not retried.
+        assert not validate.infra('t', 'build_failed: exit 1')
+        (tmp_path / 'logs/t.log').write_text('Could not resolve host: pypi.org\n')
+        assert validate.infra('t', 'build_failed: exit 1')
+    finally:
+        validate.build_env.BUILD = build
+    order = tmp_path / 'order.jsonl'
+    order.write_text(''.join(json.dumps(dict(task_id=t, relevance=r)) + '\n' for t, r in (('c', 'C'), ('a', 'A'), ('x', None))))
+    assert validate.relevance([order]) == {'c': 2, 'a': 0, 'x': 1}
     status = tmp_path / 'status.jsonl'
     status.write_text(''.join(json.dumps(r) + '\n' for r in (
         dict(instance_id='a', ok=False, reason='checkout_failed: Could not resolve host'),

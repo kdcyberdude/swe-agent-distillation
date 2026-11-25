@@ -250,31 +250,26 @@ network; resumable, one row per attempt in `/alex/gemma_swe_artifacts/opd_tasks_
 python3 benchmarks/opd/task_env/bundle.py            # once: the ADK runtime bundle mounted into task images
 python3 benchmarks/opd/task_env/build_rows.py --pool /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/work/pool.jsonl  # anaconda pyarrow fails: use the external_eval venv
 python3 benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/work/train_order_preview.jsonl \
-  --images /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/candidates.jsonl --recipes published_image openswe_dockerfile none \
+  --images /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/candidates.jsonl --recipes published_image openswe_dockerfile \
   --retry --after-batch 'python3 -I /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/order.py'
 ```
 
-Every task is built by `task_env/build_env.py` on shared `openswe-python-X.Y` bases: OpenSWE Dockerfiles;
-SWE-rebench tasks rebuilt from their dataset `install_config` (`task_env/rebench_recipes.py` writes
-`env/rebuild_recipes.jsonl`; later tasks of a repository build on its first image, so each adds tens of MB
-instead of a ~2 GB published image); recipe-less tasks derive the training actor image. A published image is
-pulled only as a fallback, for a task whose rebuild fails or that has no install recipe (every task by
-default; `--fallback-first N` limits it to the first N of the order), and is removed once its task is rebuilt.
-A task is final not-ok only after its rebuild and its published image both fail for a task reason. Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
+Environments are used the official way only. A task with a published image (SWE-rebench, V2, SWE-Gym) is
+checked on that image as published; an OpenSWE task on its Dockerfile, built by `task_env/build_env.py`
+unmodified on OpenSWE's `openswe-python-X.Y` base (a Dockerfile that needs Alibaba's internal mirror fails as
+published and is skipped). Nothing is cleaned or fixed per task: a task that fails a check is skipped with
+its reason and never checked again; only infrastructure failures are retried (three times, with backoff; a
+Docker Hub rate limit waits, builds go on). Earlier ok tasks stay ok; a task that failed only on an environment
+made here earlier (`rebench_rebuild`, `training_env_derived`) is checked on its published image. Tasks are taken
+by the order file's relevance (A, B, then C) and order position; relevance-C tasks are not started while
+`/alex` is within `--alex-c-margin-gib` (60) of `--alex-floor-gib` (`progress.log` says so).
+Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
 plus `<task>.json`, indexed in `index.jsonl`); training and inference load it from there and never pull, so
 they need no network. Up to `--keep-gib` of validated images also stay on `/` as a hot set. Concurrent pulls
 are read from `env/pull_workers` (change it while the validator runs); `env/bandwidth.jsonl` logs MB/s.
 Builds and pulls are independent queues: builds (`--build-workers`) and checks share the CPU pairs of
 `--cpus`, a pulled image is checked as soon as it arrives, and images of one repository are pulled back to
-back. OpenSWE builds install packages through a PyPI caching proxy on the Docker bridge when one answers on
-`172.17.0.1:5181`, so each package crosses the uplink once; the built image ends with pypi.org as its index:
-
-```sh
-ENV=/alex/gemma_swe_artifacts/opd_tasks_20261125/env
-PROXPI_CACHE_DIR=$ENV/pypi_cache PROXPI_CACHE_SIZE=60000000000 nohup taskset -c 24-47 nice -n 5 \
-  uv run --no-project --with proxpi --with gunicorn gunicorn -b 172.17.0.1:5181 -w 4 --threads 32 \
-  --timeout 1800 proxpi.server:app > $ENV/pypi_proxy.log 2>&1 &
-```
+back.
 
 Network failures of git, pip, apt or a pull (DNS, connection, timeouts) are retried with backoff
 (`env/infra_errors.jsonl`) and never become a task's status; at start the validator appends a `requeued` row
@@ -283,8 +278,10 @@ for each earlier such failure, which clears the task for `latest_status` and `v2
 `--cpus 0-47`) uses those CPUs only while no owner container (`inkling-actors-*`, `opd-actors-*`,
 `opd-student*`, `e4b-eval-*`) runs (`env/cpus.jsonl`); `--per-pair 3` lets three builds or checks share a CPU
 pair. Builds and checks run at the lowest CPU weight (`--cpu-shares 2`; run the validator under `nice -n 19`), so
-the owner's work keeps priority on shared CPUs. Docker daemon errors count as infrastructure failures too. apt goes through `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image from
-`env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes (ok, failed_final,
+the owner's work keeps priority on shared CPUs. Docker daemon errors count as infrastructure failures too.
+Builds pass the standard `http_proxy` build args
+(not stored in the image) to `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image
+from `env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes (ok, failed_final,
 pending_recheck, infra_retry, not_started, rate, rx, ETA). The validator never stops for a fix: each check
 mounts the task_env that `env/task_env_current` points to when it starts (repoint the symlink to a new pinned
 snapshot to hot-patch the checker), and task ids appended to `env/recheck.txt` join the running queues within a
@@ -296,19 +293,17 @@ row): only the expected mounts, read-only; the workspace's git history ends at t
 tags, reflogs or unreachable objects); no DNS or route out; after pip/uv caches are cleared, a root-side scan
 of the container outside the workspace finds no copy of the task's own package (site-packages, vendored,
 wheels, sdists, eggs, other `.git`) and no file holding the fix's distinctive added lines (gold and test patch
-lines absent from the base tree and the problem statement; two per file, or one when the fix has one). Actors
-for training and inference mount only their own task's data with the gold patch blanked, and refuse to run
-when `entry.py netcheck` finds network access.
+lines absent from the base tree and the problem statement). Detection only: a task with such a copy is skipped
+(`own_package_copy`), never cleaned. Actors for training and inference mount only their own task's data with
+the gold patch blanked, and refuse to run when `entry.py netcheck` finds network access.
 
-Admission pipeline 2 (`pipeline: 2` in status rows; failed rows of an older pipeline are checked again, except
-`fail_to_pass_passes_without_fix`, `control_resolves` and `git_history_beyond_base`): the task interpreter is the
+Admission pipeline 2 (`pipeline: 2` in status rows): the task interpreter is the
 first with pytest and venv among a repository `.venv`, the image's `PATH` and the conda `testbed` env, preferring
 one that imports the task's own package; the actor probe runs on it (Python 3.5+). Files the image's build
 generated in its checkout (setuptools_scm `_version.py`, in-place extensions, generated parsers, egg-info) are
-copied into the workspace snapshot, untracked and listed in `.git/info/exclude`, so they never enter a diff. A
-non-editable install of the task's own package is replaced by a path entry to the checkout (other interpreters'
-copies are removed; `sanitized` in the row, and actors do the same from `leak_scan.tops`), all of
-`/root/.cache` is cleared, and the leak scan then runs unchanged. The reference check lists every failing test
+copied into the workspace snapshot, untracked and listed in `.git/info/exclude`, so they never enter a diff. Tasks
+admitted earlier with a cleaned own-package copy (`sanitized` in the row) are cleaned the same way by their
+actors (from `leak_scan.tops`); new tasks are not cleaned. The reference check lists every failing test
 (`checks.reference.failed`), not only FAIL_TO_PASS/PASS_TO_PASS ones.
 
 Calibration ceiling: `task_env/calibrate.py --sample 40 --out $ENV/calibration/NAME` runs random published-image
