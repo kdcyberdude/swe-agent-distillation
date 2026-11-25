@@ -604,3 +604,23 @@ def test_environment_failures_become_env_error_rows_without_raising(tmp_path, mo
     started = next(c for c in commands if c[:2] == ['docker', 'run'])
     assert 'img@sha256:1' in started and 'OPD_TASK_PYTHON=/p' in started and '--cpus' in started
     assert any(c[:3] == ['docker', 'rm', '-f'] for c in commands)  # The container is removed either way.
+
+
+def test_built_images_are_loaded_from_their_archive_and_tasks_without_recipe_derive_the_training_env(tmp_path, monkeypatch):
+    import build_env
+    write_task_source(tmp_path, ['built'])
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='built', ok=True, actor_image='opd-env/built:env',
+                                      image_archive='/archive/built.tar.zst', task_python='/p', repo_dir='/r')) + '\n')
+    tasks = ExternalTasks(tmp_path, status, tmp_path / 'runtime')
+    loaded = []
+    monkeypatch.setattr(external, 'image_id', lambda ref: None)
+    monkeypatch.setattr(external, 'pull', lambda ref, timeout=3600: pytest.fail('a built image is never pulled'))
+    monkeypatch.setattr(external, 'load', lambda archive, *base: (loaded.append(archive), (True, ''))[1])
+    assert tasks.ensure_image('built', floor_gib=0) is None and loaded == ['/archive/built.tar.zst']
+    monkeypatch.setattr(external, 'load', lambda archive, *base: (False, 'unexpected EOF'))
+    assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF'
+    recipe = build_env.recipes([dict(task_id='x_1', instance_id='o__x-1', repo='o/x', base_commit='c' * 40,
+                                     env_recipe=None)])['x_1']
+    assert recipe['recipe'] == 'training_env_derived' and build_env.parent_of(recipe['dockerfile']) == build_env.TRAIN_ENV
+    assert 'COPY repo /testbed' in recipe['dockerfile'] and build_env.tag('X_1') == 'opd-env/x_1:env'

@@ -78,7 +78,9 @@ def snapshot(repo, sha, destination):
         ws.mkdir()
         git('init', '--quiet', cwd=ws)
         git('symbolic-ref', 'HEAD', 'refs/heads/main', cwd=ws)
-        git('-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '--quiet', '--no-tags', repo, sha, cwd=ws)
+        # Built images (build_env.py) carry a shallow checkout: the snapshot then has the base commit only.
+        depth = ['--depth', '1'] if Path(repo, '.git/shallow').exists() else []
+        git('-c', 'uploadpack.allowAnySHA1InWant=true', 'fetch', '--quiet', '--no-tags', *depth, f'file://{repo}' if depth else repo, sha, cwd=ws)
         git('reset', '--quiet', '--hard', sha, cwd=ws)
         git('config', 'user.email', 'agent@eval', cwd=ws)
         git('config', 'user.name', 'Agent', cwd=ws)
@@ -107,7 +109,16 @@ def prepare(python, repo):
     hook = (HERE / 'workspace_hook.py').read_text().replace('__OPD_REPO_PATHS__', repr(under))
     hook = hook.replace('__OPD_REPO__', repo)
     Path(purelib, 'opd_workspace_hook.py').write_text(hook)
-    Path(purelib, 'zzzz_opd_workspace.pth').write_text('import opd_workspace_hook\n')
+    # Package metadata of editable installs (R/*.egg-info) stays readable: console scripts and entry points
+    # resolve through it, and R itself becomes private below.
+    metadata = Path('/opt/opd_repo_metadata')
+    metadata.mkdir(exist_ok=True)
+    for path in under:
+        for info in [*Path(path).glob('*.egg-info'), *Path(path).glob('*.dist-info')]:
+            if info.is_dir() and not (metadata / info.name).exists():
+                shutil.copytree(info, metadata / info.name)
+    os.system(f'chmod -R a+rX {metadata}')
+    Path(purelib, 'zzzz_opd_workspace.pth').write_text(f'import opd_workspace_hook\n{metadata}\n')
     shutil.rmtree(os.path.join(repo, '.git'), ignore_errors=True)
     if not os.path.realpath(python).startswith(repo.rstrip('/') + '/'):
         os.chmod(repo, 0o700)

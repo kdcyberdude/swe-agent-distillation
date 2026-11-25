@@ -17,7 +17,7 @@ import time
 HERE = Path(__file__).resolve().parent
 WHEELS = HERE.parents[1] / 'data/wheels'
 sys.path.insert(0, str(HERE / 'task_env'))
-from common import bundle_mounts, image_id, latest_status, pinned, pull  # noqa: E402
+from common import bundle_mounts, image_id, latest_status, load, pinned, pull  # noqa: E402
 
 
 def now():
@@ -182,6 +182,10 @@ class ExternalTasks:
             return None
         if shutil.disk_usage('/').free < floor_gib * 2**30:
             return f'image_missing: free space on / below {floor_gib} GiB'
+        row = self.status[task]
+        if row.get('image_archive'):  # Built locally (build_env.py): there is no registry to pull it from.
+            ok, message = load(row['image_archive'], row.get('image_base'), row.get('image_base_archive'))
+            return None if ok else f'load_failed: {message}'
         ok, message = pull(ref)
         return None if ok else f'pull_failed: {message}'
 

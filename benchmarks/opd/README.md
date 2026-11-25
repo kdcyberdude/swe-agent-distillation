@@ -18,6 +18,8 @@ sustained run has been started.
 | `align.py` | Student turn ↔ teacher rendering alignment |
 | `loss.py` | The objective |
 | `teacher.py` | Teacher prompt rendering and forced-text scoring over SGLang `/generate` |
+| `external.py` | External tasks: ordered sampler, startup preflight, per-task actors, runtime skips |
+| `task_env/` | External task environments: validator, image builder, runtime bundle, actor entry point |
 | `test_opd.py` | Deterministic CPU tests |
 | `pipeline_test.py`, `stub_servers.py` | CPU run of the whole loop through the real harness with stand-in servers |
 | `report.py` | Throughput and per-GPU utilization, power and memory per phase, from a run's `events.jsonl` and `gpu.csv` |
@@ -233,6 +235,40 @@ nohup benchmarks/.venv/bin/python benchmarks/opd/run.py resume --run /alex/gemma
 
 Resume reads the saved options; any option given again overrides it (`--pool` to add tasks, `--lr`,
 `--group-size`). An interrupted group is set aside and collected again with the same tasks and adapter.
+
+### External tasks and a fixed training order (`external.py`, `task_env/`)
+
+Validate external tasks first (no GPU; at most `--workers` containers of 2 CPUs / 8 GiB on `--cpus`, no
+network; resumable, one row per attempt in `/alex/gemma_swe_artifacts/opd_tasks_20261125/env/status.jsonl`):
+
+```sh
+python3 benchmarks/opd/task_env/bundle.py            # once: the ADK runtime bundle mounted into task images
+python3 benchmarks/opd/task_env/build_rows.py --pool /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/work/pool.jsonl  # anaconda pyarrow fails: use the external_eval venv
+python3 benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/work/train_order_preview.jsonl \
+  --images /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/candidates.jsonl --recipes published_image openswe_dockerfile none \
+  --retry --after-batch 'python3 -I /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/order.py'
+```
+
+Published images are pulled; OpenSWE Dockerfiles and tasks without a recipe are built by
+`task_env/build_env.py` (shared `openswe-python-X.Y` bases; recipe-less tasks derive the training actor
+image). Validated images are kept up to `--keep-gib`; beyond that published ones are re-pulled by digest and
+built ones are loaded from `env/images/<task>.tar.zst`.
+
+Train on them in order:
+
+```sh
+benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_artifacts/opd/NAME ... \
+  --task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks \
+  --train-order /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/train_order.jsonl [--train-order-2 FILE]
+```
+
+`--task-status` (default the file above), `--task-runtime`, `--task-cpus 2`, `--task-memory-gib 8` and
+`--image-floor-gib 250` tune the per-task actors. Groups are taken in file order (epoch 2 on uses
+`--train-order-2` when given); resume continues at the saved position. At startup every task of the order is
+checked; those that cannot run are written to `RUN/skipped.jsonl` and named in a WARNING. A task whose
+environment fails during collection (pull, container start, actor not ready) is skipped with a WARNING
+(`stage: runtime` in `skipped.jsonl`) and replaced by the next task of the order. Images of the next tasks
+are pulled in the background.
 
 ## What is verified
 

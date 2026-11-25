@@ -1,6 +1,7 @@
 """Admission checks for external OPD tasks, in a given order, resumable.
 
-For each task: pull its published image, then one container (the image plus the ADK runtime bundle, no
+For each task: pull its published image (or build it: build_env.py, for OpenSWE Dockerfiles and tasks
+without a recipe), then one container (the image plus the ADK runtime bundle, no
 network, 2 CPUs, 8 GiB) runs entry.py validate: find the image's interpreter and repository, build the
 official-layout snapshot at the base commit, prepare the environment as a training actor would, and check
   (a) the acting UID gets a shell and Python with pytest in the workspace, imports the task's code from the
@@ -11,7 +12,8 @@ official-layout snapshot at the base commit, prepare the environment as a traini
   (d) the reference run's time (test_seconds).
 One row per attempt is appended to STATUS. Images of failed tasks that this validator pulled are removed;
 validated images are kept up to --keep-gib, after that their digest is recorded and they are removed too
-(training pulls them again by digest).
+(training pulls them again by digest). Built images that are not kept are saved to ENV/images/<task>.tar.zst
+(training loads them again).
 
     python benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/opd_tasks_20261125/candidates.jsonl
 """
@@ -30,11 +32,12 @@ import time
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import ENV, RUNTIME, STATUS, TASKS, bundle_mounts, image_id, latest_status, pull  # noqa: E402
+from common import ENV, IMAGES, RUNTIME, STATUS, TASKS, bundle_mounts, image_id, latest_status, pull, save  # noqa: E402
+import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
 PULLED = ENV / 'pulled.jsonl'
-RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor')
+RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor', 'checkout_failed', 'base_build_failed')
 LOCK = threading.Lock()
 
 
@@ -87,6 +90,34 @@ def images(paths, recipes):
     return out
 
 
+def candidates(paths, recipes):
+    """Candidate rows (v2 candidates.jsonl) whose env_recipe is built here: 'openswe_dockerfile', 'none'."""
+    rows = []
+    for path in paths:
+        for line in Path(path).read_text().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                if 'env_recipe' in row and str(row['env_recipe']).lower() in recipes and 'task_id' in row:
+                    rows.append(row)
+    return rows
+
+
+def archive(image, task, parent):
+    """A built image that is not kept locally: saved without its base layers (common.save), and its base
+    once in full when this validator built it (openswe-python-X.Y), for training to load again."""
+    fields = dict(image_archive=None, image_base=parent, image_base_archive=None)
+    if parent.startswith('openswe-python-'):
+        base = IMAGES / 'base' / f'{parent}.tar.zst'
+        with LOCK:
+            if not base.exists() and not save(parent, base):
+                return fields
+        fields['image_base_archive'] = str(base)
+    target = IMAGES / f'{task}.tar.zst'
+    if save(image, target, parent):
+        fields['image_archive'] = str(target)
+    return fields
+
+
 def inspect(ref):
     value = json.loads(subprocess.check_output(['docker', 'image', 'inspect', ref], text=True))[0]
     digests = value.get('RepoDigests') or []
@@ -125,7 +156,8 @@ def main():
     parser.add_argument('--images', type=Path, action='append', help='files with task_id/instance_id + image '
                         '(default: the order files)')
     parser.add_argument('--recipes', nargs='*', default=['published_image'],
-                        help='env_recipe values handled here; other tasks are left for their own builder')
+                        help='env_recipe values handled here (published_image, openswe_dockerfile, none); '
+                        'the last two are built by build_env.py')
     parser.add_argument('--after-batch', help='shell command run after every --batch finished tasks and at the end')
     parser.add_argument('--batch', type=int, default=25)
     parser.add_argument('--pull-timeout', type=int, default=1500, help='a stalled pull is abandoned (and retried later)')
@@ -148,6 +180,9 @@ def main():
     status = latest_status()
     rows = {json.loads(line)['instance_id'] for line in (TASKS / 'tasks.jsonl').read_text().splitlines()}
     refs = images(args.images or args.order, args.recipes)
+    recipes = build_env.recipes(candidates(args.images or args.order, args.recipes))
+    refs.update({task: build_env.tag(task) for task in recipes})
+    bases = threading.Lock()
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
     todo = [t for t in todo if args.only or t not in status or (args.retry and str(status[t]['reason']).startswith(RETRY))]
     todo = todo[:args.limit] if args.limit else todo
@@ -169,6 +204,16 @@ def main():
             stop.set()
         if stop.is_set():
             return dict(error='disk_floor: free space on / below %d GiB' % args.floor_gib)
+        if task in recipes:
+            began, cpus = time.monotonic(), slots.get()
+            try:
+                ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
+            finally:
+                slots.put(cpus)
+            if not ok:
+                return dict(error=message, build_seconds=round(time.monotonic() - began, 1))
+            append(PULLED, dict(image=image, utc=now(), built=recipes[task]['recipe']))
+            return dict(pulled=True, built=True, pull_seconds=round(time.monotonic() - began, 1))
         with gate:
             began = time.monotonic()
             ok, message = pull(image, timeout=args.pull_timeout)
@@ -204,8 +249,12 @@ def main():
             append(STATUS, row)
             return row
         got = fetched.result()
+        if task in recipes:
+            row.update(recipe=recipes[task]['recipe'])
         if got.get('error'):
-            row.update(reason=got['error'], checked_at=now())
+            row.update(reason=got['error'], checked_at=now(), build_seconds=got.get('build_seconds'))
+            if task in recipes and recipes[task]['recipe'] == 'training_env_derived':
+                row.update(reason='no_env_recipe (training env: ' + got['error'] + ')')
             append(STATUS, row)
             return row
         info = inspect(image)
@@ -220,9 +269,15 @@ def main():
             shutil.move(snapshot, TASKS / 'snapshots' / f'{task}.tgz')
         elif snapshot.exists():
             snapshot.unlink()
+        if got.get('built'):  # Base layers are shared; a built image costs only its own layers.
+            parent = build_env.parent_of(recipes[task]['dockerfile'])
+            info['bytes'] -= inspect(parent)['bytes'] if image_id(parent) else 0
         keep = bool(result.get('ok')) and (kept['bytes'] + info['bytes'] <= args.keep_gib * 2**30 or not got['pulled'])
-        row.update(ok=bool(result.get('ok')), reason=result.get('reason'), image_digest=info['digest'],
-                   actor_image=info['digest'], test_seconds=result.get('test_seconds'), checked_at=now(),
+        reason = result.get('reason')
+        if reason and task in recipes and recipes[task]['recipe'] == 'training_env_derived':
+            reason = f'no_env_recipe (training env: {reason})'
+        row.update(ok=bool(result.get('ok')), reason=reason, image_digest=info['digest'],
+                   actor_image=info['digest'] or (image if result.get('ok') else None), test_seconds=result.get('test_seconds'), checked_at=now(),
                    image_id=info['id'], image_bytes=info['bytes'], image_kept=keep, pull_seconds=got.get('pull_seconds'),
                    task_python=result.get('task_python'), repo_dir=result.get('repo_dir'),
                    python_version=result.get('python_version'), image_head_is_base=result.get('image_head_is_base'),
@@ -232,6 +287,8 @@ def main():
                    seconds=result.get('seconds'), log=str(out))
         if keep and got['pulled']:
             kept['bytes'] += info['bytes']
+        if row['ok'] and not keep and got.get('built'):
+            row.update(archive(image, task, build_env.parent_of(recipes[task]['dockerfile'])))
         if not keep and got['pulled'] and not (args.keep_failed_images and not row['ok']):  # Only images this validator pulled are ever removed.
             subprocess.run(['docker', 'image', 'rm', image], capture_output=True)
         append(STATUS, row)
@@ -239,12 +296,13 @@ def main():
         finished()
         return row
 
-    with ThreadPoolExecutor(args.pull_workers) as fetcher, ThreadPoolExecutor(workers) as checker:
-        # Pulls run at most a few tasks ahead of the checks, so unvalidated images stay few.
+    with ThreadPoolExecutor(2 * args.pull_workers) as fetcher, ThreadPoolExecutor(workers) as checker:
+        # Pulls (at most --pull-workers at once) and builds run a few tasks ahead of the checks, so unvalidated
+        # images stay few; builds and checks share the CPU slots, so at most --workers containers run.
         fetched, results = {}, []
         for index, task in enumerate(todo):
             fetched[task] = fetcher.submit(fetch, task) if task in refs and task in rows else None
-            while sum(not f.done() for f in results) >= workers + args.pull_workers:
+            while sum(not f.done() for f in results) >= workers + 2 * args.pull_workers:
                 time.sleep(1)
             results.append(checker.submit(one, task, fetched[task]))
         for future in results:
