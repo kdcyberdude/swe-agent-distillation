@@ -959,3 +959,88 @@ def test_reference_reports_every_failing_test_and_daemon_errors_are_infrastructu
     assert validate.infra('t', 'container_error: docker: Error response from daemon: failed to create task')
     assert validate.infra('t', 'container_error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock')
     assert not validate.infra('t', 'container_error: validation timed out')
+
+
+
+DATASET_GOLD = ('diff --git a/opdcalc.py b/opdcalc.py\n--- a/opdcalc.py\n+++ b/opdcalc.py\n@@ -1,2 +1,2 @@\n def add(a, b):\n'
+                '-    return a - b\n+    return a + b\n')
+DATASET_TESTS = ('diff --git a/test_opdcalc.py b/test_opdcalc.py\nnew file mode 100644\n--- /dev/null\n+++ b/test_opdcalc.py\n'
+                 '@@ -0,0 +1,7 @@\n+from opdcalc import add\n+\n+def test_add():\n+    assert add(2, 2) == 4\n+\n'
+                 '+def test_zero():\n+    assert add(0, 0) == 0\n')
+
+
+def dataset_snapshot(tmp_path):
+    """A base-commit snapshot (a checkout with a buggy opdcalc.py) as entry.py snapshot() writes it."""
+    import subprocess
+    import tarfile
+    repo = tmp_path / 'repo'
+    repo.mkdir()
+    (repo / 'opdcalc.py').write_text('def add(a, b):\n    return a - b\n')
+    for command in (['init', '-q'], ['add', '-A'], ['-c', 'user.email=a@b', '-c', 'user.name=a', 'commit', '-qm', 'base']):
+        subprocess.run(['git', *command], cwd=repo, check=True)
+    snapshot = tmp_path / 'snap.tgz'
+    with tarfile.open(snapshot, 'w:gz') as archive:
+        for path in repo.iterdir():
+            archive.add(path, arcname=path.name)
+    return snapshot
+
+
+def test_dataset_grader_follows_each_datasets_official_procedure(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import entry
+    # SWE-bench-fork parse_log_pytest (-rA lines; FAILED messages; v2: ANSI codes and old-style lines).
+    log = 'PASSED t.py::a\nFAILED t.py::b - AssertionError: x\n\x1b[32mPASSED\x1b[0m t.py::c\nt.py::d PASSED\n'
+    assert entry.parse_log_pytest(log) == {'t.py::a': 'PASSED', 't.py::b': 'FAILED'}
+    assert entry.parse_log_pytest(log, v2=True) == {'t.py::a': 'PASSED', 't.py::b': 'FAILED', 't.py::c': 'PASSED',
+                                                    't.py::d': 'PASSED'}
+    assert entry.test_name('t.py::a (0.12s)') == 't.py::a'
+    # An OpenSWE eval_script that applies the reference fix itself is rejected without running.
+    assert entry.eval_script_applies_gold('apply - <<EOF\n' + DATASET_GOLD + 'EOF\n', DATASET_GOLD)
+    assert not entry.eval_script_applies_gold('apply - <<EOF\n' + DATASET_TESTS + 'EOF\n', DATASET_GOLD)
+    snapshot = dataset_snapshot(tmp_path)
+    row = dict(patch=DATASET_GOLD, test_patch=DATASET_TESTS)
+    tests = dict(FAIL_TO_PASS=['test_opdcalc.py::test_add'], PASS_TO_PASS=['test_opdcalc.py::test_zero'])
+    rebench = dict(kind='swebench', test_cmd=f'{sys.executable} -m pytest --no-header -rA -p no:cacheprovider',
+                   log_parser='parse_log_pytest', eval_commands=[])
+    checked = entry.dataset_check(rebench, row, tests, sys.executable, snapshot, 120)
+    assert checked['ok'] and checked['test_cmd'].endswith('-p no:cacheprovider test_opdcalc.py'), checked
+    assert checked['control_f2p_passing'] == 0
+    # Gold that leaves a listed test failing, or an empty control that already passes FAIL_TO_PASS: rejected.
+    assert entry.dataset_check(rebench, row, dict(tests, PASS_TO_PASS=['test_opdcalc.py::missing']), sys.executable,
+                               snapshot, 120)['reason'] == 'dataset_reference_fails'
+    weak = dict(tests, FAIL_TO_PASS=['test_opdcalc.py::test_zero'], PASS_TO_PASS=[])
+    assert entry.dataset_check(rebench, row, weak, sys.executable, snapshot, 120)['reason'] == 'dataset_control_passes'
+    v2 = dict(kind='v2', test_cmd=[f'{sys.executable} -m pytest --no-header -rA -p no:cacheprovider'],
+              log_parser='parse_log_pytest')
+    assert entry.dataset_check(v2, row, tests, sys.executable, snapshot, 120)['ok']
+    # OpenSWE: eval_script written for /testbed; gold must exit 0 and the empty patch non-zero.
+    script = ('#!/bin/bash\ncd /testbed\n' + 'gi' + 't apply -v - <<\'EOF_1\'\n' + DATASET_TESTS + 'EOF_1\n'
+              'echo ">>>>> Start Test Output"\n' + f'{sys.executable} -m pytest test_opdcalc.py::test_add\nrc=$?\n'
+              'echo ">>>>> End Test Output"\necho "OPENSWE_EXIT_CODE=$rc"\n')
+    openswe = dict(kind='openswe', eval_script=script)
+    checked = entry.dataset_check(openswe, row, dict(FAIL_TO_PASS=[], PASS_TO_PASS=[]), sys.executable, snapshot, 120)
+    assert checked['ok'] and (checked['gold_exit'], checked['control_exit']) == ('0', '1'), checked
+    assert checked['test_cmd'] == f'{sys.executable} -m pytest test_opdcalc.py::test_add'
+    always = dict(kind='openswe', eval_script=script.replace('test_opdcalc.py::test_add', 'test_opdcalc.py::test_zero'))
+    assert entry.dataset_check(always, row, {}, sys.executable, snapshot, 120)['reason'] == 'dataset_control_passes'
+
+
+def test_task_environment_needs_python3_with_venv_for_the_actor(monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import entry
+    importing = {'/env/py3', '/env/py2'}
+    monkeypatch.setattr(entry, 'imports', lambda python, tops: python in importing)
+    monkeypatch.setattr(entry, 'choose_python', lambda pythons, tops: pythons[0])
+    found = dict(pythons=['/env/pytest'], venv_only=['/env/py3'], legacy=['/env/py2'])
+    assert entry.task_environment(found, ['pkg']) == ('/env/pytest', True)  # A pytest interpreter: as before.
+    assert entry.task_environment(dict(found, pythons=[]), ['pkg']) == ('/env/py3', False)
+    with pytest.raises(entry.Failed, match='actor_unsupported'):  # Only Python 2 imports the task's package.
+        entry.task_environment(dict(pythons=[], venv_only=['/opt/conda/bin/python'], legacy=['/env/py2']), ['pkg'])
+    with pytest.raises(entry.Failed, match='no_python_with_pytest'):
+        entry.task_environment(dict(pythons=[], venv_only=['/opt/conda/bin/python'], legacy=[]), ['pkg'])
+    # The dataset harness's conda testbed is the environment even when another Python imports a same-named package.
+    testbed = '/opt/conda/envs/testbed/bin/python'
+    assert entry.task_environment(dict(pythons=[], venv_only=['/usr/bin/python3', testbed], legacy=[]), ['pkg']) == (
+        testbed, False)
+    with pytest.raises(entry.Failed, match='actor_unsupported'):
+        entry.task_environment(dict(pythons=[], venv_only=['/env/py3'], legacy=[testbed]), ['pkg'])

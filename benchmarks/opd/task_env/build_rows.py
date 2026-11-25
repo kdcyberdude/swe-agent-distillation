@@ -8,6 +8,8 @@ are kept as they are.
     uv run --no-project --with pandas --with pyarrow python benchmarks/opd/task_env/build_rows.py \
         --candidates /alex/gemma_swe_artifacts/opd_tasks_20261125/candidates.jsonl \
         --out /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks
+    uv run --no-project --with polars --with pandas --with pyarrow python benchmarks/opd/task_env/build_rows.py \
+        --dataset-grader --out /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks   # grader/dataset.jsonl
 """
 import argparse
 import glob
@@ -144,13 +146,92 @@ def build_v2(candidates, pool, tasks, tests, done):
     print(json.dumps(dict(candidates=len(candidates), already=len(done), written=written, missing=missing)))
 
 
+OPENSWE = Path('/alex/gemma_swe_artifacts/opd_tasks_20261125/v2/download/openswe/openswe_oss.jsonl')
+# SWE-Gym's harness constants (SWE-Gym/SWE-Bench-Fork swebench/harness/constants.py): test_cmd per repository.
+GYM_TEST_CMD = {'getmoto/moto': 'pytest -n0 -rA', 'conan-io/conan': 'pytest -n0 -rA', 'dask/dask': 'pytest -n0 -rA  --color=no',
+                'Project-MONAI/MONAI': 'pytest -rA ', 'iterative/dvc': 'pytest -rA', 'bokeh/bokeh': 'pytest -rA -n0',
+                'modin-project/modin': 'pytest -n0 -rA', 'pydantic/pydantic':
+                'pytest -rA --tb=short -vv -o console_output_style=classic --no-header',
+                'pandas-dev/pandas': 'pytest -rA --tb=long', 'facebookresearch/hydra': 'pytest -rA --tb=long'}
+GYM_EVAL_COMMANDS = {'conan-io/conan': ['export PYTHONPATH=${PYTHONPATH:-}:$(pwd)']}
+
+
+def read_parquet(path):
+    try:  # Some shards (V2, leaderboard) fail in pyarrow ("Repetition level histogram size mismatch").
+        import polars
+        return polars.read_parquet(path).to_pandas()
+    except ImportError:
+        import pandas as pd
+        return pd.read_parquet(path)
+
+
+def dataset_rows(tests, out):
+    """OUT/grader/dataset.jsonl (grader-only): each task's official test procedure, for the dataset-grader path
+    of entry.py validate. SWE-rebench v1/leaderboard: install_config.test_cmd + test files (SWE-bench-fork);
+    V2: install_config.test_cmd list in the repository (SWE-rebench-V2 scripts/eval.py); SWE-Gym: the fork's
+    per-repository test_cmd; OpenSWE: the row's eval_script. Gold patches are not copied here."""
+    done = {json.loads(line)['instance_id'] for line in out.read_text().splitlines()} if out.exists() else set()
+    wanted = {}
+    for line in tests.read_text().splitlines():
+        row = json.loads(line)
+        if row['instance_id'] not in done and row['instance_id'] not in wanted:
+            wanted[row['instance_id']] = (row['dataset'], row['source_instance_id'])
+    found = {}
+    by_source = {}
+    for task, pair in wanted.items():
+        by_source.setdefault(pair, []).append(task)
+    openswe = {i for d, i in by_source if d == 'GAIR/OpenSWE'}
+    if openswe:
+        with OPENSWE.open() as stream:  # 3 GB: only matching lines are parsed.
+            for line in stream:
+                match = re.search(r'"instance_id": "([^"]+)"', line[:300])
+                if match and match.group(1) in openswe:
+                    row = json.loads(line)
+                    found[('GAIR/OpenSWE', row['instance_id'])] = dict(kind='openswe', eval_script=row['eval_script'])
+    for dataset, pattern in FILES.items():
+        ids = {i for d, i in by_source if d == dataset}
+        for path in sorted(glob.glob(str(SHARDS / pattern))) if ids else ():
+            frame = read_parquet(path)
+            for row in frame[frame.instance_id.isin(ids)].to_dict('records'):
+                if dataset == 'SWE-Gym/SWE-Gym':
+                    if row['repo'] in GYM_TEST_CMD:
+                        found[(dataset, row['instance_id'])] = dict(
+                            kind='swebench', test_cmd=GYM_TEST_CMD[row['repo']], log_parser='parse_log_pytest',
+                            eval_commands=GYM_EVAL_COMMANDS.get(row['repo'], []))
+                    continue
+                config = row['install_config']
+                config = json.loads(config) if isinstance(config, str) else dict(config)
+                command = config.get('test_cmd')
+                if dataset == 'nebius/SWE-rebench-V2':
+                    found[(dataset, row['instance_id'])] = dict(
+                        kind='v2', test_cmd=as_list(command), log_parser=config.get('log_parser'))
+                else:
+                    found[(dataset, row['instance_id'])] = dict(
+                        kind='swebench', test_cmd=' '.join(command) if isinstance(command, (list, tuple)) else command,
+                        log_parser=config.get('log_parser'), eval_commands=as_list(config.get('eval_commands')))
+    written = 0
+    with out.open('a') as stream:
+        for task, pair in wanted.items():
+            if pair in found:
+                stream.write(json.dumps(dict(found[pair], instance_id=task, dataset=pair[0],
+                                             source_instance_id=pair[1])) + '\n')
+                written += 1
+    print(json.dumps(dict(wanted=len(wanted), written=written)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument('--candidates', type=Path, required=True)
+    parser.add_argument('--candidates', type=Path)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--pool', type=Path, help='v2 grader-side pool (v2/work/pool.jsonl) for v2 candidates')
+    parser.add_argument('--dataset-grader', action='store_true',
+                        help='only append OUT/grader/dataset.jsonl (official test procedures) for OUT/grader/tests.jsonl')
     args = parser.parse_args()
     (args.out / 'grader').mkdir(parents=True, exist_ok=True)
+    if args.dataset_grader:
+        return dataset_rows(args.out / 'grader/tests.jsonl', args.out / 'grader/dataset.jsonl')
+    if not args.candidates:
+        parser.error('--candidates is required')
     tasks, tests = args.out / 'tasks.jsonl', args.out / 'grader/tests.jsonl'
     done = {json.loads(line)['instance_id'] for line in tasks.read_text().splitlines()} if tasks.exists() else set()
     candidates = [json.loads(line) for line in args.candidates.read_text().splitlines()]

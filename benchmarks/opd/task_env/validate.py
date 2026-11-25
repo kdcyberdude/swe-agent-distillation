@@ -313,7 +313,8 @@ def check(task, image, info, cpus, timeout):
                '-v', f'{out}:/out', '--entrypoint', '/opt/adk/bin/python', image,
                '/task_env/entry.py', 'validate', '--instance', task, '--timeout', str(timeout)]
     try:
-        run = subprocess.run(command, capture_output=True, text=True, timeout=3 * timeout + 900)
+        # Competition control + reference, then (when they fail) the dataset's own control + reference runs.
+        run = subprocess.run(command, capture_output=True, text=True, timeout=9 * timeout + 900)
         (out / 'container.log').write_text(run.stdout + run.stderr)
     except subprocess.TimeoutExpired:
         subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
@@ -638,7 +639,9 @@ def main():
                    f2p_outside_files=result.get('f2p_outside_files'), p2p_outside_files=result.get('p2p_outside_files'),
                    snapshot=str(TASKS / 'snapshots' / f'{task}.tgz') if result.get('ok') else None,
                    seconds=result.get('seconds'), log=str(out), leak_scan=result.get('leak_scan'),
-                   sanitized=result.get('sanitized'), generated_files=result.get('generated_files'))
+                   sanitized=result.get('sanitized'), generated_files=result.get('generated_files'),
+                   grader=result.get('grader'), test_cmd=result.get('test_cmd'), has_pytest=result.get('has_pytest'),
+                   competition_reason=result.get('competition_reason'), dataset_reason=result.get('dataset_reason'))
         if keep and got['pulled']:
             kept['bytes'] += info['bytes']
         if row['ok']:
@@ -652,7 +655,7 @@ def main():
         if not keep and got['pulled'] and not (args.keep_failed_images and not row['ok']):  # Only images this validator pulled are ever removed.
             subprocess.run(['docker', 'image', 'rm', image], capture_output=True)
         append(STATUS, row)
-        print(json.dumps({k: row[k] for k in ('instance_id', 'ok', 'reason', 'test_seconds', 'image_kept')}), flush=True)
+        print(json.dumps({k: row[k] for k in ('instance_id', 'ok', 'reason', 'grader', 'test_seconds', 'image_kept')}), flush=True)
         finished()
         return row
 

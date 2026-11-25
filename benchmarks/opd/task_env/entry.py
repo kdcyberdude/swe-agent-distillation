@@ -239,16 +239,24 @@ def detect(base_commit):
             pythons += [os.path.join(directory, 'python3'), os.path.join(directory, 'python')]
     pythons += ['/opt/miniconda3/envs/testbed/bin/python', '/opt/conda/envs/testbed/bin/python',
                 '/opt/conda/bin/python', '/opt/miniconda3/bin/python', '/usr/local/bin/python3', '/usr/bin/python3']
-    found, seen = [], set()
+    # found: venv + pytest (the competition grader's interpreters); venv_only: Python 3 without pytest (the actor
+    # works, only the dataset's own check can grade); legacy: runs but has no venv (Python 2: no actor).
+    found, venv_only, legacy, seen = [], [], [], set()
     for candidate in pythons:
-        if (os.path.isfile(candidate) and os.access(candidate, os.X_OK) and os.path.realpath(candidate) not in seen
-                and subprocess.run([candidate, '-c', 'import pytest, venv'], capture_output=True, cwd='/',
-                                   timeout=120).returncode == 0):
+        if not (os.path.isfile(candidate) and os.access(candidate, os.X_OK)) or os.path.realpath(candidate) in seen:
+            continue
+        code = subprocess.run([candidate, '-c', 'import venv\ntry:\n    import pytest\nexcept ImportError:\n'
+                               '    raise SystemExit(3)'], capture_output=True, cwd='/', timeout=120).returncode
+        name = os.path.realpath(candidate) if candidate.startswith('/usr/') else candidate
+        if code in (0, 3):
             seen.add(os.path.realpath(candidate))
-            found.append(os.path.realpath(candidate) if candidate.startswith('/usr/') else candidate)
-    if not found:
-        raise Failed('no_python_with_pytest')
-    python = found[0]
+            (found if code == 0 else venv_only).append(name)
+        elif subprocess.run([candidate, '-c', 'pass'], capture_output=True, cwd='/', timeout=120).returncode == 0:
+            seen.add(os.path.realpath(candidate))
+            legacy.append(name)
+    if not found and not venv_only:
+        raise Failed('actor_unsupported: no Python 3 with venv' if legacy else 'no_python_with_pytest')
+    python = (found or venv_only)[0]
     repos = [os.environ.get('OPD_IMAGE_WORKDIR') or '', '/testbed', os.getcwd()]
     repos += sorted(str(p.parent) for p in Path('/').glob('*/.git'))
     repo = next((r for r in repos if r and r != '/' and os.path.isdir(os.path.join(r, '.git'))), None)
@@ -259,8 +267,33 @@ def detect(base_commit):
         raise Failed('base_commit_missing_in_image')
     version = subprocess.run([python, '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'],
                              capture_output=True, text=True).stdout.strip()
-    return dict(python=python, pythons=found, repo=repo, python_version=version,
+    return dict(python=python, pythons=found, venv_only=venv_only, legacy=legacy, repo=repo, python_version=version,
                 head=git('rev-parse', 'HEAD', cwd=repo))
+
+
+def imports(python, tops):
+    return subprocess.run([python, '-c', 'import ' + ', '.join(tops)], capture_output=True, cwd='/',
+                          timeout=120).returncode == 0
+
+
+def task_environment(found, tops):
+    """(python, has_pytest). With a pytest interpreter, as before (choose_python). Without one, the environment
+    the dataset's harness activates (conda `testbed`) when the image has it, else the Python 3 interpreter that
+    imports the task's own package; when that environment is a Python without venv (Python 2), the actor cannot
+    run there (actor_unsupported)."""
+    if found['pythons']:
+        return choose_python(found['pythons'], tops), True
+    testbed = [p for p in found['venv_only'] + found['legacy'] if '/envs/testbed/' in p]
+    if testbed:
+        if testbed[0] in found['legacy']:
+            raise Failed('actor_unsupported: the task environment (conda testbed) has no Python 3 with venv')
+        return testbed[0], False
+    usable = [p for p in found['venv_only'] if not tops or imports(p, tops)]
+    if usable:
+        return usable[0], False
+    if tops and any(imports(p, tops) for p in found['legacy']):
+        raise Failed('actor_unsupported: the task environment has no Python 3 with venv')
+    raise Failed('no_python_with_pytest')
 
 
 def choose_python(pythons, tops):
@@ -528,6 +561,134 @@ def reason_from(result):
     return 'unresolved'
 
 
+COMPETITION_CMD = ('python3 -s -m pytest {files} -p no:anyio -o timeout=0 -o python_classes="Test* *Test" -q '
+                   '(competition verifier: harness pytest.ini, whole test files, exit code 0)')
+STATUSES = ('FAILED', 'PASSED', 'SKIPPED', 'ERROR', 'XFAIL')  # SWE-bench TestStatus
+ESCAPES = str.maketrans('', '', ''.join(chr(c) for c in range(1, 32)))
+# SWE-rebench-V2 scripts/eval.py _normalize_test_name: timing suffixes are not part of a test's name.
+TIMING = [re.compile(r'\s*\[\s*\d+(?:\.\d+)?\s*(?:ms|s)\s*\]\s*$', re.I),
+          re.compile(r'\s+in\s+\d+(?:\.\d+)?\s+(?:msec|sec)\b', re.I),
+          re.compile(r'\s*\(\s*\d+(?:\.\d+)?\s*(?:ms|s)\s*\)\s*$', re.I)]
+
+
+def test_name(name):
+    for pattern in TIMING:
+        name = pattern.sub('', name)
+    return name.strip()
+
+
+def parse_log_pytest(log, v2=False):
+    """SWE-bench-fork parse_log_pytest (v2=True: parse_log_pytest_v2, ANSI codes stripped, old-style lines)."""
+    found = {}
+    for line in log.split('\n'):
+        if v2:
+            line = re.sub(r'\[(\d+)m', '', line).translate(ESCAPES)
+        if line.startswith(STATUSES):
+            if line.startswith('FAILED'):
+                line = line.replace(' - ', ' ')
+            parts = line.split()
+            if len(parts) > 1:
+                found[test_name(parts[1])] = parts[0]
+        elif v2 and line.endswith(STATUSES):
+            parts = line.split()
+            if len(parts) >= 2:
+                found[test_name(parts[0])] = parts[1]
+    return found
+
+
+def eval_script_applies_gold(script, patch):
+    """An OpenSWE eval_script that applies the reference fix itself (its own heredoc diff of a gold file)."""
+    return any(f'diff --git a/{path} b/{path}' in script for path in patch_paths(patch))
+
+
+def dataset_script(procedure, ws, gold, test_patch, fixed):
+    """The official test procedure as a bash script run in workspace copy `ws` (the image's repository path is
+    mapped to it by the workspace hook): SWE-bench-fork eval script, SWE-rebench-V2 eval.py, OpenSWE eval_script."""
+    apply = (f'git apply -v {gold} || patch --batch --fuzz=5 -p1 -i {gold} || {{ echo OPD_GOLD_APPLY_FAILED; exit 97; }}\n'
+             if fixed else '')
+    if procedure['kind'] == 'openswe':
+        script = re.sub(r'/testbed(?=[/\s\'";]|$)', ws, procedure['eval_script'], flags=re.M)
+        section = script.split('>>>>> Start Test Output')[-1].split('>>>>> End Test Output')[0].splitlines()[1:]
+        command = '; '.join(line.strip() for line in section
+                            if line.strip() and not line.strip().startswith(('#', 'echo ', 'rc=$?')))
+        return f'cd {ws}\n{apply}{script}\n', command
+    if procedure['kind'] == 'v2':
+        command = '\n'.join(procedure['test_cmd'])
+        v2_apply = ('git apply -v --3way --recount --ignore-space-change --whitespace=nowarn ' + gold + '\n') if fixed else ''
+        return (f'set -e\ncd {ws}\ngit reset --hard HEAD\n{v2_apply}git apply -v --3way --recount '
+                f'--ignore-space-change --whitespace=nowarn {test_patch}\n{command}\n'), command
+    files = re.findall(r'^diff --git a/(\S+) b/', Path(test_patch).read_text(), re.M)
+    command = f"{procedure['test_cmd']} {' '.join(files)}"
+    return (f'cd {ws}\n' + ''.join(c + '\n' for c in procedure.get('eval_commands') or []) + apply
+            + f"git checkout HEAD {' '.join(files)}\ngit apply -v {test_patch}\n{command}\n"), command
+
+
+def dataset_check(procedure, task_row, tests, python, snapshot_path, timeout):
+    """The dataset's own official check, without network, in fresh copies of the snapshot (as root, grader side):
+    rebench/SWE-Gym: the reference patch passes every FAIL_TO_PASS and PASS_TO_PASS test and the empty patch fails
+    at least one FAIL_TO_PASS; OpenSWE: the eval_script exits 0 with the reference patch and non-zero without it,
+    and must not apply the reference patch itself."""
+    began = time.monotonic()
+    out = dict(ok=False, reason=None, kind=procedure['kind'], dataset=procedure.get('dataset'))
+    if procedure['kind'] == 'openswe' and eval_script_applies_gold(procedure['eval_script'], task_row['patch']):
+        return dict(out, reason='eval_script_applies_gold', seconds=0, test_cmd=None)
+    f2p = [test_name(t) for t in tests.get('FAIL_TO_PASS') or []]
+    p2p = [test_name(t) for t in tests.get('PASS_TO_PASS') or []]
+    if procedure['kind'] != 'openswe' and not f2p:
+        return dict(out, reason='no_fail_to_pass', seconds=0, test_cmd=None)
+    runs = {}
+    with tempfile.TemporaryDirectory(prefix='opd_dataset_') as temporary:
+        gold, test_patch = Path(temporary, 'gold.diff'), Path(temporary, 'test.diff')
+        gold.write_text(task_row['patch'])
+        test_patch.write_text(task_row.get('test_patch') or '')
+        env = dict(os.environ, PATH=os.path.dirname(python) + ':' + os.environ.get('PATH', ''), HOME='/root',
+                   GIT_CONFIG_COUNT='1', GIT_CONFIG_KEY_0='safe.directory', GIT_CONFIG_VALUE_0='*')
+        for name in ('PYTHONSAFEPATH', 'PYTHONNOUSERSITE', 'VIRTUAL_ENV', 'PYTHONHOME'):
+            env.pop(name, None)
+        for kind in ('control', 'gold'):
+            ws = Path(temporary, kind, 'workspace')
+            ws.mkdir(parents=True)
+            with tarfile.open(snapshot_path) as archive:
+                archive.extractall(ws)
+            script, command = dataset_script(procedure, str(ws), str(gold), str(test_patch), kind == 'gold')
+            env['PYTHONPATH'] = str(ws)  # The workspace hook maps the image's repository to this copy.
+            try:
+                done = subprocess.run(['bash', '-c', script], capture_output=True, text=True, errors='replace',
+                                      cwd=ws, env=env, timeout=timeout)
+                log, code = done.stdout + done.stderr, done.returncode
+            except subprocess.TimeoutExpired as error:
+                log, code = str(error.stdout or '')[-4000:], 124
+            runs[kind] = dict(exit_code=code, log=log)
+            out['test_cmd'] = ' '.join(command.split())[:2000]
+    out['seconds'] = round(time.monotonic() - began, 1)
+    if 'OPD_GOLD_APPLY_FAILED' in runs['gold']['log']:
+        return dict(out, reason='patch_does_not_apply')
+    if any(r['exit_code'] == 124 for r in runs.values()):
+        return dict(out, reason='dataset_test_timeout')
+    if procedure['kind'] == 'openswe':
+        codes = {k: re.findall(r'^OPENSWE_EXIT_CODE=(\d+)\s*$', r['log'], re.M) for k, r in runs.items()}
+        out.update(gold_exit=codes['gold'][-1] if codes['gold'] else None,
+                   control_exit=codes['control'][-1] if codes['control'] else None,
+                   gold_tail=runs['gold']['log'][-600:])
+        if out['gold_exit'] != '0':
+            return dict(out, reason='dataset_reference_fails')
+        if out['control_exit'] in (None, '0'):
+            return dict(out, reason='dataset_control_passes')
+        return dict(out, ok=True)
+    v2 = procedure.get('log_parser') == 'parse_log_pytest_v2'
+    passed = lambda status, t: status.get(t) in ('PASSED', 'XFAIL')
+    gold_status, control_status = (parse_log_pytest(runs[k]['log'], v2) for k in ('gold', 'control'))
+    f2p_failed = [t for t in f2p if not passed(gold_status, t)]
+    p2p_failed = [t for t in p2p if not passed(gold_status, t)]
+    out.update(f2p_failed=f2p_failed[:10], p2p_failed=p2p_failed[:10], parsed=len(gold_status),
+               control_f2p_passing=sum(passed(control_status, t) for t in f2p), gold_tail=runs['gold']['log'][-600:])
+    if f2p_failed or p2p_failed:
+        return dict(out, reason='dataset_reference_fails')
+    if all(passed(control_status, t) for t in f2p):
+        return dict(out, reason='dataset_control_passes')
+    return dict(out, ok=True)
+
+
 def validate(instance, out, timeout):
     sys.path.insert(0, '/reproduction')
     data = Path('/private-input/data')
@@ -545,7 +706,8 @@ def validate(instance, out, timeout):
                                            (task_row['patch'], task_row.get('test_patch') or ''),
                                            task_row.get('problem_statement') or '')
         result.update(made)
-        found['python'] = choose_python(found['pythons'], tops)
+        found['python'], has_pytest = task_environment(found, tops)
+        result.update(has_pytest=has_pytest, python_without_pytest=found['venv_only'], python_without_venv=found['legacy'])
         result.update(task_python=found['python'], python_candidates=found['pythons'], python_version=subprocess.run(
             [found['python'], '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'], capture_output=True,
             text=True, cwd='/').stdout.strip())
@@ -585,7 +747,7 @@ def validate(instance, out, timeout):
                             max_tool_calls=100, max_turns=500)
         task = next(t for t in load_tasks(data / 'tasks.jsonl') if t.instance_id == instance)
         result['checks']['actor'] = actor_check(sandbox, extract_snapshot, snapshots / f'{instance}.tgz', task_row,
-                                                found['python'])
+                                                found['python'], require_pytest=has_pytest)
         if not result['checks']['actor']['ok']:
             raise Failed('actor_check_failed: ' + result['checks']['actor']['reason'])
         files = extract_test_files_from_patch(task.test_patch)
@@ -617,23 +779,46 @@ def validate(instance, out, timeout):
             status['__failed__'] = junit_failed(xml)
             return verdict, seconds, status
 
-        control, control_seconds, control_status = asyncio.run(grade('control', NOOP))
-        passing = [t for t in f2p if control_status.get(t) == 'passed']
-        result['checks']['control'] = dict(resolved=control.resolved, seconds=round(control_seconds, 1),
-                                           f2p_passing=len(passing), error=(control.error or '')[:300])
-        if control.resolved or passing:
-            raise Failed('fail_to_pass_passes_without_fix' if passing else 'control_resolves')
-        gold, gold_seconds, gold_status = asyncio.run(grade('reference', task.patch))
-        result['test_seconds'] = round(gold_seconds, 1)
-        missed = [t for t in f2p if gold_status.get(t) != 'passed']
-        p2p_missed = [t for t in p2p if gold_status.get(t) != 'passed']
-        result['checks']['reference'] = dict(resolved=gold.resolved, seconds=round(gold_seconds, 1),
-                                             error=(gold.error or '')[:300], f2p_not_passed=missed[:10],
-                                             p2p_not_passed=p2p_missed[:10], failed=gold_status['__failed__'][:20])
-        if not gold.resolved:
-            raise Failed('reference_unresolved: ' + reason_from(gold))
-        if missed:
-            raise Failed('reference_misses_fail_to_pass')
+        def competition():
+            if not has_pytest:
+                raise Failed('no_python_with_pytest')
+            control, control_seconds, control_status = asyncio.run(grade('control', NOOP))
+            passing = [t for t in f2p if control_status.get(t) == 'passed']
+            result['checks']['control'] = dict(resolved=control.resolved, seconds=round(control_seconds, 1),
+                                               f2p_passing=len(passing), error=(control.error or '')[:300])
+            if control.resolved or passing:
+                raise Failed('fail_to_pass_passes_without_fix' if passing else 'control_resolves')
+            gold, gold_seconds, gold_status = asyncio.run(grade('reference', task.patch))
+            result['test_seconds'] = round(gold_seconds, 1)
+            missed = [t for t in f2p if gold_status.get(t) != 'passed']
+            p2p_missed = [t for t in p2p if gold_status.get(t) != 'passed']
+            result['checks']['reference'] = dict(resolved=gold.resolved, seconds=round(gold_seconds, 1),
+                                                 error=(gold.error or '')[:300], f2p_not_passed=missed[:10],
+                                                 p2p_not_passed=p2p_missed[:10], failed=gold_status['__failed__'][:20])
+            if not gold.resolved:
+                raise Failed('reference_unresolved: ' + reason_from(gold))
+            if missed:
+                raise Failed('reference_misses_fail_to_pass')
+
+        try:
+            competition()
+            result.update(grader='competition', test_cmd=COMPETITION_CMD.format(files=' '.join(files)))
+        except Failed as error:
+            # The dataset's own official check, with the same actor check and leak scan already passed.
+            result['competition_reason'] = str(error)
+            procedure = next((json.loads(l) for l in (data / 'grader/dataset.jsonl').open()
+                              if json.loads(l)['instance_id'] == instance), None) \
+                if (data / 'grader/dataset.jsonl').exists() else None
+            if procedure is None:
+                result['dataset_reason'] = 'no_dataset_procedure'
+                raise
+            checked = dataset_check(procedure, task_row, tests, found['python'], snapshots / f'{instance}.tgz',
+                                    max(timeout * 3, 900))
+            result['checks']['dataset'] = checked
+            result['dataset_reason'] = checked['reason']
+            if not checked['ok']:
+                raise
+            result.update(grader='dataset', test_cmd=checked['test_cmd'], test_seconds=checked['seconds'])
         result['ok'], result['reason'] = True, None
     except Failed as error:
         result['reason'] = str(error)
@@ -678,7 +863,7 @@ print(json.dumps(dict(python=sys.executable, version=sys.version.split()[0], imp
 '''
 
 
-def actor_check(sandbox, extract_snapshot, snapshot_path, task_row, python='python3'):
+def actor_check(sandbox, extract_snapshot, snapshot_path, task_row, python='python3', require_pytest=True):
     """(a) The acting UID gets a working shell in the task environment and cannot read gold inputs."""
     manager = sandbox.SubprocessManager(base_dir=Path('/kaggle/working/tmp/actor-check'))
     sandbox_id = manager.start()
@@ -712,9 +897,12 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row, python='pyth
                                   if line.startswith('+++ b/')) if p.endswith('.py')]
         (paths['tmp'] / 'opd_probe.py').write_text(ACTOR_PROBE)
         (paths['tmp'] / 'opd_probe.json').write_text(json.dumps(code_paths))
-        probe = manager.exec(sandbox_id, f'{python} -m pytest --version >/tmp/opd_pytest.err 2>&1 '
-                             '|| { rc=$?; tail -c 400 /tmp/opd_pytest.err; echo "pytest --version exit $rc"; exit 3; }; '
-                             f'{python} /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
+        # pytest is required where the competition grader grades; a dataset-graded task (its own runner) needs
+        # only the interpreter.
+        pytest_probe = (f'{python} -m pytest --version >/tmp/opd_pytest.err 2>&1 '
+                        '|| { rc=$?; tail -c 400 /tmp/opd_pytest.err; echo "pytest --version exit $rc"; exit 3; }; '
+                        if require_pytest else '')
+        probe = manager.exec(sandbox_id, pytest_probe + f'{python} /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
         if probe.exit_code:
             return dict(ok=False, reason='python_or_pytest', exit_code=probe.exit_code,
                         output=(probe.stdout + probe.stderr)[-400:])

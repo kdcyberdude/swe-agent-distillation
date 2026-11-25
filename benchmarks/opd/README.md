@@ -306,6 +306,18 @@ admitted earlier with a cleaned own-package copy (`sanitized` in the row) are cl
 actors (from `leak_scan.tops`); new tasks are not cleaned. The reference check lists every failing test
 (`checks.reference.failed`), not only FAIL_TO_PASS/PASS_TO_PASS ones.
 
+Two graders (owner's rule, 2026-11-26): a task is ok when the competition verifier admits it (`grader:
+competition`) or, when that fails, when the dataset's own official check does (`grader: dataset`;
+`competition_reason` keeps why the verifier refused). The dataset check runs in fresh snapshot copies, without
+network, from `env/tasks/grader/dataset.jsonl` (`build_rows.py --dataset-grader`): SWE-rebench v1/leaderboard and
+SWE-Gym run `test_cmd` over the test patch's files (SWE-bench-fork; SWE-Gym's per-repository command) and V2 its
+`test_cmd` list, parsed with `parse_log_pytest`; the reference must pass every FAIL_TO_PASS and PASS_TO_PASS test
+and the empty patch must fail at least one FAIL_TO_PASS. OpenSWE runs its `eval_script`: exit 0 with the reference,
+non-zero without it, and a script that applies the reference itself is rejected. The actor check and the leak scan
+are the same for both; a task without pytest is checked by the dataset path only, and one whose environment has no
+Python 3 with venv (Python 2) is skipped as `actor_unsupported`. Status rows carry `grader` and `test_cmd`; the
+in-actor episode grade is always the competition verifier's, so for `grader: dataset` tasks it is not a solve signal.
+
 Calibration ceiling: `task_env/calibrate.py --sample 40 --out $ENV/calibration/NAME` runs random published-image
 tasks in their unmodified images with only the dataset's `install_config.test_cmd` over the test patch's files
 (test patch and reference fix applied, no network); the share whose FAIL_TO_PASS and PASS_TO_PASS tests all pass
