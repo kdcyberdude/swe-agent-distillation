@@ -5,6 +5,7 @@ its own actor container: the task's published image (pinned by digest in `--task
 task_env/validate.py) with the ADK runtime bundle mounted read-only (task_env/entry.py serve). Pool tasks keep
 running in the shared training actor.
 """
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import json
 import os
@@ -421,8 +422,8 @@ class ExternalTasks:
         with self.lock:
             gone = [(t, self.warmed.pop(t)) for t in list(self.warmed)
                     if t not in keep and time.monotonic() - self.warm_since.get(t, 0) > minutes * 60]
-        for task, (name, server, work) in gone:
-            self.stop_actor(name, server, work)
+        with ThreadPoolExecutor(8) as stops:  # One at a time, 40 actors took minutes at shutdown.
+            list(stops.map(lambda item: self.stop_actor(*item[1]), gone))
 
     def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running, layout=None):
         """One attempt in the task's own actor (a warm one when ready). Environment failures: status 'env_error'."""

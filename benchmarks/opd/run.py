@@ -68,7 +68,7 @@ DEFAULTS = dict(
     pool=str(ARTIFACTS / 'training_env_20261123/prompt_split.json'), pool_key='optimize',
     group_size=8, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
     task_minutes=60.0, max_tool_calls=200, max_output_tokens=8192, compaction_tokens=14336,
-    lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24,
+    lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24, resident=1,
     pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
     max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
     actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[],
@@ -234,7 +234,21 @@ def teacher_command(o, name, run):
             # Started for every wave: skipping graph capture and warm-up brings startup from 3 minutes to
             # about 20 s, with the same scoring speed (measured).
             '--disable-prefill-cuda-graph', '--disable-decode-cuda-graph', '--skip-server-warmup',
+            # --resident 1: the teacher stays up and hands the card back between waves (release 10 s, resume
+            # 4 s, the same log-probabilities; a fresh start takes about 2 minutes, measured).
+            *(['--enable-memory-saver', '--enable-weights-cpu-backup', '--admin-api-key', ADMIN_KEY]
+              if o['resident'] else []),
             '--host', '0.0.0.0', '--port', '30000']
+
+
+ADMIN_KEY = 'opd-local'  # Only for the teacher's memory release/resume calls, inside the docker network.
+
+
+def admin(url):
+    request = Request(url, data=b'{}', method='POST', headers={'Content-Type': 'application/json',
+                                                                'Authorization': 'Bearer ' + ADMIN_KEY})
+    with urlopen(request, timeout=600) as response:
+        response.read()
 
 
 def student_command(o, name, run, adapter):
@@ -561,7 +575,7 @@ def main():
                     if o['student_server']:
                         raise RuntimeError(f'{student} is not running')
                     subprocess.run(['docker', 'rm', '-f', student], capture_output=True)
-                    while not o['teacher_server'] and o['rollout_gpu'] in call(
+                    while not o['teacher_server'] and not running(teacher_name) and o['rollout_gpu'] in call(
                             ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
                         time.sleep(1)  # The teacher has left the card.
                     call(student_command(o, student, run, name))
@@ -806,20 +820,26 @@ def main():
                 generated = time.monotonic()
                 grading.extend(futures.values())
                 # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
-                if o['student_server'] or o['teacher_server']:
-                    http(url + '/sleep?level=1', {})
+                resident = o['resident'] and not o['teacher_server']
+                if o['student_server'] or o['teacher_server'] or resident:
+                    http(url + '/sleep?level=1', {})  # Weights to host memory, cache dropped: 0.4 s each way.
                 else:
                     with (run / 'opd-student.log').open('a') as stream:
                         subprocess.run(['docker', 'logs', '--tail', '40', student], stdout=stream,
                                        stderr=subprocess.STDOUT, timeout=60)
                     subprocess.run(['docker', 'rm', '-f', student], capture_output=True, timeout=120)
-                if not o['teacher_server']:
-                    subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
-                    while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
-                        time.sleep(1)
-                card_free = time.monotonic()
-                if not o['teacher_server']:
-                    call(teacher_command(o, teacher_name, run))
+                if resident and running(teacher_name):
+                    card_free = time.monotonic()
+                    admin(address(teacher_name, 30000) + '/resume_memory_occupation')
+                else:
+                    if not o['teacher_server']:
+                        subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
+                        while not resident and o['rollout_gpu'] in call(
+                                ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                            time.sleep(1)
+                    card_free = time.monotonic()
+                    if not o['teacher_server']:
+                        call(teacher_command(o, teacher_name, run))
                 teacher_url = address(teacher_name, 30000)
                 wait_http(teacher_url + '/health', teacher_name, 900)
                 teacher = Teacher(teacher_url, teacher_tokenizer, o['reasoning_effort'], o['teacher_context'])
@@ -828,7 +848,9 @@ def main():
                 # once evict each other's states and take seven times longer for the same work (measured).
                 for group in groups:
                     group['rows'] = [score_episode(key, group['directory'], teacher) for key in group['keys'].values()]
-                if not o['teacher_server']:
+                if resident:
+                    admin(teacher_url + '/release_memory_occupation')
+                elif not o['teacher_server']:
                     with (run / 'opd-teacher.log').open('a') as stream:
                         subprocess.run(['docker', 'logs', '--tail', '60', teacher_name], stdout=stream,
                                        stderr=subprocess.STDOUT, timeout=60)
@@ -877,6 +899,9 @@ def main():
                 evaluated['update'] = update
                 output = run / 'evals' / f'{run.name}_eval_u{update:06d}_{tag}'
                 output.parent.mkdir(exist_ok=True)
+                if o['resident']:  # The evaluation's own server needs the card: the next wave starts both again.
+                    for name in (student, teacher_name):
+                        subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
                 while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
                     time.sleep(1)
                 command = [sys.executable, str(HERE / 'eval_e4b.py'), '--gpu-uuid', o['rollout_gpu'], '--leased',
