@@ -801,6 +801,13 @@ def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_pat
         assert not validate.infra('t', 'build_failed: exit 1')
         (tmp_path / 'logs/t.log').write_text('Could not resolve host: pypi.org\n')
         assert validate.infra('t', 'build_failed: exit 1')
+        # A build that hung on a package fetch until the build timeout: the network's; a slow compile: the task's.
+        (tmp_path / 'logs/t.log').write_text('Step 5/11 : RUN apt-get update\nGet:4 http://deb.debian.org/debian '
+                                             'bookworm-updates/main amd64 Packages [6924 B]\n')
+        assert validate.infra('t', 'build_failed: timed out after 3600s')
+        (tmp_path / 'logs/t.log').write_text('Get:4 http://deb.debian.org/debian bookworm InRelease\n'
+                                             'Building wheel for numpy (pyproject.toml): started\n')
+        assert not validate.infra('t', 'build_failed: timed out after 3600s')
     finally:
         validate.build_env.BUILD = build
     order = tmp_path / 'order.jsonl'

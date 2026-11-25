@@ -57,6 +57,9 @@ NETWORK = re.compile(r'could not resolve|name resolution|name or service not kno
                      r'temporary failure resolving|early eof|remote end hung up|unexpected eof|toomanyrequests|'
                      r'rate limit|502 bad gateway|503 service unavailable|504 gateway|": eof$|tls handshake|'
                      r'unexpected end of json|connection closed', re.I)
+# Last line of a build log that timed out while fetching packages (apt index or package, pip/uv download).
+STALLED = re.compile(r'^\s*((Get|Ign|Hit|Err):\d+ https?://|(Collecting|Downloading|Obtaining) \S|'
+                     r'Looking in indexes: )')
 # The Docker daemon's, not the task's: a container that could not start or a lost daemon connection.
 DAEMON = re.compile(r'cannot connect to the docker daemon|error response from daemon|error during connect|'
                     r'context deadline exceeded|docker: .*(failed|error)|oci runtime|no space left on device', re.I)
@@ -179,6 +182,8 @@ def infra(task, reason):
             text += stream.read().decode(errors='replace')
     if 'mirrors.cloud.aliyuncs.com' in text:
         return False  # The Dockerfile installs from a mirror reachable only inside Alibaba Cloud: the task's.
+    if reason.startswith('build_failed: timed out after') and STALLED.search(text.rstrip().rsplit('\n', 1)[-1]):
+        return True  # The build hung on a package download (an apt or pip fetch was the last output): the network's.
     return bool(NETWORK.search(text))
 
 
