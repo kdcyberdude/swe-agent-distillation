@@ -20,6 +20,7 @@ update follows each group of eight attempts. The loss needs no grading result.
 | `teacher.py` | Teacher prompt rendering and forced-text scoring over SGLang `/generate` |
 | `test_opd.py` | Deterministic CPU tests |
 | `pipeline_test.py`, `stub_servers.py` | CPU run of the whole loop through the real harness with stand-in servers |
+| `external.py`, `task_env/` | Validated tasks from other repositories: growing order, own actor per task from its archived image, preflight and runtime skips; the validator that admits them ([EXTERNAL_TASKS.md](EXTERNAL_TASKS.md)) |
 | `eval_e4b.py` | The external evaluation (`official_adk/inkling_rollouts.py`) with E4B, optionally with an adapter, as the agent |
 | `../systemd/gemma-swe-opd@.service`, `../systemd/gemma-swe-opd-tensorboard.service` | Run as a service that resumes after reboot; TensorBoard on port 6007 |
 | `report.py` | Throughput and per-GPU utilization, power and memory per phase, from a run's `events.jsonl`, `waves.jsonl` and `gpu.csv` |
@@ -239,9 +240,12 @@ Sustained run, as a user service that resumes from the latest checkpoint after a
 (retries every 2 minutes, for example while a GPU is still busy). Create the run once, then enable it:
 
 ```sh
+E=/alex/gemma_swe_artifacts/opd_tasks_20261125
 benchmarks/.venv/bin/python benchmarks/opd/run.py create --run /alex/gemma_swe_artifacts/opd/e4b-inkling-r1 \
   --learner-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --rollout-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
-  --system-prompt /alex/gemma_swe_artifacts/external_eval_runs/overlays/c136_e4b_tool/prompts/system.md
+  --system-prompt /alex/gemma_swe_artifacts/external_eval_runs/overlays/c136_e4b_tool/prompts/system.md \
+  --pool $E/pool_110.json --include-held-out 1 --task-source $E/env/tasks --task-status $E/env/status.jsonl \
+  --train-order $E/v2/train_order.jsonl --grow 1 --cpu-start 0 --cpu-count 24
 ln -sf $PWD/benchmarks/systemd/gemma-swe-opd@.service $PWD/benchmarks/systemd/gemma-swe-opd-tensorboard.service ~/.config/systemd/user/
 systemctl --user daemon-reload
 systemctl --user enable --now gemma-swe-opd@e4b-inkling-r1 gemma-swe-opd-tensorboard
@@ -265,7 +269,15 @@ Resume reads the saved options; any option given again overrides it (`--lr`, `--
 `--wave-groups`, `--wave-ahead`, `--eval-every`). Groups collected but not yet trained are set aside
 (`groups/gNNNNNN-aborted-*`) and their tasks drawn again from the saved sampler state.
 
-The task pool file (`--pool`, a JSON list or a `--pool-key` entry of an object) is read again before every
+With `--grow 1` the run trains on the 110 pool tasks plus every task the background validator marks ok,
+in the order of `--train-order` (new tasks first, then rounds over all). Before each wave it re-reads the
+status, task and order files (only when their size or time changed); a separate thread loads the images of
+the next tasks from their `/alex` archives, so the learner never waits for them. A task whose environment
+fails is skipped (`skipped.jsonl`) and replaced. Details: [EXTERNAL_TASKS.md](EXTERNAL_TASKS.md).
+`task_counts.json` (and `task_counts` in every checkpoint, so it survives restarts) counts the attempts
+trained per task.
+
+Without `--train-order`, the task pool file (`--pool`, a JSON list or a `--pool-key` entry of an object) is read again before every
 wave, so tasks can be added or removed while the run goes on: new tasks join the current pass of the
 sampler, removed ones are no longer drawn. Each new task must be in `data/tasks.jsonl` with its snapshot and
 work in the actor image. An unreadable or invalid pool file keeps the previous pool (logged as

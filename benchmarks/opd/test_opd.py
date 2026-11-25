@@ -487,3 +487,417 @@ def test_episode_records_become_scored_sequences_with_causal_teacher_context(tok
     assert 'cat a.py' in decode(fake.requests[0][1]) and 'It sets x.' in decode(fake.requests[1][1])
     # Span scores are sums of the teacher's token log-probabilities.
     assert sum(one['teacher_span_logp']) == pytest.approx(sum(-(t % 7) / 10 for t in fake.requests[0][1]))
+
+
+# ---------------------------------------------------------------- external tasks: order, preflight, skips
+
+from external import (ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight,  # noqa: E402
+                      runtime_skip, warn)
+import external  # noqa: E402
+
+
+def test_ordered_sampler_follows_the_file_resumes_and_switches_order_at_epoch_two():
+    first, second = [f'a{i}' for i in range(10)], [f'b{i}' for i in range(10)]
+    pool = set(first + second) - {'a3'}  # a3 was skipped by the preflight.
+    sampler = OrderedSampler([first, second])
+    assert sampler.next(pool, 4) == ['a0', 'a1', 'a2', 'a4']
+    saved = json.loads(json.dumps(sampler.state))
+    assert sampler.next(pool, 4) == ['a5', 'a6', 'a7', 'a8']
+    assert OrderedSampler([first, second], saved).next(pool, 4) == ['a5', 'a6', 'a7', 'a8']  # Resume.
+    assert sampler.next(pool, 4) == ['a9', 'b0', 'b1', 'b2']  # Epoch 2 continues in the second file.
+    assert sampler.state['epoch'] == 2
+    single = OrderedSampler([first], dict(kind='ordered', epoch=1, position=9, ahead=[], bad={}))
+    assert single.next(pool, 3) == ['a9', 'a0', 'a1']  # Without a second file the first one repeats.
+    assert OrderedSampler([['x', 'y']]).next({'x', 'y'}, 8) == ['x', 'y']  # A short order gives a short group.
+    with pytest.raises(RuntimeError):
+        OrderedSampler([['x']]).next(set(), 8)
+
+
+def test_runtime_skip_replaces_the_task_and_keeps_saved_states_consistent(tmp_path):
+    order = [f't{i}' for i in range(20)]
+    pool = set(order)
+    sampler = OrderedSampler([order])
+    g1 = sampler.next(pool, 4)
+    s1 = json.loads(json.dumps(sampler.state))
+    g2 = sampler.next(pool, 4)
+    s2 = json.loads(json.dumps(sampler.state))
+    lines = []
+    new = runtime_skip(tmp_path, sampler, pool, [t for t in g1 if t != 't1'], 't1', 'container_start: boom', lines.append)
+    assert new == 't8' and g2 == ['t4', 't5', 't6', 't7']
+    assert 'WARNING' in lines[0] and 't1' in lines[0] and 't8' in lines[0]
+    logged = json.loads((tmp_path / 'skipped.jsonl').read_text())
+    assert logged['instance_id'] == 't1' and logged['stage'] == 'runtime' and logged['replacement'] == 't8'
+    assert sampler.next(pool, 4) == ['t9', 't10', 't11', 't12']  # t8 was served out of order.
+    patch_saved_states([s1, s2], 't1', 'container_start: boom', 't8')
+    # Resume after group 1 was trained: group 2 is drawn again, the replacement and the bad task are not.
+    assert OrderedSampler([order], s1).next(pool, 4) == g2
+    assert OrderedSampler([order], s2).next(pool, 4) == ['t9', 't10', 't11', 't12']
+    after_epoch = OrderedSampler([order], s2)
+    drawn = [t for _ in range(5) for t in after_epoch.next(pool, 4)]
+    assert 't1' not in drawn  # Never drawn again in this run.
+
+
+def test_growing_sampler_serves_new_tasks_first_then_new_rounds_and_resumes():
+    orders = [['a', 'b', 'c']]
+    pool = {'a', 'b', 'c'}
+    sampler = GrowingSampler(orders)
+    assert sampler.next(pool, 2) == ['a', 'b']
+    saved = json.loads(json.dumps(sampler.state))
+    assert sampler.next(pool, 2) == ['c', 'a']  # Round 2 starts when every usable task was served.
+    assert GrowingSampler(orders, saved).next(pool, 2) == ['c', 'a']  # Resume.
+    orders[0] += ['d', 'e']  # Validated later: appended to the order file, usable now.
+    pool |= {'d', 'e'}
+    assert sampler.next(pool, 3) == ['d', 'e', 'b']  # Never-served first, then the current round goes on.
+    assert sampler.state['round'] == 2 and sampler.state['this_round'] == ['a', 'd', 'e', 'b']
+    pool.discard('c')  # Its status turned not-ok: dropped.
+    assert sampler.next(pool, 3) == ['a', 'b', 'd']  # Round 3 (round 2 left only c, now unusable).
+    assert sampler.peek(pool, 2) == ['e', 'a'] and sampler.next(pool, 1) == ['e']  # Peek draws nothing.
+    sampler.mark_bad('a', 'env')
+    assert sampler.replacement(pool, {'b'}) == 'd'  # Next by the same rule, served now.
+    state = dict(kind='grow', round=1, served=['x'], this_round=['x'], bad={})
+    patch_saved_states([state], 'x', 'container_start: boom', 'y')
+    assert state['bad'] == {'x': 'container_start: boom'} and state['served'] == ['x', 'y']
+    assert GrowingSampler([['z']]).next({'z'}, 3) == ['z']  # One usable task: a short group.
+    with pytest.raises(RuntimeError):
+        GrowingSampler([['z']]).next(set(), 3)
+
+
+def test_task_lists_grow_by_whole_lines_and_the_order_file_only_by_appends(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import common
+    import grow_order
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='a', ok=True)) + '\n' + '{"instance_id": "b", "ok": tr')
+    assert set(common.latest_status(status)) == {'a'}  # A row still being written is not read.
+    write_task_source(tmp_path / 'src', ['a'])
+    tasks = ExternalTasks(tmp_path / 'src', status, tmp_path)
+    assert set(tasks.rows) == {'a'} and tasks.ok() == {'a'} and not tasks.refresh()  # Unchanged: nothing re-read.
+    with (tmp_path / 'src/tasks.jsonl').open('a') as stream:
+        stream.write(json.dumps(dict(instance_id='b', repo='o/r', base_commit='0' * 40, patch='', test_patch='',
+                                     problem_statement='p')) + '\n')
+    with status.open('a') as stream:
+        stream.write('ue}\n' + json.dumps(dict(instance_id='a', ok=False, reason='archive_failed')) + '\n')
+    assert tasks.refresh() and tasks.ok() == {'b'}  # b joins, a's newest row is not ok: dropped.
+    out = tmp_path / 'train_order.jsonl'
+    out.write_text(''.join(json.dumps(dict(order=i, group=0, task_id=t)) + '\n' for i, t in enumerate('xy')))
+    before = out.read_text()
+    ordered = [dict(order=i, group=i // 8, task_id=t) for i, t in enumerate(['p', 'x', 'q', 'y'])]
+    assert grow_order.grow(out, ordered) == 2 and grow_order.grow(out, ordered) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert out.read_text().startswith(before) and [r['task_id'] for r in rows] == ['x', 'y', 'p', 'q']
+    assert [r['order'] for r in rows] == [0, 1, 2, 3] and [r['group'] for r in rows[2:]] == [1, 1]
+
+
+def write_task_source(root, ids):
+    (root / 'snapshots').mkdir(parents=True)
+    with (root / 'tasks.jsonl').open('w') as stream:
+        for task in ids:
+            stream.write(json.dumps(dict(instance_id=task, repo='o/r', base_commit='0' * 40, patch='GOLD FIX',
+                                         test_patch='', problem_statement='p', hints_text='', created_at='')) + '\n')
+    (root / 'grader').mkdir()
+    (root / 'grader/tests.jsonl').write_text(''.join(json.dumps(dict(instance_id=task, FAIL_TO_PASS=['t'],
+                                                                     PASS_TO_PASS=[])) + '\n' for task in ids))
+
+
+def test_preflight_names_every_task_that_cannot_run_and_lists_images_to_pull(tmp_path):
+    write_task_source(tmp_path, ['ok_local', 'ok_remote', 'failed', 'no_status', 'no_snapshot'])
+    for task in ('ok_local', 'ok_remote', 'failed'):
+        (tmp_path / 'snapshots' / f'{task}.tgz').write_bytes(b'x')
+    good = dict(ok=True, reason=None, task_python='/usr/bin/python3', repo_dir='/testbed')
+    status = dict(ok_local=dict(good, actor_image='img/local@sha256:1'),
+                  ok_remote=dict(good, actor_image='img/remote@sha256:2'),
+                  failed=dict(ok=False, reason='reference_unresolved: missing_module'),
+                  no_snapshot=dict(good, actor_image='img/x@sha256:3'))
+    rows = {json.loads(line)['instance_id']: json.loads(line) for line in (tmp_path / 'tasks.jsonl').open()}
+    order = ['pool1', 'ok_local', 'held', 'failed', 'ok_remote', 'no_status', 'no_snapshot', 'unknown', 'ok_local']
+    usable, skipped, missing = preflight(order, {'pool1'}, rows, status, tmp_path,
+                                         lambda ref: ref == 'img/local@sha256:1', held_out={'held'})
+    assert usable == ['pool1', 'ok_local', 'ok_remote'] and missing == ['ok_remote']
+    reasons = {row['instance_id']: row['reason'] for row in skipped}
+    assert reasons['held'].startswith('held_out_for_evaluation')
+    assert reasons['failed'] == 'validation_failed: reference_unresolved: missing_module'
+    assert reasons['no_status'] == 'no_validation_status' and reasons['no_snapshot'] == 'snapshot_missing'
+    assert reasons['unknown'] == 'not_in_pool_or_task_source' and len(skipped) == 5
+    lines = []
+    warn(skipped, lines.append)
+    assert lines[0].startswith('WARNING: 5 tasks') and all(f'skip {t} ' in ''.join(lines) for t in reasons)
+
+
+def test_environment_failures_become_env_error_rows_without_raising(tmp_path, monkeypatch):
+    source, run = tmp_path / 'source', tmp_path / 'run'
+    write_task_source(source, ['t', 'other'])
+    (source / 'snapshots/t.tgz').write_bytes(b'x')
+    (run / 'actor/episodes').mkdir(parents=True)
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='t', ok=True, actor_image='img@sha256:1', task_python='/p',
+                                      repo_dir='/r')) + '\n')
+    tasks = ExternalTasks(source, status, tmp_path / 'runtime')
+    o = dict(task_cpus=2, task_memory_gib=8)
+    called = []
+
+    def attempt(name):
+        called.append(name)
+        return dict(status='complete')
+    monkeypatch.setattr(external, 'image_id', lambda ref: None)
+    row = tasks.episode(run, o, 't', 't__k1', 60, {}, [0, 1], 'net', None, attempt, lambda name: True)
+    assert row['status'] == 'env_error' and row['error'].startswith('image_unavailable') and not called
+    assert tasks.active['t'] == 0
+
+    class Done:
+        def __init__(self, code, err=''):
+            self.returncode, self.stderr, self.stdout = code, err, ''
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if command[:2] == ['docker', 'run']:
+            return Done(125, 'docker: Error response from daemon: no such image')
+        return Done(0)
+    monkeypatch.setattr(external, 'image_id', lambda ref: 'sha256:1')
+    monkeypatch.setattr(external.subprocess, 'run', fake_run)
+    row = tasks.episode(run, o, 't', 't__k2', 60, {}, [0, 1], 'net', None, attempt, lambda name: True)
+    assert row['status'] == 'env_error' and row['error'].startswith('container_start') and not called
+    started = next(c for c in commands if c[:2] == ['docker', 'run'])
+    assert 'img@sha256:1' in started and 'OPD_TASK_PYTHON=/p' in started and '--cpus' in started
+    data = Path(next(v for v in started if v.endswith(':/private-input/data:ro')).split(':')[0])
+    assert data != source and [json.loads(line)['instance_id'] for line in (data / 'tasks.jsonl').open()] == ['t']
+    assert json.loads((data / 'tasks.jsonl').read_text())['patch'] == ''  # No gold fix inside an actor.
+    assert (data / 'grader/tests.jsonl').read_text().count('instance_id') == 1
+    assert sorted(p.name for p in (data / 'snapshots').iterdir()) == ['t.tgz']
+    assert any(c[:3] == ['docker', 'rm', '-f'] for c in commands)  # The container is removed either way.
+
+
+def test_images_come_from_their_archive_never_a_registry_and_loaded_ones_are_evicted(tmp_path, monkeypatch):
+    import build_env
+    write_task_source(tmp_path, ['built', 'gone'])
+    status = tmp_path / 'status.jsonl'
+    status.write_text(''.join(json.dumps(dict(instance_id=t, ok=True, image_id=f'sha256:{t}', image='opd-env/x:env',
+                                              task_python='/p', repo_dir='/r')) + '\n' for t in ('built', 'gone')))
+    manifest = tmp_path / 'images/built.json'
+    manifest.parent.mkdir()
+    manifest.write_text('{}')
+    (tmp_path / 'images/index.jsonl').write_text(json.dumps(dict(instance_id='built', manifest=str(manifest))) + '\n')
+    tasks = ExternalTasks(tmp_path, status, tmp_path / 'runtime')
+    assert not hasattr(external, 'pull')  # Training and inference never pull.
+    loaded, removed = [], []
+    monkeypatch.setattr(external, 'image_id', lambda ref: None)
+    monkeypatch.setattr(external, 'load', lambda path: (loaded.append(path), (True, ''))[1])
+    assert tasks.ensure_image('built', floor_gib=0) is None and loaded == [str(manifest)]
+    assert tasks.ensure_image('gone', floor_gib=0).startswith('image_unavailable')
+    monkeypatch.setattr(external.subprocess, 'run', lambda command, **kw: removed.append(command))
+    tasks.active['built'] = 1
+    tasks.evict(set())
+    assert removed == []  # Running: kept.
+    tasks.active['built'] = 0
+    tasks.evict({'built'})
+    assert removed == []  # Upcoming: kept.
+    tasks.evict(set())
+    assert removed == [['docker', 'image', 'rm', 'sha256:built']] and tasks.loaded == set()
+    monkeypatch.setattr(external, 'load', lambda path: (False, 'unexpected EOF'))
+    assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF'
+    rows = {t: json.loads(json.dumps(dict(instance_id=t))) for t in ('built', 'gone')}
+    (tmp_path / 'snapshots/built.tgz').write_bytes(b'x')
+    (tmp_path / 'snapshots/gone.tgz').write_bytes(b'x')
+    usable, skipped, _ = preflight(['built', 'gone'], set(), rows, tasks.status, tmp_path, lambda ref: False,
+                                   archives=tasks.archives)
+    assert usable == ['built'] and skipped[0]['reason'].startswith('image_unavailable')
+    recipe = build_env.recipes([dict(task_id='x_1', instance_id='o__x-1', repo='o/x', base_commit='c' * 40,
+                                     env_recipe=None)])['x_1']
+    assert recipe['recipe'] == 'training_env_derived' and build_env.parent_of(recipe['dockerfile']) == build_env.TRAIN_ENV
+    assert 'COPY repo /testbed' in recipe['dockerfile'] and build_env.tag('X_1') == 'opd-env/x_1:env'
+
+
+def test_validator_groups_pulls_by_repository_and_serves_checks_before_builds():
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import threading
+    import time
+    import validate
+    refs = {'a1': 'org/sweb.eval.x86_64.a_1776_x-1', 'b1': 'v2/b-repo:t1', 'a2': 'org/sweb.eval.x86_64.a_1776_x-22',
+            'b2': 'v2/b-repo:t2', 'c': 'other/c'}
+    assert validate.grouped(['a1', 'b1', 'a2', 'c', 'b2'], refs) == ['a1', 'a2', 'b1', 'b2', 'c']
+    assert validate.grouped(['a1', 'b1', 'a2'], refs, window=2) == ['a1', 'b1', 'a2']
+    slots, order = validate.Slots(['24-25']), []
+    held = slots.get(rank=0)
+    threads = [threading.Thread(target=lambda r=r: order.extend([slots.get(rank=r), r])) for r in (1, 0)]
+    threads[0].start()
+    while not slots.waiting.get(1):
+        time.sleep(0.01)
+    threads[1].start()
+    while not slots.waiting.get(0):
+        time.sleep(0.01)
+    slots.put(held)
+    threads[1].join()
+    assert order == ['24-25', 0]  # The check (rank 0) gets the freed slot before the build that waited longer.
+    slots.put(order[0])
+    threads[0].join()
+    assert order[2:] == ['24-25', 1]
+
+
+def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import common
+    import validate
+    assert validate.infra('t', 'checkout_failed: fatal: unable to access: Could not resolve host: github.com')
+    assert validate.infra('t', 'no_env_recipe (training env: checkout_failed: Could not resolve host: github.com)')
+    assert validate.infra('t', 'pull_failed: pull timed out after 1500s')
+    assert not validate.infra('t', "checkout_failed: fatal: couldn't find remote ref abc")
+    assert not validate.infra('t', 'reference_unresolved: connection refused in a test')
+    assert not validate.infra('no_such_task_log', 'build_failed: timed out after 3600s')
+    build, validate.build_env.BUILD = validate.build_env.BUILD, tmp_path
+    (tmp_path / 'logs').mkdir()
+    (tmp_path / 'logs/t.log').write_text('Could not resolve host: mirrors.cloud.aliyuncs.com\n')
+    try:  # A Dockerfile that installs from Alibaba's internal mirror fails as published: the task's, not retried.
+        assert not validate.infra('t', 'build_failed: exit 1')
+        (tmp_path / 'logs/t.log').write_text('Could not resolve host: pypi.org\n')
+        assert validate.infra('t', 'build_failed: exit 1')
+    finally:
+        validate.build_env.BUILD = build
+    order = tmp_path / 'order.jsonl'
+    order.write_text(''.join(json.dumps(dict(task_id=t, relevance=r)) + '\n' for t, r in (('c', 'C'), ('a', 'A'), ('x', None))))
+    assert validate.relevance([order]) == {'c': 2, 'a': 0, 'x': 1}
+    status = tmp_path / 'status.jsonl'
+    status.write_text(''.join(json.dumps(r) + '\n' for r in (
+        dict(instance_id='a', ok=False, reason='checkout_failed: Could not resolve host'),
+        dict(instance_id='a', requeued=True, ok=None), dict(instance_id='b', ok=True, reason=None))))
+    assert set(common.latest_status(status)) == {'b'}
+    slots = validate.Slots(['0-1', '24-25'], lent={'0-1'})
+    slots.lend(False)
+    assert slots.get(rank=0) == '24-25' and slots.usable() == []
+    slots.lend(True)
+    assert slots.get(rank=0) == '0-1'
+    shared = validate.Slots(['24-25', '26-27'], per_pair=2)
+    assert sorted(shared.get(rank=1) for _ in range(4)) == ['24-25', '24-25', '26-27', '26-27']
+    assert shared.usable() == []
+    assert validate.OWNER == ('inkling-actors-', 'opd-actors-', 'opd-student', 'e4b-eval-')
+
+
+def _entry():
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import entry
+    return entry
+
+
+GOLD = ('diff --git a/foo/core.py b/foo/core.py\n--- a/foo/core.py\n+++ b/foo/core.py\n@@ -1 +1,2 @@\n'
+        ' def f(): pass\n+    return compute_the_fixed_value(argument, other)\n')
+
+
+def test_leak_scan_finds_planted_copies_of_the_own_package_and_fix_text_outside_the_workspace(tmp_path):
+    entry = _entry()
+    root = tmp_path / 'root'
+    repo = root / 'testbed'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n')
+    site = root / 'opt/env/lib/python3.9/site-packages'
+    (site / 'foo_bar').mkdir(parents=True)  # Another distribution whose name starts with the package's: no leak.
+    (site / 'foo_bar/__init__.py').write_text('')
+    (root / 'wheels').mkdir()
+    (root / 'wheels/foo_bar-1.0-py3-none-any.whl').write_text('')
+    (root / 'proc').mkdir()
+    (root / 'proc/core.py').write_text('    return compute_the_fixed_value(argument, other)\n')  # Not scanned.
+    lines = entry.fix_lines([GOLD])
+    assert lines == ['return compute_the_fixed_value(argument, other)']
+    tops = entry.package_tops(repo, entry.patch_paths(GOLD))
+    assert tops == ['foo']
+    skip = {str(root / 'proc')}
+    clean = entry.leak_scan(str(root), lines, set(tops), {'foo'}, skip, repo=str(repo))
+    assert clean['copies'] == [] and clean['fix_hits'] == {}
+    (site / 'foo').mkdir()
+    (site / 'foo/__init__.py').write_text('')  # A released copy in site-packages,
+    (site / 'foo/core.py').write_text('def f(): pass\n    return compute_the_fixed_value(argument, other)\n')
+    (root / 'root/.cache').mkdir(parents=True)
+    (root / 'root/.cache/foo-2.0.tar.gz').write_text('')  # a downloaded sdist,
+    (root / 'vendor').mkdir()
+    (root / 'vendor/notes.txt').write_text('see return compute_the_fixed_value(argument, other)\n')  # and the fix text.
+    leak = entry.leak_scan(str(root), lines, set(tops), {'foo'}, skip, repo=str(repo))
+    assert leak['copies'] == sorted([str(site / 'foo'), str(root / 'root/.cache/foo-2.0.tar.gz')])
+    assert sorted(leak['fix_hits']) == sorted([str(site / 'foo/core.py'), str(root / 'vendor/notes.txt')])
+    two = entry.fix_lines([GOLD + '+    second_distinctive_line_of_the_fix(value)\n'])
+    assert entry.leak_scan(str(root), two, set(tops), {'foo'}, skip, repo=str(repo))['fix_hits'] == {}  # One of two.
+    with open(site / 'foo/core.py', 'a') as stream:
+        stream.write('    second_distinctive_line_of_the_fix(value)\n')
+    assert list(entry.leak_scan(str(root), two, set(tops), {'foo'}, skip, repo=str(repo))['fix_hits']) == [
+        str(site / 'foo/core.py')]
+
+
+def test_snapshot_keeps_no_history_after_the_base_commit_and_drops_fix_lines_already_in_the_base(tmp_path):
+    entry = _entry()
+    import subprocess
+    repo = tmp_path / 'repo'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n    return compute_the_fixed_value(argument, other)  # elsewhere\n')
+    git = lambda *a: subprocess.run(['git', '-c', 'user.email=a@b', '-c', 'user.name=a', *a], cwd=repo, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    base = git('rev-parse', 'HEAD')
+    (repo / 'foo/core.py').write_text('fixed\n')
+    git('commit', '-qam', 'the fix')
+    git('tag', 'v2')
+    made, distinctive, tops = entry.snapshot(str(repo), base, tmp_path / 'snap.tgz', (GOLD, ''))
+    assert made['commits'] == 1 and tops == ['foo']
+    assert distinctive == []  # The added line is already in the base tree: not distinctive.
+    ws = tmp_path / 'ws'
+    subprocess.run(['git', 'clone', '-q', str(repo), str(ws)], check=True)
+    subprocess.run(['git', 'checkout', '-q', base], cwd=ws, check=True)
+    problems = entry.git_check(ws, base)  # A clone at the base commit still reaches the later commit and tag.
+    assert 'commits_beyond_head' in problems and any(p.startswith('refs') for p in problems)
+
+
+def test_snapshot_carries_generated_files_untracked_and_sanitize_replaces_a_non_editable_copy(tmp_path):
+    entry = _entry()
+    import subprocess
+    import tarfile
+    repo = tmp_path / 'repo'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n')
+    (repo / '.gitignore').write_text('foo/_version.py\n*.so\nbuild/\n')
+    git = lambda *a: subprocess.run(['git', '-c', 'user.email=a@b', '-c', 'user.name=a', *a], cwd=repo, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    base = git('rev-parse', 'HEAD')
+    (repo / 'foo/_version.py').write_text('version = "1.0"\n')  # setuptools_scm
+    (repo / 'foo/_speed.so').write_bytes(b'\x7fELF')  # build_ext --inplace
+    (repo / 'foo/__pycache__').mkdir()
+    (repo / 'foo/__pycache__/core.cpython-311.pyc').write_bytes(b'x')
+    made, _, tops = entry.snapshot(str(repo), base, tmp_path / 'snap.tgz', (GOLD, ''))
+    assert made['generated_files'] == 2 and tops == ['foo']
+    ws = tmp_path / 'ws'
+    with tarfile.open(tmp_path / 'snap.tgz') as archive:
+        archive.extractall(ws)
+    root = next(p for p in [ws, *ws.iterdir()] if (p / '.git').is_dir())
+    assert (root / 'foo/_version.py').read_text() == 'version = "1.0"\n' and (root / 'foo/_speed.so').exists()
+    assert not (root / 'foo/__pycache__').exists()
+    status = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=root, capture_output=True,
+                            text=True).stdout
+    assert status == ''  # Never part of a diff.
+    # A non-editable install of the own package in the task interpreter's site-packages becomes a path entry.
+    site = tmp_path / 'site'
+    (site / 'foo').mkdir(parents=True)
+    (site / 'foo/__init__.py').write_text('# installed copy\n')
+    python = tmp_path / 'python'
+    python.write_text(f'#!/bin/sh\necho \'["{site}"]\'\n')
+    python.chmod(0o755)
+    changed = entry.sanitize(str(python), str(repo), ['foo'])
+    assert changed == [str(site / 'foo')] and not (site / 'foo').exists()
+    assert (site / 'opd_own_foo.pth').read_text() == f'{repo}\n'
+
+
+def test_reference_reports_every_failing_test_and_daemon_errors_are_infrastructure():
+    entry = _entry()
+    xml = ('<testsuite><testcase classname="tests.test_a" name="test_x[1-2]"><failure/></testcase>'
+           '<testcase classname="tests.test_a" name="test_y"/><testcase classname="tests.test_b" name="test_z">'
+           '<error/></testcase></testsuite>')
+    assert entry.junit_failed(xml) == ['tests/test_a.py::test_x[1-2]', 'tests/test_b.py::test_z']
+    assert entry.junit_failed('<testsuite><testcase classname="pkg.tests.test_s.TestA" name="test_q"><error/>'
+                              '</testcase></testsuite>') == ['pkg/tests/test_s.py::TestA::test_q']
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import validate
+    assert validate.infra('t', 'container_error: docker: Error response from daemon: failed to create task')
+    assert validate.infra('t', 'container_error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock')
+    assert not validate.infra('t', 'container_error: validation timed out')
