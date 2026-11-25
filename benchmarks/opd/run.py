@@ -4,7 +4,7 @@ Two loops run side by side, one per GPU.
 
 Rollout GPU, in waves: the student server loads the newest adapter and runs
 `--wave-groups` groups of `--group-size` distinct tasks at once, one fresh rollout
-each in the ADK harness; the server then sleeps, the frozen teacher starts on the
+each in the ADK harness; the server then stops, the frozen teacher starts on the
 same card, scores every generated turn on the context the student saw, and stops.
 
 Learner GPU, without pause: one optimizer update per collected group, in order.
@@ -448,6 +448,9 @@ def main():
                     if o['student_server']:
                         raise RuntimeError(f'{student} is not running')
                     subprocess.run(['docker', 'rm', '-f', student], capture_output=True)
+                    while not o['teacher_server'] and o['rollout_gpu'] in call(
+                            ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                        time.sleep(1)  # The teacher has left the card.
                     call(student_command(o, student, run, name))
                     wait_http(address(student, 8000) + '/v1/models', student, 1800)
                 url = address(student, 8000)
@@ -579,9 +582,19 @@ def main():
                     time.sleep(1)
                 generated = time.monotonic()
                 grading.extend(futures.values())
-                http(url + '/sleep?level=1', {})  # Frees the card for the teacher.
+                # The card goes to the teacher alone. A student server merely asleep on it (1 GiB left) is not
+                # enough: the machine hard-reset twice, seconds after the teacher began scoring beside one.
+                if o['student_server'] or o['teacher_server']:
+                    http(url + '/sleep?level=1', {})
+                else:
+                    with (run / 'opd-student.log').open('a') as stream:
+                        subprocess.run(['docker', 'logs', '--tail', '40', student], stdout=stream,
+                                       stderr=subprocess.STDOUT, timeout=60)
+                    subprocess.run(['docker', 'rm', '-f', student], capture_output=True, timeout=120)
                 if not o['teacher_server']:
                     subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
+                    while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                        time.sleep(1)
                     call(teacher_command(o, teacher_name, run))
                 teacher_url = address(teacher_name, 30000)
                 wait_http(teacher_url + '/health', teacher_name, 900)
