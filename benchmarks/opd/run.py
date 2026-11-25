@@ -61,7 +61,7 @@ SOURCES = ['runtime.py', 'agent_profiles.py', 'context_monitor.py', 'fork_worker
 DEFAULTS = dict(
     learner_gpu=None, rollout_gpu=None, teacher_server=None, student_server=None,
     pool=str(ARTIFACTS / 'training_env_20261123/prompt_split.json'), pool_key='optimize',
-    group_size=8, wave_groups=2, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
+    group_size=8, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
     task_minutes=60.0, max_tool_calls=200, max_output_tokens=8192, compaction_tokens=14336,
     lr=2e-5, init_adapter=None, checkpoint_every=10, student_kv_gib=8.0,
     pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
@@ -683,8 +683,7 @@ def main():
                     time.sleep(1)
                 generated = time.monotonic()
                 grading.extend(futures.values())
-                # The card goes to the teacher alone. A student server merely asleep on it (1 GiB left) is not
-                # enough: the machine hard-reset twice, seconds after the teacher began scoring beside one.
+                # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
                 if o['student_server'] or o['teacher_server']:
                     http(url + '/sleep?level=1', {})
                 else:

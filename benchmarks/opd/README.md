@@ -4,16 +4,16 @@ The student (E4B + LoRA) runs fresh attempts at training tasks in the same ADK h
 The frozen teacher scores every turn the student wrote, on the context the student saw. One optimizer
 update follows each group of eight attempts. The loss needs no grading result.
 
-**Status (2026-11-25): verified on CPU and on both RTX 5090s with the real models**, including a 29-minute
-run of six updates with per-second GPU logging (see [Measured throughput](#measured-throughput)). No
-sustained run has been started.
+**Status (2026-11-25): verified on CPU and on both RTX 5090s with the real models**, including two
+30-minute runs of the asynchronous layout with per-second GPU logging (see
+[Measured throughput](#measured-throughput)). No sustained run has been started.
 
 ## Files
 
 | File | Role |
 | --- | --- |
-| `run.py` | The loop: servers, rollout groups, teacher scoring, update, adapter publication, checkpoints |
-| `trainer.py` | Learner process on the student GPU (packed INT4 E4B base + LoRA, AdamW) |
+| `run.py` | The two loops: rollout waves and teacher scoring on one GPU, updates on the other; adapter publication, checkpoints |
+| `trainer.py` | Learner process on the learner GPU (packed INT4 E4B base + LoRA, AdamW) |
 | `records.py` | Recorded model calls → teacher-scored training sequences |
 | `align.py` | Student turn ↔ teacher rendering alignment |
 | `loss.py` | The objective |
@@ -22,7 +22,7 @@ sustained run has been started.
 | `task_env/` | External task environments: validator, image builder, runtime bundle, actor entry point |
 | `test_opd.py` | Deterministic CPU tests |
 | `pipeline_test.py`, `stub_servers.py` | CPU run of the whole loop through the real harness with stand-in servers |
-| `report.py` | Throughput and per-GPU utilization, power and memory per phase, from a run's `events.jsonl` and `gpu.csv` |
+| `report.py` | Throughput and per-GPU utilization, power and memory per phase, from a run's `events.jsonl`, `waves.jsonl` and `gpu.csv` |
 
 ## Models and settings actually used
 
@@ -30,14 +30,14 @@ sustained run has been started.
 | --- | --- |
 | Student base | `google/gemma-4-E4B-it-qat-w4a16-ct` revision `6cd26aaa2357fb2bad8c51699a7558a4d1a965bb`, at `/alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct` (INT4 weights, BF16 activations) |
 | Student training load | Unsloth `FastModel`, the published INT4 weights kept packed (no NF4 requantization), BF16 compute |
-| Student serving | vLLM 0.30.0 (`gemma-swe-adk-perf:0.30.0-split-v1`), same checkpoint, LoRA loaded at run time; KV cache size given explicitly (`--student-kv-gib`, default 4 GiB = 193,606 tokens) because the learner stays resident on the same card |
-| Teacher | `Inkling-2-Mini` at `/alex/gemma_swe_artifacts/models/Inkling-2-Mini` (BF16), SGLang image `lmsysorg/sglang:inkling-2-mini`, no speculative decoding (scoring only) |
+| Student serving | vLLM 0.30.0 (`gemma-swe-adk-perf:0.30.0-split-v1`), same checkpoint, LoRA loaded at run time; KV cache size given explicitly (`--student-kv-gib`, default 8 GiB); started for each wave and stopped before the teacher starts |
+| Teacher | `Inkling-2-Mini` at `/alex/gemma_swe_artifacts/models/Inkling-2-Mini` (BF16), SGLang image `lmsysorg/sglang:inkling-2-mini`, no speculative decoding (scoring only); started for each wave without CUDA-graph capture or warm-up (ready in about 40 s instead of 3 minutes, same scoring speed) |
 | LoRA | rank 32, alpha 32, dropout 0, on q/k/v/o and gate/up/down of all 42 text decoder layers (69,763,072 parameters); embeddings, head, vision and audio untouched |
 | Optimizer | `torch.optim.AdamW`, lr `2e-5` constant, no warmup or decay, betas (0.9, 0.999), eps 1e-8, weight decay 0, gradient-norm clip 1.0 |
 | Sampling | temperature 1.0, top-p 1.0, top-k off, min-p 0, no penalties; server started with `--generation-config vllm` so the checkpoint's own top-k 64 / top-p 0.95 defaults do not apply; `--logprobs-mode raw_logprobs`. The harness's compaction request sends no temperature, so it gets that server default (1.0); a call with any other temperature or filter is excluded as `filtered_sampling` |
 | Harness | `pi` profile (plus `--system-prompt` / `--overlay-dir`), 32,768 context, compaction at 14,336, 8,192 output cap, 200 tool calls, 60 minutes, training actor image `gemma-swe-train-env:20261123-v3` with task libraries hidden |
 | Thinking | Off for the student (`--thinking-budget 0`), teacher template rendered at `--reasoning-effort 0.0`: the same setting the Inkling harness runs with |
-| Group | 8 distinct tasks, one rollout each, one update per group, each group used once |
+| Group | 8 distinct tasks, one rollout each, one update per group, each group used once; a group may be sampled by an adapter up to a few updates older than the one it trains (`policy_lag`) |
 | Task pool | The 57 `optimize` tasks of `training_env_20261123/prompt_split.json`. The 53 `held_out` tasks of the 110-task pool are refused unless `--include-held-out` is given |
 
 `run/identity.json` records hashes of every config, tokenizer and template file and the three image IDs; a
@@ -46,19 +46,30 @@ agent YAML of every launch.
 
 ## The loop
 
-1. The student server holds adapter version *k* (version 0 is a fresh LoRA with B = 0, served through the
-   same LoRA path as every later version).
-2. The sampler draws 8 distinct tasks: shuffled passes over the pool, state saved in every checkpoint,
-   tasks added to the pool file join the pass under way.
-3. Each task gets one rollout in its own workspace. An attempt is ready as soon as its agent returns;
-   grading continues on CPU in the background and only feeds `episodes.jsonl`.
-4. Each rollout is scored by the teacher (rollouts in parallel, calls of one rollout in order so the
-   teacher's prefix cache is reused).
-5. The student server is put to sleep (frees the GPU), the learner accumulates gradients over the group's
-   sequences and takes one step.
-6. Adapter *k+1* is written, the server wakes, unloads the old adapter, loads the new one under the same
-   name, drops its prefix cache, and must report the new adapter path. A full checkpoint is written.
-   (vLLM's in-place reload is not used: it left the server at 19 instead of 141 tokens/s per stream.)
+Two loops run side by side.
+
+**Rollout GPU** (`--rollout-gpu`), one wave at a time:
+
+1. The student server starts with the newest adapter (version 0 is a fresh LoRA with B = 0, served through
+   the same LoRA path as every later version) and must report that adapter's path.
+2. The sampler draws `--wave-groups` (default 3) groups of 8 distinct tasks: shuffled passes over the pool,
+   state saved with every checkpoint, tasks added to the pool file join the pass under way.
+3. All rollouts of the wave run at once, each in its own workspace. An attempt is ready as soon as its
+   agent returns; grading continues on CPU in the background and only feeds `episodes.jsonl`.
+4. The student server is stopped, the teacher starts on the same card, scores each rollout (one rollout
+   at a time, its calls in order, so the prefix cache covers about 80% of the tokens; scoring eight at once
+   evicted each other's cache and took seven times longer), and is stopped.
+5. The groups join the learner's queue. The next wave starts once at most `--wave-ahead` (default 2)
+   groups are still waiting.
+
+**Learner GPU** (`--learner-gpu`), without pause: for the oldest waiting group, accumulate the gradient
+over its sequences, take one step, write adapter *k+1* (picked up by the next wave) and a full checkpoint.
+`policy_lag` is the number of updates between the adapter that sampled the group and the one trained;
+the importance ratio in the loss accounts for it. The server-against-learner log-probability guard
+(`--max-behavior-gap`) is applied when the lag is 0. `--wave-groups 1 --wave-ahead 0` gives the
+synchronous loop: no lag, slower.
+
+(vLLM's in-place LoRA reload is not used: it left the server at 19 instead of 141 tokens/s per stream.)
 
 Unsuccessful and budget-cut attempts are trained on. A call is left out only when its record cannot be
 trained on correctly; every reason is counted per update in `events.jsonl` (`excluded_calls`):
@@ -71,12 +82,12 @@ trained on correctly; every reason is counted per update in `events.jsonl` (`exc
 | Path | Content |
 | --- | --- |
 | `tasks.json` | Task manifest: id, repository, base commit, statement hash, actor image, first update it was offered |
-| `actor/episodes/TASK__uNNNNNN_x/` | One attempt: every request and full response with the server's prompt and output token IDs and sampled-token log-probabilities (`provider_logprobs.jsonl[.gz]`), ADK events with tool results and compaction events, trajectory, patch, grading result |
-| `groups/gNNNNNN/group.json` | Policy version, tasks, sampler state before the draw, per-episode alignment statistics, the step's diagnostics |
+| `actor/episodes/TASK__gNNNNNN_x/` | One attempt: every request and full response with the server's prompt and output token IDs and sampled-token log-probabilities (`provider_logprobs.jsonl[.gz]`), ADK events with tool results and compaction events, trajectory, patch, grading result |
+| `groups/gNNNNNN/group.json` | Sampling adapter (`policy_update`), tasks, sampler state before the draw, per-episode alignment statistics, the step's diagnostics |
 | `groups/gNNNNNN/examples/*.json` | What was trained on: token sequences, supervised regions, behaviour log-probabilities, span assignment, teacher span log-probabilities, span weights |
 | `adapters/vNNNNNN/` | Served adapter and its predecessor |
 | `checkpoints/update-NNNNNN/` | Adapter, optimizer state, update counter, RNG and sampler state, recipe, file hashes. `latest` points at the newest; every `--checkpoint-every`-th (default 10) is kept |
-| `events.jsonl`, `status.json`, `episodes.jsonl` | One row per update / current state / one row per graded attempt |
+| `events.jsonl`, `waves.jsonl`, `status.json`, `episodes.jsonl` | One row per update / per rollout wave / current state / one row per graded attempt |
 
 Rollouts are training output and stay on the artifact disk; they are not copied into
 `benchmarks/inference_records/`.
@@ -142,42 +153,40 @@ bars, and not a measure of solve rate.
 `behavior_logp_gap_mean/max` (server sampling log-probability vs learner log-probability of the same
 tokens before the update), `calls`, `aligned_calls`, `excluded_calls`, `repeated_calls`,
 `generated_tokens`, `context_tokens`, `tool_call_turns`, `train_peak_gib`, `seconds` per phase,
+`group`, `policy_update`, `policy_lag`,
 `probe_kl_per_token` (with `--probe DIR`, a directory of `groups/gNNNNNN/examples` from another run started
 from the same adapter, evaluated every `--probe-every` updates; also `probe.jsonl`). `gpu.csv` holds one
 line per GPU per second: time, UUID, utilization, memory, power.
 
-`behavior_logp_gap_mean` is also a guard: above `--max-behavior-gap` the update is refused and the run
-stops, because the server and the learner then disagree about the policy (wrong adapter, wrong context
-or a backend problem).
+`behavior_logp_gap_mean` is also a guard when `policy_lag` is 0: above `--max-behavior-gap` the update is
+refused and the run stops, because the server and the learner then disagree about the policy (wrong
+adapter, wrong context or a backend problem). With a lag it also measures how far the policy moved.
 
 ## Measured throughput
 
-Run `/alex/gemma_swe_artifacts/opd/perf-3` (2026-11-25): default settings, groups of 8, six updates in
-28.8 minutes, the fixed probe evaluated after every update. `report.py RUN` prints this from any run.
+Run `/alex/gemma_swe_artifacts/opd/async-3` (2026-11-25): default settings (waves of 3 groups, 2 groups
+ahead), ten updates in 37 minutes. Steady state, updates 3 to 10 (`report.py RUN 3 10`):
 
-| | Student GPU (GPU 1, 550 W limit) | Teacher GPU (GPU 0, 425 W limit) |
+| | Learner GPU (GPU 1, 550 W limit) | Rollout GPU (GPU 0, 425 W limit) |
 | --- | --- | --- |
-| Holds | vLLM student server and the learner | SGLang teacher |
-| Overall | 93% utilization, 405 W, 27.1 GiB peak | 5% utilization, 53 W, 31.4 GiB (18 GiB weights, rest cache pool) |
-| Collect phase (98 s per update) | 92%, 266 W, 27.0 GiB | 12%, 97 W |
-| Train phase (143 s per update) | 95%, 479 W, 21.0 GiB mean, learner peak 21.3 GiB | 0% |
+| Holds | The learner | Student server while generating, then the teacher while scoring |
+| Overall | 82% of the time training, 97% utilization and 420 W while training; 23.0 GiB peak | 36% utilization, 137 W; 31.1 GiB peak (teacher) |
+| Phases | train 142 s, probe 6 s, publish and checkpoint 1 s, waiting for a group 24 s per update | generate 233 s, teacher start 54 s, score 46 s per wave of 24 rollouts; idle 39% |
 
 | | |
 | --- | --- |
-| Student generation | 459 generated tokens/s over the collect phase, 8 rollouts in parallel, 110 model calls and 45,000 generated tokens per update |
-| Student training | 3,437 context tokens/s (264 supervised tokens/s) |
-| Teacher scoring | 42,500 tokens per update, done as each rollout finishes; 2.2 s left after the last rollout |
-| Update time | 245 s without the probe (288 s with it every update): 14.7 updates and 117 rollouts per hour |
-| Calls trained on | 616 of 660 |
-| Probe (fixed examples from another run, never trained on; importance-weighted reverse-KL estimate per token) | 0.5064, 0.5050, 0.5047, 0.5028, 0.4996, 0.4944, 0.4882 after updates 0 to 6 |
-| Graded attempts | 5 of 48 resolved |
+| Updates | 173 s each: 20.8 updates and 167 rollouts per hour (synchronous loop, `perf-3`: 14.7 and 117) |
+| Student training | 3,369 context tokens/s (283 supervised tokens/s), 0.84 M supervised tokens per hour |
+| Student generation | 484 generated tokens/s over the generate phase, server restart included; 864 in the first wave, whose server was already up |
+| Teacher scoring | 5,800 tokens and 2.5 s per rollout |
+| Policy lag | 2 to 4 updates. Spans whose importance ratio left [0.8, 1.2] (no gradient): 68 to 84 of ~37,000 at lag 0 to 2 in the first updates, 238 to 883 (0.6% to 2.2%) at lag 2 to 4 in updates 7 to 10 |
+| Probe (fixed examples, never trained on) | 0.5064 at update 0, 0.4520 at update 10 |
+| Calls trained on (`async-2`) | 850 of 911 (93%) |
 
-Why the teacher GPU is nearly idle: the teacher only scores what the student wrote, one forward pass per
-student call, about two seconds of work per update. Student generation or training cannot move to that
-card because no two of the three models fit on one 32 GiB card while both work: teacher 20.5 GiB at its
-smallest, student server 12.8 to 15.8 GiB, learner 11 GiB idle and up to 21.3 GiB training. That is also
-why the student server sleeps while the learner trains. A third GPU (24 GiB is enough for the student
-server) would let rollouts for the next update run during training.
+**Bottleneck: the learner.** It trains 97% of the time it is busy and waits only when a wave is late. The
+rollout GPU needs about 110 s per group against the learner's 142 s, so it idles 39% of the time. A faster
+student server would therefore not speed up training now; a faster learner would, up to about 30% before
+the rollout GPU becomes the limit.
 
 Tried and not kept:
 
@@ -187,13 +196,8 @@ Tried and not kept:
 - Computing shared context once per rollout as a prefix tree (`--pack-tokens`, off by default). It cuts the
   training input 2.5 to 3.1 times and matches the plain computation (startup check `tree_gate`), but the
   training stack's fast sliding-window attention only handles plain causal masks; with tree masks the
-  backward pass is about ten times slower.
-- vLLM's LoRA path costs 35% per stream (141 against 219 tokens/s on the base model). Serving merged
-  weights instead would need 6 GiB more next to the resident learner and does not fit.
-
-Rollout time is model time (tool calls are under 5% of it) and the server has spare capacity at 8 parallel
-rollouts: more rollouts per update (`--group-size`) cost little collection time, but training time grows in
-proportion, so rollouts per hour rise about 20% at 16 while updates per hour halve.
+  backward pass is about ten times slower. This is the largest remaining lever on the learner.
+- Scoring several rollouts at once on the teacher: seven times slower (prefix cache evictions).
 
 ## Commands
 
@@ -212,7 +216,7 @@ GPU smoke (two tasks per group, two updates, then one resumed update; about 15 m
 
 ```sh
 benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_artifacts/opd/gpu-smoke-NAME \
-  --student-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --teacher-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
+  --learner-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --rollout-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
   --group-size 2 --max-updates 2 --compaction-tokens 6000
 benchmarks/.venv/bin/python benchmarks/opd/run.py resume --run /alex/gemma_swe_artifacts/opd/gpu-smoke-NAME --max-updates 3
 ```
@@ -221,12 +225,12 @@ Sustained run:
 
 ```sh
 nohup benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_artifacts/opd/e4b-inkling-r1 \
-  --student-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --teacher-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
+  --learner-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --rollout-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
   >> /alex/gemma_swe_artifacts/opd/e4b-inkling-r1.log 2>&1 &
 ```
 
-Add `--system-prompt FILE` and/or `--overlay-dir DIR` for the optimized harness. Stop with `kill -INT`
-(finishes the current update first). Resume:
+GPU 1 (550 W) gets the learner, the steady full load. Add `--system-prompt FILE` and/or `--overlay-dir DIR`
+for the optimized harness. Stop with `kill -INT` (finishes the current update first). Resume:
 
 ```sh
 nohup benchmarks/.venv/bin/python benchmarks/opd/run.py resume --run /alex/gemma_swe_artifacts/opd/e4b-inkling-r1 \
@@ -234,7 +238,8 @@ nohup benchmarks/.venv/bin/python benchmarks/opd/run.py resume --run /alex/gemma
 ```
 
 Resume reads the saved options; any option given again overrides it (`--pool` to add tasks, `--lr`,
-`--group-size`). An interrupted group is set aside and collected again with the same tasks and adapter.
+`--group-size`, `--wave-groups`, `--wave-ahead`). Groups collected but not yet trained are set aside
+(`groups/gNNNNNN-aborted-*`) and their tasks drawn again from the saved sampler state.
 
 ### External tasks and a fixed training order (`external.py`, `task_env/`)
 
@@ -301,9 +306,10 @@ generated tokens on recorded Inkling calls (differences only where the model cho
 tokenization). 1,314 of 1,328 recorded turns aligned; 96% of 386K student tokens are one-token spans, the
 largest span is 5 student tokens.
 
-CPU, whole loop (`pipeline_test.py`, last run `/alex/gemma_swe_artifacts/opd/pipeline-test-20261125T145028`): the real ADK harness
-and training actor image, three tasks, groups of two, scripted student turns in real Gemma syntax, tiny
-random models for both servers and the learner. Two updates, stop, resume, third update. Result: all
+CPU, whole loop (`pipeline_test.py`, last passed 2026-11-25 18:38 on the asynchronous loop): the real ADK
+harness and training actor image, three tasks, groups of two, scripted student turns in real Gemma syntax,
+tiny random models for both servers and the learner. Two synchronous updates, stop, resume, three more
+with waves of two groups collected ahead (lags 1 and 2). Result: all
 78 recorded calls aligned and trained on, including the 30 compaction summaries the harness
 requested; each rollout edited its repository, saw the tool result and produced a patch; the largest
 difference between the server's sampling log-probability and the learner's log-probability of the same
@@ -349,7 +355,7 @@ Not verified:
   about 12 MB of records per update and 0.55 GB per kept checkpoint (every 10th by default), so roughly
   7 GB per 100 updates.
 - A sequence too long for the learner's memory is skipped and counted (`oom_sequence_tokens`); none occurred.
-- The teacher GPU is nearly idle (scoring takes seconds per group) and the student GPU alternates between
-  generating and training. Collecting the next group on the teacher's card while the learner trains would
-  raise utilization but makes rollouts one adapter version stale; not implemented.
+- Whether training on rollouts 2 to 4 updates old learns as well per update as the synchronous loop. The
+  clipped-span count grows with lag and as the adapter moves further from zero; watch `ratio_clipped_spans`
+  and lower `--wave-ahead` if it climbs past a few percent.
 - `--max-behavior-gap` stays at 0.1 nats per token, about six times the measured mean.
