@@ -491,7 +491,8 @@ def test_episode_records_become_scored_sequences_with_causal_teacher_context(tok
 
 # ---------------------------------------------------------------- external tasks: order, preflight, skips
 
-from external import ExternalTasks, OrderedSampler, patch_saved_states, preflight, runtime_skip, warn  # noqa: E402
+from external import (ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight,  # noqa: E402
+                      runtime_skip, warn)
 import external  # noqa: E402
 
 
@@ -534,6 +535,57 @@ def test_runtime_skip_replaces_the_task_and_keeps_saved_states_consistent(tmp_pa
     after_epoch = OrderedSampler([order], s2)
     drawn = [t for _ in range(5) for t in after_epoch.next(pool, 4)]
     assert 't1' not in drawn  # Never drawn again in this run.
+
+
+def test_growing_sampler_serves_new_tasks_first_then_new_rounds_and_resumes():
+    orders = [['a', 'b', 'c']]
+    pool = {'a', 'b', 'c'}
+    sampler = GrowingSampler(orders)
+    assert sampler.next(pool, 2) == ['a', 'b']
+    saved = json.loads(json.dumps(sampler.state))
+    assert sampler.next(pool, 2) == ['c', 'a']  # Round 2 starts when every usable task was served.
+    assert GrowingSampler(orders, saved).next(pool, 2) == ['c', 'a']  # Resume.
+    orders[0] += ['d', 'e']  # Validated later: appended to the order file, usable now.
+    pool |= {'d', 'e'}
+    assert sampler.next(pool, 3) == ['d', 'e', 'b']  # Never-served first, then the current round goes on.
+    assert sampler.state['round'] == 2 and sampler.state['this_round'] == ['a', 'd', 'e', 'b']
+    pool.discard('c')  # Its status turned not-ok: dropped.
+    assert sampler.next(pool, 3) == ['a', 'b', 'd']  # Round 3 (round 2 left only c, now unusable).
+    assert sampler.peek(pool, 2) == ['e', 'a'] and sampler.next(pool, 1) == ['e']  # Peek draws nothing.
+    sampler.mark_bad('a', 'env')
+    assert sampler.replacement(pool, {'b'}) == 'd'  # Next by the same rule, served now.
+    state = dict(kind='grow', round=1, served=['x'], this_round=['x'], bad={})
+    patch_saved_states([state], 'x', 'container_start: boom', 'y')
+    assert state['bad'] == {'x': 'container_start: boom'} and state['served'] == ['x', 'y']
+    assert GrowingSampler([['z']]).next({'z'}, 3) == ['z']  # One usable task: a short group.
+    with pytest.raises(RuntimeError):
+        GrowingSampler([['z']]).next(set(), 3)
+
+
+def test_task_lists_grow_by_whole_lines_and_the_order_file_only_by_appends(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import common
+    import grow_order
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='a', ok=True)) + '\n' + '{"instance_id": "b", "ok": tr')
+    assert set(common.latest_status(status)) == {'a'}  # A row still being written is not read.
+    write_task_source(tmp_path / 'src', ['a'])
+    tasks = ExternalTasks(tmp_path / 'src', status, tmp_path)
+    assert set(tasks.rows) == {'a'} and tasks.ok() == {'a'} and not tasks.refresh()  # Unchanged: nothing re-read.
+    with (tmp_path / 'src/tasks.jsonl').open('a') as stream:
+        stream.write(json.dumps(dict(instance_id='b', repo='o/r', base_commit='0' * 40, patch='', test_patch='',
+                                     problem_statement='p')) + '\n')
+    with status.open('a') as stream:
+        stream.write('ue}\n' + json.dumps(dict(instance_id='a', ok=False, reason='archive_failed')) + '\n')
+    assert tasks.refresh() and tasks.ok() == {'b'}  # b joins, a's newest row is not ok: dropped.
+    out = tmp_path / 'train_order.jsonl'
+    out.write_text(''.join(json.dumps(dict(order=i, group=0, task_id=t)) + '\n' for i, t in enumerate('xy')))
+    before = out.read_text()
+    ordered = [dict(order=i, group=i // 8, task_id=t) for i, t in enumerate(['p', 'x', 'q', 'y'])]
+    assert grow_order.grow(out, ordered) == 2 and grow_order.grow(out, ordered) == 0
+    rows = [json.loads(line) for line in out.read_text().splitlines()]
+    assert out.read_text().startswith(before) and [r['task_id'] for r in rows] == ['x', 'y', 'p', 'q']
+    assert [r['order'] for r in rows] == [0, 1, 2, 3] and [r['group'] for r in rows[2:]] == [1, 1]
 
 
 def write_task_source(root, ids):

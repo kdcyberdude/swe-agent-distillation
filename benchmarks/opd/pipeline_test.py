@@ -17,6 +17,7 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
@@ -103,5 +104,70 @@ def main():
     print('PIPELINE_TEST_PASSED')
 
 
+def grow_main(task='mkdocs_click_29'):
+    """`--grow`: the training list grows while the run trains. The order starts with two pool tasks; once the first
+    group is drawn, a validated external task (its own actor, image from the archive) is appended to the order
+    file and its ok row to the status file: it must be served in the next group, before any task repeats. Before
+    the resume its status turns not-ok: it must be dropped, and the saved sampler round must continue."""
+    env_dir = ARTIFACTS / 'opd_tasks_20261125/env'
+    run = ARTIFACTS / 'opd' / time.strftime('pipeline-grow-%Y%m%dT%H%M%S')
+    (run / 'adapters').mkdir(parents=True)
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES='', PYTHONPATH=DEPS)
+    subprocess.run([PYTHON, str(HERE / 'stub_servers.py'), 'make-tiny', str(run / 'tiny')], check=True, env=env)
+    pool = json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['optimize'][:2]
+    (run / 'pool.json').write_text(json.dumps(pool))
+    order, status = run / 'order.jsonl', run / 'validation/status.jsonl'
+    order.write_text(''.join(json.dumps(dict(task_id=t)) + '\n' for t in pool))
+    status.parent.mkdir()
+    status.write_text('')
+    (status.parent / 'images').symlink_to(env_dir / 'images')  # The archive index beside the status file.
+    sys.path.insert(0, str(HERE / 'task_env'))
+    from common import latest_status
+    ok_row = latest_status(env_dir / 'status.jsonl')[task]
+    assert ok_row['ok'], ok_row
+
+    def grow():
+        while not (run / 'groups/g000000/group.json').exists():
+            time.sleep(1)
+        with order.open('a') as stream:
+            stream.write(json.dumps(dict(task_id=task)) + '\n')
+        with status.open('a') as stream:
+            stream.write(json.dumps(ok_row) + '\n')
+    threading.Thread(target=grow, daemon=True).start()
+    names = {kind: f'opd-stub-{kind}-{os.getpid()}' for kind in ('student', 'teacher')}
+    home = str(Path(os.path.realpath(PYTHON)).parents[1])
+    try:
+        for kind, port in (('student', 8000), ('teacher', 30000)):
+            subprocess.run(['docker', 'run', '-d', '--name', names[kind], '--network', 'inkling-adk-net', '--cpus', '4',
+                            '-v', f'{home}:{home}:ro', '-v', f'{ROOT}:{ROOT}:ro', '-v', f'{ARTIFACTS}:{ARTIFACTS}:ro',
+                            '-v', f'{run / "adapters"}:/adapters:ro', '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'PYTHONPATH=' + DEPS,
+                            '-e', 'HF_HUB_OFFLINE=1', '--entrypoint', PYTHON, IMAGE,
+                            str(HERE / 'stub_servers.py'), kind, str(run / 'tiny'), str(port)], check=True)
+        common = ['--run', str(run), '--student-server', names['student'], '--teacher-server', names['teacher']]
+        subprocess.run([PYTHON, str(HERE / 'run.py'), 'start', *common, '--pool', str(run / 'pool.json'),
+                        '--group-size', '2', '--compaction-tokens', '2500', '--lr', '0.01', '--cpu-start', '40',
+                        '--cpu-count', '6', '--memory-gib', '16', '--setup-slots', '2', '--task-minutes', '10',
+                        '--checkpoint-every', '1', '--trainer-arg=--tiny-base', f'--trainer-arg={run / "tiny/student"}',
+                        '--max-updates', '2', '--wave-groups', '1', '--wave-ahead', '0', '--train-order', str(order),
+                        '--grow', '1', '--task-source', str(env_dir / 'tasks'), '--task-status', str(status)],
+                       check=True, env=env)
+        with status.open('a') as stream:  # Its status turns not-ok: dropped from the next group on.
+            stream.write(json.dumps(dict(instance_id=task, ok=False, reason='pipeline_test_drop')) + '\n')
+        subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '3'], check=True, env=env)
+    finally:
+        for name in names.values():
+            subprocess.run(['docker', 'logs', '--tail', '30', name])
+            subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+    tasks = [json.loads((run / f'groups/g{i:06d}/group.json').read_text())['tasks'] for i in range(3)]
+    assert tasks == [pool, [task, pool[0]], [pool[1], pool[0]]], tasks
+    events = [json.loads(line) for line in (run / 'events.jsonl').read_text().splitlines()]
+    assert [e['update'] for e in events] == [1, 2, 3], events
+    episodes = [json.loads(line) for line in (run / 'episodes.jsonl').read_text().splitlines()]
+    external = [e for e in episodes if e['episode_key'].startswith(task + '__')]
+    assert external and all(e.get('calls', 0) > 0 for e in external), external
+    print(json.dumps(dict(run=str(run), groups=tasks, updates=len(events), external_episodes=external), indent=1))
+    print('PIPELINE_GROW_TEST_PASSED')
+
+
 if __name__ == '__main__':
-    main()
+    grow_main() if '--grow' in sys.argv[1:] else main()

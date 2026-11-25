@@ -68,7 +68,7 @@ DEFAULTS = dict(
     max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
     actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[],
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
-    task_cpus=2, task_memory_gib=8, image_floor_gib=250)
+    task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0)
 
 
 def now():
@@ -356,7 +356,7 @@ def main():
     from transformers import AutoTokenizer
     from records import build_episode
     from teacher import Teacher
-    from external import (ExternalTasks, OrderedSampler, patch_saved_states, preflight, read_order,
+    from external import (ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order,
                           runtime_skip, warn)
     from task_env.common import RUNTIME, STATUS, image_id
 
@@ -459,31 +459,66 @@ def main():
             state = trainer.ready['extra'] or dict(update=0, sampler=None, tokens=0, episodes=0)
             state.setdefault('group', state['update'])  # Groups consumed; ahead of `update` after a skipped step.
             base_pool = load_pool(o)
-            if orders:
-                # Every task of the order is checked once at startup; what cannot run is named here, not mid-run.
+            held_out = set(json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['held_out'])
+            grown = dict(usable=[], logged=set(), stamp=None)
+
+            def check_order(log=True):
+                """Every task of the order is checked; what cannot run is named in skipped.jsonl once. With --grow,
+                tasks still being validated are not skips: they join when their status row turns ok."""
                 usable, skipped, missing = preflight(
                     [t for order in orders for t in order], set(base_pool), external.rows if external else {},
                     external.status if external else {}, external.source if external else '', image_id,
-                    held_out=set(json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['held_out'])
-                    - set(base_pool), archives=external.archives if external else None)
-                for row in skipped:
+                    held_out=held_out - set(base_pool), archives=external.archives if external else None)
+                if o['grow']:
+                    skipped = [r for r in skipped if r['reason'] not in ('no_validation_status',
+                                                                         'not_in_pool_or_task_source')]
+                new = [r for r in skipped if r['instance_id'] not in grown['logged']]
+                for row in new:
                     append(run / 'skipped.jsonl', row)
-                warn(skipped)
-                print(json.dumps(dict(preflight=dict(order=sum(map(len, orders)), usable=len(usable),
-                                                     skipped=len(skipped), images_to_load=len(missing)))), flush=True)
-                if not usable:
+                grown['logged'] |= {r['instance_id'] for r in new}
+                if log:
+                    warn(new)
+                added = len(set(usable) - set(grown['usable']))
+                dropped = len(set(grown['usable']) - set(usable))
+                grown['usable'] = usable
+                print(json.dumps(dict(preflight=dict(order=sum(map(len, orders)), usable=len(usable), added=added,
+                                                     dropped=dropped, skipped=len(new), images_to_load=len(missing)))),
+                      flush=True)
+
+            def order_stamp():
+                return tuple((p.stat().st_mtime_ns, p.stat().st_size) for p in
+                             (Path(path) for path in (o['train_order'], o['train_order_2']) if path))
+
+            def refresh_pool():
+                """--grow: before each group is drawn, newly validated tasks (status, task rows, archives, order
+                files; all append-only) join and tasks whose status turned not-ok leave. Cheap when nothing changed."""
+                changed = external.refresh() if external else False
+                stamp = order_stamp()
+                if stamp != grown['stamp']:
+                    orders[:] = [read_order(path) for path in (o['train_order'], o['train_order_2']) if path]
+                    grown['stamp'], changed = stamp, True
+                if changed:
+                    check_order()
+            if orders:
+                grown['stamp'] = order_stamp()
+                check_order()
+                while o['grow'] and not grown['usable'] and not stop['requested']:
+                    time.sleep(60)  # Nothing validated yet: wait for the validator.
+                    refresh_pool()
+                if not grown['usable']:
                     raise SystemExit('No task of the training order can run')
-                saved = state['sampler'] if (state['sampler'] or {}).get('kind') == 'ordered' else None
+                kind = 'grow' if o['grow'] else 'ordered'
+                saved = state['sampler'] if (state['sampler'] or {}).get('kind') == kind else None
                 if state['sampler'] and saved is None:
-                    print('WARNING: the saved sampler state is not an ordered one; the order starts at its beginning',
+                    print(f'WARNING: the saved sampler state is not a {kind} one; the order starts at its beginning',
                           flush=True)
-                sampler = OrderedSampler(orders, saved)
+                sampler = GrowingSampler(orders, saved) if o['grow'] else OrderedSampler(orders, saved)
             else:
                 sampler = Sampler(o['seed'], state['sampler'])
 
             def training_pool():
                 if orders:
-                    return usable
+                    return grown['usable']
                 return load_pool(o) + sorted(external.ok() - set(base_pool) if external else [])
             launch.update(trainer=trainer.ready, resumed_update=state['update'])
             append(run / 'launches.jsonl', launch)
@@ -648,6 +683,8 @@ def main():
                 """One wave on the rollout GPU: rollouts for `count` groups from adapter `policy`, then teacher scores."""
                 began, started = time.monotonic(), time.time()
                 url = serve(policy)
+                if o['grow'] and orders:
+                    refresh_pool()
                 pool = training_pool()
                 manifest(run, o, pool, policy, external)
                 while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.

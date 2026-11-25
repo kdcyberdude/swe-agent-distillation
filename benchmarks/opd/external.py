@@ -12,12 +12,13 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import threading
 import time
 
 HERE = Path(__file__).resolve().parent
 WHEELS = HERE.parents[1] / 'data/wheels'
 sys.path.insert(0, str(HERE / 'task_env'))
-from common import archived, bundle_mounts, image_id, latest_status, load, pinned  # noqa: E402
+from common import archived, bundle_mounts, complete_lines, image_id, latest_status, load, pinned  # noqa: E402
 
 
 def now():
@@ -27,7 +28,7 @@ def now():
 def read_order(path):
     """Task ids of an order file in file order (rows with task_id or instance_id; v2 train_order.jsonl rows)."""
     ids = []
-    for line in Path(path).read_text().splitlines():
+    for line in complete_lines(path):
         if line.strip():
             row = json.loads(line)
             ids.append(row.get('task_id') or row['instance_id'])
@@ -85,6 +86,63 @@ class OrderedSampler:
     def peek(self, pool, count):
         """The tasks the next draws would take, without drawing them (image prefetch)."""
         copy = OrderedSampler(self.orders, json.loads(json.dumps(self.state)))
+        return copy.next(pool, count)
+
+    def mark_bad(self, task, reason):
+        self.state['bad'][task] = reason
+
+
+class GrowingSampler:
+    """`--grow 1`: the order files may grow while training runs. Tasks never served come first, in file order (a
+    task validated later is served as soon as it is usable); when every usable task has been served, the next
+    round over all usable tasks starts, again in file order.
+
+    State (saved in every checkpoint): round, served (every task served in this run), this_round (served in the
+    current round) and bad (tasks whose environment failed in this run: never drawn again). `orders` is the list
+    of order lists run.py refreshes in place.
+    """
+    def __init__(self, orders, state=None):
+        self.orders = orders
+        self.state = state or dict(kind='grow', round=1, served=[], this_round=[], bad={})
+
+    def sequence(self):
+        seen = set()
+        return [t for order in self.orders for t in order if not (t in seen or seen.add(t))]
+
+    def pick(self, pool, exclude):
+        s = self.state
+        candidates = [t for t in self.sequence() if t in pool and t not in s['bad'] and t not in exclude]
+        served, this_round = set(s['served']), set(s['this_round'])
+        return (next((t for t in candidates if t not in served), None)
+                or next((t for t in candidates if t not in this_round), None))
+
+    def next(self, pool, count):
+        s, chosen = self.state, []
+        if not any(t in pool and t not in s['bad'] for t in self.sequence()):
+            raise RuntimeError('no usable task left in the training order')
+        while len(chosen) < count:
+            task = self.pick(pool, chosen)
+            if task is None:
+                s.update(round=s['round'] + 1, this_round=[])
+                task = self.pick(pool, chosen)
+                if task is None:
+                    break  # Fewer usable tasks than a group: the group runs short.
+            if task not in s['served']:
+                s['served'].append(task)
+            s['this_round'].append(task)
+            chosen.append(task)
+        return chosen
+
+    def replacement(self, pool, exclude):
+        """The next task by the same rule, served now; None when no usable task is left."""
+        try:
+            got = self.next(set(pool) - set(exclude), 1)
+        except RuntimeError:
+            return None
+        return got[0] if got else None
+
+    def peek(self, pool, count):
+        copy = GrowingSampler(self.orders, json.loads(json.dumps(self.state)))
         return copy.next(pool, count)
 
     def mark_bad(self, task, reason):
@@ -164,6 +222,13 @@ def patch_saved_states(states, task, reason, replacement):
             state['bad'][task] = reason
             if replacement is not None and replacement not in state['ahead']:
                 state['ahead'].append(replacement)
+        elif state.get('kind') == 'grow':
+            state['bad'][task] = reason
+            if replacement is not None:
+                if replacement not in state['served']:
+                    state['served'].append(replacement)
+                if replacement not in state['this_round']:
+                    state['this_round'].append(replacement)
 
 
 class ExternalTasks:
@@ -171,12 +236,30 @@ class ExternalTasks:
     def __init__(self, task_source, status_path, runtime):
         self.source = Path(task_source)
         self.runtime = Path(runtime)
-        self.rows = {json.loads(line)['instance_id']: json.loads(line)
-                     for line in (self.source / 'tasks.jsonl').read_text().splitlines() if line.strip()}
-        self.status = latest_status(status_path)
-        self.archives = archived(Path(status_path).parent / 'images/index.jsonl')
+        self.status_path = Path(status_path)
+        self.stamp = None
+        self.lock = threading.Lock()
+        self.refresh()
         self.count = 0
         self.loaded, self.active = set(), {}  # Images this process loaded; attempts running per task.
+
+    def files(self):
+        return (self.source / 'tasks.jsonl', self.status_path, self.status_path.parent / 'images/index.jsonl')
+
+    def refresh(self):
+        """Re-read tasks.jsonl, the status file and the archive index when one of them changed (size or mtime; all
+        three are append-only and only whole lines are read). True when something changed."""
+        with self.lock:
+            stamp = tuple((p.stat().st_mtime_ns, p.stat().st_size) if p.exists() else None for p in self.files())
+            if stamp == self.stamp:
+                return False
+            tasks, status, index = self.files()
+            self.rows = {json.loads(line)['instance_id']: json.loads(line)
+                         for line in complete_lines(tasks) if line.strip()}
+            self.status = latest_status(status)
+            self.archives = archived(index)
+            self.stamp = stamp
+            return True
 
     def ok(self):
         return {t for t, r in self.status.items() if r.get('ok') and t in self.rows}
@@ -214,7 +297,7 @@ class ExternalTasks:
         (part / 'grader').mkdir(parents=True)
         (part / 'snapshots').mkdir()
         (part / 'tasks.jsonl').write_text(json.dumps(dict(self.rows[task], patch='')) + '\n')
-        tests = [line for line in (self.source / 'grader/tests.jsonl').read_text().splitlines()
+        tests = [line for line in complete_lines(self.source / 'grader/tests.jsonl')
                  if line.strip() and json.loads(line)['instance_id'] == task]
         (part / 'grader/tests.jsonl').write_text(''.join(line + '\n' for line in tests))
         shutil.copy2(self.source / 'snapshots' / f'{task}.tgz', part / 'snapshots' / f'{task}.tgz')

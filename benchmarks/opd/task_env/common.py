@@ -22,18 +22,24 @@ def bundle_mounts(runtime=RUNTIME, task_env=HERE):
             '-v', f'{runtime}/wheelhouse:/wheelhouse:ro', '-v', f'{task_env}:/task_env:ro']
 
 
+def complete_lines(path):
+    """The whole lines of an append-only file: a last line still being written (no newline yet) is left for the
+    next read, so a reader never sees half a row."""
+    text = Path(path).read_text() if Path(path).exists() else ''
+    return text[:text.rfind('\n') + 1].splitlines()
+
+
 def latest_status(path=STATUS):
     """instance_id -> its newest status row (the file is append-only, one row per attempt). A row with
     `requeued: true` clears the task: its earlier failure was the infrastructure's (network, disk), not the task's."""
     rows = {}
-    if Path(path).exists():
-        for line in Path(path).read_text().splitlines():
-            if line.strip():
-                row = json.loads(line)
-                if row.get('requeued'):
-                    rows.pop(row['instance_id'], None)
-                else:
-                    rows[row['instance_id']] = row
+    for line in complete_lines(path):
+        if line.strip():
+            row = json.loads(line)
+            if row.get('requeued'):
+                rows.pop(row['instance_id'], None)
+            else:
+                rows[row['instance_id']] = row
     return rows
 
 

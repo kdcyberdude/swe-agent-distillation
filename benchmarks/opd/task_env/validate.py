@@ -68,7 +68,7 @@ CUSTOM = ('rebench_rebuild', 'training_env_derived')
 # Reasons that are the task's under any pipeline: such rows are not checked again.
 GENUINE = ('fail_to_pass_passes_without_fix', 'control_resolves', 'git_history_beyond_base', 'no_task_row')
 FETCHING = ('checkout_failed', 'pull_failed', 'build_failed', 'base_build_failed', 'disk_floor')
-RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor', 'checkout_failed', 'base_build_failed')
+RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor', 'checkout_failed', 'base_build_failed', 'archive_failed')
 LOCK = threading.Lock()
 
 
@@ -639,7 +639,10 @@ def main():
         if row['ok']:
             row.update(image_archive=archive(image, task))
             if row['image_archive'] is None:
-                keep = True  # Not archived: it must stay on this machine.
+                # Training loads images only from their archive, so a task is ok only once its archive is complete;
+                # the image stays here and --retry checks the task again.
+                keep = True
+                row.update(ok=False, reason='archive_failed', snapshot=None)
             row.update(image_kept=keep)
         if not keep and got['pulled'] and not (args.keep_failed_images and not row['ok']):  # Only images this validator pulled are ever removed.
             subprocess.run(['docker', 'image', 'rm', image], capture_output=True)
