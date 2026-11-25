@@ -62,13 +62,13 @@ benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_ar
   ```
 
 **Validator (unattended).**
-- It runs in the background as run 16 and survives the session that started it:
-  - PID 4097079, under nice 19;
-  - source `env/validator_src/9b38bffafd0/src`;
-  - log `env/validate_run16.log`;
+- It runs in the background as run 17 and survives the session that started it:
+  - PID 1714527, under nice 19;
+  - source `env/validator_src/bb182a14f13/src` (`git archive bb182a14f13 benchmarks/opd benchmarks/official_adk`);
+  - log `env/validate_run17.log`;
   - progress written every 30 minutes to `env/progress.log`;
   - per-source skips go to `status.jsonl`.
-- **Stop it:** `kill 4097079`. Its pulls and builds end with it.
+- **Stop it:** `kill 1714527`, then its orphaned `docker build -t opd-env/...`, `docker pull` and `opdtaskenv-*-1714527` children (they survive the parent); unrecorded checks are redone on restart.
 - **Janitor:** PID 3890819 (`kill 3890819`).
 - It exits when the queue is empty. Infrastructure failures retry 3 times with backoff, plus 3 requeue rounds per run. A later restart with `--retry` (command in `README.md`, plus `--after-batch 'python3 -I benchmarks/opd/task_env/grow_order.py'`) retries only those.
 - **OpenSWE:** these rows carry no FAIL_TO_PASS/PASS_TO_PASS lists. The official verifier decides on whole test files: the reference fix must pass them and the empty patch must fail.
