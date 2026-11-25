@@ -251,8 +251,10 @@ python3 benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/op
 
 Published images are pulled; OpenSWE Dockerfiles and tasks without a recipe are built by
 `task_env/build_env.py` (shared `openswe-python-X.Y` bases; recipe-less tasks derive the training actor
-image). Validated images are kept up to `--keep-gib`; beyond that published ones are re-pulled by digest and
-built ones are loaded from `env/images/<task>.tar.zst`.
+image). Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
+plus `<task>.json`, indexed in `index.jsonl`); training and inference load it from there and never pull, so
+they need no network. Up to `--keep-gib` of validated images also stay on `/` as a hot set. Concurrent pulls
+are read from `env/pull_workers` (change it while the validator runs); `env/bandwidth.jsonl` logs MB/s.
 
 Train on them in order:
 
@@ -266,9 +268,20 @@ benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_ar
 `--image-floor-gib 250` tune the per-task actors. Groups are taken in file order (epoch 2 on uses
 `--train-order-2` when given); resume continues at the saved position. At startup every task of the order is
 checked; those that cannot run are written to `RUN/skipped.jsonl` and named in a WARNING. A task whose
-environment fails during collection (pull, container start, actor not ready) is skipped with a WARNING
+environment fails during collection (image load, container start, actor not ready) is skipped with a WARNING
 (`stage: runtime` in `skipped.jsonl`) and replaced by the next task of the order. Images of the next tasks
-are pulled in the background.
+are loaded from their archives in the background, and images the run loaded are removed once no longer
+needed.
+
+Inference and evaluation on the same tasks (`benchmarks/official_adk/inkling_rollouts.py`): add
+`--task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks [--task-order FILE]`; each external
+task runs in its own actor as above. CPU smoke of that path (no GPU, `stub_model.py` scripts the model):
+
+```sh
+taskset -c 40-47 python3 benchmarks/official_adk/inkling_rollouts.py --stub-model --network opd-smoke-net \
+  --output /alex/gemma_swe_artifacts/opd_tasks_20261125/smoke/NAME --task-source .../env/tasks \
+  --task-order ORDER --rollouts 1 --concurrency 2 --cpu-count 4 --task-minutes 10
+```
 
 ## What is verified
 

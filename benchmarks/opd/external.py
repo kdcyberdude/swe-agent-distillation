@@ -203,29 +203,36 @@ class ExternalTasks:
                 subprocess.run(['docker', 'image', 'rm', pinned(self.status[task])], capture_output=True, timeout=300)
                 self.loaded.discard(task)
 
-    def command(self, task, name, work, run, o, cpus, network):
-        row = self.status[task]
-        return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--label', 'opd_task=' + task,
+    @staticmethod
+    def layout(run):
+        """Host directories of a run.py run; inkling_rollouts.py passes its own."""
+        return dict(sources=run / 'sources', episodes=run / 'actor/episodes', submission=run / 'submission-source',
+                    ext=run / 'ext', label='opd=' + run.name)
+
+    def command(self, task, name, work, run, o, cpus, network, layout=None):
+        row, at = self.status[task], layout or self.layout(run)
+        return ['docker', 'run', '-d', '--name', name, '--label', at['label'], '--label', 'opd_task=' + task,
                 '--network', network, '--cpuset-cpus', ','.join(map(str, cpus)), '--cpus', str(o['task_cpus']),
                 '--memory', f"{o['task_memory_gib']}g", '--memory-swap', f"{o['task_memory_gib']}g",
                 '--shm-size', '2g', '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'GEMMA_SWE_DATA_DIR=/private-input/data',
                 '-e', 'GEMMA_SWE_WHEELS_DIR=/private-input/wheels', '-e', 'PYTHONDONTWRITEBYTECODE=1',
                 '-e', 'TMPDIR=/kaggle/working/tmp', '-e', 'HF_HUB_OFFLINE=1',
                 '-e', f"OPD_TASK_PYTHON={row['task_python']}", '-e', f"OPD_TASK_REPO={row['repo_dir']}",
-                *bundle_mounts(self.runtime, run / 'sources/task_env'),
-                '-v', f'{run / "sources"}:/reproduction:ro', '-v', f'{work}:/kaggle/working',
-                '-v', f'{run / "actor/episodes"}:/kaggle/working/episodes',
+                *bundle_mounts(self.runtime, at['sources'] / 'task_env'),
+                '-v', f'{at["sources"]}:/reproduction:ro', '-v', f'{work}:/kaggle/working',
+                '-v', f'{at["episodes"]}:/kaggle/working/episodes',
                 '-v', f'{self.source}:/private-input/data:ro', '-v', f'{WHEELS}:/private-input/wheels:ro',
-                '-v', f'{run / "submission-source"}:/submission-source:ro',
+                '-v', f'{at["submission"]}:/submission-source:ro',
                 '--entrypoint', '/opt/adk/bin/python', pinned(row), '/task_env/entry.py', 'serve']
 
-    def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running):
+    def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running, layout=None):
         """One attempt in the task's own actor. Environment failures return status 'env_error'."""
+        layout = layout or self.layout(run)
         self.count += 1
         self.active[task] = self.active.get(task, 0) + 1
         name = f'opd-task-{os.getpid()}-{self.count}'
-        work = run / 'ext' / key
-        work.mkdir(parents=True)
+        work = layout['ext'] / key
+        work.mkdir(parents=True, exist_ok=True)
         began = time.monotonic()
 
         def failed(reason):
@@ -237,10 +244,10 @@ class ExternalTasks:
             return failed(error)
         (work / 'config.json').write_text(json.dumps(config | dict(
             cpu_threads=o['task_cpus'], memory_gib=o['task_memory_gib'], concurrent_tasks=1, workspace_setup_slots=1,
-            cloak_task_libraries=[]), indent=2))
+            cloak_task_libraries=[], wheels_dir='/private-input/wheels'), indent=2))
         server = None
         try:
-            started = subprocess.run(self.command(task, name, work, run, o, cpus, network),
+            started = subprocess.run(self.command(task, name, work, run, o, cpus, network, layout),
                                      capture_output=True, text=True, timeout=300)
             if started.returncode:
                 return failed('container_start: ' + started.stderr.strip()[-250:])

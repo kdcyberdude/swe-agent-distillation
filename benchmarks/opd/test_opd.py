@@ -644,3 +644,54 @@ def test_images_come_from_their_archive_never_a_registry_and_loaded_ones_are_evi
                                      env_recipe=None)])['x_1']
     assert recipe['recipe'] == 'training_env_derived' and build_env.parent_of(recipe['dockerfile']) == build_env.TRAIN_ENV
     assert 'COPY repo /testbed' in recipe['dockerfile'] and build_env.tag('X_1') == 'opd-env/x_1:env'
+
+
+def test_inference_cohort_uses_the_same_validated_tasks_and_the_stub_model_scripts_a_submission(tmp_path, monkeypatch):
+    import importlib.util
+    import types
+    adk = Path(__file__).resolve().parents[1] / 'official_adk'
+    spec = importlib.util.spec_from_file_location('inkling_rollouts_under_test', adk / 'inkling_rollouts.py')
+    rollouts = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(rollouts)
+    root = tmp_path / 'repo'
+    (root / 'data').mkdir(parents=True)
+    (root / 'benchmarks').mkdir()
+    (root / 'data/tasks.jsonl').write_text(json.dumps(dict(instance_id='pool_1', repo='o/pool')) + '\n')
+    (root / 'benchmarks/task_ids.json').write_text(json.dumps(['pool_1']))
+    source = tmp_path / 'source'
+    write_task_source(source, ['ok', 'failed', 'unarchived'])
+    for task in ('ok', 'failed', 'unarchived'):
+        (source / 'snapshots' / f'{task}.tgz').write_bytes(b'x')
+    env = tmp_path / 'env'
+    (env / 'images').mkdir(parents=True)
+    good = dict(ok=True, task_python='/p', repo_dir='/r', image='img')
+    (env / 'status.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in (
+        dict(good, instance_id='ok', image_id='sha256:ok'), dict(instance_id='failed', ok=False, reason='x'),
+        dict(good, instance_id='unarchived', image_id='sha256:u'))))
+    (env / 'images/ok.json').write_text('{}')
+    (env / 'images/index.jsonl').write_text(json.dumps(dict(instance_id='ok', manifest=str(env / 'images/ok.json'))) + '\n')
+    order = tmp_path / 'order.jsonl'
+    order.write_text(''.join(json.dumps(dict(task_id=t)) + '\n' for t in ('pool_1', 'ok', 'failed', 'unarchived')))
+    monkeypatch.setattr(rollouts, 'ROOT', root)
+    monkeypatch.setattr(external, 'image_id', lambda ref: None)
+    import common
+    monkeypatch.setattr(common, 'image_id', lambda ref: None)
+    o = types.SimpleNamespace(task_source=source, task_status=env / 'status.jsonl', task_runtime=tmp_path, task_order=order)
+    ext, cohort, skipped = rollouts.external_cohort(o)
+    assert [(t['instance_id'], t['number'], t['external']) for t in cohort] == [('pool_1', 1, False), ('ok', None, True)]
+    assert {r['instance_id']: r['reason'].split(':')[0] for r in skipped} == {
+        'failed': 'validation_failed', 'unarchived': 'image_unavailable'}
+    spec = importlib.util.spec_from_file_location('stub_model_under_test', adk / 'stub_model.py')
+    stub = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(stub)
+    names = []
+    messages = [dict(role='user', content='fix it')]
+    while True:
+        message, finish = stub.reply(messages)
+        if finish != 'tool_calls':
+            break
+        call = message['tool_calls'][0]['function']
+        json.loads(call['arguments'])
+        names.append(call['name'])
+        messages += [message, dict(role='tool', content='ok')]
+    assert names[-1] == 'submit_patch' and set(names) <= {'run_command', 'submit_patch'}
