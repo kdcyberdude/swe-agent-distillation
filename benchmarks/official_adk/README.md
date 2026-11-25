@@ -67,6 +67,71 @@ Preparation writes `pi-submission/` and `mini-swe-submission/`. With `--agent-pr
 
 Each actual run also validates its copied submission with the official validator and writes `runs/TIMESTAMP-ID/submission.zip` before serving. This version includes runtime generation overrides and the per-task operational budgets actually used, and is the archive to retain if those were changed. Whole-benchmark minutes, physical GPU allocation, local compaction overrides and the output-budget guard are not agent submission settings and are excluded. A custom `--submission-dir` takes precedence over the built-in profile and is reported as `custom`.
 
+## Submission packager
+
+`pack_submission.py` turns a declarative submission directory plus an optional PEFT LoRA into the Kaggle
+`submission.zip`. It never submits. The owner uploads the archive; see the
+[submission-day checklist](SUBMISSION_DAY.md). Kaggle takes the ZIP as a direct file upload: `agent.yaml` at the
+archive root and adapters under `adapters/<name>/`. No Kaggle Model or Dataset upload is involved. Forum and
+notebook evidence is in [kaggle_insights.md](kaggle_insights.md).
+
+It needs the pinned organizer wheels. Build a CPU environment once, from the verified organizer wheelhouse:
+
+```sh
+A=/alex/gemma_swe_artifacts/kaggle_submission_20261126 W=/alex/gemma_swe_artifacts/opd_tasks_20261125/env/runtime/wheelhouse
+UV_CACHE_DIR=$A/uv-cache uv venv --python 3.12 $A/cpu-env
+UV_CACHE_DIR=$A/uv-cache uv pip install --python $A/cpu-env/bin/python $W/google_adk-1.36.1-*.whl \
+  $W/google_genai-2.11.0-*.whl $W/adk_submission-0.2.13-*.whl $W/adk_eval_core-0.1.0-*.whl \
+  $W/safetensors-0.8.0-*.whl $W/tokenizers-0.22.2-*.whl pytest
+UV_CACHE_DIR=$A/uv-cache uv pip install --python $A/cpu-env/bin/python --no-deps $W/swegemma-0.2.11-*.whl
+UV_CACHE_DIR=$A/uv-cache uv pip install --python $A/cpu-env/bin/python litellm pandas pyarrow networkx docker \
+  cachetools python-dotenv rich numpy pyyaml
+```
+
+| Command | What it does |
+| --- | --- |
+| `pack DIR --adapter PEFT_DIR:NAME --base-model BASE --output NEW_DIR` | Stages a clean copy. It copies only `adapter_config.json` and `adapter_model.safetensors`, and replaces the local `base_model_name_or_path` with the public model id. It runs preflight, writes a deterministic ZIP, checks it, then repeats preflight on the extracted archive. It writes `manifest.json` and `SHA256SUMS`. Any FAIL leaves no `submission.zip`. |
+| `verify ZIP` | Runs the same preflight on the exact bytes of an existing archive, and checks the archive against its `manifest.json`. |
+| `dry-run ZIP --tasks ID... --output NEW_DIR` | Follows the organizer notebook's scoring flow on the extracted ZIP: model and adapter discovery, `VllmServer` command and model registry, official `Evaluator` (subprocess sandbox), compaction settings, and `submission.parquet`. A scripted OpenAI-compatible stand-in replaces vLLM. It looks around and runs 16 no-op commands while reporting long prompts, so the host compactor fires. Then it writes one marker file and submits. The run tests plumbing and routing, not accuracy: every solving and summary call must name the adapter. It never sees reference fixes. |
+
+Preflight checks, each reported as PASS, WARN or FAIL:
+
+- **Layout:** exactly one root config; no symlinks or hidden files; allowed extensions; under 3 GiB;
+  `adk_submission.validate_directory`.
+- **`eval_config.yaml`:** present; only the keys the scorer reads; explicit positive numbers (`null` crashes, an
+  omitted key means unlimited).
+- **Time:** tasks run one at a time, and passing 12 h fails the whole submission. So `startup + 120 × (max_time_minutes + setup)`
+  must be ≤ 11 h. `--accept-time-risk` turns this into a WARN.
+- **Skills:** kebab-case names that match their frontmatter.
+- **Compile:** a single allowed model, the scorer's `VllmServer` command, and official `compile_submission` with
+  all nine harness tool names and the scorer's adapter resolver. Every agent routes to the base model or an
+  adapter, and every shipped adapter is used.
+- **Generation:** `max_output_tokens` ≤ 8192 and no `thinking_level` with LoRA. Both are WARNs.
+- **Adapter:** PEFT LoRA with r in vLLM's ranks (≤ 128; above 64 is a WARN, since the host has only confirmed
+  up to 64). No bias, `modules_to_save` or DoRA. Keys must map to vLLM 0.19.1 Gemma4 language-model
+  q/k/v/o/gate/up/down. A/B shapes must match the base checkpoint's (packed int4) weights. Values must be finite,
+  and B must be non-zero, so the adapter is trained.
+- **Content:** no lines from the public reference fixes or test patches; no verifier vocabulary
+  (`FAIL_TO_PASS`, `test_patch`, …); no emails or API keys.
+- **Training match (`--training-config`):** `max_output_tokens` and thinking budget match the OPD run.
+- **ZIP:** CRCs; relative POSIX paths; members byte-identical to the staged files; files-only entries; root config
+  at the top. Layout matches the last locally evaluated archive. No Kaggle-scored archive exists yet: the account
+  has no submissions.
+
+`profiles/opd-e4b/` is the submission directory matching the OPD training harness:
+
+- the `pi` prompt and tools;
+- temperature 1, top-p 1, thinking off, 8,192 output tokens;
+- `adapter: opd`;
+- a 4-minute task cap that fits the 12 h run.
+
+Regression tests (CPU, about 10 s):
+
+```sh
+/alex/gemma_swe_artifacts/kaggle_submission_20261126/cpu-env/bin/python -m pytest -q -p no:cacheprovider \
+  benchmarks/tests/test_pack_submission.py
+```
+
 ## Time accounting and results
 
 The clock starts **after model readiness**. Wheel downloads, image build, model startup, and final server shutdown are excluded. Per-task environment setup, agent inference, grading, and record retention are included. `--task-minutes` caps a single task; the remaining whole-run time always takes precedence.
