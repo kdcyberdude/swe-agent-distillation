@@ -297,6 +297,9 @@ def main():
     parser.add_argument('--alex-floor-gib', type=float, default=200,
                         help='pause pulls and builds below this free space on /alex (the archives)')
     parser.add_argument('--keep-gib', type=float, default=250, help='validated images kept locally, in total')
+    parser.add_argument('--fallback-first', type=int, default=500,
+                        help='a published image is pulled only for tasks in the first N of --order, when the task has '
+                        'no rebuild recipe or its rebuild fails the checks')
     parser.add_argument('--keep-failed-images', action='store_true', help='for debugging the validator')
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
@@ -315,11 +318,27 @@ def main():
                             + str(status.pop(task)['reason'])[:200], checked_at=now()))
     rows = {json.loads(line)['instance_id'] for line in (TASKS / 'tasks.jsonl').read_text().splitlines()}
     refs = images(args.images or args.order, args.recipes)
+    published_refs = dict(refs)
     recipes = build_env.recipes(candidates(args.images or args.order, args.recipes))
     refs.update({task: build_env.tag(task) for task in recipes})
+    rebuilt = {task for task, recipe in recipes.items() if recipe['recipe'] == 'rebench_rebuild'}
+    position = {task: index for index, task in enumerate(order(args.order))}
     bases = threading.Lock()
+
+    def due(task):
+        row = status.get(task)
+        if args.only or row is None:
+            return True
+        if task in rebuilt and row.get('recipe') != 'rebench_rebuild' and not row.get('fallback'):
+            return True  # Checked from its published image: rebuilt now (the published image is removed after).
+        return args.retry and str(row['reason']).startswith(RETRY)
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
-    todo = [t for t in todo if args.only or t not in status or (args.retry and str(status[t]['reason']).startswith(RETRY))]
+    todo = [t for t in todo if due(t)]
+    for task in [t for t in todo if t in published_refs and t not in recipes and position[t] >= args.fallback_first]:
+        todo.remove(task)  # No install recipe, and too far down the order to pull ~2 GB for it.
+        append(STATUS, dict(instance_id=task, ok=False, image=published_refs[task], checked_at=now(),
+                            reason=f'no_env_recipe: no install recipe to rebuild; published image not pulled '
+                            f'(order position {position[task] + 1} > {args.fallback_first})'))
     todo = [t for t in args.recheck if t in refs] + [t for t in todo if t not in args.recheck]
     todo = todo[:args.limit] if args.limit else todo
     pulled_before = {json.loads(line)['image'] for line in PULLED.read_text().splitlines()} if PULLED.exists() else set()
@@ -370,12 +389,13 @@ def main():
                 archive(row.get('image') or row['image_id'], task)
     threading.Thread(target=backfill, daemon=True).start()
 
-    def fetch(task):
-        image = refs[task]
+    def fetch(task, image=None):
+        build = image is None and task in recipes
+        image = image or refs[task]
         if image_id(image):
             return dict(pulled=image in pulled_before, pull_seconds=0)
         room()
-        if task in recipes:
+        if build:
             began, cpus = time.monotonic(), slots.get(rank=1)
             try:
                 ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
@@ -411,9 +431,9 @@ def main():
         if due:
             after_batch()
 
-    def fetch_retrying(task):
+    def fetch_retrying(task, image=None):
         for attempt in range(3):
-            got = fetch(task)
+            got = fetch(task, image)
             if not got.get('error') or not infra(task, got['error']):
                 return got
             append(ENV / 'infra_errors.jsonl', dict(utc=now(), task=task, attempt=attempt, error=got['error'][-300:]))
@@ -429,8 +449,9 @@ def main():
             rounds[task] = rounds.get(task, 0) + 1
             futures.append(pool.submit(work, task, False))
 
-    def one(task, got):
-        image = refs.get(task)
+    def one(task, got, image=None):
+        fallback = image is not None  # The published image of a task whose rebuild failed.
+        image = image or refs.get(task)
         row = dict(instance_id=task, ok=False, reason=None, image=image, image_digest=None, actor_image=None,
                    test_seconds=None, checked_at=None, runtime=bundle['files_digest'])
         if task not in rows or not image:
@@ -439,12 +460,15 @@ def main():
             return row
         if task in recipes:
             row.update(recipe=recipes[task]['recipe'])
+        if fallback:
+            row.update(recipe='published_image', fallback=True)
+        derived = not fallback and task in recipes and recipes[task]['recipe'] == 'training_env_derived'
         if got.get('infra'):  # Still the network after the backoff: no status row, the next run checks it.
             print(json.dumps(dict(instance_id=task, infra=got['error'][-200:])), flush=True)
             return row
         if got.get('error'):
             row.update(reason=got['error'], checked_at=now(), build_seconds=got.get('build_seconds'))
-            if task in recipes and recipes[task]['recipe'] == 'training_env_derived':
+            if derived:
                 row.update(reason='no_env_recipe (training env: ' + got['error'] + ')')
             append(STATUS, row)
             return row
@@ -461,11 +485,11 @@ def main():
         elif snapshot.exists():
             snapshot.unlink()
         if got.get('built'):  # Base layers are shared; a built image costs only its own layers.
-            parent = build_env.parent_of(recipes[task]['dockerfile'])
+            parent = recipes[task].get('parent') or build_env.parent_of(recipes[task]['dockerfile'])
             info['bytes'] -= inspect(parent)['bytes'] if image_id(parent) else 0
         keep = bool(result.get('ok')) and (kept['bytes'] + info['bytes'] <= args.keep_gib * 2**30 or not got['pulled'])
         reason = result.get('reason')
-        if reason and task in recipes and recipes[task]['recipe'] == 'training_env_derived':
+        if reason and derived:
             reason = f'no_env_recipe (training env: {reason})'
         row.update(ok=bool(result.get('ok')), reason=reason, image_digest=info['digest'],
                    actor_image=info['digest'] or (image if result.get('ok') else None), test_seconds=result.get('test_seconds'), checked_at=now(),
@@ -490,10 +514,34 @@ def main():
         finished()
         return row
 
+    def mine(ref):
+        return ref in {json.loads(line)['image'] for line in PULLED.read_text().splitlines()}
+
+    def settle(task, row):
+        """After a rebuild: a failed one falls back to the published image (first --fallback-first tasks only);
+        otherwise the published image, if this validator pulled it, leaves this machine."""
+        ref = published_refs.get(task)
+        if not ref:
+            return
+        if not row['ok'] and position.get(task, len(position)) < args.fallback_first:
+            before = status.get(task)
+            if before and before.get('ok') and before.get('recipe') in (None, 'published_image'):
+                append(STATUS, dict(before, fallback=True, rebuild_reason=row['reason'], checked_at=now()))
+                return
+            got = fetch_retrying(task, ref)
+            if not got.get('infra'):
+                one(task, got, image=ref)
+            return
+        if image_id(ref) and mine(ref):
+            subprocess.run(['docker', 'image', 'rm', ref], capture_output=True)
+
     def built(task, counted=True):
         got = fetch_retrying(task) if task in rows else None
         again(task, got, builder, built)
-        return one(task, got)
+        row = one(task, got)
+        if task in rebuilt and got and not got.get('infra') and row.get('checked_at'):
+            settle(task, row)
+        return row
 
     waiting = threading.Semaphore(0)  # pulls started whose image is not yet checked, beyond the active pulls
 
