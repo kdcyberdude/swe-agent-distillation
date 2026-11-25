@@ -56,6 +56,7 @@ def patch(module, python):
 
     module.SubprocessManager.exec = exec
     module.OPD_TASK_PYTHON = python
+    module.OPD_HOOK_VERSION = 2  # 2: a task interpreter that is a venv keeps its site directories.
 
 
 class Finder(importlib.abc.MetaPathFinder):

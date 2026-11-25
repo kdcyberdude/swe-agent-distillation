@@ -361,7 +361,8 @@ def sanitize(python, repo, tops, dists=()):
     (the sandbox venv is made without pip). Returns what changed."""
     changed = []
     names = {normalized(d) for d in dists if d}
-    for cache in [c for pattern in PACKAGE_CACHES for c in glob.glob(pattern)]:
+    for cache in [c for pattern in PACKAGE_CACHES for c in glob.glob(pattern)
+                  if not any(c == skip or c.startswith(skip + '/') for skip in SCAN_SKIP)]:
         for name in os.listdir(cache):
             if any(re.match(re.escape(d) + r'_\d', normalized(name)) for d in names):
                 path = os.path.join(cache, name)
@@ -439,11 +440,22 @@ def prepare(python, repo, tops=(), dists=()):
     subprocess.run(['git', 'config', '--system', '--add', 'safe.directory', '*'], check=True)
 
 
+def current_sandbox_hook():
+    """This task_env's sandbox hook replaces the runtime bundle's copy (installed by its .pth at startup), which
+    can be older than the task_env the run mounts."""
+    sys.meta_path[:] = [f for f in sys.meta_path if type(f).__module__ != 'opd_sandbox_hook']
+    sys.path.insert(0, str(HERE))
+    import sandbox_hook
+    sys.path.remove(str(HERE))
+    sandbox_hook.install()
+
+
 def serve():
     """single_gpu_runtime.py for a task image: the same container setup, then the same server loop."""
     blocked, why = network_blocked()
     if not blocked:
         raise SystemExit(f'actor has network access ({why}); refusing to serve')
+    current_sandbox_hook()
     prepare(os.environ['OPD_TASK_PYTHON'], os.environ['OPD_TASK_REPO'],
             json.loads(os.environ.get('OPD_OWN_TOPS') or '[]'), json.loads(os.environ.get('OPD_OWN_DISTS') or '[]'))
     os.umask(0o022)
@@ -541,8 +553,7 @@ def validate(instance, out, timeout):
             raise Failed('fix_text_outside_workspace: ' + ', '.join(sorted(scan['fix_hits'])[:3]))
         os.chmod('/private-input', 0o700)  # As in serve(): gold inputs are root-only.
         os.environ['OPD_TASK_PYTHON'] = found['python']
-        import opd_sandbox_hook  # In the bundle's site-packages (bundle.py).
-        opd_sandbox_hook.install()
+        current_sandbox_hook()
         import runtime
         runtime.setup_environment()
         from readonly_inputs import install
@@ -553,7 +564,7 @@ def validate(instance, out, timeout):
         from swegemma.harness.verification import verify_task
         from swegemma.models import load_tasks, extract_test_files_from_patch
         from swegemma.sandbox import subprocess as sandbox
-        if getattr(sandbox, 'OPD_TASK_PYTHON', None) != found['python']:
+        if getattr(sandbox, 'OPD_TASK_PYTHON', None) != found['python'] or getattr(sandbox, 'OPD_HOOK_VERSION', 1) < 2:
             raise Failed('sandbox_hook_not_active')
         config = EvalConfig(tasks_path=data / 'tasks.jsonl', snapshots_dir=snapshots, results_dir=out / 'official',
                             submission_dir=out, models=None, sandbox='subprocess', wheels_dir=data / 'wheels',

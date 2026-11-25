@@ -50,7 +50,8 @@ NETWORK = re.compile(r'could not resolve|name resolution|name or service not kno
                      r'connection (refused|reset|timed out|aborted|broken)|timed out|read ?timeout|i/o timeout|'
                      r'handshake timeout|max retries exceeded|newconnectionerror|failed to establish a new connection|'
                      r'temporary failure resolving|early eof|remote end hung up|unexpected eof|toomanyrequests|'
-                     r'rate limit|502 bad gateway|503 service unavailable|504 gateway', re.I)
+                     r'rate limit|502 bad gateway|503 service unavailable|504 gateway|": eof$|tls handshake|'
+                     r'unexpected end of json|connection closed', re.I)
 # The Docker daemon's, not the task's: a container that could not start or a lost daemon connection.
 DAEMON = re.compile(r'cannot connect to the docker daemon|error response from daemon|error during connect|'
                     r'context deadline exceeded|docker: .*(failed|error)|oci runtime|no space left on device', re.I)
