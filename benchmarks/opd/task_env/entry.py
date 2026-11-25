@@ -286,12 +286,18 @@ for path in paths:
         if not (os.path.isfile(os.path.join(top, '__init__.py')) or os.path.isfile(top + '.py')):
             continue  # Only names whose top level is a package or module of this checkout.
         name = '.'.join(parts[k:])
+        # Each import in its own process: a module that exits or crashes the interpreter cannot hide the result.
         try:
-            module = __import__(name, fromlist=['_'])
-        except BaseException as error:
-            found[path] = 'error: %s: %s' % (type(error).__name__, str(error)[:200])
+            done = subprocess.run([sys.executable, '-c', 'import sys; m = __import__(sys.argv[1], fromlist=["_"]); '
+                                   'print(getattr(m, "__file__", None))', name], capture_output=True, text=True,
+                                  timeout=120)
+        except subprocess.TimeoutExpired:
+            found[path] = 'error: import timed out'
             continue
-        found[path] = getattr(module, '__file__', None)
+        if done.returncode:
+            found[path] = 'error: exit %d: %s' % (done.returncode, (done.stderr or done.stdout).strip()[-200:])
+            continue
+        found[path] = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else None
         break
 print(json.dumps(dict(python=sys.executable, version=sys.version.split()[0], imports=found)))
 '''
@@ -330,7 +336,8 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
                              '|| { tail -c 300 /tmp/opd_pytest.err; exit 3; }; '
                              'python3 /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
         if probe.exit_code:
-            return dict(ok=False, reason='python_or_pytest', output=(probe.stdout + probe.stderr)[-400:])
+            return dict(ok=False, reason='python_or_pytest', exit_code=probe.exit_code,
+                        output=(probe.stdout + probe.stderr)[-400:])
         info = json.loads(probe.stdout.strip().splitlines()[-1])
         workspace = str(paths['workspace'])
         outside = {p: f for p, f in info['imports'].items()
