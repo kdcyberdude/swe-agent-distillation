@@ -1,0 +1,57 @@
+"""Run the subprocess sandbox on a task image's own Python (installed into the ADK runtime bundle).
+
+The organizer's SubprocessManager builds each sandbox venv from the interpreter running the harness, with
+the harness's site-packages appended. In an external-task actor the harness runs on the bundled Python 3.12
+while the task's dependencies live in the image's interpreter (any version). With OPD_TASK_PYTHON set, the
+venv is built from that interpreter with its site-packages, and nothing of the harness is added to it.
+Shell commands, the acting UID, the workspace and the verifier's pytest command are unchanged.
+"""
+import importlib.abc
+import importlib.util
+import os
+import subprocess
+import sys
+import types
+
+
+def patch(module, python):
+    def create(env_dir, system_site_packages=False, clear=False, symlinks=False, with_pip=False, **_):
+        command = [python, '-m', 'venv', '--without-pip', '--system-site-packages', str(env_dir)]
+        if clear:
+            command.insert(-1, '--clear')
+        subprocess.run(command, check=True, capture_output=True, timeout=300)
+
+    module.venv = types.SimpleNamespace(create=create)
+    init = module.SubprocessManager.__init__
+
+    def __init__(self, *args, **kwargs):
+        init(self, *args, **kwargs)
+        self.system_site_packages = False  # No `_host_env.pth`: the harness's packages stay out of the task venv.
+
+    module.SubprocessManager.__init__ = __init__
+    module.OPD_TASK_PYTHON = python
+
+
+class Finder(importlib.abc.MetaPathFinder):
+    def __init__(self, python):
+        self.python = python
+
+    def find_spec(self, name, path, target=None):
+        if name != 'swegemma.sandbox.subprocess':
+            return None
+        sys.meta_path.remove(self)
+        spec = importlib.util.find_spec(name)
+        run = spec.loader.exec_module
+
+        def exec_module(module):
+            run(module)
+            patch(module, self.python)
+
+        spec.loader.exec_module = exec_module
+        return spec
+
+
+def install():
+    python = os.environ.get('OPD_TASK_PYTHON')
+    if python and not any(isinstance(f, Finder) for f in sys.meta_path):
+        sys.meta_path.insert(0, Finder(python))
