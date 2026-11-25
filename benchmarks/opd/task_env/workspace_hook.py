@@ -9,6 +9,9 @@ import os
 import sys
 
 REPO = '__OPD_REPO__'
+# Import paths under REPO that the image's .pth files add; recorded as root, because the acting UID cannot
+# see REPO and site.py drops .pth entries it cannot stat.
+REPO_PATHS = __OPD_REPO_PATHS__
 
 
 def _moved(path, workspace):
@@ -26,6 +29,9 @@ def _apply():
     if not workspace:
         return
     sys.path[:] = [_moved(p, workspace) for p in sys.path]
+    for path in REPO_PATHS:
+        if _moved(path, workspace) not in sys.path:
+            sys.path.append(_moved(path, workspace))
     for name, module in list(sys.modules.items()):
         if name.startswith('__editable__') and name.endswith('_finder'):
             for attribute in ('MAPPING', 'NAMESPACES'):

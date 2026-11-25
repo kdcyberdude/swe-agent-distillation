@@ -4,14 +4,22 @@ The organizer's SubprocessManager builds each sandbox venv from the interpreter 
 the harness's site-packages appended. In an external-task actor the harness runs on the bundled Python 3.12
 while the task's dependencies live in the image's interpreter (any version). With OPD_TASK_PYTHON set, the
 venv is built from that interpreter with its site-packages, and nothing of the harness is added to it.
-Shell commands, the acting UID, the workspace and the verifier's pytest command are unchanged.
+The harness's own helper scripts (`python3 -S -c ...`: patch application, pytest.ini/conftest setup) need
+Python >= 3.9 and only the standard library; they run on the bundled CPython 3.12, as they do on the official
+image's Python 3.12. Agent commands, the acting UID, the workspace and the verifier's pytest command are
+unchanged.
 """
 import importlib.abc
 import importlib.util
 import os
+import re
 import subprocess
 import sys
 import types
+
+
+HELPER = re.compile(r'(^|&&\s*|;\s*)python3 -S -c ')
+HARNESS_PYTHON = '/opt/adk-python/bin/python3.12'
 
 
 def patch(module, python):
@@ -29,6 +37,12 @@ def patch(module, python):
         self.system_site_packages = False  # No `_host_env.pth`: the harness's packages stay out of the task venv.
 
     module.SubprocessManager.__init__ = __init__
+    run_command = module.SubprocessManager.exec
+
+    def exec(self, sandbox_id, command, *args, **kwargs):
+        return run_command(self, sandbox_id, HELPER.sub(r'\1' + HARNESS_PYTHON + ' -S -c ', command), *args, **kwargs)
+
+    module.SubprocessManager.exec = exec
     module.OPD_TASK_PYTHON = python
 
 

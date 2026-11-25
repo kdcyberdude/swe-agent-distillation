@@ -89,15 +89,73 @@ def source_rows(wanted):
     return found
 
 
+ISSUE_PREFIX = re.compile(r'^##\d+\s+')
+V2_PRS = [Path('/alex/gemma_swe_artifacts/opd_tasks_20261125/v2/work/gh_prs'), PRS]
+
+
+def v2_statement(row):
+    """select_v2.statement: dataset PR description, else the GitHub PR, else the dataset issue text."""
+    if row.get('pr_description'):
+        return row['pr_description'].strip()
+    for directory in V2_PRS:
+        path = directory / row['repo'].replace('/', '__') / f"{row['pr_number']}.json"
+        if path.exists():
+            pr = json.loads(path.read_text())
+            if pr.get('title') and not pr.get('error'):
+                body = (pr.get('body') or '').strip()
+                return f"{pr['title'].strip()}\n\n{body}" if body else pr['title'].strip()
+            break
+    return ISSUE_PREFIX.sub('', (row.get('issue') or '').strip())
+
+
+def build_v2(candidates, pool, tasks, tests, done):
+    """v2 candidates (env_recipe field): rows from the v2 grader-side pool; pool tasks are skipped."""
+    todo = {(c['repo'], int(c['pr_number'])): c for c in candidates
+            if c['task_id'] not in done and c.get('source') != 'training_pool'}
+    found = {}
+    with pool.open() as stream:
+        for line in stream:
+            row = json.loads(line)
+            key = (row['repo'], int(row['pr_number']))
+            if key in todo and key not in found:
+                found[key] = row
+    wanted = {(p['dataset'], p['source_instance_id']) for row in found.values() for p in row['provenance']
+              if p['dataset'] != 'GAIR/OpenSWE'}
+    shards = source_rows(wanted)
+    written, missing = 0, []
+    with tasks.open('a') as task_stream, tests.open('a') as test_stream:
+        for key, c in todo.items():
+            row = found.get(key)
+            if row is None:
+                missing.append(c['task_id'])
+                continue
+            lists = next((shards[(p['dataset'], p['source_instance_id'])] for p in row['provenance']
+                          if (p['dataset'], p['source_instance_id']) in shards), None)
+            task_stream.write(json.dumps(dict(
+                instance_id=c['task_id'], repo=c['repo'], base_commit=c['base_commit'], patch=row['patch'],
+                test_patch=row['test_patch'], problem_statement=v2_statement(row), hints_text='',
+                created_at=str(row.get('created_at') or ''))) + '\n')
+            test_stream.write(json.dumps(dict(
+                instance_id=c['task_id'], dataset=row['src'], source_instance_id=row['instance_id'],
+                FAIL_TO_PASS=as_list(lists['FAIL_TO_PASS']) if lists is not None else [],
+                PASS_TO_PASS=as_list(lists['PASS_TO_PASS']) if lists is not None else [],
+                dropped_doc_files=as_list(row.get('dropped_doc_files')))) + '\n')
+            written += 1
+    print(json.dumps(dict(candidates=len(candidates), already=len(done), written=written, missing=missing)))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--candidates', type=Path, required=True)
     parser.add_argument('--out', type=Path, required=True)
+    parser.add_argument('--pool', type=Path, help='v2 grader-side pool (v2/work/pool.jsonl) for v2 candidates')
     args = parser.parse_args()
     (args.out / 'grader').mkdir(parents=True, exist_ok=True)
     tasks, tests = args.out / 'tasks.jsonl', args.out / 'grader/tests.jsonl'
     done = {json.loads(line)['instance_id'] for line in tasks.read_text().splitlines()} if tasks.exists() else set()
     candidates = [json.loads(line) for line in args.candidates.read_text().splitlines()]
+    if args.pool:
+        return build_v2(candidates, args.pool, tasks, tests, done)
     todo = [c for c in candidates if c['task_id'] not in done]
     rows = source_rows({pair for c in todo for pair in sources(c)})
     missing = []

@@ -99,7 +99,13 @@ def snapshot(repo, sha, destination):
 def prepare(python, repo):
     purelib = subprocess.check_output(
         [python, '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], text=True).strip()
-    hook = (HERE / 'workspace_hook.py').read_text().replace('__OPD_REPO__', repo.rstrip('/'))
+    repo = repo.rstrip('/')
+    paths = json.loads(subprocess.check_output(
+        [python, '-c', 'import json, sys; print(json.dumps(sys.path))'], text=True, cwd='/',
+        env={k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}).strip().splitlines()[-1])
+    under = [p for p in paths if p == repo or p.startswith(repo + '/')]
+    hook = (HERE / 'workspace_hook.py').read_text().replace('__OPD_REPO_PATHS__', repr(under))
+    hook = hook.replace('__OPD_REPO__', repo)
     Path(purelib, 'opd_workspace_hook.py').write_text(hook)
     Path(purelib, 'zzzz_opd_workspace.pth').write_text('import opd_workspace_hook\n')
     shutil.rmtree(os.path.join(repo, '.git'), ignore_errors=True)
@@ -175,6 +181,7 @@ def validate(instance, out, timeout):
         snapshots.mkdir(exist_ok=True)
         result.update(snapshot(found['repo'], task_row['base_commit'], snapshots / f'{instance}.tgz'))
         prepare(found['python'], found['repo'])
+        os.chmod('/private-input', 0o700)  # As in serve(): gold inputs are root-only.
         os.environ['OPD_TASK_PYTHON'] = found['python']
         import opd_sandbox_hook  # In the bundle's site-packages (bundle.py).
         opd_sandbox_hook.install()
@@ -264,10 +271,14 @@ for path in paths:
     if parts[-1] == '__init__':
         parts = parts[:-1]
     for k in range(len(parts)):
+        top = '/'.join(parts[:k + 1])
+        if not (os.path.isfile(os.path.join(top, '__init__.py')) or os.path.isfile(top + '.py')):
+            continue  # Only names whose top level is a package or module of this checkout.
         name = '.'.join(parts[k:])
         try:
             module = __import__(name, fromlist=['_'])
-        except Exception:
+        except BaseException as error:
+            found[path] = 'error: %s: %s' % (type(error).__name__, str(error)[:200])
             continue
         found[path] = getattr(module, '__file__', None)
         break
@@ -293,11 +304,13 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
             return execute(command=['setpriv', '--reuid', str(uid), '--regid', str(uid), '--clear-groups',
                                     '--bounding-set=-all', '--inh-caps=-all', '--no-new-privs', *command], **kwargs)
         sandbox.execute_subprocess_command = guarded
-        isolation = manager.exec(sandbox_id, 'test ! -r /private-input/data/tasks.jsonl && '
-                                 'test ! -r /opt/adk/lib/python3.12/site-packages/swegemma/harness/verification.py && '
-                                 'touch opd_probe && rm opd_probe && git status --porcelain | wc -l')
-        if isolation.exit_code:
-            return dict(ok=False, reason='isolation_or_shell', output=(isolation.stdout + isolation.stderr)[-400:])
+        for label, command in (('gold_inputs_readable', 'test ! -r /private-input/data/tasks.jsonl'),
+                               ('verifier_readable', 'test ! -r ' + str(SITE / 'swegemma/harness/verification.py')),
+                               ('workspace_not_writable', 'touch opd_probe && rm opd_probe')):
+            probe = manager.exec(sandbox_id, command)
+            if probe.exit_code:
+                return dict(ok=False, reason=label, output=(probe.stdout + probe.stderr)[-400:])
+        isolation = manager.exec(sandbox_id, 'git status --porcelain | wc -l')
         code_paths = [p for p in (line[6:].strip() for line in task_row['patch'].splitlines()
                                   if line.startswith('+++ b/')) if p.endswith('.py')]
         (paths['tmp'] / 'opd_probe.py').write_text(ACTOR_PROBE)
@@ -308,10 +321,11 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
             return dict(ok=False, reason='python_or_pytest', output=(probe.stdout + probe.stderr)[-400:])
         info = json.loads(probe.stdout.strip().splitlines()[-1])
         workspace = str(paths['workspace'])
-        outside = {p: f for p, f in info['imports'].items() if f and not f.startswith(workspace)}
+        outside = {p: f for p, f in info['imports'].items()
+                   if f and not f.startswith('error:') and not os.path.realpath(f).startswith(os.path.realpath(workspace))}
         if outside:
             return dict(ok=False, reason='imports_outside_workspace', imports=outside)
-        return dict(ok=True, python=info['python'], version=info['version'], imported=len(info['imports']),
+        return dict(ok=True, python=info['python'], version=info['version'], imports=info['imports'],
                     changed_files=int(isolation.stdout.strip() or 0))
     finally:
         sandbox.execute_subprocess_command = execute
