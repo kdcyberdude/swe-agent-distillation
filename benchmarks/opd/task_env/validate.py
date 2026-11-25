@@ -164,15 +164,22 @@ def grouped(tasks, refs, window=100):
     return out
 
 
+# Containers of the owner's work: while one runs, the lent CPUs are not used.
+OWNER = ('inkling-actors-', 'opd-actors-', 'opd-student', 'e4b-eval-')
+
+
 class Slots:
-    """CPU pairs; a waiter with a lower `rank` (checks: 0, builds: 1) is served first. Pairs in `lent` are
-    handed out only while `lent_ok` (the owner's training is not running)."""
-    def __init__(self, names, lent=()):
-        self.free, self.waiting, self.lent, self.lent_ok = list(names), {}, set(lent), True
+    """CPU pairs, each shared by up to `per_pair` jobs (builds mostly wait on downloads and layer commits); the
+    least loaded usable pair is handed out, and a waiter with a lower `rank` (checks: 0, builds: 1) goes first.
+    Pairs in `lent` are handed out only while `lent_ok` (no owner work is running)."""
+    def __init__(self, names, lent=(), per_pair=1):
+        self.load, self.waiting, self.lent, self.lent_ok = {n: 0 for n in names}, {}, set(lent), True
+        self.per_pair = per_pair
         self.condition = threading.Condition()
 
     def usable(self):
-        return [name for name in self.free if self.lent_ok or name not in self.lent]
+        return [name for name, load in self.load.items()
+                if load < self.per_pair and (self.lent_ok or name not in self.lent)]
 
     def get(self, rank):
         with self.condition:
@@ -180,8 +187,8 @@ class Slots:
             try:
                 while not self.usable() or any(n for r, n in self.waiting.items() if r < rank):
                     self.condition.wait(30)
-                name = self.usable()[0]
-                self.free.remove(name)
+                name = min(self.usable(), key=lambda n: self.load[n])
+                self.load[name] += 1
                 return name
             finally:
                 self.waiting[rank] -= 1
@@ -193,7 +200,7 @@ class Slots:
 
     def put(self, name):
         with self.condition:
-            self.free.append(name)
+            self.load[name] -= 1
             self.condition.notify_all()
 
 
@@ -290,8 +297,9 @@ def main():
                         help='concurrent image builds (each takes a CPU slot; one slot is always left for checks)')
     parser.add_argument('--recheck', nargs='*', default=[], help='check these tasks again first, whatever their status')
     parser.add_argument('--cpus', default='32-43', help='CPU range; each check gets two of them')
-    parser.add_argument('--lent-cpus', help='part of --cpus used only while no opd-actors-*/opd-student* container runs '
-                        '(the owner\'s training); checked every 30 s, running jobs there finish')
+    parser.add_argument('--lent-cpus', help='part of --cpus used only while no container of the owner\'s work runs '
+                        f'({", ".join(OWNER)}); checked every 30 s, running jobs there finish')
+    parser.add_argument('--per-pair', type=int, default=1, help='jobs sharing one CPU pair')
     parser.add_argument('--timeout', type=int, default=300, help='verifier timeout (training uses 300)')
     parser.add_argument('--floor-gib', type=float, default=250, help='pause pulls and builds below this free space on /')
     parser.add_argument('--alex-floor-gib', type=float, default=200,
@@ -309,7 +317,7 @@ def main():
     if args.lent_cpus:
         low, high = map(int, args.lent_cpus.split('-'))
         lent = {name for name in names if low <= int(name.split('-')[0]) <= high}
-    slots = Slots(names, lent)
+    slots = Slots(names, lent, args.per_pair)
     workers = len(names)
     status = latest_status()
     requeue = [t for t, row in status.items() if not row.get('ok') and infra(t, row.get('reason'))]
@@ -351,20 +359,54 @@ def main():
     kept = dict(bytes=sum(r.get('image_bytes', 0) for r in status.values() if r.get('ok') and r.get('image_kept')))
     pulls = dict(count=0)
     gate = Gate(ENV / 'pull_workers', args.pull_workers)
-    building = min(args.build_workers, len(names) - 1) or 1
+    building = args.build_workers
     threading.Thread(target=bandwidth, args=(gate, threading.Event()), daemon=True).start()
 
+    def owner_busy():
+        names = subprocess.run(['docker', 'ps', '--format', '{{.Names}}'], capture_output=True, text=True).stdout
+        return [n for n in names.split() if n.startswith(OWNER)]
+
     def owner():
-        """Lent CPUs go back while the owner's training containers run."""
+        """Lent CPUs go back while the owner's work runs."""
         while lent:
-            names = subprocess.run(['docker', 'ps', '--format', '{{.Names}}'], capture_output=True, text=True).stdout
-            busy = any(n.startswith(('opd-actors-', 'opd-student')) for n in names.split())
-            if busy == slots.lent_ok:
-                append(ENV / 'cpus.jsonl', dict(utc=now(), owner_training=busy, lent_cpus=args.lent_cpus))
-                print(json.dumps(dict(owner_training=busy, lent_cpus_used=not busy)), flush=True)
+            busy = owner_busy()
+            if bool(busy) == slots.lent_ok:
+                append(ENV / 'cpus.jsonl', dict(utc=now(), owner_work=busy[:5], lent_cpus=args.lent_cpus))
+                print(json.dumps(dict(owner_work=busy[:5], lent_cpus_used=not busy)), flush=True)
             slots.lend(not busy)
             time.sleep(30)
+    if lent:
+        slots.lend(not owner_busy())  # Before any job starts.
     threading.Thread(target=owner, daemon=True).start()
+
+    def progress():
+        """One line every 30 minutes in ENV/progress.log."""
+        def cpu():
+            fields = list(map(int, Path('/proc/stat').read_text().split('\n')[0].split()[1:]))
+            return sum(fields), fields[3] + fields[4]
+        order_ids = list(position)
+        began = time.monotonic()
+        while True:
+            total, idle = cpu()
+            time.sleep(1800)
+            total2, idle2 = cpu()
+            busy = 100 * (1 - (idle2 - idle) / max(1, total2 - total))
+            latest = latest_status()
+            ok = sum(1 for t in order_ids if latest.get(t, {}).get('ok'))
+            failed = sum(1 for t in order_ids if t in latest and not latest[t].get('ok'))
+            remaining = len(order_ids) - ok - failed
+            checked = done['count']
+            hours = (time.monotonic() - began) / 3600
+            rate = checked / hours if hours else 0
+            rows = [json.loads(line) for line in (ENV / 'bandwidth.jsonl').read_text().splitlines()[-30:]]
+            mb_s = sum(r['rx_mb_s'] for r in rows) / max(1, len(rows))
+            builds = subprocess.run(['pgrep', '-c', '-f', 'docker build -t opd-env/'], capture_output=True,
+                                    text=True).stdout.strip()
+            with (ENV / 'progress.log').open('a') as stream:
+                stream.write(f'{now()[:16]}Z checked_this_run={checked} ({rate:.0f}/h) order: ok={ok} failed={failed} '
+                             f'remaining={remaining} builds={builds} cpu={busy:.0f}% rx={mb_s:.1f}MB/s '
+                             f'eta={remaining / rate if rate else float("inf"):.1f}h\n')
+    threading.Thread(target=progress, daemon=True).start()
 
     def room():
         """Wait while / or /alex is below its floor."""

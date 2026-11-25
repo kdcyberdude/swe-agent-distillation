@@ -60,6 +60,8 @@ RUN ["/bin/bash", "-lc", "python -m pytest --version >/dev/null 2>&1 || pip inst
 # A PyPI caching proxy on the Docker bridge (env/pypi_proxy.log; proxpi), so packages that many builds install
 # cross the 100 Mb/s uplink once. Used only while building; the image ends with pypi.org as its index again.
 PYPI_PROXY = 'http://172.17.0.1:5181/index/'
+# apt-cacher-ng on the Docker bridge (cache in env/apt_cache): each Debian package crosses the uplink once.
+APT_CACHE = 'http://172.17.0.1:3142'
 LIMITS = ['--memory', '8g', '--memory-swap', '8g', '--label', 'opd_task_env=build', '--rm', '--force-rm']
 
 
@@ -165,8 +167,20 @@ def parent_of(dockerfile):
     return re.search(r'^FROM\s+(\S+)', dockerfile, re.M).group(1)
 
 
+def apt_cache():
+    """Build args routing apt (http://) through the apt-cacher-ng container, when it answers; pip's proxy and
+    other local addresses stay direct. Proxy build args are not stored in the image."""
+    host, port = APT_CACHE.split('/')[2].split(':')
+    try:
+        socket.create_connection((host, int(port)), timeout=5).close()
+    except OSError:
+        return []
+    return [arg for name in ('http_proxy', 'HTTP_PROXY') for arg in ('--build-arg', f'{name}={APT_CACHE}')] + [
+        arg for name in ('no_proxy', 'NO_PROXY') for arg in ('--build-arg', f'{name}={host},localhost,127.0.0.1')]
+
+
 def docker_build(context, image, cpus, timeout, log):
-    command = ['docker', 'build', '-t', image, '--cpuset-cpus', cpus, *LIMITS, str(context)]
+    command = ['docker', 'build', '-t', image, '--cpuset-cpus', cpus, *LIMITS, *apt_cache(), str(context)]
     try:
         with open(log, 'a') as stream:
             done = subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, timeout=timeout,

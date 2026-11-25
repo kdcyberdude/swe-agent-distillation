@@ -279,7 +279,19 @@ Network failures of git, pip, apt or a pull (DNS, connection, timeouts) are retr
 (`env/infra_errors.jsonl`) and never become a task's status; at start the validator appends a `requeued` row
 for each earlier such failure, which clears the task for `latest_status` and `v2/order.py`. Work pauses while
 `/` or `/alex` is below `--floor-gib` / `--alex-floor-gib` (`env/pauses.jsonl`). `--lent-cpus 0-23` (inside
-`--cpus 0-47`) uses those CPUs only while no `opd-actors-*`/`opd-student*` container runs (`env/cpus.jsonl`).
+`--cpus 0-47`) uses those CPUs only while no owner container (`inkling-actors-*`, `opd-actors-*`,
+`opd-student*`, `e4b-eval-*`) runs (`env/cpus.jsonl`); `--per-pair 3` lets three builds or checks share a CPU
+pair. apt goes through `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image from
+`env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes.
+
+Leak checks, per task, before the control and reference runs (`entry.py validate`; `leak_scan` in the status
+row): only the expected mounts, read-only; the workspace's git history ends at the base commit (no other refs,
+tags, reflogs or unreachable objects); no DNS or route out; after pip/uv caches are cleared, a root-side scan
+of the container outside the workspace finds no copy of the task's own package (site-packages, vendored,
+wheels, sdists, eggs, other `.git`) and no file holding the fix's distinctive added lines (gold and test patch
+lines absent from the base tree and the problem statement; two per file, or one when the fix has one). Actors
+for training and inference mount only their own task's data with the gold patch blanked, and refuse to run
+when `entry.py netcheck` finds network access.
 
 Train on them in order:
 

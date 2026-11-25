@@ -766,6 +766,10 @@ def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_pat
     assert slots.get(rank=0) == '24-25' and slots.usable() == []
     slots.lend(True)
     assert slots.get(rank=0) == '0-1'
+    shared = validate.Slots(['24-25', '26-27'], per_pair=2)
+    assert sorted(shared.get(rank=1) for _ in range(4)) == ['24-25', '24-25', '26-27', '26-27']
+    assert shared.usable() == []
+    assert validate.OWNER == ('inkling-actors-', 'opd-actors-', 'opd-student', 'e4b-eval-')
 
 
 def _entry():
