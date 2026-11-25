@@ -136,12 +136,14 @@ def grow_main(task='mkdocs_click_29'):
     threading.Thread(target=grow, daemon=True).start()
     names = {kind: f'opd-stub-{kind}-{os.getpid()}' for kind in ('student', 'teacher')}
     home = str(Path(os.path.realpath(PYTHON)).parents[1])
+    venv = str(Path(PYTHON).parents[1].resolve())  # A worktree may link benchmarks/.venv to the main checkout's.
     try:
         for kind, port in (('student', 8000), ('teacher', 30000)):
             subprocess.run(['docker', 'run', '-d', '--name', names[kind], '--network', 'inkling-adk-net', '--cpus', '4',
                             '-v', f'{home}:{home}:ro', '-v', f'{ROOT}:{ROOT}:ro', '-v', f'{ARTIFACTS}:{ARTIFACTS}:ro',
+                            '-v', f'{venv}:{venv}:ro',
                             '-v', f'{run / "adapters"}:/adapters:ro', '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'PYTHONPATH=' + DEPS,
-                            '-e', 'HF_HUB_OFFLINE=1', '--entrypoint', PYTHON, IMAGE,
+                            '-e', 'HF_HUB_OFFLINE=1', '--entrypoint', f'{venv}/bin/python', IMAGE,
                             str(HERE / 'stub_servers.py'), kind, str(run / 'tiny'), str(port)], check=True)
         common = ['--run', str(run), '--student-server', names['student'], '--teacher-server', names['teacher']]
         subprocess.run([PYTHON, str(HERE / 'run.py'), 'start', *common, '--pool', str(run / 'pool.json'),

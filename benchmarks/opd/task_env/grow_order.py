@@ -59,7 +59,7 @@ def main():
     work.mkdir(exist_ok=True)
     with (work / 'lock').open('w') as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
-        full, skipped = work / 'ordered.jsonl', work / 'skipped.jsonl'
+        full, skipped = work / 'ordered.jsonl', args.skipped.with_name(f'.{args.skipped.name}.{os.getpid()}.tmp')
         subprocess.run([sys.executable, '-I', str(args.order_script), '--out', str(full), '--skipped', str(skipped)],
                        check=True, capture_output=True, timeout=600)
         added = grow(args.out, [json.loads(line) for line in complete_lines(full) if line.strip()])
