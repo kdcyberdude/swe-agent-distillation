@@ -677,7 +677,12 @@ def main():
                 with ThreadPoolExecutor(4) as starts:
                     while not stop['requested']:
                         with contextlib.suppress(Exception):
-                            pool = set(external.ready(training_pool(), set(base_pool)))
+                            # The next wave draws from this same ready set (an image loaded meanwhile could
+                            # otherwise come first in the order and take the place of a warmed task).
+                            key = json.dumps(sampler.state, sort_keys=True)
+                            if shared.get('plan', ('',))[0] != key:
+                                shared['plan'] = (key, external.ready(training_pool(), set(base_pool)))
+                            pool = set(shared['plan'][1])
                             nxt = [t for t in sampler.peek(pool, wave_size) if t in external.rows and t not in base_pool]
                             external.cool(set(nxt))
                             for task in nxt:
@@ -763,6 +768,10 @@ def main():
                     pool = training_pool()
                     manifest(run, o, pool, policy, external)
                 ready = external.ready(pool, set(base_pool)) if external is not None else pool
+                plan = shared.get('plan')
+                if plan and plan[0] == json.dumps(sampler.state, sort_keys=True):  # The warmer's ready set.
+                    present = set(ready)
+                    ready = [t for t in plan[1] if t in present]
                 while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.
                     time.sleep(2)
                 groups, futures = [], {}
