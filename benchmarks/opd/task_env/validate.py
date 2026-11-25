@@ -14,8 +14,12 @@ One row per attempt is appended to STATUS. Images of failed tasks that this vali
 Every validated image is archived on /alex (common.save: shared zstd layer store ENV/images/layers plus
 ENV/images/<task>.json, indexed in ENV/images/index.jsonl); training and inference load it from there and never
 pull. Validated images stay on / as a hot set up to --keep-gib, then they are removed after archiving.
-The number of concurrent pulls is read from ENV/pull_workers before each pull (tunable while running);
-received bandwidth is logged to ENV/bandwidth.jsonl every minute.
+Built tasks (OpenSWE Dockerfiles, tasks without a recipe) and published images are two independent queues:
+builds and checks share the 2-CPU slots of --cpus and never wait for a pull, and a pulled image is checked
+as soon as its pull ends (checks take a free slot before a new build does). The number of concurrent pulls
+is read from ENV/pull_workers before each pull (tunable while running); images from the same repository
+are pulled back to back, as they share base layers. Received bandwidth is logged to ENV/bandwidth.jsonl
+every minute.
 
     python benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/opd_tasks_20261125/candidates.jsonl
 """
@@ -25,7 +29,7 @@ from datetime import datetime, timezone
 import json
 import os
 from pathlib import Path
-import queue
+import re
 import shutil
 import subprocess
 import sys
@@ -117,6 +121,42 @@ def archive(image, task):
     return str(manifest)
 
 
+def grouped(tasks, refs, window=100):
+    """Within each window of `tasks`, images of one repository next to each other (they share base layers)."""
+    def key(task):
+        return re.sub(r'[-_.]?\d+$', '', refs[task].rsplit(':', 1)[0] if ':' in refs[task].split('/')[-1]
+                      else refs[task])
+    out = []
+    for start in range(0, len(tasks), window):
+        chunk, first = tasks[start:start + window], {}
+        for task in chunk:
+            first.setdefault(key(task), len(first))
+        out += sorted(chunk, key=lambda task: first[key(task)])
+    return out
+
+
+class Slots:
+    """CPU pairs; a waiter with a lower `rank` (checks: 0, builds: 1) is served first."""
+    def __init__(self, names):
+        self.free, self.waiting = list(names), {}
+        self.condition = threading.Condition()
+
+    def get(self, rank):
+        with self.condition:
+            self.waiting[rank] = self.waiting.get(rank, 0) + 1
+            try:
+                while not self.free or any(n for r, n in self.waiting.items() if r < rank):
+                    self.condition.wait()
+                return self.free.pop(0)
+            finally:
+                self.waiting[rank] -= 1
+
+    def put(self, name):
+        with self.condition:
+            self.free.append(name)
+            self.condition.notify_all()
+
+
 class Gate:
     """A semaphore whose size is read from a file each time it is entered."""
     def __init__(self, path, default):
@@ -203,10 +243,11 @@ def main():
     parser.add_argument('--pull-timeout', type=int, default=1500, help='a stalled pull is abandoned (and retried later)')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--only', nargs='*', help='check these tasks again, whatever their status')
-    parser.add_argument('--workers', type=int, default=6)
+    parser.add_argument('--workers', type=int, default=6, help='CPU slots used (builds and checks)')
     parser.add_argument('--pull-workers', type=int, default=3, help='initial value of ENV/pull_workers')
     parser.add_argument('--max-pulls', type=int, default=16, help='upper bound for ENV/pull_workers')
-    parser.add_argument('--build-workers', type=int, default=6, help='concurrent image builds (each takes a CPU slot)')
+    parser.add_argument('--build-workers', type=int, default=12,
+                        help='concurrent image builds (each takes a CPU slot; one slot is always left for checks)')
     parser.add_argument('--recheck', nargs='*', default=[], help='check these tasks again first, whatever their status')
     parser.add_argument('--cpus', default='32-43', help='CPU range; each check gets two of them')
     parser.add_argument('--timeout', type=int, default=300, help='verifier timeout (training uses 300)')
@@ -216,10 +257,9 @@ def main():
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
     first, last = map(int, args.cpus.split('-'))
-    slots = queue.Queue()
-    for start in range(first, last, 2):
-        slots.put(f'{start}-{start + 1}')
-    workers = min(args.workers, slots.qsize())
+    names = [f'{start}-{start + 1}' for start in range(first, last, 2)][:args.workers]
+    slots = Slots(names)
+    workers = len(names)
     status = latest_status()
     rows = {json.loads(line)['instance_id'] for line in (TASKS / 'tasks.jsonl').read_text().splitlines()}
     refs = images(args.images or args.order, args.recipes)
@@ -239,7 +279,7 @@ def main():
     stop = threading.Event()
     pulls = dict(count=0)
     gate = Gate(ENV / 'pull_workers', args.pull_workers)
-    building = threading.Semaphore(args.build_workers)
+    building = min(args.build_workers, len(names) - 1) or 1
     threading.Thread(target=bandwidth, args=(gate, threading.Event()), daemon=True).start()
 
     def backfill():
@@ -259,12 +299,11 @@ def main():
         if stop.is_set():
             return dict(error='disk_floor: free space on / below %d GiB' % args.floor_gib)
         if task in recipes:
-            with building:
-                began, cpus = time.monotonic(), slots.get()
-                try:
-                    ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
-                finally:
-                    slots.put(cpus)
+            began, cpus = time.monotonic(), slots.get(rank=1)
+            try:
+                ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
+            finally:
+                slots.put(cpus)
             if not ok:
                 return dict(error=message, build_seconds=round(time.monotonic() - began, 1))
             append(PULLED, dict(image=image, utc=now(), built=recipes[task]['recipe']))
@@ -295,7 +334,7 @@ def main():
         if due:
             after_batch()
 
-    def one(task, fetched):
+    def one(task, got):
         image = refs.get(task)
         row = dict(instance_id=task, ok=False, reason=None, image=image, image_digest=None, actor_image=None,
                    test_seconds=None, checked_at=None, runtime=bundle['files_digest'])
@@ -303,7 +342,6 @@ def main():
             row.update(reason='no_task_row' if task not in rows else 'no_image', checked_at=now())
             append(STATUS, row)
             return row
-        got = fetched.result()
         if task in recipes:
             row.update(recipe=recipes[task]['recipe'])
         if got.get('error'):
@@ -313,7 +351,7 @@ def main():
             append(STATUS, row)
             return row
         info = inspect(image)
-        cpus = slots.get()
+        cpus = slots.get(rank=0)
         try:
             result, out = check(task, image, info, cpus, args.timeout)
         finally:
@@ -354,16 +392,32 @@ def main():
         finished()
         return row
 
-    with ThreadPoolExecutor(args.max_pulls + args.build_workers) as fetcher, ThreadPoolExecutor(workers) as checker:
-        # Pulls (at most --pull-workers at once) and builds run a few tasks ahead of the checks, so unvalidated
-        # images stay few; builds and checks share the CPU slots, so at most --workers containers run.
-        fetched, results = {}, []
-        for index, task in enumerate(todo):
-            fetched[task] = fetcher.submit(fetch, task) if task in refs and task in rows else None
-            while sum(not f.done() for f in results) >= workers + gate.size() + args.build_workers:
-                time.sleep(1)
-            results.append(checker.submit(one, task, fetched[task]))
-        for future in results:
+    def built(task):
+        return one(task, fetch(task) if task in rows else None)
+
+    waiting = threading.Semaphore(0)  # pulls started whose image is not yet checked, beyond the active pulls
+
+    def pulled(task):
+        try:
+            return one(task, fetch(task) if task in rows else None)
+        finally:
+            waiting.release()
+
+    first_tasks = [t for t in todo if t in args.recheck]
+    queued = [t for t in todo if t in recipes and t not in first_tasks]
+    published = first_tasks + grouped([t for t in todo if t not in recipes and t not in first_tasks], refs)
+    with ThreadPoolExecutor(building) as builder, ThreadPoolExecutor(args.max_pulls) as puller:
+        # Builds run in task order on their own threads; pulls start while fewer than ENV/pull_workers + 4
+        # pulled images wait for their check, so unvalidated images stay few on /.
+        futures = [builder.submit(built, task) for task in queued]
+        started = 0
+        for task in published:
+            while started >= gate.size() + 4:
+                waiting.acquire()
+                started -= 1
+            started += 1
+            futures.append(puller.submit(pulled, task))
+        for future in futures:
             future.result()
     after_batch()
     append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='end', pulls=pulls['count'], **ratelimit()))

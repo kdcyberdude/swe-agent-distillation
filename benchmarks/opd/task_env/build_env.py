@@ -18,6 +18,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import socket
 import subprocess
 import sys
 import time
@@ -45,6 +46,9 @@ ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 PYTEST = '''
 RUN ["/bin/bash", "-lc", "python -m pytest --version >/dev/null 2>&1 || pip install -q pytest"]
 '''
+# A PyPI caching proxy on the Docker bridge (env/pypi_proxy.log; proxpi), so packages that many builds install
+# cross the 100 Mb/s uplink once. Used only while building; the image ends with pypi.org as its index again.
+PYPI_PROXY = 'http://172.17.0.1:5181/index/'
 LIMITS = ['--memory', '8g', '--memory-swap', '8g', '--label', 'opd_task_env=build', '--rm', '--force-rm']
 
 
@@ -73,6 +77,18 @@ def recipes(rows):
                                                             dockerfile=row['Dockerfile'] + PYTEST,
                                                             recipe='openswe_dockerfile')
     return out
+
+
+def proxied(dockerfile):
+    """`dockerfile` installing from PYPI_PROXY when it answers; unchanged otherwise."""
+    host, port = PYPI_PROXY.split('/')[2].split(':')
+    try:
+        socket.create_connection((host, int(port)), timeout=5).close()
+    except OSError:
+        return dockerfile
+    dockerfile = re.sub(r'^(FROM\s.*)$', rf'\1\nENV PIP_INDEX_URL={PYPI_PROXY} PIP_TRUSTED_HOST={host}', dockerfile,
+                        flags=re.M)
+    return dockerfile + '\nENV PIP_INDEX_URL=https://pypi.org/simple/ PIP_TRUSTED_HOST=pypi.org\n'
 
 
 def parent_of(dockerfile):
@@ -125,7 +141,8 @@ def build(task, recipe, cpus, timeout=3600, bases=None):
         error = checkout(recipe['repo'], recipe['base_commit'], context / 'repo')
         if error:
             return False, 'checkout_failed: ' + error
-        (context / 'Dockerfile').write_text(recipe['dockerfile'])
+        (context / 'Dockerfile').write_text(proxied(recipe['dockerfile']) if recipe['recipe'] == 'openswe_dockerfile'
+                                            else recipe['dockerfile'])
         parent = parent_of(recipe['dockerfile'])
         with bases or contextlib.nullcontext():
             ok, message = base(parent, cpus)

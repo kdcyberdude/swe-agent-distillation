@@ -695,3 +695,29 @@ def test_inference_cohort_uses_the_same_validated_tasks_and_the_stub_model_scrip
         names.append(call['name'])
         messages += [message, dict(role='tool', content='ok')]
     assert names[-1] == 'submit_patch' and set(names) <= {'run_command', 'submit_patch'}
+
+
+def test_validator_groups_pulls_by_repository_and_serves_checks_before_builds():
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import threading
+    import time
+    import validate
+    refs = {'a1': 'org/sweb.eval.x86_64.a_1776_x-1', 'b1': 'v2/b-repo:t1', 'a2': 'org/sweb.eval.x86_64.a_1776_x-22',
+            'b2': 'v2/b-repo:t2', 'c': 'other/c'}
+    assert validate.grouped(['a1', 'b1', 'a2', 'c', 'b2'], refs) == ['a1', 'a2', 'b1', 'b2', 'c']
+    assert validate.grouped(['a1', 'b1', 'a2'], refs, window=2) == ['a1', 'b1', 'a2']
+    slots, order = validate.Slots(['24-25']), []
+    held = slots.get(rank=0)
+    threads = [threading.Thread(target=lambda r=r: order.extend([slots.get(rank=r), r])) for r in (1, 0)]
+    threads[0].start()
+    while not slots.waiting.get(1):
+        time.sleep(0.01)
+    threads[1].start()
+    while not slots.waiting.get(0):
+        time.sleep(0.01)
+    slots.put(held)
+    threads[1].join()
+    assert order == ['24-25', 0]  # The check (rank 0) gets the freed slot before the build that waited longer.
+    slots.put(order[0])
+    threads[0].join()
+    assert order[2:] == ['24-25', 1]

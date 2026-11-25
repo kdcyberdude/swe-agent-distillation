@@ -333,7 +333,7 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
         (paths['tmp'] / 'opd_probe.py').write_text(ACTOR_PROBE)
         (paths['tmp'] / 'opd_probe.json').write_text(json.dumps(code_paths))
         probe = manager.exec(sandbox_id, 'python3 -m pytest --version >/dev/null 2>/tmp/opd_pytest.err '
-                             '|| { tail -c 300 /tmp/opd_pytest.err; exit 3; }; '
+                             '|| { rc=$?; tail -c 300 /tmp/opd_pytest.err; echo "pytest --version exit $rc"; exit 3; }; '
                              'python3 /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
         if probe.exit_code:
             return dict(ok=False, reason='python_or_pytest', exit_code=probe.exit_code,
