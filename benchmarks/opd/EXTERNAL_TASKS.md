@@ -62,13 +62,14 @@ benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_ar
   ```
 
 **Validator (unattended).**
-- It runs in the background as run 17 and survives the session that started it:
-  - PID 1714527, under nice 19;
-  - source `env/validator_src/bb182a14f13/src` (`git archive bb182a14f13 benchmarks/opd benchmarks/official_adk`);
-  - log `env/validate_run17.log`;
+- It runs in the background as run 18 and survives the session that started it:
+  - PID 2510613, under nice 19;
+  - source `env/validator_src/d6f8d3256e5/src` (`git archive d6f8d3256e5 benchmarks/opd benchmarks/official_adk`);
+  - log `env/validate_run18.log`;
   - progress written every 30 minutes to `env/progress.log`;
   - per-source skips go to `status.jsonl`.
-- **Stop it:** `kill 1714527`, then its orphaned `docker build -t opd-env/...`, `docker pull` and `opdtaskenv-*-1714527` children (they survive the parent); unrecorded checks are redone on restart.
+- **Stop it:** `kill 2510613`, then `kill -KILL` its orphaned `docker build -t opd-env/...`, `docker pull` and `opdtaskenv-*-2510613` children (they survive the parent); unrecorded checks are redone on restart.
+- **Two graders (owner, 2026-11-26):** a status row is ok with `grader: competition` (passes the competition verifier) or `grader: dataset` (fails it but passes the dataset's own check from `tasks/grader/dataset.jsonl`); `test_cmd` records the command. Run 18 rechecks the 721 earlier class-(c) skips.
 - **Janitor:** PID 3890819 (`kill 3890819`).
 - It exits when the queue is empty. Infrastructure failures retry 3 times with backoff, plus 3 requeue rounds per run. A later restart with `--retry` (command in `README.md`, plus `--after-batch 'python3 -I benchmarks/opd/task_env/grow_order.py'`) retries only those.
 - **OpenSWE:** these rows carry no FAIL_TO_PASS/PASS_TO_PASS lists. The official verifier decides on whole test files: the reference fix must pass them and the empty patch must fail.
