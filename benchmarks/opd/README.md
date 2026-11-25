@@ -274,12 +274,15 @@ are loaded from their archives in the background, and images the run loaded are 
 needed.
 
 Inference and evaluation on the same tasks (`benchmarks/official_adk/inkling_rollouts.py`): add
-`--task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks [--task-order FILE]`; each external
-task runs in its own actor as above. CPU smoke of that path (no GPU, `stub_model.py` scripts the model):
+`--task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks --task-status
+/alex/gemma_swe_artifacts/opd_tasks_20261125/env/status.jsonl [--task-order FILE]`; each validated task runs in
+its own actor as above (without `--task-status`, `--task-source` keeps its meaning: a task directory run in
+the shared actor). CPU smoke of that path (no GPU, `stub_model.py` scripts the model):
 
 ```sh
 taskset -c 40-47 python3 benchmarks/official_adk/inkling_rollouts.py --stub-model --network opd-smoke-net \
   --output /alex/gemma_swe_artifacts/opd_tasks_20261125/smoke/NAME --task-source .../env/tasks \
+  --task-status .../env/status.jsonl \
   --task-order ORDER --rollouts 1 --concurrency 2 --cpu-count 4 --task-minutes 10
 ```
 
