@@ -330,7 +330,8 @@ checked; those that cannot run are written to `RUN/skipped.jsonl` and named in a
 environment fails during collection (image load, container start, actor not ready) is skipped with a WARNING
 (`stage: runtime` in `skipped.jsonl`) and replaced by the next task of the order. Images of the next tasks
 are loaded from their archives in the background, and images the run loaded are removed once no longer
-needed.
+needed. With `--grow 1` the list may grow while the run trains (the validator appends to the order with
+`task_env/grow_order.py`): see `EXTERNAL_TASKS.md`.
 
 Inference and evaluation on the same tasks (`benchmarks/official_adk/inkling_rollouts.py`): add
 `--task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks --task-status
