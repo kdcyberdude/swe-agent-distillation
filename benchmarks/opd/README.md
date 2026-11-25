@@ -309,7 +309,11 @@ copies are removed; `sanitized` in the row, and actors do the same from `leak_sc
 Calibration ceiling: `task_env/calibrate.py --sample 40 --out $ENV/calibration/NAME` runs random published-image
 tasks in their unmodified images with only the dataset's `install_config.test_cmd` over the test patch's files
 (test patch and reference fix applied, no network); the share whose FAIL_TO_PASS and PASS_TO_PASS tests all pass
-is the ceiling for the pipeline above.
+is the ceiling for the pipeline above. `--pipeline` also checks each unmodified image through `validate.py`'s check
+(no status row), which separates the official verifier's stricter rules from the environment: it runs the
+whole test files and fails on any failing test there, writes its own `pytest.ini` (`-p no:anyio`; a
+repository's `pyproject.toml`/`setup.cfg` pytest settings such as `asyncio_mode` no longer apply), and matches
+required tests by function name, so a same-named test skipped or failing elsewhere counts against it.
 
 Train on them in order:
 

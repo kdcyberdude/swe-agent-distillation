@@ -190,7 +190,8 @@ def mounts():
     problems = []
     # VOLUME paths the image declares get an anonymous volume holding the image's own content (removed with the
     # container): not a host mount.
-    declared = set(json.loads(os.environ.get('OPD_IMAGE_VOLUMES') or '[]'))
+    declared = {path for volume in json.loads(os.environ.get('OPD_IMAGE_VOLUMES') or '[]')
+                for path in (volume, os.path.realpath(volume))}  # /var/run/x is mounted at /run/x.
     for line in Path('/proc/self/mountinfo').read_text().splitlines():
         fields = line.split()
         point, options = fields[4], fields[5].split(',')
