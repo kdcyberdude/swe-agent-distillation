@@ -1,0 +1,130 @@
+diff --git a/CHANGELOG.md b/CHANGELOG.md
+index 490857b3..5a4f68d4 100644
+--- a/CHANGELOG.md
++++ b/CHANGELOG.md
+@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
+ 
+ ## [Unreleased]
+ 
++### Added
++
++- Added env var `TTY_INTERACTIVE` to override auto-detection of interactive terminal support (See console.rst for details).
++
+ ### Changed
+ 
+ - Removed `typing_extensions` from runtime dependencies https://github.com/Textualize/rich/pull/3763
+diff --git a/docs/source/console.rst b/docs/source/console.rst
+index c0d50ca1..9888fb9f 100644
+--- a/docs/source/console.rst
++++ b/docs/source/console.rst
+@@ -432,6 +432,11 @@ The environment variable ``TTY_COMPATIBLE`` is used to override Rich's auto-dete
+ .. note::
+     If you want Rich output in CI or Github Actions, then you should set ``TTY_COMPATIBLE=1``.
+ 
++The environment variable ``TTY_INTERACTIVE`` is used to override Rich's auto-detection of interactive terminal support. If ``TTY_INTERACTIVE`` is set to ``1`` then Rich will assume it is writing to an interactive terminal, so progress bars and status spinners will be used. If ``TTY_INTERACTIVE`` is set to ``"0"``, then Rich will assume that it is *not* writing to an interactive terminal and will avoid these superfluous animations and progress bars. If the variable is not set, or set to a value other than "0" or "1", then Rich will attempt to auto-detect interactive terminal support.
++
++.. note::
++    If you want Rich output without progress bars in CI or Github Actions, then you should set ``TTY_COMPATIBLE=1`` and ``TTY_INTERACTIVE=0``.
++
+ If ``width`` / ``height`` arguments are not explicitly provided as arguments to ``Console`` then the environment variables ``COLUMNS`` / ``LINES`` can be used to set the console width / height. ``JUPYTER_COLUMNS`` / ``JUPYTER_LINES`` behave similarly and are used in Jupyter.
+ 
+ Note that environment variables set defaults in the Console object. If you explicitly set any variables in the constructor then these will take precedence.
+diff --git a/rich/console.py b/rich/console.py
+index 5929fb1c..e870b5b0 100644
+--- a/rich/console.py
++++ b/rich/console.py
+@@ -731,11 +731,19 @@ class Console:
+             if no_color is not None
+             else self._environ.get("NO_COLOR", "") != ""
+         )
+-        self.is_interactive = (
+-            (self.is_terminal and not self.is_dumb_terminal)
+-            if force_interactive is None
+-            else force_interactive
+-        )
++        if force_interactive is not None:
++            self.is_interactive = force_interactive
++        else:
++            # 0 indicates device is not interactive
++            if self._environ.get("TTY_INTERACTIVE", "") == "0":
++                self.is_interactive = False
++            # 1 indicates device is interactive
++            elif self._environ.get("TTY_INTERACTIVE", "") == "1":
++                self.is_interactive = True
++            else:
++                self.is_interactive = (
++                    self.is_terminal and not self.is_dumb_terminal
++                )
+ 
+         self._record_buffer_lock = threading.RLock()
+         self._thread_locals = ConsoleThreadLocals(
+diff --git a/rich/diagnose.py b/rich/diagnose.py
+index 5d163877..9d5ff3ec 100644
+--- a/rich/diagnose.py
++++ b/rich/diagnose.py
+@@ -26,6 +26,7 @@ def report() -> None:  # pragma: no cover
+         "TERM_PROGRAM",
+         "TERM",
+         "TTY_COMPATIBLE",
++        "TTY_INTERACTIVE",
+         "VSCODE_VERBOSE_LOGGING",
+     )
+     env = {name: os.getenv(name) for name in env_names}
+diff --git a/tests/test_console.py b/tests/test_console.py
+index 10576b2d..88531e29 100644
+--- a/tests/test_console.py
++++ b/tests/test_console.py
+@@ -1102,3 +1102,53 @@ def test_tty_compatible() -> None:
+     assert not console.is_terminal
+     # Should not have auto-detected
+     assert not console.file.called_isatty
++
++
++def test_tty_interactive() -> None:
++    """Check TTY_INTERACTIVE environment var."""
++
++    class FakeTTY:
++        """A file file-like which reports it is a TTY."""
++
++        def __init__(self) -> None:
++            self.called_isatty = False
++
++        def isatty(self) -> bool:
++            self.called_isatty = True
++            return True
++
++    class FakeFile:
++        """A file object that reports False for isatty"""
++
++        def __init__(self) -> None:
++            self.called_isatty = False
++
++        def isatty(self) -> bool:
++            self.called_isatty = True
++            return False
++
++    # Console file is not a TTY
++    console = Console(file=FakeFile())
++    assert not console.is_interactive
++
++    # TTY_INTERACTIVE=1 should report interactive even when not a TTY
++    console = Console(file=FakeFile(), _environ={"TTY_INTERACTIVE": "1"})
++    assert console.is_interactive
++
++    # TTY_INTERACTIVE=0 should report not interactive even when a TTY
++    console = Console(file=FakeTTY(), _environ={"TTY_INTERACTIVE": "0"})
++    assert not console.is_interactive
++
++    # Blank TTY_INTERACTIVE should auto-detect, is_interactive is True for TTY
++    console = Console(file=FakeTTY(), _environ={"TTY_INTERACTIVE": ""})
++    assert console.is_interactive
++
++    # Arbitrary value should auto-detect, is_interactive is True for TTY
++    console = Console(file=FakeTTY(), _environ={"TTY_INTERACTIVE": "whatever"})
++    assert console.is_interactive
++
++    # Force interactive should take precedence over TTY_INTERACTIVE
++    console = Console(file=FakeTTY(), force_interactive=True, _environ={"TTY_INTERACTIVE": "0"})
++    assert console.is_interactive
++    console = Console(file=FakeFile(), force_interactive=False, _environ={"TTY_INTERACTIVE": "1"})
++    assert not console.is_interactive

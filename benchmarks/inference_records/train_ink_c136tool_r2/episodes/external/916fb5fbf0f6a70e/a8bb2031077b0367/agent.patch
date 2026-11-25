@@ -1,0 +1,127 @@
+diff --git a/fastapi/openapi/utils.py b/fastapi/openapi/utils.py
+index dbc93d28..22a64af1 100644
+--- a/fastapi/openapi/utils.py
++++ b/fastapi/openapi/utils.py
+@@ -22,7 +22,7 @@ from fastapi.dependencies.utils import (
+ )
+ from fastapi.encoders import jsonable_encoder
+ from fastapi.openapi.constants import METHODS_WITH_BODY, REF_PREFIX
+-from fastapi.openapi.models import OpenAPI
++from fastapi.openapi.models import OpenAPI, OAuth2
+ from fastapi.params import Body, ParamTypes
+ from fastapi.responses import Response
+ from fastapi.types import ModelNameMap
+@@ -75,19 +75,80 @@ status_code_ranges: Dict[str, str] = {
+ }
+ 
+ 
++def _merge_oauth2_flows_scopes(
++    security_definition: Dict[str, Any], scopes: set
++) -> None:
++    """Merge per-requirement scopes into each OAuth2 flow's ``scopes`` dict.
++
++    Scopes that already exist keep their description; new scopes get an empty
++    description placeholder (no description info is available per-requirement).
++    """
++    flows = security_definition.get("flows")
++    if not isinstance(flows, dict):
++        return
++    for flow in flows.values():
++        if isinstance(flow, dict):
++            flow_scopes = flow.setdefault("scopes", {})
++            for scope in scopes:
++                flow_scopes.setdefault(scope, "")
++
++
++def merge_security_scheme_definitions(
++    existing: Optional[Dict[str, Any]], new: Dict[str, Any]
++) -> Dict[str, Any]:
++    """Merge two security scheme definitions with the same name.
++
++    Non-OAuth2 schemes: new definition wins (last-wins, as before).
++    OAuth2 schemes: flows' scopes are unioned.
++    """
++    if existing is None:
++        return new
++    merged = dict(existing)
++    if existing.get("type") == "oauth2" and new.get("type") == "oauth2":
++        merged["flows"] = {}
++        all_flows = set((existing.get("flows") or {}).keys()) | set(
++            (new.get("flows") or {}).keys()
++        )
++        for flow_name in all_flows:
++            flow = dict(existing.get("flows", {}).get(flow_name) or {})
++            new_flow = (new.get("flows") or {}).get(flow_name) or {}
++            flow.update(new_flow)
++            flow_scopes = dict(existing.get("flows", {}).get(flow_name, {}).get("scopes") or {})
++            for scope, desc in (new_flow.get("scopes") or {}).items():
++                flow_scopes.setdefault(scope, desc)
++            flow["scopes"] = flow_scopes
++            merged["flows"][flow_name] = flow
++    else:
++        merged = new
++    return merged
++
++
+ def get_openapi_security_definitions(
+     flat_dependant: Dependant,
+ ) -> Tuple[Dict[str, Any], List[Dict[str, Any]]]:
+-    security_definitions = {}
++    security_definitions: Dict[str, Any] = {}
+     operation_security = []
++    grouped: Dict[str, List[Any]] = {}
+     for security_requirement in flat_dependant.security_requirements:
++        security_name = security_requirement.security_scheme.scheme_name
++        grouped.setdefault(security_name, []).append(security_requirement)
++    for security_name, requirements in grouped.items():
++        last_requirement = requirements[-1]
++        scheme = last_requirement.security_scheme
+         security_definition = jsonable_encoder(
+-            security_requirement.security_scheme.model,
++            scheme.model,
+             by_alias=True,
+             exclude_none=True,
+         )
+-        security_name = security_requirement.security_scheme.scheme_name
++        if isinstance(scheme.model, OAuth2):
++            merged_scopes: set = set()
++            for requirement in requirements:
++                merged_scopes.update(requirement.scopes or [])
++            if merged_scopes:
++                _merge_oauth2_flows_scopes(security_definition, merged_scopes)
+         security_definitions[security_name] = security_definition
++    for security_requirement in flat_dependant.security_requirements:
++        security_name = security_requirement.security_scheme.scheme_name
+         operation_security.append({security_name: security_requirement.scopes})
+     return security_definitions, operation_security
+ 
+@@ -520,9 +581,11 @@ def get_openapi(
+                 if path:
+                     paths.setdefault(route.path_format, {}).update(path)
+                 if security_schemes:
+-                    components.setdefault("securitySchemes", {}).update(
+-                        security_schemes
+-                    )
++                    schemes = components.setdefault("securitySchemes", {})
++                    for name, scheme_def in security_schemes.items():
++                        schemes[name] = merge_security_scheme_definitions(
++                            schemes.get(name), scheme_def
++                        )
+                 if path_definitions:
+                     definitions.update(path_definitions)
+     for webhook in webhooks or []:
+@@ -539,9 +602,11 @@ def get_openapi(
+                 if path:
+                     webhook_paths.setdefault(webhook.path_format, {}).update(path)
+                 if security_schemes:
+-                    components.setdefault("securitySchemes", {}).update(
+-                        security_schemes
+-                    )
++                    schemes = components.setdefault("securitySchemes", {})
++                    for name, scheme_def in security_schemes.items():
++                        schemes[name] = merge_security_scheme_definitions(
++                            schemes.get(name), scheme_def
++                        )
+                 if path_definitions:
+                     definitions.update(path_definitions)
+     if definitions:

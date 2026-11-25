@@ -1,0 +1,124 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index fc5dfed8..22e0f028 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -443,6 +443,7 @@ def analyze_param(
+             field_info.annotation = type_annotation
+ 
+     # Get Depends from type annotation
++    depends_was_unspecified = depends is not None and depends.dependency is None
+     if depends is not None and depends.dependency is None:
+         # Copy `depends` before mutating it
+         depends = copy(depends)
+@@ -460,10 +461,16 @@ def analyze_param(
+             SecurityScopes,
+         ),
+     ):
+-        assert depends is None, f"Cannot specify `Depends` for type {type_annotation!r}"
+-        assert field_info is None, (
+-            f"Cannot specify FastAPI annotation for type {type_annotation!r}"
+-        )
++        if depends is not None and not depends_was_unspecified:
++            # Real dependency: the sub-dependency path provides the value,
++            # so skip the special-type handling for this parameter.
++            pass
++        elif depends is not None:
++            assert False, f"Cannot specify `Depends` for type {type_annotation!r}"
++        else:
++            assert field_info is None, (
++                f"Cannot specify FastAPI annotation for type {type_annotation!r}"
++            )
+     # Handle default assignations, neither field_info nor depends was not found in Annotated nor default value
+     elif field_info is None and depends is None:
+         default_value = value if value is not inspect.Signature.empty else RequiredParam
+diff --git a/tests/test_response_dependency.py b/tests/test_response_dependency.py
+new file mode 100644
+index 00000000..3b925654
+--- /dev/null
++++ b/tests/test_response_dependency.py
+@@ -0,0 +1,85 @@
++from typing import Annotated
++
++import pytest
++from fastapi import Depends, FastAPI, Response
++from fastapi.testclient import TestClient
++
++
++def modify_response(response: Response):
++    response.headers["x-custom"] = "yes"
++
++
++def empty_modify(response: Response):
++    pass
++
++
++def test_annotated_response_depends():
++    app = FastAPI()
++
++    @app.get("/")
++    def endpoint(response: Annotated[Response, Depends(modify_response)]):
++        assert response is None
++        return {"ok": True}
++
++    client = TestClient(app)
++    response = client.get("/")
++    assert response.status_code == 200
++    assert response.json() == {"ok": True}
++    assert response.headers["x-custom"] == "yes"
++
++
++def test_response_default_depends():
++    app = FastAPI()
++
++    @app.get("/")
++    def endpoint(response: Response = Depends(modify_response)):
++        assert response is None
++        return {"ok": True}
++
++    client = TestClient(app)
++    response = client.get("/")
++    assert response.status_code == 200
++    assert response.json() == {"ok": True}
++    assert response.headers["x-custom"] == "yes"
++
++
++def test_regular_response_injection_still_works():
++    app = FastAPI()
++
++    @app.get("/")
++    def endpoint(response: Response):
++        response.headers["x-custom"] = "yes"
++        return {"ok": True}
++
++    client = TestClient(app)
++    response = client.get("/")
++    assert response.status_code == 200
++    assert response.json() == {"ok": True}
++    assert response.headers["x-custom"] == "yes"
++
++
++def test_depends_returning_value_is_used():
++    app = FastAPI()
++
++    def value_dep():
++        return {"from-dep": True}
++
++    @app.get("/")
++    def endpoint(response: Annotated[Response, Depends(value_dep)]):
++        assert response == {"from-dep": True}
++        return {"ok": True}
++
++    client = TestClient(app)
++    response = client.get("/")
++    assert response.status_code == 200
++    assert response.json() == {"ok": True}
++
++
++def test_empty_depends_for_response_still_raises():
++    app = FastAPI()
++
++    with pytest.raises(AssertionError):
++
++        @app.get("/")
++        def endpoint(response: Annotated[Response, Depends()]):
++            return {"ok": True}

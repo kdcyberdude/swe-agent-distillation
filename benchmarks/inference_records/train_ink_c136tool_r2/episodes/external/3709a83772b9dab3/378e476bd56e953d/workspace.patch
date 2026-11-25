@@ -1,0 +1,86 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index ef3f5641..de6aa4eb 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -190,9 +190,17 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+     return path_params + query_params + header_params + cookie_params
+ 
+ 
++def get_globalns(call: Callable[..., Any]) -> Dict[str, Any]:
++    nsobj = call
++    # Find globalns for the unwrapped object.
++    while hasattr(nsobj, "__wrapped__"):
++        nsobj = nsobj.__wrapped__
++    return getattr(nsobj, "__globals__", {})
++
++
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    globalns = getattr(call, "__globals__", {})
++    globalns = get_globalns(call)
+     typed_params = [
+         inspect.Parameter(
+             name=param.name,
+@@ -222,7 +230,7 @@ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     if annotation is inspect.Signature.empty:
+         return None
+ 
+-    globalns = getattr(call, "__globals__", {})
++    globalns = get_globalns(call)
+     return get_typed_annotation(annotation, globalns)
+ 
+ 
+diff --git a/tests/test_wrapped_method_forward_reference.py b/tests/test_wrapped_method_forward_reference.py
+new file mode 100644
+index 00000000..8fa66a65
+--- /dev/null
++++ b/tests/test_wrapped_method_forward_reference.py
+@@ -0,0 +1,48 @@
++import functools
++import types
++
++from fastapi import FastAPI
++
++from fastapi.dependencies.utils import (
++    get_typed_return_annotation,
++    get_typed_signature,
++)
++
++
++def _make_original_module():
++    module = types.ModuleType("orig_module_test_wrapped_forward_reference")
++    module.__name__ = "orig_module_test_wrapped_forward_reference"
++    exec(
++        "from pydantic import BaseModel\n"
++        "class ForwardRefAnnotation(BaseModel):\n"
++        "    x: int = 0\n"
++        "def original(param: 'ForwardRefAnnotation', opt: 'ForwardRefAnnotation' = None) -> 'ForwardRefAnnotation':\n"
++        "    pass\n",
++        module.__dict__,
++    )
++    return module
++
++
++def test_wrapped_method_type_inference():
++    module = _make_original_module()
++    original_cls = module.ForwardRefAnnotation
++
++    @functools.wraps(module.original)
++    def endpoint(param=None, opt=None):
++        pass
++
++    typed_signature = get_typed_signature(endpoint)
++    assert typed_signature.parameters["param"].annotation is original_cls
++    assert typed_signature.parameters["opt"].annotation is original_cls
++    assert get_typed_return_annotation(endpoint) is original_cls
++
++
++def test_wrapped_method_route_registration():
++    module = _make_original_module()
++
++    @functools.wraps(module.original)
++    def endpoint(param=None, opt=None):
++        pass
++
++    app = FastAPI()
++    app.post("/test")(endpoint)

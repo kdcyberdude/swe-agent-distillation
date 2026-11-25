@@ -1,0 +1,169 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index 2a4d9a01..cf00c470 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -15,6 +15,59 @@ else:  # pragma: no cover
+     from asyncio import iscoroutinefunction
+ 
+ 
++
++def _unwrap_chain(call: Any) -> List[Any]:
++    """
++    Unwrap ``functools.partial`` objects and ``__wrapped__`` chains, in any
++    interleaving, and return every callable in the chain, from the outermost
++    one to the innermost one.
++    """
++    chain: List[Any] = []
++    seen = set()
++    current = call
++    while current is not None:
++        current_id = id(current)
++        if current_id in seen:
++            break
++        seen.add(current_id)
++        chain.append(current)
++        if isinstance(current, partial):
++            current = current.func
++            continue
++        wrapped = getattr(current, "__wrapped__", None)
++        if wrapped is None:
++            break
++        current = wrapped
++    return chain
++
++
++def _is_gen_callable(call: Any) -> bool:
++    if inspect.isgeneratorfunction(call):
++        return True
++    if inspect.isroutine(call):
++        return False
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return inspect.isgeneratorfunction(dunder_call)
++
++
++def _is_async_gen_callable(call: Any) -> bool:
++    if inspect.isasyncgenfunction(call):
++        return True
++    if inspect.isroutine(call):
++        return False
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return inspect.isasyncgenfunction(dunder_call)
++
++
++def _is_coroutine_callable(call: Any) -> bool:
++    if inspect.isroutine(call):
++        return iscoroutinefunction(call)
++    if inspect.isclass(call):
++        return False
++    dunder_call = getattr(call, "__call__", None)  # noqa: B004
++    return iscoroutinefunction(dunder_call)
++
++
+ @dataclass
+ class SecurityRequirement:
+     security_scheme: SecurityBase
+@@ -79,33 +132,42 @@ class Dependant:
+     def _unwrapped_call(self) -> Any:
+         if self.call is None:
+             return self.call  # pragma: no cover
+-        unwrapped = inspect.unwrap(self.call)
+-        if isinstance(unwrapped, partial):
+-            unwrapped = unwrapped.func
+-        return unwrapped
++        chain = _unwrap_chain(self.call)
++        return chain[-1] if chain else self.call
++
++    @cached_property
++    def _unwrapping_chain(self) -> List[Any]:
++        if self.call is None:
++            return []  # pragma: no cover
++        return _unwrap_chain(self.call)
+ 
+     @cached_property
+     def is_gen_callable(self) -> bool:
+-        if inspect.isgeneratorfunction(self._unwrapped_call):
+-            return True
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return inspect.isgeneratorfunction(dunder_call)
++        # Check every level in the chain: a wrapper could be a generator even
++        # when the original function (or vice versa) is not.
++        for call in self._unwrapping_chain:
++            if _is_gen_callable(call):
++                return True
++        return False
+ 
+     @cached_property
+     def is_async_gen_callable(self) -> bool:
+-        if inspect.isasyncgenfunction(self._unwrapped_call):
+-            return True
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return inspect.isasyncgenfunction(dunder_call)
++        # Check every level in the chain: a wrapper could be an async
++        # generator even when the original function (or vice versa) is not.
++        for call in self._unwrapping_chain:
++            if _is_async_gen_callable(call):
++                return True
++        return False
+ 
+     @cached_property
+     def is_coroutine_callable(self) -> bool:
+-        if inspect.isroutine(self._unwrapped_call):
+-            return iscoroutinefunction(self._unwrapped_call)
+-        if inspect.isclass(self._unwrapped_call):
+-            return False
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return iscoroutinefunction(dunder_call)
++        # Check every level in the chain: if either the original function or
++        # any of its wrappers is (or is called via) a coroutine, the result
++        # must be awaited.
++        for call in self._unwrapping_chain:
++            if _is_coroutine_callable(call):
++                return True
++        return False
+ 
+     @cached_property
+     def computed_scope(self) -> Union[str, None]:
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 1a493a9f..a254b6f9 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -54,7 +54,11 @@ from fastapi.concurrency import (
+     asynccontextmanager,
+     contextmanager_in_threadpool,
+ )
+-from fastapi.dependencies.models import Dependant, SecurityRequirement
++from fastapi.dependencies.models import (
++    Dependant,
++    SecurityRequirement,
++    _unwrap_chain,
++)
+ from fastapi.exceptions import DependencyScopeError
+ from fastapi.logger import logger
+ from fastapi.security.base import SecurityBase
+@@ -192,8 +196,8 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+ 
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
+-    globalns = getattr(unwrapped, "__globals__", {})
++    chain = _unwrap_chain(call)
++    globalns = getattr(chain[-1] if chain else call, "__globals__", {})
+     typed_params = [
+         inspect.Parameter(
+             name=param.name,
+@@ -218,13 +222,13 @@ def get_typed_annotation(annotation: Any, globalns: Dict[str, Any]) -> Any:
+ 
+ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
++    chain = _unwrap_chain(call)
+     annotation = signature.return_annotation
+ 
+     if annotation is inspect.Signature.empty:
+         return None
+ 
+-    globalns = getattr(unwrapped, "__globals__", {})
++    globalns = getattr(chain[-1] if chain else call, "__globals__", {})
+     return get_typed_annotation(annotation, globalns)
+ 
+ 

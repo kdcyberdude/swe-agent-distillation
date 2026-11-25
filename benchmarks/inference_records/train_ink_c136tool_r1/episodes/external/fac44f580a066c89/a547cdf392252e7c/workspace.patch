@@ -1,0 +1,223 @@
+diff --git a/docs/en/docs/tutorial/header-param-models.md b/docs/en/docs/tutorial/header-param-models.md
+index 011d5d7fc..353c83996 100644
+--- a/docs/en/docs/tutorial/header-param-models.md
++++ b/docs/en/docs/tutorial/header-param-models.md
+@@ -57,7 +57,7 @@ The same way as with regular header parameters, when you have underscore charact
+ 
+ For example, if you have a header parameter `save_data` in the code, the expected HTTP header will be `save-data`, and it will show up like that in the docs.
+ 
+-If for some reason you need to disable this automatic conversion, you can do it as well for Pydantic models for header parameters.
++By default, only hyphen-separated headers are accepted. If you need to accept headers with underscores instead, you can disable this automatic conversion for Pydantic models for header parameters as well:
+ 
+ {* ../../docs_src/header_param_models/tutorial003_an_py310.py hl[19] *}
+ 
+diff --git a/docs/en/docs/tutorial/header-params.md b/docs/en/docs/tutorial/header-params.md
+index 9f72545d3..991a9f37c 100644
+--- a/docs/en/docs/tutorial/header-params.md
++++ b/docs/en/docs/tutorial/header-params.md
+@@ -44,7 +44,7 @@ Also, HTTP headers are case-insensitive, so, you can declare them with standard
+ 
+ So, you can use `user_agent` as you normally would in Python code, instead of needing to capitalize the first letters as `User_Agent` or something similar.
+ 
+-If for some reason you need to disable automatic conversion of underscores to hyphens, set the parameter `convert_underscores` of `Header` to `False`:
++By default, only hyphen-separated headers are accepted. If you need to accept headers with underscores instead, set the parameter `convert_underscores` of `Header` to `False`:
+ 
+ {* ../../docs_src/header_params/tutorial002_an_py310.py hl[10] *}
+ 
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 7c6558c69..0d2e0750f 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -533,8 +533,11 @@ def analyze_param(
+         use_annotation_from_field_info = use_annotation
+         if isinstance(field_info, params.Form):
+             ensure_multipart_is_installed()
+-        if not field_info.alias and getattr(field_info, "convert_underscores", None):
+-            alias = param_name.replace("_", "-")
++        if getattr(field_info, "convert_underscores", None):
++            # Only hyphen-separated headers are accepted, so the wire name is
++            # hyphenated for explicit aliases as well (the app must opt out
++            # with convert_underscores=False to use underscores).
++            alias = (field_info.alias or param_name).replace("_", "-")
+         else:
+             alias = field_info.alias or param_name
+         field_info.alias = alias
+@@ -819,9 +822,9 @@ def request_params_to_args(
+                 field.field_info, "convert_underscores", default_convert_underscores
+             )
+             if convert_underscores:
+-                alias = get_validation_alias(field)
+-                if alias == field.name:
+-                    alias = alias.replace("_", "-")
++                # Only hyphen-separated headers are accepted, so convert
++                # the (validation) alias in case it still contains underscores.
++                alias = get_validation_alias(field).replace("_", "-")
+         value = _get_multidict_value(field, received_params, alias=alias)
+         if value is not None:
+             params_to_process[get_validation_alias(field)] = value
+@@ -829,6 +832,13 @@ def request_params_to_args(
+ 
+     for key in received_params.keys():
+         if key not in processed_keys:
++            if isinstance(received_params, Headers):
++                # With convert_underscores=True (the default), only hyphen-separated
++                # headers are accepted. An unprocessed underscore-separated header is
++                # not accepted either (fields that explicitly opt out of
++                # convert_underscores are stored in processed_keys above).
++                if default_convert_underscores and "_" in key:
++                    continue
+             if isinstance(received_params, (ImmutableMultiDict, Headers)):
+                 value = received_params.getlist(key)
+                 if isinstance(value, list) and (len(value) == 1):
+diff --git a/fastapi/openapi/utils.py b/fastapi/openapi/utils.py
+index 1c7a17c4c..1c04a93e9 100644
+--- a/fastapi/openapi/utils.py
++++ b/fastapi/openapi/utils.py
+@@ -150,12 +150,10 @@ def _get_openapi_operation_parameters(
+                 "convert_underscores",
+                 default_convert_underscores,
+             )
+-            if (
+-                param_type == ParamTypes.header
+-                and name == param.name
+-                and convert_underscores
+-            ):
+-                name = param.name.replace("_", "-")
++            if param_type == ParamTypes.header and convert_underscores:
++                # The spec documents the (hyphen-separated) wire name,
++                # matching the acceptance rule.
++                name = name.replace("_", "-")
+ 
+             parameter = {
+                 "name": name,
+diff --git a/tests/test_convert_underscores.py b/tests/test_convert_underscores.py
+new file mode 100644
+index 000000000..f2b2eb519
+--- /dev/null
++++ b/tests/test_convert_underscores.py
+@@ -0,0 +1,125 @@
++from fastapi import FastAPI, Header
++from fastapi.testclient import TestClient
++from pydantic import BaseModel
++
++app = FastAPI()
++
++
++class RequiredHeaders(BaseModel):
++    strange_header: str
++
++
++class OptionalHeaders(BaseModel):
++    strange_header: str | None = None
++
++
++class OptInHeaders(BaseModel):
++    strange_header: str | None = Header(None, convert_underscores=False)
++
++
++@app.get("/model-required")
++def model_required(headers: RequiredHeaders = Header()):
++    return {"v": headers.strange_header}
++
++
++@app.get("/model-optional")
++def model_optional(headers: OptionalHeaders = Header()):
++    return {"v": headers.strange_header}
++
++
++@app.get("/model-opt-out-field")
++def model_opt_out_field(headers: OptInHeaders = Header()):
++    return {"v": headers.strange_header}
++
++
++@app.get("/plain-default")
++def plain_default(strange_header: str | None = Header(None)):
++    return {"v": strange_header}
++
++
++class DisabledHeaders(BaseModel):
++    strange_header: str | None = None
++
++
++app2 = FastAPI()
++
++
++@app2.get("/model-disabled")
++def model_disabled(headers: DisabledHeaders = Header(convert_underscores=False)):
++    return {"v": headers.strange_header}
++
++
++@app2.get("/plain-disabled")
++def plain_disabled(strange_header: str | None = Header(None, convert_underscores=False)):
++    return {"v": strange_header}
++
++
++client = TestClient(app)
++client2 = TestClient(app2)
++
++
++def test_model_default_hyphen_accepted():
++    resp = client.get("/model-optional", headers={"strange-header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": "a"}
++
++
++def test_model_default_underscore_rejected_required():
++    resp = client.get("/model-required", headers={"strange_header": "a"})
++    assert resp.status_code == 422
++
++
++def test_model_default_underscore_rejected_optional():
++    resp = client.get("/model-optional", headers={"strange_header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": None}
++
++
++def test_model_default_missing_optional_accepted():
++    resp = client.get("/model-optional")
++    assert resp.status_code == 200
++    assert resp.json() == {"v": None}
++
++
++def test_model_default_per_field_opt_out_accepts_underscore():
++    resp = client.get("/model-opt-out-field", headers={"strange_header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": "a"}
++
++
++def test_model_default_per_field_opt_out_hyphen_ignored():
++    resp = client.get("/model-opt-out-field", headers={"strange-header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": None}
++
++
++def test_model_disabled_convert_underscores_accepts_underscore():
++    resp = client2.get("/model-disabled", headers={"strange_header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": "a"}
++
++
++def test_model_disabled_convert_underscores_accepts_hyphen():
++    resp = client2.get("/model-disabled", headers={"strange-header": "a"})
++    # convert_underscores=False: only underscore-separated headers are matched,
++    # so a hyphen-separated header does not fill the field
++    assert resp.status_code == 200
++    assert resp.json() == {"v": None}
++
++
++def test_plain_default_underscore_rejected():
++    resp = client.get("/plain-default", headers={"strange_header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": None}
++
++
++def test_plain_default_hyphen_accepted():
++    resp = client.get("/plain-default", headers={"strange-header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": "a"}
++
++
++def test_plain_disabled_convert_underscores_accepts_underscore():
++    resp = client2.get("/plain-disabled", headers={"strange_header": "a"})
++    assert resp.status_code == 200
++    assert resp.json() == {"v": "a"}

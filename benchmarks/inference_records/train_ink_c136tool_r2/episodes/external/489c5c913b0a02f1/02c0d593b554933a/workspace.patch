@@ -1,0 +1,293 @@
+diff --git a/fastapi/dependencies/models.py b/fastapi/dependencies/models.py
+index 2a4d9a01..c3ddff5e 100644
+--- a/fastapi/dependencies/models.py
++++ b/fastapi/dependencies/models.py
+@@ -76,36 +76,72 @@ class Dependant:
+         return False
+ 
+     @cached_property
+-    def _unwrapped_call(self) -> Any:
++    def _call_chain(self) -> List[Any]:
++        """Full callable chain, outermost first.
++
++        Walks `__wrapped__` (functools.wraps) and `partial.func` (functools.partial),
++        including nested partials, so every level of the chain is inspected.
++        """
+         if self.call is None:
++            return []  # pragma: no cover
++        chain: List[Any] = []
++        seen: set = set()
++        current = self.call
++        while current is not None:
++            if id(current) in seen:  # guard against cycles
++                break
++            seen.add(id(current))
++            chain.append(current)
++            if isinstance(current, partial):
++                current = current.func
++                continue
++            wrapped = getattr(current, "__wrapped__", None)
++            if wrapped is not None:
++                current = wrapped
++                continue
++            break
++        return chain
++
++    @cached_property
++    def _unwrapped_call(self) -> Any:
++        chain = self._call_chain
++        if not chain:
+             return self.call  # pragma: no cover
+-        unwrapped = inspect.unwrap(self.call)
+-        if isinstance(unwrapped, partial):
+-            unwrapped = unwrapped.func
+-        return unwrapped
++        return chain[-1]
+ 
+     @cached_property
+     def is_gen_callable(self) -> bool:
+-        if inspect.isgeneratorfunction(self._unwrapped_call):
+-            return True
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return inspect.isgeneratorfunction(dunder_call)
++        for item in self._call_chain:
++            if inspect.isgeneratorfunction(item):
++                return True
++            dunder_call = getattr(item, "__call__", None)  # noqa: B004
++            if inspect.isgeneratorfunction(dunder_call):
++                return True
++        return False
+ 
+     @cached_property
+     def is_async_gen_callable(self) -> bool:
+-        if inspect.isasyncgenfunction(self._unwrapped_call):
+-            return True
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return inspect.isasyncgenfunction(dunder_call)
++        for item in self._call_chain:
++            if inspect.isasyncgenfunction(item):
++                return True
++            dunder_call = getattr(item, "__call__", None)  # noqa: B004
++            if inspect.isasyncgenfunction(dunder_call):
++                return True
++        return False
+ 
+     @cached_property
+     def is_coroutine_callable(self) -> bool:
+-        if inspect.isroutine(self._unwrapped_call):
+-            return iscoroutinefunction(self._unwrapped_call)
+-        if inspect.isclass(self._unwrapped_call):
+-            return False
+-        dunder_call = getattr(self._unwrapped_call, "__call__", None)  # noqa: B004
+-        return iscoroutinefunction(dunder_call)
++        for item in self._call_chain:
++            if inspect.isroutine(item):
++                if iscoroutinefunction(item):
++                    return True
++            elif inspect.isclass(item):
++                continue
++            else:
++                dunder_call = getattr(item, "__call__", None)  # noqa: B004
++                if iscoroutinefunction(dunder_call):
++                    return True
++        return False
+ 
+     @cached_property
+     def computed_scope(self) -> Union[str, None]:
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 1a493a9f..e6269884 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -1,6 +1,7 @@
+ import dataclasses
+ import inspect
+ from contextlib import AsyncExitStack, contextmanager
++from functools import partial
+ from copy import copy, deepcopy
+ from dataclasses import dataclass
+ from typing import (
+@@ -190,9 +191,15 @@ def get_flat_params(dependant: Dependant) -> List[ModelField]:
+     return path_params + query_params + header_params + cookie_params
+ 
+ 
++def _flatten_partials(call: Callable[..., Any]) -> Callable[..., Any]:
++    while isinstance(call, partial):
++        call = call.func
++    return call
++
++
+ def get_typed_signature(call: Callable[..., Any]) -> inspect.Signature:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
++    unwrapped = inspect.unwrap(_flatten_partials(call))
+     globalns = getattr(unwrapped, "__globals__", {})
+     typed_params = [
+         inspect.Parameter(
+@@ -218,7 +225,7 @@ def get_typed_annotation(annotation: Any, globalns: Dict[str, Any]) -> Any:
+ 
+ def get_typed_return_annotation(call: Callable[..., Any]) -> Any:
+     signature = inspect.signature(call)
+-    unwrapped = inspect.unwrap(call)
++    unwrapped = inspect.unwrap(_flatten_partials(call))
+     annotation = signature.return_annotation
+ 
+     if annotation is inspect.Signature.empty:
+diff --git a/tests/test_dependency_wraps_partial.py b/tests/test_dependency_wraps_partial.py
+new file mode 100644
+index 00000000..58c905c6
+--- /dev/null
++++ b/tests/test_dependency_wraps_partial.py
+@@ -0,0 +1,153 @@
++from functools import partial, wraps
++from typing import AsyncGenerator, Generator
++
++import pytest
++from fastapi import Depends, FastAPI
++from fastapi.testclient import TestClient
++
++app = FastAPI()
++
++
++def sync_wrap(func):
++    @wraps(func)
++    def wrapper(*args, **kwargs):
++        return func(*args, **kwargs)
++
++    return wrapper
++
++
++def sync_dep(value: str = "sync") -> str:
++    return value
++
++
++def gen_dep(value: str = "gen") -> Generator[str, None, None]:
++    yield value
++
++
++async def async_dep(value: str = "async") -> str:
++    return value
++
++
++async def async_gen_dep(value: str = "async-gen") -> AsyncGenerator[str, None]:
++    yield value
++
++
++class CallableDep:
++    def __call__(self, value: str = "callable") -> str:
++        return value
++
++
++class AsyncCallableDep:
++    async def __call__(self, value: str = "async-callable") -> str:
++        return value
++
++
++class CallableGenDep:
++    def __call__(self, value: str = "gen-callable") -> Generator[str, None, None]:
++        yield value
++
++
++@app.get("/sync-wrapped-dep")
++async def get_sync_wrapped_dep(value: str = Depends(sync_wrap(sync_dep))):
++    return value
++
++
++@app.get("/partial-wrapped-dep")
++async def get_partial_wrapped_dep(value: str = Depends(partial(sync_wrap(sync_dep), "partial"))):
++    return value
++
++
++@app.get("/wrapped-partial-dep")
++async def get_wrapped_partial_dep(value: str = Depends(sync_wrap(partial(sync_dep, "wrapped-partial")))):
++    return value
++
++
++@app.get("/wrapped-gen-dep")
++async def get_wrapped_gen_dep(value: str = Depends(sync_wrap(gen_dep))):
++    return value
++
++
++@app.get("/partial-wrapped-gen-dep")
++async def get_partial_wrapped_gen_dep(value: str = Depends(partial(sync_wrap(gen_dep), "partial-gen"))):
++    return value
++
++
++@app.get("/wrapped-async-dep")
++async def get_wrapped_async_dep(value: str = Depends(sync_wrap(async_dep))):
++    return value
++
++
++@app.get("/partial-wrapped-async-dep")
++async def get_partial_wrapped_async_dep(value: str = Depends(partial(sync_wrap(async_dep), "partial-async"))):
++    return value
++
++
++@app.get("/wrapped-callable-dep")
++async def get_wrapped_callable_dep(value: str = Depends(sync_wrap(CallableDep()))):
++    return value
++
++
++@app.get("/wrapped-async-callable-dep")
++async def get_wrapped_async_callable_dep(value: str = Depends(sync_wrap(AsyncCallableDep()))):
++    return value
++
++
++@app.get("/partial-wrapped-callable-dep")
++async def get_partial_wrapped_callable_dep(value: str = Depends(partial(sync_wrap(CallableDep()), "partial-callable"))):
++    return value
++
++
++@app.get("/wrapped-gen-callable-dep")
++async def get_wrapped_gen_callable_dep(value: str = Depends(sync_wrap(CallableGenDep()))):
++    return value
++
++
++@app.get("/partial-wrapped-async-gen-dep")
++async def get_partial_wrapped_async_gen_dep(value: str = Depends(partial(sync_wrap(async_gen_dep), "partial-async-gen"))):
++    return value
++
++
++@app.post("/wrapped-sync-endpoint")
++async def post_wrapped_sync_endpoint(value: str = "sync-endpoint"):
++    return value
++
++
++client = TestClient(app)
++
++
++def test_wrapped_partial_dependency():
++    for route in [
++        "/sync-wrapped-dep",
++        "/partial-wrapped-dep",
++        "/wrapped-partial-dep",
++        "/wrapped-gen-dep",
++        "/partial-wrapped-gen-dep",
++        "/wrapped-async-dep",
++        "/partial-wrapped-async-dep",
++        "/wrapped-callable-dep",
++        "/wrapped-async-callable-dep",
++        "/partial-wrapped-callable-dep",
++        "/wrapped-gen-callable-dep",
++        "/partial-wrapped-async-gen-dep",
++    ]:
++        response = client.get(route)
++        assert response.status_code == 200, response.text
++        assert isinstance(response.json(), str)
++
++
++def test_wrapped_sync_dependency_value():
++    response = client.get("/sync-wrapped-dep")
++    assert response.status_code == 200
++    assert response.json() == "sync"
++
++
++def test_partial_wrapped_sync_dependency_value():
++    response = client.get("/partial-wrapped-dep")
++    assert response.status_code == 200
++    assert response.json() == "partial"
++
++
++def test_wrapped_partial_dependency_value():
++    response = client.get("/wrapped-partial-dep")
++    assert response.status_code == 200
++    assert response.json() == "wrapped-partial"

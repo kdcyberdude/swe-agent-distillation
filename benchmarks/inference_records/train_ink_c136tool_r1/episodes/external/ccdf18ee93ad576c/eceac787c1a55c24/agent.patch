@@ -1,0 +1,69 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 0b4d2887..5b2bcba1 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -952,16 +952,6 @@ class APIRouter(routing.Router):
+             ),
+         ] = Default(generate_unique_id),
+     ) -> None:
+-        # Handle on_startup/on_shutdown locally since Starlette removed support
+-        # Ref: https://github.com/Kludex/starlette/pull/3117
+-        # TODO: deprecate this once the lifespan (or alternative) interface is improved
+-        self.on_startup: list[Callable[[], Any]] = (
+-            [] if on_startup is None else list(on_startup)
+-        )
+-        self.on_shutdown: list[Callable[[], Any]] = (
+-            [] if on_shutdown is None else list(on_shutdown)
+-        )
+-
+         # Determine the lifespan context to use
+         if lifespan is None:
+             # Use the default lifespan that runs on_startup/on_shutdown handlers
+@@ -980,6 +970,23 @@ class APIRouter(routing.Router):
+             default=default,
+             lifespan=lifespan_context,
+         )
++        # Handle on_startup/on_shutdown locally since Starlette removed support.
++        # NOTE: must be set AFTER super().__init__ because Starlette's Router
++        # __init__ also assigns self.on_startup/self.on_shutdown, which would
++        # otherwise overwrite these values.
++        # Ref: https://github.com/Kludex/starlette/pull/3117
++        # TODO: deprecate this once the lifespan (or alternative) interface is improved
++        self.on_startup: list[Callable[[], Any]] = (
++            [] if on_startup is None else list(on_startup)
++        )
++        self.on_shutdown: list[Callable[[], Any]] = (
++            [] if on_shutdown is None else list(on_shutdown)
++        )
++        # Track whether this router's lifespan context runs the on_startup/
++        # on_shutdown handlers registered above (the default lifespan does;
++        # a custom lifespan does not). Used by include_router to avoid
++        # forwarding handlers that would otherwise run twice.
++        self._own_lifespan_runs_handlers: bool = lifespan is None
+         if prefix:
+             assert prefix.startswith("/"), "A path prefix must start with '/'"
+             assert not prefix.endswith("/"), (
+@@ -1492,10 +1499,19 @@ class APIRouter(routing.Router):
+                 self.add_websocket_route(
+                     prefix + route.path, route.endpoint, name=route.name
+                 )
+-        for handler in router.on_startup:
+-            self.add_event_handler("startup", handler)
+-        for handler in router.on_shutdown:
+-            self.add_event_handler("shutdown", handler)
++        # Only forward the included router's startup/shutdown handlers to this
++        # router when the included router has a custom lifespan (which does not
++        # run them). When the included router uses the default lifespan, its
++        # handlers run via the merged nested _DefaultLifespan below, so adding
++        # them here too would make them run twice. Check the stored flag rather
++        # than the type of lifespan_context: after includes, a default router's
++        # lifespan_context becomes a merged context (not a _DefaultLifespan)
++        # even though it still runs the handlers once.
++        if not router._own_lifespan_runs_handlers:
++            for handler in router.on_startup:
++                self.add_event_handler("startup", handler)
++            for handler in router.on_shutdown:
++                self.add_event_handler("shutdown", handler)
+         self.lifespan_context = _merge_lifespan_context(
+             self.lifespan_context,
+             router.lifespan_context,

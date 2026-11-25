@@ -1,0 +1,188 @@
+diff --git a/fastapi/encoders.py b/fastapi/encoders.py
+index 79395108..d777b5b4 100644
+--- a/fastapi/encoders.py
++++ b/fastapi/encoders.py
+@@ -111,6 +111,113 @@ def generate_encoders_by_class_tuples(
+ encoders_by_class_tuples = generate_encoders_by_class_tuples(ENCODERS_BY_TYPE)
+ 
+ 
++def _manual_model_dump(
++    obj: BaseModel,
++    *,
++    include: Any = None,
++    exclude: Any = None,
++    by_alias: bool = False,
++    exclude_unset: bool = False,
++    exclude_defaults: bool = False,
++) -> Any:
++    """
++    Manual model dump used as a fallback when pydantic cannot serialize a model
++    that holds arbitrary types. Returns a plain dict of raw values (or the raw
++    root value for a RootModel), which is then encoded by the caller.
++    """
++    from pydantic import RootModel as _RootModel
++
++    if isinstance(obj, _RootModel):
++        return getattr(obj, "root")
++
++    fields = type(obj).model_fields if hasattr(type(obj), "model_fields") else getattr(obj, "__fields__", {})
++    fields_set = getattr(obj, "__pydantic_fields_set__", None)
++    if fields_set is None:
++        fields_set = getattr(obj, "__fields_set__", None)
++
++    out = {}
++    for name, field_info in fields.items():
++        try:
++            value = getattr(obj, name)
++        except AttributeError:
++            continue
++        alias = None
++        serialization_alias = getattr(field_info, "serialization_alias", None)
++        alias = serialization_alias or getattr(field_info, "alias", None) or name
++        key = alias if by_alias else name
++        if include is not None and name not in include and key not in include:
++            continue
++        if exclude is not None and (name in exclude or key in exclude):
++            continue
++        if exclude_unset and fields_set is not None and name not in fields_set:
++            continue
++        if exclude_defaults:
++            try:
++                default = field_info.get_default()
++            except Exception:
++                default = getattr(field_info, "default", None)
++            if not _is_undefined(default) and value == default:
++                continue
++        out[key] = value
++    return out
++
++
++def _manual_model_dump_if_needed(
++    obj: BaseModel,
++    *,
++    include: Any = None,
++    exclude: Any = None,
++    by_alias: bool = False,
++    exclude_unset: bool = False,
++    exclude_defaults: bool = False,
++    exclude_none: bool = False,
++) -> Any:
++    from fastapi._compat import PYDANTIC_V2
++
++    if not PYDANTIC_V2:
++        return _model_dump(
++            obj,
++            mode="json",
++            include=include,
++            exclude=exclude,
++            by_alias=by_alias,
++            exclude_unset=exclude_unset,
++            exclude_none=exclude_none,
++            exclude_defaults=exclude_defaults,
++        )
++
++    try:
++        from pydantic_core import PydanticSerializationError as _PSE
++    except Exception:
++        try:
++            from pydantic_core._pydantic_core import PydanticSerializationError as _PSE
++        except Exception:
++            _PSE = ()  # type: ignore[assignment]
++
++    try:
++        return _model_dump(
++            obj,
++            mode="json",
++            include=include,
++            exclude=exclude,
++            by_alias=by_alias,
++            exclude_unset=exclude_unset,
++            exclude_none=exclude_none,
++            exclude_defaults=exclude_defaults,
++        )
++    except _PSE:
++        return _manual_model_dump(
++            obj,
++            include=include,
++            exclude=exclude,
++            by_alias=by_alias,
++            exclude_unset=exclude_unset,
++            exclude_defaults=exclude_defaults,
++        )
++
++
++
++
+ def jsonable_encoder(
+     obj: Annotated[
+         Any,
+@@ -232,9 +339,8 @@ def jsonable_encoder(
+             encoders = getattr(obj.__config__, "json_encoders", {})  # type: ignore[attr-defined]
+             if custom_encoder:
+                 encoders = {**encoders, **custom_encoder}
+-        obj_dict = _model_dump(
++        obj_dict = _manual_model_dump_if_needed(
+             obj,
+-            mode="json",
+             include=include,
+             exclude=exclude,
+             by_alias=by_alias,
+@@ -242,7 +348,7 @@ def jsonable_encoder(
+             exclude_none=exclude_none,
+             exclude_defaults=exclude_defaults,
+         )
+-        if "__root__" in obj_dict:
++        if isinstance(obj_dict, dict) and "__root__" in obj_dict:
+             obj_dict = obj_dict["__root__"]
+         return jsonable_encoder(
+             obj_dict,
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index 9be2b44b..56a3129b 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -282,15 +282,36 @@ async def serialize_response(
+             )
+ 
+         if hasattr(field, "serialize"):
+-            return field.serialize(
+-                value,
+-                include=include,
+-                exclude=exclude,
+-                by_alias=by_alias,
+-                exclude_unset=exclude_unset,
+-                exclude_defaults=exclude_defaults,
+-                exclude_none=exclude_none,
+-            )
++            try:
++                return field.serialize(
++                    value,
++                    include=include,
++                    exclude=exclude,
++                    by_alias=by_alias,
++                    exclude_unset=exclude_unset,
++                    exclude_defaults=exclude_defaults,
++                    exclude_none=exclude_none,
++                )
++            except Exception as exc:
++                try:
++                    from pydantic_core import PydanticSerializationError
++                except ImportError:
++                    PydanticSerializationError = None
++                if PydanticSerializationError is None or not isinstance(
++                    exc, PydanticSerializationError
++                ):
++                    raise
++                # pydantic v2 cannot serialize arbitrary types, so FastAPI
++                # falls back to its own encoder, like with pydantic v1.
++                return jsonable_encoder(
++                    value,
++                    include=include,
++                    exclude=exclude,
++                    by_alias=by_alias,
++                    exclude_unset=exclude_unset,
++                    exclude_defaults=exclude_defaults,
++                    exclude_none=exclude_none,
++                )
+ 
+         return jsonable_encoder(
+             value,
