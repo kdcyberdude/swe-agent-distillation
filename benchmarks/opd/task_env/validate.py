@@ -39,7 +39,7 @@ from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from common import (ENV, INDEX, RUNTIME, STATUS, TASKS, archived, bundle_mounts, image_id, latest_status,  # noqa: E402
-                    pull, save)
+                    load, pull, save)
 import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
@@ -331,6 +331,8 @@ def main():
             return True
         if task in rebuilt and row.get('recipe') != 'rebench_rebuild' and not row.get('fallback'):
             return True  # Checked from its published image: rebuilt now (the published image is removed after).
+        if row.get('ok') and not row.get('leak_scan'):
+            return True  # Validated before the leak checks existed.
         return args.retry and str(row['reason']).startswith(RETRY)
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
     todo = [t for t in todo if due(t)]
@@ -499,7 +501,7 @@ def main():
                    checks=result.get('checks'), f2p_in_files=result.get('f2p_in_files'),
                    f2p_outside_files=result.get('f2p_outside_files'), p2p_outside_files=result.get('p2p_outside_files'),
                    snapshot=str(TASKS / 'snapshots' / f'{task}.tgz') if result.get('ok') else None,
-                   seconds=result.get('seconds'), log=str(out))
+                   seconds=result.get('seconds'), log=str(out), leak_scan=result.get('leak_scan'))
         if keep and got['pulled']:
             kept['bytes'] += info['bytes']
         if row['ok']:
@@ -524,10 +526,9 @@ def main():
         if not ref:
             return
         if not row['ok'] and position.get(task, len(position)) < args.fallback_first:
-            before = status.get(task)
-            if before and before.get('ok') and before.get('recipe') in (None, 'published_image'):
-                append(STATUS, dict(before, fallback=True, rebuild_reason=row['reason'], checked_at=now()))
-                return
+            entry = archived().get(task)  # Validated from its published image before: loaded, not pulled.
+            if not image_id(ref) and entry and Path(entry['manifest']).is_file():
+                load(entry['manifest'])
             got = fetch_retrying(task, ref)
             if not got.get('infra'):
                 one(task, got, image=ref)

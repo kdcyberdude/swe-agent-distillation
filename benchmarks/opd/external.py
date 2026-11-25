@@ -203,6 +203,27 @@ class ExternalTasks:
                 subprocess.run(['docker', 'image', 'rm', pinned(self.status[task])], capture_output=True, timeout=300)
                 self.loaded.discard(task)
 
+    def task_data(self, task, layout):
+        """The actor's /private-input/data: this task's row (gold patch blanked), its tests and its snapshot only.
+        An actor never holds other tasks' inputs or the fix; the grader (root in the actor) needs the tests."""
+        out = layout['ext'] / 'data' / task
+        if (out / 'tasks.jsonl').exists():
+            return out
+        part = layout['ext'] / 'data' / f'.{task}.{os.getpid()}'
+        shutil.rmtree(part, ignore_errors=True)
+        (part / 'grader').mkdir(parents=True)
+        (part / 'snapshots').mkdir()
+        (part / 'tasks.jsonl').write_text(json.dumps(dict(self.rows[task], patch='')) + '\n')
+        tests = [line for line in (self.source / 'grader/tests.jsonl').read_text().splitlines()
+                 if line.strip() and json.loads(line)['instance_id'] == task]
+        (part / 'grader/tests.jsonl').write_text(''.join(line + '\n' for line in tests))
+        shutil.copy2(self.source / 'snapshots' / f'{task}.tgz', part / 'snapshots' / f'{task}.tgz')
+        try:
+            part.rename(out)
+        except OSError:  # Another episode of the task made it first.
+            shutil.rmtree(part, ignore_errors=True)
+        return out
+
     @staticmethod
     def layout(run):
         """Host directories of a run.py run; inkling_rollouts.py passes its own."""
@@ -221,7 +242,7 @@ class ExternalTasks:
                 *bundle_mounts(self.runtime, at['sources'] / 'task_env'),
                 '-v', f'{at["sources"]}:/reproduction:ro', '-v', f'{work}:/kaggle/working',
                 '-v', f'{at["episodes"]}:/kaggle/working/episodes',
-                '-v', f'{self.source}:/private-input/data:ro', '-v', f'{WHEELS}:/private-input/wheels:ro',
+                '-v', f'{self.task_data(task, at)}:/private-input/data:ro', '-v', f'{WHEELS}:/private-input/wheels:ro',
                 '-v', f'{at["submission"]}:/submission-source:ro',
                 '--entrypoint', '/opt/adk/bin/python', pinned(row), '/task_env/entry.py', 'serve']
 
@@ -253,6 +274,11 @@ class ExternalTasks:
                 return failed('container_start: ' + started.stderr.strip()[-250:])
             if extra_network:
                 subprocess.run(['docker', 'network', 'connect', extra_network, name], capture_output=True, timeout=60)
+            # With every network attached: no DNS and no route out (no newer packages, no GitHub).
+            check = subprocess.run(['docker', 'exec', name, '/opt/adk/bin/python', '/task_env/entry.py', 'netcheck'],
+                                   capture_output=True, text=True, timeout=120)
+            if check.returncode:
+                return failed('actor_network_reachable: ' + (check.stdout + check.stderr).strip()[-200:])
             deadline = time.monotonic() + 900
             while not (work / 'server-ready.json').exists():
                 if not running(name) or time.monotonic() > deadline:

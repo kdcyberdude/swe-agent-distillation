@@ -540,8 +540,11 @@ def write_task_source(root, ids):
     (root / 'snapshots').mkdir(parents=True)
     with (root / 'tasks.jsonl').open('w') as stream:
         for task in ids:
-            stream.write(json.dumps(dict(instance_id=task, repo='o/r', base_commit='0' * 40, patch='', test_patch='',
-                                         problem_statement='p', hints_text='', created_at='')) + '\n')
+            stream.write(json.dumps(dict(instance_id=task, repo='o/r', base_commit='0' * 40, patch='GOLD FIX',
+                                         test_patch='', problem_statement='p', hints_text='', created_at='')) + '\n')
+    (root / 'grader').mkdir()
+    (root / 'grader/tests.jsonl').write_text(''.join(json.dumps(dict(instance_id=task, FAIL_TO_PASS=['t'],
+                                                                     PASS_TO_PASS=[])) + '\n' for task in ids))
 
 
 def test_preflight_names_every_task_that_cannot_run_and_lists_images_to_pull(tmp_path):
@@ -570,7 +573,8 @@ def test_preflight_names_every_task_that_cannot_run_and_lists_images_to_pull(tmp
 
 def test_environment_failures_become_env_error_rows_without_raising(tmp_path, monkeypatch):
     source, run = tmp_path / 'source', tmp_path / 'run'
-    write_task_source(source, ['t'])
+    write_task_source(source, ['t', 'other'])
+    (source / 'snapshots/t.tgz').write_bytes(b'x')
     (run / 'actor/episodes').mkdir(parents=True)
     status = tmp_path / 'status.jsonl'
     status.write_text(json.dumps(dict(instance_id='t', ok=True, actor_image='img@sha256:1', task_python='/p',
@@ -603,6 +607,11 @@ def test_environment_failures_become_env_error_rows_without_raising(tmp_path, mo
     assert row['status'] == 'env_error' and row['error'].startswith('container_start') and not called
     started = next(c for c in commands if c[:2] == ['docker', 'run'])
     assert 'img@sha256:1' in started and 'OPD_TASK_PYTHON=/p' in started and '--cpus' in started
+    data = Path(next(v for v in started if v.endswith(':/private-input/data:ro')).split(':')[0])
+    assert data != source and [json.loads(line)['instance_id'] for line in (data / 'tasks.jsonl').open()] == ['t']
+    assert json.loads((data / 'tasks.jsonl').read_text())['patch'] == ''  # No gold fix inside an actor.
+    assert (data / 'grader/tests.jsonl').read_text().count('instance_id') == 1
+    assert sorted(p.name for p in (data / 'snapshots').iterdir()) == ['t.tgz']
     assert any(c[:3] == ['docker', 'rm', '-f'] for c in commands)  # The container is removed either way.
 
 
@@ -757,3 +766,78 @@ def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_pat
     assert slots.get(rank=0) == '24-25' and slots.usable() == []
     slots.lend(True)
     assert slots.get(rank=0) == '0-1'
+
+
+def _entry():
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import entry
+    return entry
+
+
+GOLD = ('diff --git a/foo/core.py b/foo/core.py\n--- a/foo/core.py\n+++ b/foo/core.py\n@@ -1 +1,2 @@\n'
+        ' def f(): pass\n+    return compute_the_fixed_value(argument, other)\n')
+
+
+def test_leak_scan_finds_planted_copies_of_the_own_package_and_fix_text_outside_the_workspace(tmp_path):
+    entry = _entry()
+    root = tmp_path / 'root'
+    repo = root / 'testbed'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n')
+    site = root / 'opt/env/lib/python3.9/site-packages'
+    (site / 'foo_bar').mkdir(parents=True)  # Another distribution whose name starts with the package's: no leak.
+    (site / 'foo_bar/__init__.py').write_text('')
+    (root / 'wheels').mkdir()
+    (root / 'wheels/foo_bar-1.0-py3-none-any.whl').write_text('')
+    (root / 'proc').mkdir()
+    (root / 'proc/core.py').write_text('    return compute_the_fixed_value(argument, other)\n')  # Not scanned.
+    lines = entry.fix_lines([GOLD])
+    assert lines == ['return compute_the_fixed_value(argument, other)']
+    tops = entry.package_tops(repo, entry.patch_paths(GOLD))
+    assert tops == ['foo']
+    skip = {str(root / 'proc')}
+    clean = entry.leak_scan(str(root), lines, set(tops), {'foo'}, skip, repo=str(repo))
+    assert clean['copies'] == [] and clean['fix_hits'] == {}
+    (site / 'foo').mkdir()
+    (site / 'foo/__init__.py').write_text('')  # A released copy in site-packages,
+    (site / 'foo/core.py').write_text('def f(): pass\n    return compute_the_fixed_value(argument, other)\n')
+    (root / 'root/.cache').mkdir(parents=True)
+    (root / 'root/.cache/foo-2.0.tar.gz').write_text('')  # a downloaded sdist,
+    (root / 'vendor').mkdir()
+    (root / 'vendor/notes.txt').write_text('see return compute_the_fixed_value(argument, other)\n')  # and the fix text.
+    leak = entry.leak_scan(str(root), lines, set(tops), {'foo'}, skip, repo=str(repo))
+    assert leak['copies'] == sorted([str(site / 'foo'), str(root / 'root/.cache/foo-2.0.tar.gz')])
+    assert sorted(leak['fix_hits']) == sorted([str(site / 'foo/core.py'), str(root / 'vendor/notes.txt')])
+    two = entry.fix_lines([GOLD + '+    second_distinctive_line_of_the_fix(value)\n'])
+    assert entry.leak_scan(str(root), two, set(tops), {'foo'}, skip, repo=str(repo))['fix_hits'] == {}  # One of two.
+    with open(site / 'foo/core.py', 'a') as stream:
+        stream.write('    second_distinctive_line_of_the_fix(value)\n')
+    assert list(entry.leak_scan(str(root), two, set(tops), {'foo'}, skip, repo=str(repo))['fix_hits']) == [
+        str(site / 'foo/core.py')]
+
+
+def test_snapshot_keeps_no_history_after_the_base_commit_and_drops_fix_lines_already_in_the_base(tmp_path):
+    entry = _entry()
+    import subprocess
+    repo = tmp_path / 'repo'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n    return compute_the_fixed_value(argument, other)  # elsewhere\n')
+    git = lambda *a: subprocess.run(['git', '-c', 'user.email=a@b', '-c', 'user.name=a', *a], cwd=repo, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    base = git('rev-parse', 'HEAD')
+    (repo / 'foo/core.py').write_text('fixed\n')
+    git('commit', '-qam', 'the fix')
+    git('tag', 'v2')
+    made, distinctive, tops = entry.snapshot(str(repo), base, tmp_path / 'snap.tgz', (GOLD, ''))
+    assert made['commits'] == 1 and tops == ['foo']
+    assert distinctive == []  # The added line is already in the base tree: not distinctive.
+    ws = tmp_path / 'ws'
+    subprocess.run(['git', 'clone', '-q', str(repo), str(ws)], check=True)
+    subprocess.run(['git', 'checkout', '-q', base], cwd=ws, check=True)
+    problems = entry.git_check(ws, base)  # A clone at the base commit still reaches the later commit and tag.
+    assert 'commits_beyond_head' in problems and any(p.startswith('refs') for p in problems)
