@@ -412,14 +412,22 @@ def main():
             after_batch()
 
     def fetch_retrying(task):
-        for attempt in range(5):
+        for attempt in range(3):
             got = fetch(task)
             if not got.get('error') or not infra(task, got['error']):
                 return got
             append(ENV / 'infra_errors.jsonl', dict(utc=now(), task=task, attempt=attempt, error=got['error'][-300:]))
-            if attempt < 4:
-                time.sleep(60 * 2 ** attempt)
+            if attempt < 2:
+                time.sleep(30 * 3 ** attempt)
         return dict(got, infra=True)
+
+    rounds = {}
+
+    def again(task, got, pool, work):
+        """A task that still met network failures goes to the end of its queue (three rounds per run)."""
+        if got and got.get('infra') and rounds.get(task, 0) < 3:
+            rounds[task] = rounds.get(task, 0) + 1
+            futures.append(pool.submit(work, task, False))
 
     def one(task, got):
         image = refs.get(task)
@@ -482,24 +490,30 @@ def main():
         finished()
         return row
 
-    def built(task):
-        return one(task, fetch_retrying(task) if task in rows else None)
+    def built(task, counted=True):
+        got = fetch_retrying(task) if task in rows else None
+        again(task, got, builder, built)
+        return one(task, got)
 
     waiting = threading.Semaphore(0)  # pulls started whose image is not yet checked, beyond the active pulls
 
-    def pulled(task):
+    def pulled(task, counted=True):
         try:
-            return one(task, fetch_retrying(task) if task in rows else None)
+            got = fetch_retrying(task) if task in rows else None
+            again(task, got, puller, pulled)
+            return one(task, got)
         finally:
-            waiting.release()
+            if counted:
+                waiting.release()
 
+    futures = []
     first_tasks = [t for t in todo if t in args.recheck]
     queued = [t for t in todo if t in recipes and t not in first_tasks]
     published = first_tasks + grouped([t for t in todo if t not in recipes and t not in first_tasks], refs)
     with ThreadPoolExecutor(building) as builder, ThreadPoolExecutor(args.max_pulls) as puller:
         # Builds run in task order on their own threads; pulls start while fewer than ENV/pull_workers + 4
         # pulled images wait for their check, so unvalidated images stay few on /.
-        futures = [builder.submit(built, task) for task in queued]
+        futures.extend(builder.submit(built, task) for task in queued)
         started = 0
         for task in published:
             while started >= gate.size() + 4:

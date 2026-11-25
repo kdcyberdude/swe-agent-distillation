@@ -733,6 +733,11 @@ def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_pat
     assert not validate.infra('t', "checkout_failed: fatal: couldn't find remote ref abc")
     assert not validate.infra('t', 'reference_unresolved: connection refused in a test')
     assert not validate.infra('no_such_task_log', 'build_failed: timed out after 3600s')
+    dockerfile = validate.build_env.unmirrored(
+        "RUN sed -i 's|deb.debian.org|mirrors.cloud.aliyuncs.com|g' /etc/apt/sources.list.d/debian.sources\n"
+        'RUN pip install -i https://mirrors.cloud.aliyuncs.com/pypi/simple/ --trusted-host mirrors.cloud.aliyuncs.com x\n')
+    assert 'aliyuncs' not in dockerfile and "s|deb.debian.org|deb.debian.org|g" in dockerfile
+    assert '-i https://pypi.org/simple/ --trusted-host pypi.org x' in dockerfile
     status = tmp_path / 'status.jsonl'
     status.write_text(''.join(json.dumps(r) + '\n' for r in (
         dict(instance_id='a', ok=False, reason='checkout_failed: Could not resolve host'),

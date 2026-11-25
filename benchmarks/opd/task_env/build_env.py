@@ -79,13 +79,27 @@ def recipes(rows):
     return out
 
 
+def unmirrored(dockerfile, index='https://pypi.org/simple/'):
+    """`dockerfile` without Alibaba Cloud's internal mirror (reachable only inside Alibaba Cloud): its PyPI
+    becomes `index`, a sed that points apt at it leaves the sources unchanged, and its Debian/Ubuntu archives
+    become the public ones."""
+    dockerfile = re.sub(r'https?://mirrors\.cloud\.aliyuncs\.com/pypi/simple/?', index, dockerfile)
+    dockerfile = re.sub(r'(trusted[-_]host[\s=]+)mirrors\.cloud\.aliyuncs\.com', r'\g<1>' + index.split('/')[2].split(':')[0],
+                        dockerfile)
+    dockerfile = re.sub(r's([|#/,])([^|#/,\s]+)\1(?:https?://)?mirrors\.cloud\.aliyuncs\.com\1', r's\1\2\1\2\1',
+                        dockerfile)
+    dockerfile = dockerfile.replace('mirrors.cloud.aliyuncs.com/debian', 'deb.debian.org/debian')
+    return dockerfile.replace('mirrors.cloud.aliyuncs.com/ubuntu', 'archive.ubuntu.com/ubuntu')
+
+
 def proxied(dockerfile):
     """`dockerfile` installing from PYPI_PROXY when it answers; unchanged otherwise."""
     host, port = PYPI_PROXY.split('/')[2].split(':')
     try:
         socket.create_connection((host, int(port)), timeout=5).close()
     except OSError:
-        return dockerfile
+        return unmirrored(dockerfile)
+    dockerfile = unmirrored(dockerfile, PYPI_PROXY)
     dockerfile = re.sub(r'^(FROM\s.*)$', rf'\1\nENV PIP_INDEX_URL={PYPI_PROXY} PIP_TRUSTED_HOST={host}', dockerfile,
                         flags=re.M)
     return dockerfile + '\nENV PIP_INDEX_URL=https://pypi.org/simple/ PIP_TRUSTED_HOST=pypi.org\n'
