@@ -374,7 +374,7 @@ def main():
     from teacher import Teacher
     from external import (ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order,
                           runtime_skip, warn)
-    from task_env.common import RUNTIME, STATUS, image_id
+    from task_env.common import RUNTIME, STATUS, pinned
 
     for name in ('adapters', 'groups', 'checkpoints', 'actor/episodes', 'actor/tmp', 'actor/cache', 'sources'):
         (run / name).mkdir(parents=True, exist_ok=True)
@@ -479,9 +479,10 @@ def main():
             def check_order(log=True):
                 """Every task of the order is checked; what cannot run is named in skipped.jsonl once. With --grow,
                 tasks still being validated are not skips: they join when their status row turns ok."""
+                here = external.present() if external else set()
                 usable, skipped, missing = preflight(
                     [t for order in orders for t in order], set(base_pool), external.rows if external else {},
-                    external.status if external else {}, external.source if external else '', image_id,
+                    external.status if external else {}, external.source if external else '', here.__contains__,
                     held_out=held_out - set(base_pool), archives=external.archives if external else None)
                 if o['grow']:
                     skipped = [r for r in skipped if r['reason'] not in ('no_validation_status',
@@ -654,15 +655,20 @@ def main():
             def prefetch():
                 """Load images of the next external tasks of the order (from their archives) before they are drawn;
                 images this run loaded and no longer needs are removed again."""
+                def load(task):
+                    if not stop['requested']:
+                        external.ensure_image(task, o['image_floor_gib'])
                 while not stop['requested']:
                     with contextlib.suppress(Exception):
                         upcoming = sampler.peek(set(training_pool()), 3 * wave_size)
                         external.evict(set(upcoming))
-                        for task in upcoming:
-                            if stop['requested']:
-                                break
-                            if task in external.rows and task not in base_pool:
-                                external.ensure_image(task, o['image_floor_gib'])
+                        here = external.present()
+                        todo = [t for t in upcoming if t in external.rows and t not in base_pool
+                                and pinned(external.status[t]) not in here]
+                        # Two loads at a time: enough to stay ahead of the waves (which draw only tasks whose image
+                        # is here) without the disk stalls that many parallel loads caused.
+                        with ThreadPoolExecutor(2) as loads:
+                            list(loads.map(load, todo))
                     time.sleep(30)
             if external is not None and orders:
                 threading.Thread(target=prefetch, daemon=True).start()
@@ -741,6 +747,7 @@ def main():
                         refresh_pool()
                     pool = training_pool()
                     manifest(run, o, pool, policy, external)
+                ready = external.ready(pool, set(base_pool)) if external is not None else pool
                 while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.
                     time.sleep(2)
                 groups, futures = [], {}
@@ -749,7 +756,7 @@ def main():
                     group = run / 'groups' / f'g{index:06d}'
                     (group / 'examples').mkdir(parents=True)
                     before = json.loads(json.dumps(sampler.state))
-                    tasks = sampler.next(pool, o['group_size'])
+                    tasks = sampler.next(ready, o['group_size'])
                     after = json.loads(json.dumps(sampler.state))
                     keys = {task: f'{task}__g{index:06d}_{time.time_ns() % 10**6:06d}' for task in tasks}
                     write(group / 'group.json', dict(
@@ -764,7 +771,7 @@ def main():
                 while unfinished:  # A rollout is ready for scoring when its agent returns; grading continues behind.
                     for key in sorted(k for k in unfinished if futures[k].done()):
                         if futures[key].result().get('status') == 'env_error':
-                            replace(groups, owner, futures, unfinished, key, set(pool), seconds)
+                            replace(groups, owner, futures, unfinished, key, set(ready), seconds)
                     unfinished = {key for key in unfinished if not futures[key].done()
                                   and not (run / 'actor/episodes' / key / 'actor_finished.json').exists()}
                     if stop['requested']:
@@ -992,8 +999,10 @@ def main():
             with contextlib.suppress(Exception):
                 queue_status('completion')
     print('OPD_STOPPED update=%d' % state['update'], flush=True)
-    if shared.get('restart'):
-        sys.exit(75)
+    # Containers are removed and the checkpoint is written; threads still attached to abandoned attempts would
+    # otherwise hold the interpreter open at exit (for up to the task time limit).
+    sys.stdout.flush()
+    os._exit(75 if shared.get('restart') else 0)
 
 
 if __name__ == '__main__':

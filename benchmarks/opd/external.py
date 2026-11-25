@@ -264,6 +264,20 @@ class ExternalTasks:
     def ok(self):
         return {t for t, r in self.status.items() if r.get('ok') and t in self.rows}
 
+    @staticmethod
+    def present():
+        """Ids and names of the images on this machine, from one docker call (not one inspect per task)."""
+        out = subprocess.run(['docker', 'images', '--no-trunc', '--format',
+                              '{{.ID}} {{.Repository}}:{{.Tag}} {{.Repository}}@{{.Digest}}'],
+                             capture_output=True, text=True, timeout=120).stdout
+        return set(out.split())
+
+    def ready(self, tasks, base):
+        """Tasks that start without loading an image: base-pool tasks, and external tasks whose image is here.
+        Drawing only these keeps image loads out of the waves; the prefetch thread loads the next ones."""
+        here = self.present()
+        return [t for t in tasks if t in base or pinned(self.status[t]) in here]
+
     def ensure_image(self, task, floor_gib=250):
         """The validated image on this machine: present, or loaded from its archive on /alex (never pulled:
         training needs no network)."""
