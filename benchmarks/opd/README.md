@@ -258,8 +258,9 @@ Every task is built by `task_env/build_env.py` on shared `openswe-python-X.Y` ba
 SWE-rebench tasks rebuilt from their dataset `install_config` (`task_env/rebench_recipes.py` writes
 `env/rebuild_recipes.jsonl`; later tasks of a repository build on its first image, so each adds tens of MB
 instead of a ~2 GB published image); recipe-less tasks derive the training actor image. A published image is
-pulled only as a fallback, for a task in the first `--fallback-first` (500) of the order whose rebuild fails or
-that has no install recipe, and is removed once its task is rebuilt. Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
+pulled only as a fallback, for a task whose rebuild fails or that has no install recipe (every task by
+default; `--fallback-first N` limits it to the first N of the order), and is removed once its task is rebuilt.
+A task is final not-ok only after its rebuild and its published image both fail for a task reason. Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
 plus `<task>.json`, indexed in `index.jsonl`); training and inference load it from there and never pull, so
 they need no network. Up to `--keep-gib` of validated images also stay on `/` as a hot set. Concurrent pulls
 are read from `env/pull_workers` (change it while the validator runs); `env/bandwidth.jsonl` logs MB/s.
@@ -281,7 +282,8 @@ for each earlier such failure, which clears the task for `latest_status` and `v2
 `/` or `/alex` is below `--floor-gib` / `--alex-floor-gib` (`env/pauses.jsonl`). `--lent-cpus 0-23` (inside
 `--cpus 0-47`) uses those CPUs only while no owner container (`inkling-actors-*`, `opd-actors-*`,
 `opd-student*`, `e4b-eval-*`) runs (`env/cpus.jsonl`); `--per-pair 3` lets three builds or checks share a CPU
-pair. apt goes through `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image from
+pair. Builds and checks run at the lowest CPU weight (`--cpu-shares 2`; run the validator under `nice -n 19`), so
+the owner's work keeps priority on shared CPUs. Docker daemon errors count as infrastructure failures too. apt goes through `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image from
 `env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes.
 
 Leak checks, per task, before the control and reference runs (`entry.py validate`; `leak_scan` in the status
@@ -292,6 +294,22 @@ wheels, sdists, eggs, other `.git`) and no file holding the fix's distinctive ad
 lines absent from the base tree and the problem statement; two per file, or one when the fix has one). Actors
 for training and inference mount only their own task's data with the gold patch blanked, and refuse to run
 when `entry.py netcheck` finds network access.
+
+Admission pipeline 2 (`pipeline: 2` in status rows; failed rows of an older pipeline are checked again, except
+`fail_to_pass_passes_without_fix`, `control_resolves` and `git_history_beyond_base`): the task interpreter is the
+first with pytest and venv among a repository `.venv`, the image's `PATH` and the conda `testbed` env, preferring
+one that imports the task's own package; the actor probe runs on it (Python 3.5+). Files the image's build
+generated in its checkout (setuptools_scm `_version.py`, in-place extensions, generated parsers, egg-info) are
+copied into the workspace snapshot, untracked and listed in `.git/info/exclude`, so they never enter a diff. A
+non-editable install of the task's own package is replaced by a path entry to the checkout (other interpreters'
+copies are removed; `sanitized` in the row, and actors do the same from `leak_scan.tops`), all of
+`/root/.cache` is cleared, and the leak scan then runs unchanged. The reference check lists every failing test
+(`checks.reference.failed`), not only FAIL_TO_PASS/PASS_TO_PASS ones.
+
+Calibration ceiling: `task_env/calibrate.py --sample 40 --out $ENV/calibration/NAME` runs random published-image
+tasks in their unmodified images with only the dataset's `install_config.test_cmd` over the test patch's files
+(test patch and reference fix applied, no network); the share whose FAIL_TO_PASS and PASS_TO_PASS tests all pass
+is the ceiling for the pipeline above.
 
 Train on them in order:
 

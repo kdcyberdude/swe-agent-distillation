@@ -845,3 +845,60 @@ def test_snapshot_keeps_no_history_after_the_base_commit_and_drops_fix_lines_alr
     subprocess.run(['git', 'checkout', '-q', base], cwd=ws, check=True)
     problems = entry.git_check(ws, base)  # A clone at the base commit still reaches the later commit and tag.
     assert 'commits_beyond_head' in problems and any(p.startswith('refs') for p in problems)
+
+
+def test_snapshot_carries_generated_files_untracked_and_sanitize_replaces_a_non_editable_copy(tmp_path):
+    entry = _entry()
+    import subprocess
+    import tarfile
+    repo = tmp_path / 'repo'
+    (repo / 'foo').mkdir(parents=True)
+    (repo / 'foo/__init__.py').write_text('')
+    (repo / 'foo/core.py').write_text('def f(): pass\n')
+    (repo / '.gitignore').write_text('foo/_version.py\n*.so\nbuild/\n')
+    git = lambda *a: subprocess.run(['git', '-c', 'user.email=a@b', '-c', 'user.name=a', *a], cwd=repo, check=True,
+                                    capture_output=True, text=True).stdout.strip()
+    git('init', '-q')
+    git('add', '.')
+    git('commit', '-qm', 'base')
+    base = git('rev-parse', 'HEAD')
+    (repo / 'foo/_version.py').write_text('version = "1.0"\n')  # setuptools_scm
+    (repo / 'foo/_speed.so').write_bytes(b'\x7fELF')  # build_ext --inplace
+    (repo / 'foo/__pycache__').mkdir()
+    (repo / 'foo/__pycache__/core.cpython-311.pyc').write_bytes(b'x')
+    made, _, tops = entry.snapshot(str(repo), base, tmp_path / 'snap.tgz', (GOLD, ''))
+    assert made['generated_files'] == 2 and tops == ['foo']
+    ws = tmp_path / 'ws'
+    with tarfile.open(tmp_path / 'snap.tgz') as archive:
+        archive.extractall(ws)
+    root = next(p for p in [ws, *ws.iterdir()] if (p / '.git').is_dir())
+    assert (root / 'foo/_version.py').read_text() == 'version = "1.0"\n' and (root / 'foo/_speed.so').exists()
+    assert not (root / 'foo/__pycache__').exists()
+    status = subprocess.run(['git', 'status', '--porcelain', '--untracked-files=all'], cwd=root, capture_output=True,
+                            text=True).stdout
+    assert status == ''  # Never part of a diff.
+    # A non-editable install of the own package in the task interpreter's site-packages becomes a path entry.
+    site = tmp_path / 'site'
+    (site / 'foo').mkdir(parents=True)
+    (site / 'foo/__init__.py').write_text('# installed copy\n')
+    python = tmp_path / 'python'
+    python.write_text(f'#!/bin/sh\necho \'["{site}"]\'\n')
+    python.chmod(0o755)
+    changed = entry.sanitize(str(python), str(repo), ['foo'])
+    assert changed == [str(site / 'foo')] and not (site / 'foo').exists()
+    assert (site / 'opd_own_foo.pth').read_text() == f'{repo}\n'
+
+
+def test_reference_reports_every_failing_test_and_daemon_errors_are_infrastructure():
+    entry = _entry()
+    xml = ('<testsuite><testcase classname="tests.test_a" name="test_x[1-2]"><failure/></testcase>'
+           '<testcase classname="tests.test_a" name="test_y"/><testcase classname="tests.test_b" name="test_z">'
+           '<error/></testcase></testsuite>')
+    assert entry.junit_failed(xml) == ['tests/test_a.py::test_x[1-2]', 'tests/test_b.py::test_z']
+    assert entry.junit_failed('<testsuite><testcase classname="pkg.tests.test_s.TestA" name="test_q"><error/>'
+                              '</testcase></testsuite>') == ['pkg/tests/test_s.py::TestA::test_q']
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import validate
+    assert validate.infra('t', 'container_error: docker: Error response from daemon: failed to create task')
+    assert validate.infra('t', 'container_error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock')
+    assert not validate.infra('t', 'container_error: validation timed out')

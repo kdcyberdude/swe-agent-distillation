@@ -239,6 +239,7 @@ class ExternalTasks:
                 '-e', 'GEMMA_SWE_WHEELS_DIR=/private-input/wheels', '-e', 'PYTHONDONTWRITEBYTECODE=1',
                 '-e', 'TMPDIR=/kaggle/working/tmp', '-e', 'HF_HUB_OFFLINE=1',
                 '-e', f"OPD_TASK_PYTHON={row['task_python']}", '-e', f"OPD_TASK_REPO={row['repo_dir']}",
+                '-e', 'OPD_OWN_TOPS=' + json.dumps((row.get('leak_scan') or {}).get('tops') or []),
                 *bundle_mounts(self.runtime, at['sources'] / 'task_env'),
                 '-v', f'{at["sources"]}:/reproduction:ro', '-v', f'{work}:/kaggle/working',
                 '-v', f'{at["episodes"]}:/kaggle/working/episodes',

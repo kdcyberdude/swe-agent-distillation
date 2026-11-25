@@ -51,6 +51,13 @@ NETWORK = re.compile(r'could not resolve|name resolution|name or service not kno
                      r'handshake timeout|max retries exceeded|newconnectionerror|failed to establish a new connection|'
                      r'temporary failure resolving|early eof|remote end hung up|unexpected eof|toomanyrequests|'
                      r'rate limit|502 bad gateway|503 service unavailable|504 gateway', re.I)
+# The Docker daemon's, not the task's: a container that could not start or a lost daemon connection.
+DAEMON = re.compile(r'cannot connect to the docker daemon|error response from daemon|error during connect|'
+                    r'context deadline exceeded|docker: .*(failed|error)|oci runtime|no space left on device', re.I)
+# Admission pipeline version: failed rows of an older pipeline are checked again.
+PIPELINE = 2
+# Reasons that are the task's under any pipeline: such rows are not checked again.
+GENUINE = ('fail_to_pass_passes_without_fix', 'control_resolves', 'git_history_beyond_base', 'no_task_row')
 FETCHING = ('checkout_failed', 'pull_failed', 'build_failed', 'base_build_failed', 'disk_floor')
 RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor', 'checkout_failed', 'base_build_failed')
 LOCK = threading.Lock()
@@ -132,6 +139,8 @@ def archive(image, task):
 def infra(task, reason):
     """True when `reason` (a failed checkout, build or pull) came from the network or the disk, not the task."""
     reason = str(reason or '').removeprefix('no_env_recipe (training env: ')
+    if reason.startswith('container_error') and 'validation timed out' not in reason:
+        return bool(DAEMON.search(reason) or NETWORK.search(reason))
     if not reason.startswith(FETCHING):
         return False
     if reason.startswith('disk_floor'):
@@ -257,7 +266,7 @@ def check(task, image, info, cpus, timeout):
     out.mkdir(parents=True)
     name = f'opdtaskenv-{task.lower().replace("_", "-")[:40]}-{os.getpid()}'
     command = ['docker', 'run', '--rm', '--name', name, '--label', 'opd_task_env=validate', '--network', 'none',
-               '--cpus', '2', '--cpuset-cpus', cpus, '--memory', '8g', '--memory-swap', '8g', '--shm-size', '2g',
+               '--cpus', '2', '--cpuset-cpus', cpus, '--cpu-shares', '2', '--memory', '8g', '--memory-swap', '8g', '--shm-size', '2g',
                '-e', f'OPD_IMAGE_WORKDIR={info["workdir"]}', '-e', 'PYTHONDONTWRITEBYTECODE=1',
                '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'GEMMA_SWE_DATA_DIR=/private-input/data', '-e', 'HF_HUB_OFFLINE=1',
                '-e', f'OPD_HOST_UID={os.getuid()}', '-e', f'OPD_HOST_GID={os.getgid()}',
@@ -305,9 +314,9 @@ def main():
     parser.add_argument('--alex-floor-gib', type=float, default=200,
                         help='pause pulls and builds below this free space on /alex (the archives)')
     parser.add_argument('--keep-gib', type=float, default=250, help='validated images kept locally, in total')
-    parser.add_argument('--fallback-first', type=int, default=500,
+    parser.add_argument('--fallback-first', type=int, default=10**9,
                         help='a published image is pulled only for tasks in the first N of --order, when the task has '
-                        'no rebuild recipe or its rebuild fails the checks')
+                        'no rebuild recipe or its rebuild fails the checks (default: every task)')
     parser.add_argument('--keep-failed-images', action='store_true', help='for debugging the validator')
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
@@ -341,6 +350,13 @@ def main():
             return True  # Checked from its published image: rebuilt now (the published image is removed after).
         if row.get('ok') and not row.get('leak_scan'):
             return True  # Validated before the leak checks existed.
+        reason = str(row.get('reason'))
+        if (not row.get('ok') and (row.get('pipeline') or 0) < PIPELINE and not reason.startswith(GENUINE)
+                and not (reason.startswith(('build_failed', 'base_build_failed')) and not (task in rebuilt and published_refs.get(task)))):
+            return True  # Failed under an older admission pipeline (interpreter, generated files, sanitizing).
+        if (not row.get('ok') and task in rebuilt and not row.get('fallback') and published_refs.get(task)
+                and position.get(task, len(position)) < args.fallback_first):
+            return True  # The rebuild failed and the published image was not checked yet.
         return args.retry and str(row['reason']).startswith(RETRY)
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
     todo = [t for t in todo if due(t)]
@@ -350,12 +366,17 @@ def main():
                             reason=f'no_env_recipe: no install recipe to rebuild; published image not pulled '
                             f'(order position {position[task] + 1} > {args.fallback_first})'))
     todo = [t for t in args.recheck if t in refs] + [t for t in todo if t not in args.recheck]
+    # A rebuild that failed to build goes straight to its published image; building it again would fail again.
+    direct = {t for t in todo if t in rebuilt and status.get(t) and not status[t].get('ok')
+              and str(status[t].get('reason')).startswith(('build_failed', 'base_build_failed')) and published_refs.get(t)
+              and position.get(t, len(position)) < args.fallback_first and t not in (args.only or ())}
     todo = todo[:args.limit] if args.limit else todo
     pulled_before = {json.loads(line)['image'] for line in PULLED.read_text().splitlines()} if PULLED.exists() else set()
     bundle = json.loads((RUNTIME / 'bundle.json').read_text())
     limit = ratelimit()
     append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='start', **limit))
-    print(json.dumps(dict(todo=len(todo), requeued=len(requeue), workers=workers, ratelimit=limit)), flush=True)
+    print(json.dumps(dict(todo=len(todo), requeued=len(requeue), fallback_direct=len(direct), workers=workers,
+                          ratelimit=limit)), flush=True)
     kept = dict(bytes=sum(r.get('image_bytes', 0) for r in status.values() if r.get('ok') and r.get('image_kept')))
     pulls = dict(count=0)
     gate = Gate(ENV / 'pull_workers', args.pull_workers)
@@ -497,7 +518,7 @@ def main():
         fallback = image is not None  # The published image of a task whose rebuild failed.
         image = image or refs.get(task)
         row = dict(instance_id=task, ok=False, reason=None, image=image, image_digest=None, actor_image=None,
-                   test_seconds=None, checked_at=None, runtime=bundle['files_digest'])
+                   test_seconds=None, checked_at=None, runtime=bundle['files_digest'], pipeline=PIPELINE)
         if task not in rows or not image:
             row.update(reason='no_task_row' if task not in rows else 'no_image', checked_at=now())
             append(STATUS, row)
@@ -543,7 +564,8 @@ def main():
                    checks=result.get('checks'), f2p_in_files=result.get('f2p_in_files'),
                    f2p_outside_files=result.get('f2p_outside_files'), p2p_outside_files=result.get('p2p_outside_files'),
                    snapshot=str(TASKS / 'snapshots' / f'{task}.tgz') if result.get('ok') else None,
-                   seconds=result.get('seconds'), log=str(out), leak_scan=result.get('leak_scan'))
+                   seconds=result.get('seconds'), log=str(out), leak_scan=result.get('leak_scan'),
+                   sanitized=result.get('sanitized'), generated_files=result.get('generated_files'))
         if keep and got['pulled']:
             kept['bytes'] += info['bytes']
         if row['ok']:
@@ -571,12 +593,15 @@ def main():
             entry = archived().get(task)  # Validated from its published image before: loaded, not pulled.
             if not image_id(ref) and entry and Path(entry['manifest']).is_file():
                 load(entry['manifest'])
-            got = fetch_retrying(task, ref)
-            if not got.get('infra'):
-                one(task, got, image=ref)
+            futures.append(puller.submit(fallback, task, ref))
             return
         if image_id(ref) and mine(ref):
             subprocess.run(['docker', 'image', 'rm', ref], capture_output=True)
+
+    def fallback(task, ref):
+        got = fetch_retrying(task, ref)
+        if not got.get('infra'):
+            one(task, got, image=ref)
 
     def built(task, counted=True):
         got = fetch_retrying(task) if task in rows else None
@@ -590,17 +615,19 @@ def main():
 
     def pulled(task, counted=True):
         try:
-            got = fetch_retrying(task) if task in rows else None
+            image = published_refs[task] if task in direct else None
+            got = fetch_retrying(task, image) if task in rows else None
             again(task, got, puller, pulled)
-            return one(task, got)
+            return one(task, got, image=image)
         finally:
             if counted:
                 waiting.release()
 
     futures = []
     first_tasks = [t for t in todo if t in args.recheck]
-    queued = [t for t in todo if t in recipes and t not in first_tasks]
-    published = first_tasks + grouped([t for t in todo if t not in recipes and t not in first_tasks], refs)
+    queued = [t for t in todo if t in recipes and t not in first_tasks and t not in direct]
+    published = first_tasks + grouped([t for t in todo if (t not in recipes or t in direct) and t not in first_tasks],
+                                      {**refs, **{t: published_refs[t] for t in direct}})
     with ThreadPoolExecutor(building) as builder, ThreadPoolExecutor(args.max_pulls) as puller:
         # Builds run in task order on their own threads; pulls start while fewer than ENV/pull_workers + 4
         # pulled images wait for their check, so unvalidated images stay few on /.

@@ -28,6 +28,18 @@ def patch(module, python):
         if clear:
             command.insert(-1, '--clear')
         subprocess.run(command, check=True, capture_output=True, timeout=300)
+        # A task interpreter that is itself a venv (a repository .venv): --system-site-packages reaches only its
+        # base interpreter, so its own site directories (with their .pth files) are added to the new venv.
+        sites = subprocess.run([python, '-c', 'import sys, sysconfig; p = sysconfig.get_paths(); '
+                                'print(sys.prefix != sys.base_prefix); print(p["purelib"]); print(p["platlib"])'],
+                               check=True, stdout=subprocess.PIPE, universal_newlines=True, timeout=120,
+                               cwd='/').stdout.split('\n')
+        if sites[0] == 'True':
+            out = subprocess.run([os.path.join(str(env_dir), 'bin', 'python'), '-c', 'import sysconfig; '
+                                  'print(sysconfig.get_paths()["purelib"])'], check=True, stdout=subprocess.PIPE,
+                                 universal_newlines=True, timeout=120, cwd='/').stdout.strip()
+            with open(os.path.join(out, '_opd_task_venv.pth'), 'w') as stream:
+                stream.write(''.join('import site; site.addsitedir(%r)\n' % p for p in dict.fromkeys(sites[1:3]) if p))
 
     module.venv = types.SimpleNamespace(create=create)
     init = module.SubprocessManager.__init__

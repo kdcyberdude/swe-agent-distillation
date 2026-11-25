@@ -62,7 +62,7 @@ RUN ["/bin/bash", "-lc", "python -m pytest --version >/dev/null 2>&1 || pip inst
 PYPI_PROXY = 'http://172.17.0.1:5181/index/'
 # apt-cacher-ng on the Docker bridge (cache in env/apt_cache): each Debian package crosses the uplink once.
 APT_CACHE = 'http://172.17.0.1:3142'
-LIMITS = ['--memory', '8g', '--memory-swap', '8g', '--label', 'opd_task_env=build', '--rm', '--force-rm']
+LIMITS = ['--memory', '8g', '--memory-swap', '8g', '--cpu-shares', '2', '--label', 'opd_task_env=build', '--rm', '--force-rm']
 
 
 def tag(task):
@@ -215,7 +215,7 @@ def checkout(repo, commit, target):
     for command in (git + ['init', '-q'], git + ['fetch', '-q', '--depth', '1', f'https://github.com/{repo}', commit],
                     git + ['-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD']):
         done = subprocess.run(command, capture_output=True, text=True, timeout=1800,
-                              env=dict(os.environ, GIT_TERMINAL_PROMPT='0'))
+                              env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_LFS_SKIP_SMUDGE='1'))
         if done.returncode:
             return (done.stderr or done.stdout).strip()[-250:]
     return None

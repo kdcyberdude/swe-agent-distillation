@@ -42,8 +42,7 @@ ARCHIVES = ('.whl', '.tar.gz', '.tgz', '.zip', '.egg', '.tar.bz2', '.conda')
 SITE_DIRS = ('site-packages', 'dist-packages', '_vendor', 'vendor', 'vendored', '_vendored', 'extern', '_extern')
 GENERIC = {'tests', 'test', 'testing', 'docs', 'doc', 'examples', 'example', 'scripts', 'benchmarks', 'tools', 'src',
            'lib', 'setup', 'conftest'}
-CACHES = ('/root/.cache/pip', '/root/.cache/uv', '/root/.cache/pypoetry', '/root/.cache/pipenv', '/tmp/pip-*',
-          '/home/*/.cache/pip', '/home/*/.cache/uv')
+CACHES = ('/root/.cache', '/home/*/.cache', '/tmp/pip-*', '/root/.pip', '/root/.npm')
 # Mount points an actor container may have (training, inference and validation); the others must not exist.
 MOUNTS_RO = {'/opt/adk', '/opt/adk-python', '/wheelhouse', '/task_env', '/reproduction', '/private-input/data',
              '/private-input/wheels', '/submission-source'}
@@ -139,9 +138,10 @@ def leak_scan(root, lines, tops, dists, skip, repo=None):
                                                          for d in dists):
                 copies.append(path)
     files = [f for f in files if os.path.isfile(f) and not os.path.islink(f) and os.path.getsize(f) < 20 * 2**20]
-    # A copy of the fixed code holds several of the fix's lines; one shared line (a test name, a common idiom) in
-    # an unrelated file is not a leak. A fix with a single distinctive line counts every file holding it.
-    need = min(2, len(lines))
+    # A copy of the fixed code holds several of the fix's lines; a few shared lines (a test name, common idioms such
+    # as `def __contains__(self, key: object) -> bool:`) in an unrelated file are not a leak. A file needs a quarter
+    # of the fix's distinctive lines, at least two and at most five (a fix with one line counts every file holding it).
+    need = min(len(lines), max(2, min(5, -(-len(lines) // 4))))
     hits = {f: sorted(found) for f, found in grep(files, lines).items() if len(found) >= need}
     return dict(lines=len(lines), tops=sorted(tops), files_scanned=len(files), copies=sorted(copies)[:20],
                 fix_hits={f: hits[f][:3] for f in sorted(hits)[:10]})
@@ -224,18 +224,25 @@ def git(*args, cwd, check=True):
 
 def detect(base_commit):
     """The image's test interpreter and repository directory."""
-    pythons = ['/opt/miniconda3/envs/testbed/bin/python', '/opt/conda/envs/testbed/bin/python']
+    workdirs = [d for d in (os.environ.get('OPD_IMAGE_WORKDIR') or '', '/testbed') if d]
+    pythons = [os.path.join(d, venv, 'bin', name) for d in workdirs for venv in ('.venv', 'venv', '.env')
+               for name in ('python3', 'python')]
     for directory in os.environ.get('PATH', '').split(':'):
-        if directory and not directory.startswith('/opt/adk'):
+        if directory and not directory.startswith('/opt/adk') and directory not in ('/opt/conda/bin',
+                                                                                    '/opt/miniconda3/bin'):
             pythons += [os.path.join(directory, 'python3'), os.path.join(directory, 'python')]
-    python = None
+    pythons += ['/opt/miniconda3/envs/testbed/bin/python', '/opt/conda/envs/testbed/bin/python',
+                '/opt/conda/bin/python', '/opt/miniconda3/bin/python', '/usr/local/bin/python3', '/usr/bin/python3']
+    found, seen = [], set()
     for candidate in pythons:
-        if os.path.isfile(candidate) and os.access(candidate, os.X_OK) and subprocess.run(
-                [candidate, '-c', 'import pytest, venv'], capture_output=True, timeout=120).returncode == 0:
-            python = os.path.realpath(candidate) if candidate.startswith('/usr/') else candidate
-            break
-    if python is None:
+        if (os.path.isfile(candidate) and os.access(candidate, os.X_OK) and os.path.realpath(candidate) not in seen
+                and subprocess.run([candidate, '-c', 'import pytest, venv'], capture_output=True, cwd='/',
+                                   timeout=120).returncode == 0):
+            seen.add(os.path.realpath(candidate))
+            found.append(os.path.realpath(candidate) if candidate.startswith('/usr/') else candidate)
+    if not found:
         raise Failed('no_python_with_pytest')
+    python = found[0]
     repos = [os.environ.get('OPD_IMAGE_WORKDIR') or '', '/testbed', os.getcwd()]
     repos += sorted(str(p.parent) for p in Path('/').glob('*/.git'))
     repo = next((r for r in repos if r and r != '/' and os.path.isdir(os.path.join(r, '.git'))), None)
@@ -246,7 +253,48 @@ def detect(base_commit):
         raise Failed('base_commit_missing_in_image')
     version = subprocess.run([python, '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'],
                              capture_output=True, text=True).stdout.strip()
-    return dict(python=python, repo=repo, python_version=version, head=git('rev-parse', 'HEAD', cwd=repo))
+    return dict(python=python, pythons=found, repo=repo, python_version=version,
+                head=git('rev-parse', 'HEAD', cwd=repo))
+
+
+def choose_python(pythons, tops):
+    """Of the interpreters with pytest, the first that imports the task's own package (the environment the
+    image's build installed into)."""
+    for python in pythons if len(pythons) > 1 and tops else []:
+        if subprocess.run([python, '-c', 'import ' + ', '.join(tops)], capture_output=True, cwd='/',
+                          timeout=120).returncode == 0:
+            return python
+    return pythons[0]
+
+
+GENERATED_SKIP = {'.git', '__pycache__', '.pytest_cache', '.tox', '.nox', '.mypy_cache', '.ruff_cache', '.venv',
+                  'venv', '.env', 'node_modules', '.hypothesis', '.cache', '.eggs'}
+
+
+def generated(repo, sha, limit=300 * 2**20):
+    """Untracked and ignored files of the image's checkout that its build made (compiled extensions, versions
+    from setuptools_scm, generated parsers, egg-info, ...), when the checkout is at the base commit."""
+    if subprocess.run(['git', 'rev-parse', 'HEAD'], cwd=repo, env=GIT_ENV, capture_output=True,
+                      text=True).stdout.strip() != sha:
+        return []
+    listing = subprocess.run(['git', 'status', '--porcelain', '-z', '--ignored', '--untracked-files=all'],
+                             cwd=repo, env=GIT_ENV, capture_output=True).stdout.split(b'\0')
+    found, total = [], 0
+    for entry in listing:
+        if entry[:3] not in (b'?? ', b'!! '):
+            continue
+        path = os.fsdecode(entry[3:])
+        parts = path.split('/')
+        full = os.path.join(repo, path)
+        if (set(parts) & GENERATED_SKIP or path.endswith(('.pyc', '.pyo')) or os.path.islink(full)
+                or not os.path.isfile(full)):
+            continue
+        size = os.path.getsize(full)
+        if size > 50 * 2**20 or total + size > limit:
+            continue
+        found.append(path)
+        total += size
+    return found
 
 
 def snapshot(repo, sha, destination, patches=(), statement=''):
@@ -276,6 +324,17 @@ def snapshot(repo, sha, destination, patches=(), statement=''):
             raise Failed('git_history_beyond_base: ' + ', '.join(problems))
         commits = int(git('rev-list', '--count', 'HEAD', cwd=ws))
         lines = fix_lines(patches)
+        # Files the build generated, present in the image's checkout but not in git: copied untracked and
+        # excluded (.git/info/exclude), so they never enter a diff.
+        extra = [p for p in generated(repo, sha) if not (ws / p).exists()]
+        for path in extra:
+            (ws / path).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(os.path.join(repo, path), ws / path)
+        if extra:
+            with open(ws / '.git/info/exclude', 'a') as stream:
+                stream.write('\n# generated by the environment build\n' + ''.join('/' + p + '\n' for p in extra))
+            if git('status', '--porcelain', cwd=ws):
+                raise Failed('snapshot_not_clean_after_generated_files')
         files = [os.path.join(d, n) for d, _, names in tree(ws, {str(ws / '.git')}) for n in names]
         in_base = set().union(*grep([f for f in files if os.path.isfile(f) and not os.path.islink(f)],
                                     lines).values())
@@ -283,10 +342,44 @@ def snapshot(repo, sha, destination, patches=(), statement=''):
         tops = package_tops(ws, patch_paths(patches[0]) if patches else [])
         with tarfile.open(destination, 'w:gz', compresslevel=6) as tar:
             tar.add(ws, arcname='.')
-    return dict(commits=commits, snapshot_bytes=destination.stat().st_size), distinctive, tops
+    return (dict(commits=commits, snapshot_bytes=destination.stat().st_size, generated_files=len(extra)),
+            distinctive, tops)
 
 
-def prepare(python, repo):
+def sanitize(python, repo, tops):
+    """Copies of the task's own package outside the workspace that an install made: in the task's interpreter
+    a non-editable install is replaced by a path entry to the checkout (mapped to the workspace by the hook);
+    in other interpreters the copy is removed. Returns what changed."""
+    changed = []
+    if not tops:
+        return changed
+    paths = json.loads(subprocess.check_output([python, '-c', 'import json, sysconfig; print(json.dumps(sorted('
+                                                '{sysconfig.get_paths()["purelib"], sysconfig.get_paths()["platlib"]})))'],
+                                               text=True).strip().splitlines()[-1])
+    sites = set(glob.glob('/opt/*/lib/python*/site-packages') + glob.glob('/opt/*/envs/*/lib/python*/site-packages')
+                + glob.glob('/usr/lib/python*/*-packages') + glob.glob('/usr/local/lib/python*/*-packages')
+                + glob.glob('/root/.local/lib/python*/site-packages')) | set(paths)
+    repo = repo.rstrip('/')
+    for site in sorted(sites):
+        if any(site == skip or site.startswith(skip + '/') for skip in SCAN_SKIP):
+            continue  # The runtime bundle (read-only, never the task's) and mounts.
+        for top in tops:
+            copy = Path(site, top)
+            module = Path(site, top + '.py')
+            if not ((copy / '__init__.py').is_file() or module.is_file()) or str(copy).startswith(repo + '/'):
+                continue
+            shutil.rmtree(copy, ignore_errors=True)
+            module.unlink(missing_ok=True)
+            changed.append(str(copy if copy.name else module))
+            if site in paths:
+                source = next((d for d in (repo, repo + '/src', repo + '/lib') if os.path.isfile(
+                    os.path.join(d, top, '__init__.py')) or os.path.isfile(os.path.join(d, top + '.py'))), repo)
+                Path(site, f'opd_own_{top}.pth').write_text(source + '\n')
+    return changed
+
+
+def prepare(python, repo, tops=()):
+    changed = sanitize(python, repo, tops)
     purelib = subprocess.check_output(
         [python, '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], text=True).strip()
     repo = repo.rstrip('/')
@@ -307,10 +400,18 @@ def prepare(python, repo):
                 shutil.copytree(info, metadata / info.name)
     os.system(f'chmod -R a+rX {metadata}')
     Path(purelib, 'zzzz_opd_workspace.pth').write_text(f'import opd_workspace_hook\n{metadata}\n')
+    prepare.sanitized = changed
     shutil.rmtree(os.path.join(repo, '.git'), ignore_errors=True)
     clear_caches()
-    if not os.path.realpath(python).startswith(repo.rstrip('/') + '/'):
+    inside = next((p for p in (python, os.path.realpath(python)) if p.startswith(repo.rstrip('/') + '/')), None)
+    if inside is None:
         os.chmod(repo, 0o700)
+    else:  # The interpreter is the repository's own venv: only that venv stays reachable.
+        venv = inside[len(repo.rstrip('/')) + 1:].split('/')[0]
+        os.chmod(repo, 0o711)
+        for entry in os.listdir(repo):
+            if entry != venv and not os.path.islink(os.path.join(repo, entry)):
+                os.chmod(os.path.join(repo, entry), 0o700)
     for name in PRIVATE:  # The bundle is mounted read-only; it was made private when it was built.
         if (SITE / name).stat().st_mode & 0o077:
             raise Failed(f'runtime bundle exposes {name}')
@@ -322,7 +423,8 @@ def serve():
     blocked, why = network_blocked()
     if not blocked:
         raise SystemExit(f'actor has network access ({why}); refusing to serve')
-    prepare(os.environ['OPD_TASK_PYTHON'], os.environ['OPD_TASK_REPO'])
+    prepare(os.environ['OPD_TASK_PYTHON'], os.environ['OPD_TASK_REPO'],
+            json.loads(os.environ.get('OPD_OWN_TOPS') or '[]'))
     os.umask(0o022)
     os.chmod('/private-input', 0o700)
     os.chmod(WORK, 0o711)
@@ -358,6 +460,19 @@ def junit_status(xml, required):
     return status
 
 
+def junit_failed(xml):
+    """Test ids that failed, errored or were skipped in a JUnit report."""
+    import xml.etree.ElementTree as ET
+    failed = []
+    for case in ET.fromstring(xml).iter('testcase') if xml else []:
+        if any(case.find(tag) is not None for tag in ('failure', 'error')):
+            parts = [p for p in case.attrib.get('classname', '').split('.') if p]
+            cut = next((i for i, p in enumerate(parts) if p[:1].isupper()), len(parts))  # A test class.
+            path = '/'.join(parts[:cut]) + '.py' if cut else ''
+            failed.append('::'.join([p for p in (path, *parts[cut:]) if p] + [case.attrib.get('name', '')]))
+    return failed
+
+
 def reason_from(result):
     text = (result.test_output or '') + '\n' + (result.error or '')
     for marker, reason in (('ModuleNotFoundError', 'missing_module'), ('ImportError', 'import_error'),
@@ -386,10 +501,15 @@ def validate(instance, out, timeout):
                                            (task_row['patch'], task_row.get('test_patch') or ''),
                                            task_row.get('problem_statement') or '')
         result.update(made)
+        found['python'] = choose_python(found['pythons'], tops)
+        result.update(task_python=found['python'], python_candidates=found['pythons'], python_version=subprocess.run(
+            [found['python'], '-c', 'import sys; print("%d.%d.%d" % sys.version_info[:3])'], capture_output=True,
+            text=True, cwd='/').stdout.strip())
         problems = mounts()
         if problems:
             raise Failed('mounts: ' + '; '.join(problems))
-        prepare(found['python'], found['repo'])
+        prepare(found['python'], found['repo'], tops)
+        result['sanitized'] = prepare.sanitized
         # Grader-side scan of the container outside the workspace, after prepare (caches cleared, .git removed).
         scan = leak_scan('/', distinctive, set(tops), set(tops) | {task_row['repo'].split('/')[-1]},
                          set(SCAN_SKIP), repo=found['repo'].rstrip('/'))
@@ -419,7 +539,8 @@ def validate(instance, out, timeout):
                             timeout_seconds=timeout, verification_timeout_seconds=timeout, max_time_minutes=60,
                             max_tool_calls=100, max_turns=500)
         task = next(t for t in load_tasks(data / 'tasks.jsonl') if t.instance_id == instance)
-        result['checks']['actor'] = actor_check(sandbox, extract_snapshot, snapshots / f'{instance}.tgz', task_row)
+        result['checks']['actor'] = actor_check(sandbox, extract_snapshot, snapshots / f'{instance}.tgz', task_row,
+                                                found['python'])
         if not result['checks']['actor']['ok']:
             raise Failed('actor_check_failed: ' + result['checks']['actor']['reason'])
         files = extract_test_files_from_patch(task.test_patch)
@@ -448,6 +569,7 @@ def validate(instance, out, timeout):
             (out / f'{name}.log').write_text(verdict.test_output or '')
             xml = reports[-1] if reports else ''
             status = junit_status(xml, f2p + p2p)
+            status['__failed__'] = junit_failed(xml)
             return verdict, seconds, status
 
         control, control_seconds, control_status = asyncio.run(grade('control', NOOP))
@@ -462,7 +584,7 @@ def validate(instance, out, timeout):
         p2p_missed = [t for t in p2p if gold_status.get(t) != 'passed']
         result['checks']['reference'] = dict(resolved=gold.resolved, seconds=round(gold_seconds, 1),
                                              error=(gold.error or '')[:300], f2p_not_passed=missed[:10],
-                                             p2p_not_passed=p2p_missed[:10])
+                                             p2p_not_passed=p2p_missed[:10], failed=gold_status['__failed__'][:20])
         if not gold.resolved:
             raise Failed('reference_unresolved: ' + reason_from(gold))
         if missed:
@@ -493,23 +615,25 @@ for path in paths:
             continue  # Only names whose top level is a package or module of this checkout.
         name = '.'.join(parts[k:])
         # Each import in its own process: a module that exits or crashes the interpreter cannot hide the result.
+        child = subprocess.Popen([sys.executable, '-c', 'import sys; m = __import__(sys.argv[1], fromlist=["_"]); '
+                                  'print(getattr(m, "__file__", None))', name], stdout=subprocess.PIPE,
+                                 stderr=subprocess.PIPE, universal_newlines=True)
         try:
-            done = subprocess.run([sys.executable, '-c', 'import sys; m = __import__(sys.argv[1], fromlist=["_"]); '
-                                   'print(getattr(m, "__file__", None))', name], capture_output=True, text=True,
-                                  timeout=120)
+            out, err = child.communicate(timeout=120)
         except subprocess.TimeoutExpired:
+            child.kill()
             found[path] = 'error: import timed out'
             continue
-        if done.returncode:
-            found[path] = 'error: exit %d: %s' % (done.returncode, (done.stderr or done.stdout).strip()[-200:])
+        if child.returncode:
+            found[path] = 'error: exit %d: %s' % (child.returncode, (err or out).strip()[-200:])
             continue
-        found[path] = done.stdout.strip().splitlines()[-1] if done.stdout.strip() else None
+        found[path] = out.strip().splitlines()[-1] if out.strip() else None
         break
 print(json.dumps(dict(python=sys.executable, version=sys.version.split()[0], imports=found)))
 '''
 
 
-def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
+def actor_check(sandbox, extract_snapshot, snapshot_path, task_row, python='python3'):
     """(a) The acting UID gets a working shell in the task environment and cannot read gold inputs."""
     manager = sandbox.SubprocessManager(base_dir=Path('/kaggle/working/tmp/actor-check'))
     sandbox_id = manager.start()
@@ -537,15 +661,15 @@ def actor_check(sandbox, extract_snapshot, snapshot_path, task_row):
             if probe.exit_code:
                 return dict(ok=False, reason=label, output=(probe.stdout + probe.stderr)[-400:])
         isolation = manager.exec(sandbox_id, 'git status --porcelain | wc -l')
-        writable = manager.exec(sandbox_id, 'test -w "$(python3 -c \'import sysconfig; '
+        writable = manager.exec(sandbox_id, f'test -w "$({python} -c \'import sysconfig; '
                                 'print(sysconfig.get_paths()["purelib"])\')"').exit_code == 0
         code_paths = [p for p in (line[6:].strip() for line in task_row['patch'].splitlines()
                                   if line.startswith('+++ b/')) if p.endswith('.py')]
         (paths['tmp'] / 'opd_probe.py').write_text(ACTOR_PROBE)
         (paths['tmp'] / 'opd_probe.json').write_text(json.dumps(code_paths))
-        probe = manager.exec(sandbox_id, 'python3 -m pytest --version >/dev/null 2>/tmp/opd_pytest.err '
-                             '|| { rc=$?; tail -c 300 /tmp/opd_pytest.err; echo "pytest --version exit $rc"; exit 3; }; '
-                             'python3 /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
+        probe = manager.exec(sandbox_id, f'{python} -m pytest --version >/tmp/opd_pytest.err 2>&1 '
+                             '|| { rc=$?; tail -c 400 /tmp/opd_pytest.err; echo "pytest --version exit $rc"; exit 3; }; '
+                             f'{python} /tmp/opd_probe.py "$(cat /tmp/opd_probe.json)"')
         if probe.exit_code:
             return dict(ok=False, reason='python_or_pytest', exit_code=probe.exit_code,
                         output=(probe.stdout + probe.stderr)[-400:])
