@@ -10,10 +10,12 @@ official-layout snapshot at the base commit, prepare the environment as a traini
   (c) the reference patch is resolved by the official verifier and every FAIL_TO_PASS test in the test files
       passes (PASS_TO_PASS in those files must pass too: the verifier fails on any failing test there);
   (d) the reference run's time (test_seconds).
-One row per attempt is appended to STATUS. Images of failed tasks that this validator pulled are removed;
-validated images are kept up to --keep-gib, after that their digest is recorded and they are removed too
-(training pulls them again by digest). Built images that are not kept are saved to ENV/images/<task>.tar.zst
-(training loads them again).
+One row per attempt is appended to STATUS. Images of failed tasks that this validator pulled are removed.
+Every validated image is archived on /alex (common.save: shared zstd layer store ENV/images/layers plus
+ENV/images/<task>.json, indexed in ENV/images/index.jsonl); training and inference load it from there and never
+pull. Validated images stay on / as a hot set up to --keep-gib, then they are removed after archiving.
+The number of concurrent pulls is read from ENV/pull_workers before each pull (tunable while running);
+received bandwidth is logged to ENV/bandwidth.jsonl every minute.
 
     python benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/opd_tasks_20261125/candidates.jsonl
 """
@@ -32,7 +34,8 @@ import time
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import ENV, IMAGES, RUNTIME, STATUS, TASKS, bundle_mounts, image_id, latest_status, pull, save  # noqa: E402
+from common import (ENV, INDEX, RUNTIME, STATUS, TASKS, archived, bundle_mounts, image_id, latest_status,  # noqa: E402
+                    pull, save)
 import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
@@ -102,20 +105,57 @@ def candidates(paths, recipes):
     return rows
 
 
-def archive(image, task, parent):
-    """A built image that is not kept locally: saved without its base layers (common.save), and its base
-    once in full when this validator built it (openswe-python-X.Y), for training to load again."""
-    fields = dict(image_archive=None, image_base=parent, image_base_archive=None)
-    if parent.startswith('openswe-python-'):
-        base = IMAGES / 'base' / f'{parent}.tar.zst'
-        with LOCK:
-            if not base.exists() and not save(parent, base):
-                return fields
-        fields['image_base_archive'] = str(base)
-    target = IMAGES / f'{task}.tar.zst'
-    if save(image, target, parent):
-        fields['image_archive'] = str(target)
-    return fields
+def archive(image, task):
+    """Archive a validated image (common.save) and index it; None when that failed (the image is then kept)."""
+    try:
+        manifest = save(image, task)
+    except Exception as error:  # noqa: BLE001
+        print(json.dumps(dict(instance_id=task, archive_error=str(error)[:300])), flush=True)
+        return None
+    row = json.loads(manifest.read_text())
+    append(INDEX, dict(instance_id=task, image=image, image_id=row['image_id'], manifest=str(manifest), utc=now()))
+    return str(manifest)
+
+
+class Gate:
+    """A semaphore whose size is read from a file each time it is entered."""
+    def __init__(self, path, default):
+        self.path, self.default, self.active = Path(path), default, 0
+        self.condition = threading.Condition()
+        if not self.path.exists():
+            self.path.write_text(f'{default}\n')
+
+    def size(self):
+        try:
+            return max(1, int(self.path.read_text().strip()))
+        except (OSError, ValueError):
+            return self.default
+
+    def __enter__(self):
+        with self.condition:
+            while self.active >= self.size():
+                self.condition.wait(5)
+            self.active += 1
+
+    def __exit__(self, *exc):
+        with self.condition:
+            self.active -= 1
+            self.condition.notify_all()
+
+
+def bandwidth(gate, stop, device='eno1np0'):
+    """Received MB/s on the uplink, each minute, with the number of active pulls."""
+    def rx():
+        for line in Path('/proc/net/dev').read_text().splitlines():
+            if line.strip().startswith(device + ':'):
+                return int(line.split(':', 1)[1].split()[0])
+        return 0
+    last, began = rx(), time.monotonic()
+    while not stop.wait(60):
+        value, at = rx(), time.monotonic()
+        append(ENV / 'bandwidth.jsonl', dict(utc=now(), rx_mb_s=round((value - last) / (at - began) / 1e6, 1),
+                                             pulls_active=gate.active, pull_workers=gate.size()))
+        last, began = value, at
 
 
 def inspect(ref):
@@ -164,7 +204,10 @@ def main():
     parser.add_argument('--limit', type=int)
     parser.add_argument('--only', nargs='*', help='check these tasks again, whatever their status')
     parser.add_argument('--workers', type=int, default=6)
-    parser.add_argument('--pull-workers', type=int, default=3)
+    parser.add_argument('--pull-workers', type=int, default=3, help='initial value of ENV/pull_workers')
+    parser.add_argument('--max-pulls', type=int, default=16, help='upper bound for ENV/pull_workers')
+    parser.add_argument('--build-workers', type=int, default=6, help='concurrent image builds (each takes a CPU slot)')
+    parser.add_argument('--recheck', nargs='*', default=[], help='check these tasks again first, whatever their status')
     parser.add_argument('--cpus', default='32-43', help='CPU range; each check gets two of them')
     parser.add_argument('--timeout', type=int, default=300, help='verifier timeout (training uses 300)')
     parser.add_argument('--floor-gib', type=float, default=250, help='stop pulling below this much free space on /')
@@ -185,6 +228,7 @@ def main():
     bases = threading.Lock()
     todo = [t for t in order(args.order) if t in refs and (not args.only or t in args.only)]
     todo = [t for t in todo if args.only or t not in status or (args.retry and str(status[t]['reason']).startswith(RETRY))]
+    todo = [t for t in args.recheck if t in refs] + [t for t in todo if t not in args.recheck]
     todo = todo[:args.limit] if args.limit else todo
     pulled_before = {json.loads(line)['image'] for line in PULLED.read_text().splitlines()} if PULLED.exists() else set()
     bundle = json.loads((RUNTIME / 'bundle.json').read_text())
@@ -194,7 +238,17 @@ def main():
     kept = dict(bytes=sum(r.get('image_bytes', 0) for r in status.values() if r.get('ok') and r.get('image_kept')))
     stop = threading.Event()
     pulls = dict(count=0)
-    gate = threading.Semaphore(args.pull_workers)
+    gate = Gate(ENV / 'pull_workers', args.pull_workers)
+    building = threading.Semaphore(args.build_workers)
+    threading.Thread(target=bandwidth, args=(gate, threading.Event()), daemon=True).start()
+
+    def backfill():
+        """Validated images from before archiving existed: archive those still on this machine."""
+        index = archived()
+        for task, row in status.items():
+            if row.get('ok') and task not in index and row.get('image_id') and image_id(row['image_id']):
+                archive(row.get('image') or row['image_id'], task)
+    threading.Thread(target=backfill, daemon=True).start()
 
     def fetch(task):
         image = refs[task]
@@ -205,11 +259,12 @@ def main():
         if stop.is_set():
             return dict(error='disk_floor: free space on / below %d GiB' % args.floor_gib)
         if task in recipes:
-            began, cpus = time.monotonic(), slots.get()
-            try:
-                ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
-            finally:
-                slots.put(cpus)
+            with building:
+                began, cpus = time.monotonic(), slots.get()
+                try:
+                    ok, message = build_env.build(task, recipes[task], cpus, bases=bases)
+                finally:
+                    slots.put(cpus)
             if not ok:
                 return dict(error=message, build_seconds=round(time.monotonic() - began, 1))
             append(PULLED, dict(image=image, utc=now(), built=recipes[task]['recipe']))
@@ -287,8 +342,11 @@ def main():
                    seconds=result.get('seconds'), log=str(out))
         if keep and got['pulled']:
             kept['bytes'] += info['bytes']
-        if row['ok'] and not keep and got.get('built'):
-            row.update(archive(image, task, build_env.parent_of(recipes[task]['dockerfile'])))
+        if row['ok']:
+            row.update(image_archive=archive(image, task))
+            if row['image_archive'] is None:
+                keep = True  # Not archived: it must stay on this machine.
+            row.update(image_kept=keep)
         if not keep and got['pulled'] and not (args.keep_failed_images and not row['ok']):  # Only images this validator pulled are ever removed.
             subprocess.run(['docker', 'image', 'rm', image], capture_output=True)
         append(STATUS, row)
@@ -296,13 +354,13 @@ def main():
         finished()
         return row
 
-    with ThreadPoolExecutor(2 * args.pull_workers) as fetcher, ThreadPoolExecutor(workers) as checker:
+    with ThreadPoolExecutor(args.max_pulls + args.build_workers) as fetcher, ThreadPoolExecutor(workers) as checker:
         # Pulls (at most --pull-workers at once) and builds run a few tasks ahead of the checks, so unvalidated
         # images stay few; builds and checks share the CPU slots, so at most --workers containers run.
         fetched, results = {}, []
         for index, task in enumerate(todo):
             fetched[task] = fetcher.submit(fetch, task) if task in refs and task in rows else None
-            while sum(not f.done() for f in results) >= workers + 2 * args.pull_workers:
+            while sum(not f.done() for f in results) >= workers + gate.size() + args.build_workers:
                 time.sleep(1)
             results.append(checker.submit(one, task, fetched[task]))
         for future in results:

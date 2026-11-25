@@ -17,7 +17,7 @@ import time
 HERE = Path(__file__).resolve().parent
 WHEELS = HERE.parents[1] / 'data/wheels'
 sys.path.insert(0, str(HERE / 'task_env'))
-from common import bundle_mounts, image_id, latest_status, load, pinned, pull  # noqa: E402
+from common import archived, bundle_mounts, image_id, latest_status, load, pinned  # noqa: E402
 
 
 def now():
@@ -91,12 +91,13 @@ class OrderedSampler:
         self.state['bad'][task] = reason
 
 
-def preflight(order, pool, external, status, task_source, image_present, held_out=()):
+def preflight(order, pool, external, status, task_source, image_present, held_out=(), archives=None):
     """Split the training order into usable tasks and skipped ones (with reasons).
 
     pool: tasks of the shared training actor (data/tasks.jsonl). external: task_source rows by id. status:
-    newest validation row per id. A validated image that is not local is not a skip: it is listed in `pull`
-    and fetched before use (a failed pull is then a runtime skip).
+    newest validation row per id. A validated image that is not local is not a skip: it is listed in `missing`
+    and loaded from its archive before use. With `archives` (task -> index row), a task whose image is neither
+    local nor archived is skipped.
     """
     usable, skipped, missing, seen = [], [], [], set()
     for task in order:
@@ -120,6 +121,8 @@ def preflight(order, pool, external, status, task_source, image_present, held_ou
             reason = 'snapshot_missing'
         elif not (row.get('task_python') and row.get('repo_dir') and pinned(row)):
             reason = 'status_row_incomplete'
+        if not reason and archives is not None and task not in archives and not image_present(pinned(row)):
+            reason = 'image_unavailable: not on this machine and not archived'
         if reason:
             skipped.append(dict(instance_id=task, reason=reason, stage='preflight', utc=now()))
             continue
@@ -171,23 +174,34 @@ class ExternalTasks:
         self.rows = {json.loads(line)['instance_id']: json.loads(line)
                      for line in (self.source / 'tasks.jsonl').read_text().splitlines() if line.strip()}
         self.status = latest_status(status_path)
+        self.archives = archived(Path(status_path).parent / 'images/index.jsonl')
         self.count = 0
+        self.loaded, self.active = set(), {}  # Images this process loaded; attempts running per task.
 
     def ok(self):
         return {t for t, r in self.status.items() if r.get('ok') and t in self.rows}
 
     def ensure_image(self, task, floor_gib=250):
-        ref = pinned(self.status[task])
-        if image_id(ref):
+        """The validated image on this machine: present, or loaded from its archive on /alex (never pulled:
+        training needs no network)."""
+        if image_id(pinned(self.status[task])):
             return None
+        entry = self.archives.get(task)
+        if not entry or not Path(entry['manifest']).is_file():
+            return 'image_unavailable: not on this machine and not archived'
         if shutil.disk_usage('/').free < floor_gib * 2**30:
             return f'image_missing: free space on / below {floor_gib} GiB'
-        row = self.status[task]
-        if row.get('image_archive'):  # Built locally (build_env.py): there is no registry to pull it from.
-            ok, message = load(row['image_archive'], row.get('image_base'), row.get('image_base_archive'))
-            return None if ok else f'load_failed: {message}'
-        ok, message = pull(ref)
-        return None if ok else f'pull_failed: {message}'
+        ok, message = load(entry['manifest'])
+        if ok:
+            self.loaded.add(task)
+        return None if ok else f'load_failed: {message}'
+
+    def evict(self, keep):
+        """Remove images this process loaded for tasks not in `keep` and not running (the hot set on / stays small)."""
+        for task in sorted(self.loaded - set(keep)):
+            if not self.active.get(task):
+                subprocess.run(['docker', 'image', 'rm', pinned(self.status[task])], capture_output=True, timeout=300)
+                self.loaded.discard(task)
 
     def command(self, task, name, work, run, o, cpus, network):
         row = self.status[task]
@@ -208,6 +222,7 @@ class ExternalTasks:
     def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running):
         """One attempt in the task's own actor. Environment failures return status 'env_error'."""
         self.count += 1
+        self.active[task] = self.active.get(task, 0) + 1
         name = f'opd-task-{os.getpid()}-{self.count}'
         work = run / 'ext' / key
         work.mkdir(parents=True)
@@ -218,6 +233,7 @@ class ExternalTasks:
                         elapsed_seconds=time.monotonic() - began, finished_utc=now())
         error = self.ensure_image(task)
         if error:
+            self.active[task] -= 1
             return failed(error)
         (work / 'config.json').write_text(json.dumps(config | dict(
             cpu_threads=o['task_cpus'], memory_gib=o['task_memory_gib'], concurrent_tasks=1, workspace_setup_slots=1,
@@ -248,6 +264,7 @@ class ExternalTasks:
                 return dict(row, status='env_error', error=f"worker exit {row['worker_exit_code']} without a result")
             return row
         finally:
+            self.active[task] -= 1
             with (work / 'container.log').open('a') as stream:
                 subprocess.run(['docker', 'logs', '--tail', '300', name], stdout=stream, stderr=subprocess.STDOUT,
                                timeout=60)

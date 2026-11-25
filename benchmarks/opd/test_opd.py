@@ -583,9 +583,9 @@ def test_environment_failures_become_env_error_rows_without_raising(tmp_path, mo
         called.append(name)
         return dict(status='complete')
     monkeypatch.setattr(external, 'image_id', lambda ref: None)
-    monkeypatch.setattr(external, 'pull', lambda ref, timeout=3600: (False, 'toomanyrequests'))
     row = tasks.episode(run, o, 't', 't__k1', 60, {}, [0, 1], 'net', None, attempt, lambda name: True)
-    assert row['status'] == 'env_error' and row['error'].startswith('pull_failed') and not called
+    assert row['status'] == 'env_error' and row['error'].startswith('image_unavailable') and not called
+    assert tasks.active['t'] == 0
 
     class Done:
         def __init__(self, code, err=''):
@@ -606,20 +606,40 @@ def test_environment_failures_become_env_error_rows_without_raising(tmp_path, mo
     assert any(c[:3] == ['docker', 'rm', '-f'] for c in commands)  # The container is removed either way.
 
 
-def test_built_images_are_loaded_from_their_archive_and_tasks_without_recipe_derive_the_training_env(tmp_path, monkeypatch):
+def test_images_come_from_their_archive_never_a_registry_and_loaded_ones_are_evicted(tmp_path, monkeypatch):
     import build_env
-    write_task_source(tmp_path, ['built'])
+    write_task_source(tmp_path, ['built', 'gone'])
     status = tmp_path / 'status.jsonl'
-    status.write_text(json.dumps(dict(instance_id='built', ok=True, actor_image='opd-env/built:env',
-                                      image_archive='/archive/built.tar.zst', task_python='/p', repo_dir='/r')) + '\n')
+    status.write_text(''.join(json.dumps(dict(instance_id=t, ok=True, image_id=f'sha256:{t}', image='opd-env/x:env',
+                                              task_python='/p', repo_dir='/r')) + '\n' for t in ('built', 'gone')))
+    manifest = tmp_path / 'images/built.json'
+    manifest.parent.mkdir()
+    manifest.write_text('{}')
+    (tmp_path / 'images/index.jsonl').write_text(json.dumps(dict(instance_id='built', manifest=str(manifest))) + '\n')
     tasks = ExternalTasks(tmp_path, status, tmp_path / 'runtime')
-    loaded = []
+    assert not hasattr(external, 'pull')  # Training and inference never pull.
+    loaded, removed = [], []
     monkeypatch.setattr(external, 'image_id', lambda ref: None)
-    monkeypatch.setattr(external, 'pull', lambda ref, timeout=3600: pytest.fail('a built image is never pulled'))
-    monkeypatch.setattr(external, 'load', lambda archive, *base: (loaded.append(archive), (True, ''))[1])
-    assert tasks.ensure_image('built', floor_gib=0) is None and loaded == ['/archive/built.tar.zst']
-    monkeypatch.setattr(external, 'load', lambda archive, *base: (False, 'unexpected EOF'))
+    monkeypatch.setattr(external, 'load', lambda path: (loaded.append(path), (True, ''))[1])
+    assert tasks.ensure_image('built', floor_gib=0) is None and loaded == [str(manifest)]
+    assert tasks.ensure_image('gone', floor_gib=0).startswith('image_unavailable')
+    monkeypatch.setattr(external.subprocess, 'run', lambda command, **kw: removed.append(command))
+    tasks.active['built'] = 1
+    tasks.evict(set())
+    assert removed == []  # Running: kept.
+    tasks.active['built'] = 0
+    tasks.evict({'built'})
+    assert removed == []  # Upcoming: kept.
+    tasks.evict(set())
+    assert removed == [['docker', 'image', 'rm', 'sha256:built']] and tasks.loaded == set()
+    monkeypatch.setattr(external, 'load', lambda path: (False, 'unexpected EOF'))
     assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF'
+    rows = {t: json.loads(json.dumps(dict(instance_id=t))) for t in ('built', 'gone')}
+    (tmp_path / 'snapshots/built.tgz').write_bytes(b'x')
+    (tmp_path / 'snapshots/gone.tgz').write_bytes(b'x')
+    usable, skipped, _ = preflight(['built', 'gone'], set(), rows, tasks.status, tmp_path, lambda ref: False,
+                                   archives=tasks.archives)
+    assert usable == ['built'] and skipped[0]['reason'].startswith('image_unavailable')
     recipe = build_env.recipes([dict(task_id='x_1', instance_id='o__x-1', repo='o/x', base_commit='c' * 40,
                                      env_recipe=None)])['x_1']
     assert recipe['recipe'] == 'training_env_derived' and build_env.parent_of(recipe['dockerfile']) == build_env.TRAIN_ENV

@@ -465,12 +465,12 @@ def main():
                     [t for order in orders for t in order], set(base_pool), external.rows if external else {},
                     external.status if external else {}, external.source if external else '', image_id,
                     held_out=set(json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['held_out'])
-                    - set(base_pool))
+                    - set(base_pool), archives=external.archives if external else None)
                 for row in skipped:
                     append(run / 'skipped.jsonl', row)
                 warn(skipped)
                 print(json.dumps(dict(preflight=dict(order=sum(map(len, orders)), usable=len(usable),
-                                                     skipped=len(skipped), images_to_pull=len(missing)))), flush=True)
+                                                     skipped=len(skipped), images_to_load=len(missing)))), flush=True)
                 if not usable:
                     raise SystemExit('No task of the training order can run')
                 saved = state['sampler'] if (state['sampler'] or {}).get('kind') == 'ordered' else None
@@ -586,10 +586,13 @@ def main():
                 return episode(run, actor, task, key, seconds)
 
             def prefetch():
-                """Pull images of the next external tasks of the order before they are drawn."""
+                """Load images of the next external tasks of the order (from their archives) before they are drawn;
+                images this run loaded and no longer needs are removed again."""
                 while not stop['requested']:
                     with contextlib.suppress(Exception):
-                        for task in sampler.peek(set(training_pool()), 3 * wave_size):
+                        upcoming = sampler.peek(set(training_pool()), 3 * wave_size)
+                        external.evict(set(upcoming))
+                        for task in upcoming:
                             if stop['requested']:
                                 break
                             if task in external.rows and task not in base_pool:
