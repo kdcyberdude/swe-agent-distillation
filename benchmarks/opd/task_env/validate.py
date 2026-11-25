@@ -262,6 +262,15 @@ def inspect(ref):
                 workdir=value['Config'].get('WorkingDir') or '', volumes=sorted(value['Config'].get('Volumes') or {}))
 
 
+HOT = ENV / 'task_env_current'  # symlink to a task_env directory; repointed to hot-patch the checker
+RECHECK = ENV / 'recheck.txt'  # task ids appended here are checked again by the running validator
+
+
+def task_env():
+    """The checker code (entry.py and helpers) for the next check: ENV/task_env_current when it exists."""
+    return Path(os.path.realpath(HOT)) if HOT.exists() else Path(__file__).resolve().parent
+
+
 def check(task, image, info, cpus, timeout):
     out = ENV / 'checks' / f'{task}-{time.strftime("%Y%m%dT%H%M%S")}'
     out.mkdir(parents=True)
@@ -272,7 +281,8 @@ def check(task, image, info, cpus, timeout):
                '-e', 'OPD_IMAGE_VOLUMES=' + json.dumps(info.get('volumes') or []),
                '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'GEMMA_SWE_DATA_DIR=/private-input/data', '-e', 'HF_HUB_OFFLINE=1',
                '-e', f'OPD_HOST_UID={os.getuid()}', '-e', f'OPD_HOST_GID={os.getgid()}',
-               *bundle_mounts(), '-v', f'{TASKS}:/private-input/data:ro', '-v', f'{ADK}:/reproduction:ro',
+               *bundle_mounts(task_env=task_env()), '-v', f'{TASKS}:/private-input/data:ro',
+               '-v', f'{ADK}:/reproduction:ro',
                '-v', f'{out}:/out', '--entrypoint', '/opt/adk/bin/python', image,
                '/task_env/entry.py', 'validate', '--instance', task, '--timeout', str(timeout)]
     try:
@@ -416,7 +426,10 @@ def main():
             busy = 100 * (1 - (idle2 - idle) / max(1, total2 - total))
             latest = latest_status()
             ok = sum(1 for t in order_ids if latest.get(t, {}).get('ok'))
-            failed = sum(1 for t in order_ids if t in latest and not latest[t].get('ok'))
+            pending = sum(1 for t in order_ids if t in latest and not latest[t].get('ok') and pending_recheck(t, latest[t]))
+            failed = sum(1 for t in order_ids if t in latest and not latest[t].get('ok')) - pending
+            started = sum(1 for t in order_ids if t in latest)
+            infra_retry = sum(1 for t in rounds if t not in latest)
             remaining = len(order_ids) - ok - failed
             checked = done['count']
             hours = (time.monotonic() - began) / 3600
@@ -426,10 +439,45 @@ def main():
             builds = subprocess.run(['pgrep', '-c', '-f', 'docker build -t opd-env/'], capture_output=True,
                                     text=True).stdout.strip()
             with (ENV / 'progress.log').open('a') as stream:
-                stream.write(f'{now()[:16]}Z checked_this_run={checked} ({rate:.0f}/h) order: ok={ok} failed={failed} '
-                             f'remaining={remaining} builds={builds} cpu={busy:.0f}% rx={mb_s:.1f}MB/s '
-                             f'eta={remaining / rate if rate else float("inf"):.1f}h\n')
+                stream.write(f'{now()[:16]}Z ok={ok} failed_final={failed} pending_recheck={pending} '
+                             f'infra_retry={infra_retry} not_started={len(order_ids) - started} '
+                             f'rate={rate:.0f}/h checked_this_run={checked} builds={builds} cpu={busy:.0f}% '
+                             f'rx={mb_s:.1f}MB/s eta={remaining / rate if rate else float("inf"):.1f}h\n')
+    def pending_recheck(task, row):
+        """A failed task that this run will still check: an older pipeline, or a rebuild whose published image
+        is not checked yet, or one named in ENV/recheck.txt and not done since."""
+        reason = str(row.get('reason'))
+        if (row.get('pipeline') or 0) < PIPELINE and not reason.startswith(GENUINE):
+            return True
+        if task in rebuilt and not row.get('fallback') and published_refs.get(task):
+            return True
+        return task in hot_queue
+
+    rounds = {}
+    hot_queue = set()
     threading.Thread(target=progress, daemon=True).start()
+
+    def evictor():
+        """Root disk: validated images this validator pulled or built, archived on /alex, leave / (latest in the
+        order first) whenever free space nears the floor; in the background, never stopping work."""
+        while True:
+            try:
+                if shutil.disk_usage('/').free < (args.floor_gib + 40) * 2**30:
+                    index, latest = archived(), latest_status()
+                    owned = {json.loads(l)['image'] for l in PULLED.read_text().splitlines() if l.strip()}
+                    hot = sorted(((position.get(t, 10**6), t, r['image']) for t, r in latest.items()
+                                  if r.get('ok') and r.get('image') in owned and t in index and image_id(r['image'])),
+                                 reverse=True)
+                    for _, task, image in hot:
+                        if shutil.disk_usage('/').free >= (args.floor_gib + 60) * 2**30:
+                            break
+                        if subprocess.run(['docker', 'image', 'rm', image], capture_output=True).returncode == 0:
+                            append(ENV / 'evicted.jsonl', dict(utc=now(), instance_id=task, image=image,
+                                                               archive=index[task]['manifest']))
+            except Exception as error:  # noqa: BLE001 - logged, retried
+                print(json.dumps(dict(evictor_error=str(error)[:200])), flush=True)
+            time.sleep(300)
+    threading.Thread(target=evictor, daemon=True).start()
 
     def room():
         """Wait while / or /alex is below its floor."""
@@ -507,8 +555,6 @@ def main():
             if attempt < 2:
                 time.sleep(30 * 3 ** attempt)
         return dict(got, infra=True)
-
-    rounds = {}
 
     def again(task, got, pool, work):
         """A task that still met network failures goes to the end of its queue (three rounds per run)."""
@@ -634,6 +680,22 @@ def main():
         # Builds run in task order on their own threads; pulls start while fewer than ENV/pull_workers + 4
         # pulled images wait for their check, so unvalidated images stay few on /.
         futures.extend(builder.submit(built, task) for task in queued)
+
+        def rechecks():
+            seen = len(RECHECK.read_text().splitlines()) if RECHECK.exists() else 0
+            while True:
+                time.sleep(60)
+                lines = RECHECK.read_text().splitlines() if RECHECK.exists() else []
+                for task in [l.strip() for l in lines[seen:] if l.strip()]:
+                    if task not in rows or task not in refs:
+                        continue
+                    hot_queue.add(task)
+                    work = (builder.submit(lambda t=task: (built(t), hot_queue.discard(t))) if task in recipes
+                            else puller.submit(lambda t=task: (pulled(t, False), hot_queue.discard(t))))
+                    futures.append(work)
+                    print(json.dumps(dict(recheck_queued=task)), flush=True)
+                seen = len(lines)
+        threading.Thread(target=rechecks, daemon=True).start()
         started = 0
         for task in published:
             while started >= gate.size() + 4:

@@ -284,7 +284,12 @@ for each earlier such failure, which clears the task for `latest_status` and `v2
 `opd-student*`, `e4b-eval-*`) runs (`env/cpus.jsonl`); `--per-pair 3` lets three builds or checks share a CPU
 pair. Builds and checks run at the lowest CPU weight (`--cpu-shares 2`; run the validator under `nice -n 19`), so
 the owner's work keeps priority on shared CPUs. Docker daemon errors count as infrastructure failures too. apt goes through `opd-apt-cache` (apt-cacher-ng, `172.17.0.1:3142`, cache in `env/apt_cache`; image from
-`env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes.
+`env/build/aptcache/Dockerfile`). `env/progress.log` gets one line every 30 minutes (ok, failed_final,
+pending_recheck, infra_retry, not_started, rate, rx, ETA). The validator never stops for a fix: each check
+mounts the task_env that `env/task_env_current` points to when it starts (repoint the symlink to a new pinned
+snapshot to hot-patch the checker), and task ids appended to `env/recheck.txt` join the running queues within a
+minute. A background evictor removes archived validated images this validator pulled or built from `/` (latest
+in the order first) whenever free space nears `--floor-gib` + 40 GiB.
 
 Leak checks, per task, before the control and reference runs (`entry.py validate`; `leak_scan` in the status
 row): only the expected mounts, read-only; the workspace's git history ends at the base commit (no other refs,
