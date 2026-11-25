@@ -12,9 +12,13 @@ REPO = '__OPD_REPO__'
 # Import paths under REPO that the image's .pth files add; recorded as root, because the acting UID cannot
 # see REPO and site.py drops .pth entries it cannot stat.
 REPO_PATHS = __OPD_REPO_PATHS__
+# The interpreter's own venv when it lives in REPO (REPO/.venv): its paths stay where they are.
+KEEP = '__OPD_KEEP__'
 
 
 def _moved(path, workspace):
+    if isinstance(path, str) and KEEP and (path == KEEP or path.startswith(KEEP + os.sep)):
+        return path
     if isinstance(path, str) and (path == REPO or path.startswith(REPO + os.sep)):
         return workspace + path[len(REPO):]
     return path

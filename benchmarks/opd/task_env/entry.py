@@ -143,7 +143,8 @@ def leak_scan(root, lines, tops, dists, skip, repo=None):
     # of the fix's distinctive lines, at least two and at most five (a fix with one line counts every file holding it).
     need = min(len(lines), max(2, min(5, -(-len(lines) // 4))))
     hits = {f: sorted(found) for f, found in grep(files, lines).items() if len(found) >= need}
-    return dict(lines=len(lines), tops=sorted(tops), files_scanned=len(files), copies=sorted(copies)[:20],
+    return dict(lines=len(lines), tops=sorted(tops), dists=sorted(dists), files_scanned=len(files),
+                copies=sorted(copies)[:20],
                 fix_hits={f: hits[f][:3] for f in sorted(hits)[:10]})
 
 
@@ -187,6 +188,9 @@ def network_blocked():
 def mounts():
     """Mount problems: unexpected bind mounts, or writable ones that must be read-only."""
     problems = []
+    # VOLUME paths the image declares get an anonymous volume holding the image's own content (removed with the
+    # container): not a host mount.
+    declared = set(json.loads(os.environ.get('OPD_IMAGE_VOLUMES') or '[]'))
     for line in Path('/proc/self/mountinfo').read_text().splitlines():
         fields = line.split()
         point, options = fields[4], fields[5].split(',')
@@ -196,7 +200,7 @@ def mounts():
         if point in MOUNTS_RO:
             if 'ro' not in options:
                 problems.append(f'{point} writable')
-        elif point not in MOUNTS_RW and not point.startswith(('/proc', '/sys', '/dev')):
+        elif point not in MOUNTS_RW and point not in declared and not point.startswith(('/proc', '/sys', '/dev')):
             problems.append(f'{point} mounted')
     return problems
 
@@ -346,11 +350,23 @@ def snapshot(repo, sha, destination, patches=(), statement=''):
             distinctive, tops)
 
 
-def sanitize(python, repo, tops):
+PACKAGE_CACHES = ('/opt/*/pkgs', '/usr/lib/python*/ensurepip/_bundled', '/usr/local/lib/python*/ensurepip/_bundled',
+                  '/opt/*/lib/python*/ensurepip/_bundled', '/opt/*/envs/*/lib/python*/ensurepip/_bundled')
+
+
+def sanitize(python, repo, tops, dists=()):
     """Copies of the task's own package outside the workspace that an install made: in the task's interpreter
     a non-editable install is replaced by a path entry to the checkout (mapped to the workspace by the hook);
-    in other interpreters the copy is removed. Returns what changed."""
+    in other interpreters the copy is removed, as are its archives in conda's package cache and in ensurepip
+    (the sandbox venv is made without pip). Returns what changed."""
     changed = []
+    names = {normalized(d) for d in dists if d}
+    for cache in [c for pattern in PACKAGE_CACHES for c in glob.glob(pattern)]:
+        for name in os.listdir(cache):
+            if any(re.match(re.escape(d) + r'_\d', normalized(name)) for d in names):
+                path = os.path.join(cache, name)
+                shutil.rmtree(path) if os.path.isdir(path) and not os.path.islink(path) else os.unlink(path)
+                changed.append(path)
     if not tops:
         return changed
     paths = json.loads(subprocess.check_output([python, '-c', 'import json, sysconfig; print(json.dumps(sorted('
@@ -364,13 +380,17 @@ def sanitize(python, repo, tops):
         if any(site == skip or site.startswith(skip + '/') for skip in SCAN_SKIP):
             continue  # The runtime bundle (read-only, never the task's) and mounts.
         for top in tops:
+            if site not in paths:  # Vendored copies (pip/_vendor/rich) in interpreters the task does not use.
+                for vendored in [v for d in SITE_DIRS[2:] for v in glob.glob(os.path.join(site, '*', d, top))]:
+                    shutil.rmtree(vendored, ignore_errors=True)
+                    changed.append(vendored)
             copy = Path(site, top)
             module = Path(site, top + '.py')
             if not ((copy / '__init__.py').is_file() or module.is_file()) or str(copy).startswith(repo + '/'):
                 continue
+            changed.append(str(copy if (copy / '__init__.py').is_file() else module))
             shutil.rmtree(copy, ignore_errors=True)
             module.unlink(missing_ok=True)
-            changed.append(str(copy if copy.name else module))
             if site in paths:
                 source = next((d for d in (repo, repo + '/src', repo + '/lib') if os.path.isfile(
                     os.path.join(d, top, '__init__.py')) or os.path.isfile(os.path.join(d, top + '.py'))), repo)
@@ -378,17 +398,20 @@ def sanitize(python, repo, tops):
     return changed
 
 
-def prepare(python, repo, tops=()):
-    changed = sanitize(python, repo, tops)
+def prepare(python, repo, tops=(), dists=()):
+    changed = sanitize(python, repo, tops, dists)
     purelib = subprocess.check_output(
         [python, '-c', 'import sysconfig; print(sysconfig.get_paths()["purelib"])'], text=True).strip()
     repo = repo.rstrip('/')
     paths = json.loads(subprocess.check_output(
         [python, '-c', 'import json, sys; print(json.dumps(sys.path))'], text=True, cwd='/',
         env={k: v for k, v in os.environ.items() if k != 'PYTHONPATH'}).strip().splitlines()[-1])
-    under = [p for p in paths if p == repo or p.startswith(repo + '/')]
+    inside = next((p for p in (python, os.path.realpath(python)) if p.startswith(repo + '/')), None)
+    venv = inside[len(repo) + 1:].split('/')[0] if inside else None  # The repository's own venv (REPO/.venv).
+    keep = os.path.join(repo, venv) if venv else ''
+    under = [p for p in paths if (p == repo or p.startswith(repo + '/')) and not (keep and p.startswith(keep + '/'))]
     hook = (HERE / 'workspace_hook.py').read_text().replace('__OPD_REPO_PATHS__', repr(under))
-    hook = hook.replace('__OPD_REPO__', repo)
+    hook = hook.replace('__OPD_REPO__', repo).replace('__OPD_KEEP__', keep)
     Path(purelib, 'opd_workspace_hook.py').write_text(hook)
     # Package metadata of editable installs (R/*.egg-info) stays readable: console scripts and entry points
     # resolve through it, and R itself becomes private below.
@@ -403,11 +426,9 @@ def prepare(python, repo, tops=()):
     prepare.sanitized = changed
     shutil.rmtree(os.path.join(repo, '.git'), ignore_errors=True)
     clear_caches()
-    inside = next((p for p in (python, os.path.realpath(python)) if p.startswith(repo.rstrip('/') + '/')), None)
-    if inside is None:
+    if venv is None:
         os.chmod(repo, 0o700)
     else:  # The interpreter is the repository's own venv: only that venv stays reachable.
-        venv = inside[len(repo.rstrip('/')) + 1:].split('/')[0]
         os.chmod(repo, 0o711)
         for entry in os.listdir(repo):
             if entry != venv and not os.path.islink(os.path.join(repo, entry)):
@@ -424,7 +445,7 @@ def serve():
     if not blocked:
         raise SystemExit(f'actor has network access ({why}); refusing to serve')
     prepare(os.environ['OPD_TASK_PYTHON'], os.environ['OPD_TASK_REPO'],
-            json.loads(os.environ.get('OPD_OWN_TOPS') or '[]'))
+            json.loads(os.environ.get('OPD_OWN_TOPS') or '[]'), json.loads(os.environ.get('OPD_OWN_DISTS') or '[]'))
     os.umask(0o022)
     os.chmod('/private-input', 0o700)
     os.chmod(WORK, 0o711)
@@ -508,7 +529,7 @@ def validate(instance, out, timeout):
         problems = mounts()
         if problems:
             raise Failed('mounts: ' + '; '.join(problems))
-        prepare(found['python'], found['repo'], tops)
+        prepare(found['python'], found['repo'], tops, set(tops) | {task_row['repo'].split('/')[-1]})
         result['sanitized'] = prepare.sanitized
         # Grader-side scan of the container outside the workspace, after prepare (caches cleared, .git removed).
         scan = leak_scan('/', distinctive, set(tops), set(tops) | {task_row['repo'].split('/')[-1]},

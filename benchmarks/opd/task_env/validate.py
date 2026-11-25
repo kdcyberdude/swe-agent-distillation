@@ -258,7 +258,7 @@ def inspect(ref):
     value = json.loads(subprocess.check_output(['docker', 'image', 'inspect', ref], text=True))[0]
     digests = value.get('RepoDigests') or []
     return dict(id=value['Id'], digest=digests[0] if digests else None, bytes=value['Size'],
-                workdir=value['Config'].get('WorkingDir') or '')
+                workdir=value['Config'].get('WorkingDir') or '', volumes=sorted(value['Config'].get('Volumes') or {}))
 
 
 def check(task, image, info, cpus, timeout):
@@ -268,6 +268,7 @@ def check(task, image, info, cpus, timeout):
     command = ['docker', 'run', '--rm', '--name', name, '--label', 'opd_task_env=validate', '--network', 'none',
                '--cpus', '2', '--cpuset-cpus', cpus, '--cpu-shares', '2', '--memory', '8g', '--memory-swap', '8g', '--shm-size', '2g',
                '-e', f'OPD_IMAGE_WORKDIR={info["workdir"]}', '-e', 'PYTHONDONTWRITEBYTECODE=1',
+               '-e', 'OPD_IMAGE_VOLUMES=' + json.dumps(info.get('volumes') or []),
                '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'GEMMA_SWE_DATA_DIR=/private-input/data', '-e', 'HF_HUB_OFFLINE=1',
                '-e', f'OPD_HOST_UID={os.getuid()}', '-e', f'OPD_HOST_GID={os.getgid()}',
                *bundle_mounts(), '-v', f'{TASKS}:/private-input/data:ro', '-v', f'{ADK}:/reproduction:ro',
