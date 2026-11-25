@@ -487,3 +487,120 @@ def test_episode_records_become_scored_sequences_with_causal_teacher_context(tok
     assert 'cat a.py' in decode(fake.requests[0][1]) and 'It sets x.' in decode(fake.requests[1][1])
     # Span scores are sums of the teacher's token log-probabilities.
     assert sum(one['teacher_span_logp']) == pytest.approx(sum(-(t % 7) / 10 for t in fake.requests[0][1]))
+
+
+# ---------------------------------------------------------------- external tasks: order, preflight, skips
+
+from external import ExternalTasks, OrderedSampler, patch_saved_states, preflight, runtime_skip, warn  # noqa: E402
+import external  # noqa: E402
+
+
+def test_ordered_sampler_follows_the_file_resumes_and_switches_order_at_epoch_two():
+    first, second = [f'a{i}' for i in range(10)], [f'b{i}' for i in range(10)]
+    pool = set(first + second) - {'a3'}  # a3 was skipped by the preflight.
+    sampler = OrderedSampler([first, second])
+    assert sampler.next(pool, 4) == ['a0', 'a1', 'a2', 'a4']
+    saved = json.loads(json.dumps(sampler.state))
+    assert sampler.next(pool, 4) == ['a5', 'a6', 'a7', 'a8']
+    assert OrderedSampler([first, second], saved).next(pool, 4) == ['a5', 'a6', 'a7', 'a8']  # Resume.
+    assert sampler.next(pool, 4) == ['a9', 'b0', 'b1', 'b2']  # Epoch 2 continues in the second file.
+    assert sampler.state['epoch'] == 2
+    single = OrderedSampler([first], dict(kind='ordered', epoch=1, position=9, ahead=[], bad={}))
+    assert single.next(pool, 3) == ['a9', 'a0', 'a1']  # Without a second file the first one repeats.
+    assert OrderedSampler([['x', 'y']]).next({'x', 'y'}, 8) == ['x', 'y']  # A short order gives a short group.
+    with pytest.raises(RuntimeError):
+        OrderedSampler([['x']]).next(set(), 8)
+
+
+def test_runtime_skip_replaces_the_task_and_keeps_saved_states_consistent(tmp_path):
+    order = [f't{i}' for i in range(20)]
+    pool = set(order)
+    sampler = OrderedSampler([order])
+    g1 = sampler.next(pool, 4)
+    s1 = json.loads(json.dumps(sampler.state))
+    g2 = sampler.next(pool, 4)
+    s2 = json.loads(json.dumps(sampler.state))
+    lines = []
+    new = runtime_skip(tmp_path, sampler, pool, [t for t in g1 if t != 't1'], 't1', 'container_start: boom', lines.append)
+    assert new == 't8' and g2 == ['t4', 't5', 't6', 't7']
+    assert 'WARNING' in lines[0] and 't1' in lines[0] and 't8' in lines[0]
+    logged = json.loads((tmp_path / 'skipped.jsonl').read_text())
+    assert logged['instance_id'] == 't1' and logged['stage'] == 'runtime' and logged['replacement'] == 't8'
+    assert sampler.next(pool, 4) == ['t9', 't10', 't11', 't12']  # t8 was served out of order.
+    patch_saved_states([s1, s2], 't1', 'container_start: boom', 't8')
+    # Resume after group 1 was trained: group 2 is drawn again, the replacement and the bad task are not.
+    assert OrderedSampler([order], s1).next(pool, 4) == g2
+    assert OrderedSampler([order], s2).next(pool, 4) == ['t9', 't10', 't11', 't12']
+    after_epoch = OrderedSampler([order], s2)
+    drawn = [t for _ in range(5) for t in after_epoch.next(pool, 4)]
+    assert 't1' not in drawn  # Never drawn again in this run.
+
+
+def write_task_source(root, ids):
+    (root / 'snapshots').mkdir(parents=True)
+    with (root / 'tasks.jsonl').open('w') as stream:
+        for task in ids:
+            stream.write(json.dumps(dict(instance_id=task, repo='o/r', base_commit='0' * 40, patch='', test_patch='',
+                                         problem_statement='p', hints_text='', created_at='')) + '\n')
+
+
+def test_preflight_names_every_task_that_cannot_run_and_lists_images_to_pull(tmp_path):
+    write_task_source(tmp_path, ['ok_local', 'ok_remote', 'failed', 'no_status', 'no_snapshot'])
+    for task in ('ok_local', 'ok_remote', 'failed'):
+        (tmp_path / 'snapshots' / f'{task}.tgz').write_bytes(b'x')
+    good = dict(ok=True, reason=None, task_python='/usr/bin/python3', repo_dir='/testbed')
+    status = dict(ok_local=dict(good, actor_image='img/local@sha256:1'),
+                  ok_remote=dict(good, actor_image='img/remote@sha256:2'),
+                  failed=dict(ok=False, reason='reference_unresolved: missing_module'),
+                  no_snapshot=dict(good, actor_image='img/x@sha256:3'))
+    rows = {json.loads(line)['instance_id']: json.loads(line) for line in (tmp_path / 'tasks.jsonl').open()}
+    order = ['pool1', 'ok_local', 'held', 'failed', 'ok_remote', 'no_status', 'no_snapshot', 'unknown', 'ok_local']
+    usable, skipped, missing = preflight(order, {'pool1'}, rows, status, tmp_path,
+                                         lambda ref: ref == 'img/local@sha256:1', held_out={'held'})
+    assert usable == ['pool1', 'ok_local', 'ok_remote'] and missing == ['ok_remote']
+    reasons = {row['instance_id']: row['reason'] for row in skipped}
+    assert reasons['held'].startswith('held_out_for_evaluation')
+    assert reasons['failed'] == 'validation_failed: reference_unresolved: missing_module'
+    assert reasons['no_status'] == 'no_validation_status' and reasons['no_snapshot'] == 'snapshot_missing'
+    assert reasons['unknown'] == 'not_in_pool_or_task_source' and len(skipped) == 5
+    lines = []
+    warn(skipped, lines.append)
+    assert lines[0].startswith('WARNING: 5 tasks') and all(f'skip {t} ' in ''.join(lines) for t in reasons)
+
+
+def test_environment_failures_become_env_error_rows_without_raising(tmp_path, monkeypatch):
+    source, run = tmp_path / 'source', tmp_path / 'run'
+    write_task_source(source, ['t'])
+    (run / 'actor/episodes').mkdir(parents=True)
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='t', ok=True, actor_image='img@sha256:1', task_python='/p',
+                                      repo_dir='/r')) + '\n')
+    tasks = ExternalTasks(source, status, tmp_path / 'runtime')
+    o = dict(task_cpus=2, task_memory_gib=8)
+    called = []
+
+    def attempt(name):
+        called.append(name)
+        return dict(status='complete')
+    monkeypatch.setattr(external, 'image_id', lambda ref: None)
+    monkeypatch.setattr(external, 'pull', lambda ref, timeout=3600: (False, 'toomanyrequests'))
+    row = tasks.episode(run, o, 't', 't__k1', 60, {}, [0, 1], 'net', None, attempt, lambda name: True)
+    assert row['status'] == 'env_error' and row['error'].startswith('pull_failed') and not called
+
+    class Done:
+        def __init__(self, code, err=''):
+            self.returncode, self.stderr, self.stdout = code, err, ''
+    commands = []
+
+    def fake_run(command, **kwargs):
+        commands.append(command)
+        if command[:2] == ['docker', 'run']:
+            return Done(125, 'docker: Error response from daemon: no such image')
+        return Done(0)
+    monkeypatch.setattr(external, 'image_id', lambda ref: 'sha256:1')
+    monkeypatch.setattr(external.subprocess, 'run', fake_run)
+    row = tasks.episode(run, o, 't', 't__k2', 60, {}, [0, 1], 'net', None, attempt, lambda name: True)
+    assert row['status'] == 'env_error' and row['error'].startswith('container_start') and not called
+    started = next(c for c in commands if c[:2] == ['docker', 'run'])
+    assert 'img@sha256:1' in started and 'OPD_TASK_PYTHON=/p' in started and '--cpus' in started
+    assert any(c[:3] == ['docker', 'rm', '-f'] for c in commands)  # The container is removed either way.

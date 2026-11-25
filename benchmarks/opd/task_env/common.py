@@ -10,10 +10,10 @@ TASKS = ENV / 'tasks'
 STATUS = ENV / 'status.jsonl'
 
 
-def bundle_mounts(runtime=RUNTIME):
-    """The ADK runtime bundle (bundle.py), read-only, at the paths the harness expects."""
+def bundle_mounts(runtime=RUNTIME, task_env=HERE):
+    """The ADK runtime bundle (bundle.py) and this directory, read-only, at the paths the harness expects."""
     return ['-v', f'{runtime}/adk:/opt/adk:ro', '-v', f'{runtime}/python:/opt/adk-python:ro',
-            '-v', f'{runtime}/wheelhouse:/wheelhouse:ro', '-v', f'{HERE}:/task_env:ro']
+            '-v', f'{runtime}/wheelhouse:/wheelhouse:ro', '-v', f'{task_env}:/task_env:ro']
 
 
 def latest_status(path=STATUS):

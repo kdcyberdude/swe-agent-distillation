@@ -15,6 +15,13 @@ A group is therefore trained a few updates after the adapter that sampled it
     run.py start  --run /alex/gemma_swe_artifacts/opd/NAME --learner-gpu GPU-... --rollout-gpu GPU-...
     run.py resume --run /alex/gemma_swe_artifacts/opd/NAME
 
+External tasks (external.py): `--task-source DIR` (tasks.jsonl + snapshots/ of validated tasks) with
+`--task-status` (task_env/validate.py's status.jsonl) adds the validated tasks to the pool; each runs in its
+own actor built from its published image. `--train-order FILE` (and `--train-order-2 FILE` for epoch 2 on)
+replaces the shuffled passes: groups are taken in file order, and a startup preflight writes skipped.jsonl
+and prints a WARNING for every task that cannot run. A task whose environment fails during collection is
+skipped with a WARNING and replaced by the next task of the order.
+
 Stop with Ctrl-C / SIGTERM: the loop ends after the current update; collected
 groups not yet trained are set aside and drawn again on resume. A second signal
 aborts at once.
@@ -59,7 +66,9 @@ DEFAULTS = dict(
     lr=2e-5, init_adapter=None, checkpoint_every=10, student_kv_gib=8.0,
     pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
     max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
-    actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[])
+    actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[],
+    task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
+    task_cpus=2, task_memory_gib=8, image_floor_gib=250)
 
 
 def now():
@@ -126,12 +135,20 @@ def load_pool(o):
     return pool
 
 
-def manifest(run, o, pool, update):
+def manifest(run, o, pool, update, external=None):
     """Record what defines each task's starting state the first time it is offered."""
     path = run / 'tasks.json'
     known = json.loads(path.read_text()) if path.exists() else {}
     if set(pool) <= set(known):
         return
+    for task in sorted(set(pool) - set(known)) if external else ():
+        if task in external.rows and task in external.status:
+            row, status = external.rows[task], external.status[task]
+            known[task] = dict(
+                repo=row['repo'], base_commit=row['base_commit'], actor_image=status['actor_image'],
+                runtime=status.get('runtime'),
+                problem_statement_sha256=hashlib.sha256(row['problem_statement'].encode()).hexdigest(),
+                snapshot=str(external.source / 'snapshots'), first_offered_update=update)
     for line in (ROOT / 'data/tasks.jsonl').read_text().splitlines():
         row = json.loads(line)
         if row['instance_id'] in pool and row['instance_id'] not in known:
@@ -339,6 +356,9 @@ def main():
     from transformers import AutoTokenizer
     from records import build_episode
     from teacher import Teacher
+    from external import (ExternalTasks, OrderedSampler, patch_saved_states, preflight, read_order,
+                          runtime_skip, warn)
+    from task_env.common import RUNTIME, STATUS, image_id
 
     for name in ('adapters', 'groups', 'checkpoints', 'actor/episodes', 'actor/tmp', 'actor/cache', 'sources'):
         (run / name).mkdir(parents=True, exist_ok=True)
@@ -346,11 +366,19 @@ def main():
         shutil.copyfile(ADK / name, run / 'sources' / name)
     shutil.rmtree(run / 'sources/profiles', ignore_errors=True)
     shutil.copytree(ADK / 'profiles', run / 'sources/profiles')
+    external = None
+    if o['task_source']:
+        shutil.rmtree(run / 'sources/task_env', ignore_errors=True)
+        shutil.copytree(HERE / 'task_env', run / 'sources/task_env', ignore=shutil.ignore_patterns('__pycache__'))
+        external = ExternalTasks(o['task_source'], o['task_status'] or STATUS, o['task_runtime'] or RUNTIME)
+    orders = [read_order(path) for path in (o['train_order'], o['train_order_2']) if path]
     current = identity(o)
     if args.mode == 'resume' and current['files'] != json.loads((run / 'identity.json').read_text())['files']:
         raise SystemExit('Model, tokenizer or template files changed since this run started')
     write(run / 'identity.json', current)
-    launch = dict(started_utc=now(), mode=args.mode, options=o, opd_source_sha256={p.name: sha(p) for p in sorted(HERE.glob('*.py'))},
+    launch = dict(started_utc=now(), mode=args.mode, options=o,
+                  opd_source_sha256={str(p.relative_to(HERE)): sha(p)
+                                     for p in sorted(HERE.glob('*.py')) + sorted(HERE.glob('task_env/*.py'))},
                   harness_source_sha256={name: sha(ADK / name) for name in SOURCES})
 
     tag = str(os.getpid())
@@ -430,7 +458,33 @@ def main():
             trainer = Trainer(command + (o['trainer_arg'] or []), env, trainer_log)
             state = trainer.ready['extra'] or dict(update=0, sampler=None, tokens=0, episodes=0)
             state.setdefault('group', state['update'])  # Groups consumed; ahead of `update` after a skipped step.
-            sampler = Sampler(o['seed'], state['sampler'])
+            base_pool = load_pool(o)
+            if orders:
+                # Every task of the order is checked once at startup; what cannot run is named here, not mid-run.
+                usable, skipped, missing = preflight(
+                    [t for order in orders for t in order], set(base_pool), external.rows if external else {},
+                    external.status if external else {}, external.source if external else '', image_id,
+                    held_out=set(json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['held_out'])
+                    - set(base_pool))
+                for row in skipped:
+                    append(run / 'skipped.jsonl', row)
+                warn(skipped)
+                print(json.dumps(dict(preflight=dict(order=sum(map(len, orders)), usable=len(usable),
+                                                     skipped=len(skipped), images_to_pull=len(missing)))), flush=True)
+                if not usable:
+                    raise SystemExit('No task of the training order can run')
+                saved = state['sampler'] if (state['sampler'] or {}).get('kind') == 'ordered' else None
+                if state['sampler'] and saved is None:
+                    print('WARNING: the saved sampler state is not an ordered one; the order starts at its beginning',
+                          flush=True)
+                sampler = OrderedSampler(orders, saved)
+            else:
+                sampler = Sampler(o['seed'], state['sampler'])
+
+            def training_pool():
+                if orders:
+                    return usable
+                return load_pool(o) + sorted(external.ok() - set(base_pool) if external else [])
             launch.update(trainer=trainer.ready, resumed_update=state['update'])
             append(run / 'launches.jsonl', launch)
 
@@ -525,6 +579,25 @@ def main():
                     raise RuntimeError('ADK preload failed')
                 time.sleep(.2)
 
+            def attempt(task, key, seconds):
+                if external is not None and task in external.rows and task not in base_pool:
+                    return external.episode(run, o, task, key, seconds, config, cpus, NETWORK, o['extra_network'],
+                                            lambda name: episode(run, name, task, key, seconds), running)
+                return episode(run, actor, task, key, seconds)
+
+            def prefetch():
+                """Pull images of the next external tasks of the order before they are drawn."""
+                while not stop['requested']:
+                    with contextlib.suppress(Exception):
+                        for task in sampler.peek(set(training_pool()), 3 * wave_size):
+                            if stop['requested']:
+                                break
+                            if task in external.rows and task not in base_pool:
+                                external.ensure_image(task, o['image_floor_gib'])
+                    time.sleep(30)
+            if external is not None and orders:
+                threading.Thread(target=prefetch, daemon=True).start()
+
             student_tokenizer = AutoTokenizer.from_pretrained(str(STUDENT_DIR))
             teacher_tokenizer = AutoTokenizer.from_pretrained(str(TEACHER_DIR))
             def score_episode(key, group, teacher):
@@ -547,12 +620,33 @@ def main():
                             shutil.copyfileobj(source, target)
                         record.unlink()
 
+            def replace(groups, owner, futures, unfinished, key, pool, seconds):
+                """The task's environment failed: skip it for the rest of the run and draw the next task."""
+                g, row = owner[key], futures[key].result()
+                task = row['instance_id']
+                del g['keys'][task]
+                g['tasks'].remove(task)
+                unfinished.discard(key)
+                new = runtime_skip(run, sampler, pool, g['tasks'], task, row.get('error') or 'env_error')
+                if new is not None:
+                    new_key = f'{new}__g{g["index"]:06d}_{time.time_ns() % 10**6:06d}'
+                    g['tasks'].append(new)
+                    g['keys'][new] = new_key
+                    owner[new_key] = g
+                    futures[new_key] = grader.submit(attempt, new, new_key, seconds)
+                    unfinished.add(new_key)
+                # Saved sampler states of this group and later ones: the task is bad, its replacement served.
+                patch_saved_states([later['sampler'] for later in groups[groups.index(g):]], task,
+                                   sampler.state['bad'][task], new)
+                write(g['directory'] / 'group.json', json.loads((g['directory'] / 'group.json').read_text())
+                      | dict(tasks=g['tasks'], episode_keys=g['keys']))
+
             def collect(first, count, policy):
                 """One wave on the rollout GPU: rollouts for `count` groups from adapter `policy`, then teacher scores."""
                 began, started = time.monotonic(), time.time()
                 url = serve(policy)
-                pool = load_pool(o)
-                manifest(run, o, pool, policy)
+                pool = training_pool()
+                manifest(run, o, pool, policy, external)
                 while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.
                     time.sleep(2)
                 groups, futures = [], {}
@@ -569,10 +663,14 @@ def main():
                         episode_keys=keys, pool_size=len(pool),
                         pool_sha256=hashlib.sha256(json.dumps(sorted(pool)).encode()).hexdigest(),
                         sampler_before=before, started_utc=now()))
-                    futures.update({key: grader.submit(episode, run, actor, task, key, seconds) for task, key in keys.items()})
+                    futures.update({key: grader.submit(attempt, task, key, seconds) for task, key in keys.items()})
                     groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
+                owner = {key: g for g in groups for key in g['keys'].values()}
                 unfinished = set(futures)
                 while unfinished:  # A rollout is ready for scoring when its agent returns; grading continues behind.
+                    for key in sorted(k for k in unfinished if futures[k].done()):
+                        if futures[key].result().get('status') == 'env_error':
+                            replace(groups, owner, futures, unfinished, key, set(pool), seconds)
                     unfinished = {key for key in unfinished if not futures[key].done()
                                   and not (run / 'actor/episodes' / key / 'actor_finished.json').exists()}
                     if stop['requested']:

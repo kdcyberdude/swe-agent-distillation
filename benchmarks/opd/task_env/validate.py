@@ -128,6 +128,7 @@ def main():
                         help='env_recipe values handled here; other tasks are left for their own builder')
     parser.add_argument('--after-batch', help='shell command run after every --batch finished tasks and at the end')
     parser.add_argument('--batch', type=int, default=25)
+    parser.add_argument('--pull-timeout', type=int, default=1500, help='a stalled pull is abandoned (and retried later)')
     parser.add_argument('--limit', type=int)
     parser.add_argument('--only', nargs='*', help='check these tasks again, whatever their status')
     parser.add_argument('--workers', type=int, default=6)
@@ -170,7 +171,7 @@ def main():
             return dict(error='disk_floor: free space on / below %d GiB' % args.floor_gib)
         with gate:
             began = time.monotonic()
-            ok, message = pull(image)
+            ok, message = pull(image, timeout=args.pull_timeout)
             pulls['count'] += 1
             if pulls['count'] % 25 == 0:
                 append(ENV / 'ratelimit.jsonl', dict(utc=now(), when=f'after {pulls["count"]} pulls', **ratelimit()))
