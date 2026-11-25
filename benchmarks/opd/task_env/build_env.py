@@ -117,11 +117,13 @@ def base(name, cpus, timeout=3600):
 
 
 def checkout(repo, commit, target):
-    """The repository at the base commit, fetched shallowly (entry.py removes .git before the actor starts)."""
+    """The repository at the base commit with its history and tags, as OpenSWE's scripts/build_images.py clones it
+    (`git clone` + `git checkout base_commit`): builds that derive the version from git (setuptools-scm,
+    versioneer, `git describe`) need them. entry.py drops history after the base commit before the actor starts."""
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
     git = ['git', '-C', str(target)]
-    for command in (git + ['init', '-q'], git + ['fetch', '-q', '--depth', '1', f'https://github.com/{repo}', commit],
+    for command in (git + ['init', '-q'], git + ['fetch', '-q', '--tags', f'https://github.com/{repo}', commit],
                     git + ['-c', 'advice.detachedHead=false', 'checkout', '-q', 'FETCH_HEAD']):
         done = subprocess.run(command, capture_output=True, text=True, timeout=1800,
                               env=dict(os.environ, GIT_TERMINAL_PROMPT='0', GIT_LFS_SKIP_SMUDGE='1'))
