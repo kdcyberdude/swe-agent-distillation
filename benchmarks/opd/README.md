@@ -254,9 +254,12 @@ python3 benchmarks/opd/task_env/validate.py --order /alex/gemma_swe_artifacts/op
   --retry --after-batch 'python3 -I /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/order.py'
 ```
 
-Published images are pulled; OpenSWE Dockerfiles and tasks without a recipe are built by
-`task_env/build_env.py` (shared `openswe-python-X.Y` bases; recipe-less tasks derive the training actor
-image). Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
+Every task is built by `task_env/build_env.py` on shared `openswe-python-X.Y` bases: OpenSWE Dockerfiles;
+SWE-rebench tasks rebuilt from their dataset `install_config` (`task_env/rebench_recipes.py` writes
+`env/rebuild_recipes.jsonl`; later tasks of a repository build on its first image, so each adds tens of MB
+instead of a ~2 GB published image); recipe-less tasks derive the training actor image. A published image is
+pulled only as a fallback, for a task in the first `--fallback-first` (500) of the order whose rebuild fails or
+that has no install recipe, and is removed once its task is rebuilt. Every validated image is archived on /alex (`env/images/`: zstd layers stored once each by digest,
 plus `<task>.json`, indexed in `index.jsonl`); training and inference load it from there and never pull, so
 they need no network. Up to `--keep-gib` of validated images also stay on `/` as a hot set. Concurrent pulls
 are read from `env/pull_workers` (change it while the validator runs); `env/bandwidth.jsonl` logs MB/s.
