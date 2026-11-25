@@ -271,7 +271,7 @@ back. OpenSWE builds install packages through a PyPI caching proxy on the Docker
 ```sh
 ENV=/alex/gemma_swe_artifacts/opd_tasks_20261125/env
 PROXPI_CACHE_DIR=$ENV/pypi_cache PROXPI_CACHE_SIZE=60000000000 nohup taskset -c 24-47 nice -n 5 \
-  uv run --no-project --with proxpi --with gunicorn gunicorn -b 172.17.0.1:5181 -w 1 --threads 48 \
+  uv run --no-project --with proxpi --with gunicorn gunicorn -b 172.17.0.1:5181 -w 4 --threads 32 \
   --timeout 1800 proxpi.server:app > $ENV/pypi_proxy.log 2>&1 &
 ```
 
