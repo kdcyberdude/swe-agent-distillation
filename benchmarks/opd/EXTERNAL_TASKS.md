@@ -18,13 +18,20 @@ Conflict notes:
    - the `task_env` hashes in `launch`.
 4. `base_pool` is read once at startup. A base-pool task added to the pool file later joins only if the order file lists it.
 
-**Flags:**
+**Start command** (from the repository root; set NAME):
+```sh
+benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_artifacts/opd/NAME \
+  --learner-gpu GPU-1738707b-dfa6-96df-839a-a291d4272011 --rollout-gpu GPU-c919cc4d-df44-8633-7870-f4f1ac6b21e4 \
+  --pool /alex/gemma_swe_artifacts/opd_tasks_20261125/pool_110.json --include-held-out 1 \
+  --task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks \
+  --task-status /alex/gemma_swe_artifacts/opd_tasks_20261125/env/status.jsonl \
+  --train-order /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/train_order.jsonl --grow 1 \
+  --cpu-start 0 --cpu-count 24
 ```
---task-source /alex/gemma_swe_artifacts/opd_tasks_20261125/env/tasks
---task-status /alex/gemma_swe_artifacts/opd_tasks_20261125/env/status.jsonl
---train-order /alex/gemma_swe_artifacts/opd_tasks_20261125/v2/train_order.jsonl --grow 1
-```
-Optional: `--task-cpus 2 --task-memory-gib 8 --image-floor-gib 250`. A run started without `--grow` keeps the fixed order.
+- `pool_110.json` holds the 57 `optimize` and 53 `held_out` tasks of `prompt_split.json`.
+- With these two flags removed (`--pool`, `--include-held-out 1`), only the 57 optimize tasks train and the held-out ones are skipped by name in `skipped.jsonl`.
+- Resume with `run.py resume --run /alex/gemma_swe_artifacts/opd/NAME`; `--grow` and the paths are saved in the run's `config.json`.
+- Optional: `--task-cpus 2 --task-memory-gib 8 --image-floor-gib 250`.
 
 **How tasks get added.**
 - The validator checks each task on its official environment only: published images as published, OpenSWE Dockerfiles built unmodified. A task that fails a check is skipped with its reason.
@@ -53,6 +60,24 @@ Optional: `--task-cpus 2 --task-memory-gib 8 --image-floor-gib 250`. A run start
   ```
   python3 -c "import sys; sys.path.insert(0, '/alex/gemma_swe_artifacts/opd_tasks_20261125/env/task_env_current'); from common import latest_status as l; s = l(); print(sum(r['ok'] for r in s.values()), 'ok of', len(s))"
   ```
+
+**Validator (unattended).**
+- It runs in the background as run 16 and survives the session that started it:
+  - PID 4097079, under nice 19;
+  - source `env/validator_src/9b38bffafd0/src`;
+  - log `env/validate_run16.log`;
+  - progress written every 30 minutes to `env/progress.log`;
+  - per-source skips go to `status.jsonl`.
+- **Stop it:** `kill 4097079`. Its pulls and builds end with it.
+- **Janitor:** PID 3890819 (`kill 3890819`).
+- It exits when the queue is empty. Infrastructure failures retry 3 times with backoff, plus 3 requeue rounds per run. A later restart with `--retry` (command in `README.md`, plus `--after-batch 'python3 -I benchmarks/opd/task_env/grow_order.py'`) retries only those.
+- **OpenSWE:** these rows carry no FAIL_TO_PASS/PASS_TO_PASS lists. The official verifier decides on whole test files: the reference fix must pass them and the empty patch must fail.
+
+**Stub test** (`pipeline_test.py --grow`, CPU only):
+- The order started with 2 pool tasks. `mkdocs_click_29` was appended to the order and status files after group 0.
+- It was served first in group 1, in its own actor from the archive, and graded.
+- Its status then turned not-ok and it was dropped on resume. Group 2 continued the saved round.
+- 3 updates in total.
 
 **Known limits.**
 - Docker Hub allows 100 anonymous pulls per hour. Pulls wait it out while builds continue.

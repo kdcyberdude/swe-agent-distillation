@@ -166,7 +166,9 @@ def grow_main(task='mkdocs_click_29'):
     assert [e['update'] for e in events] == [1, 2, 3], events
     episodes = [json.loads(line) for line in (run / 'episodes.jsonl').read_text().splitlines()]
     external = [e for e in episodes if e['episode_key'].startswith(task + '__')]
-    assert external and all(e.get('calls', 0) > 0 for e in external), external
+    # Graded in its own actor, with model calls recorded.
+    assert external and all(e['status'] == 'complete' and e['worker_exit_code'] == 0 for e in external), external
+    assert all((run / 'actor/episodes' / e['episode_key'] / 'provider_logprobs.jsonl.gz').exists() for e in external)
     print(json.dumps(dict(run=str(run), groups=tasks, updates=len(events), external_episodes=external), indent=1))
     print('PIPELINE_GROW_TEST_PASSED')
 
