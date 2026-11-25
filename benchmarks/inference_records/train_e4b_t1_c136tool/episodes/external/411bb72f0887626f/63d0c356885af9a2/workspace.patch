@@ -1,0 +1,125 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..8cdadc18 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -63,6 +63,7 @@ from pydantic import BaseModel
+ from starlette import routing
+ from starlette._exception_handler import wrap_app_handling_exceptions
+ from starlette._utils import is_async_callable
++from .utils import unwrap_and_check_async
+ from starlette.concurrency import run_in_threadpool
+ from starlette.exceptions import HTTPException
+ from starlette.requests import Request
+@@ -89,7 +90,7 @@ def request_response(
+     and returns an ASGI application.
+     """
+     f: Callable[[Request], Awaitable[Response]] = (
+-        func if is_async_callable(func) else functools.partial(run_in_threadpool, func)  # type:ignore
++        func if unwrap_and_check_async(func) else functools.partial(run_in_threadpool, func)  # type:ignore
+     )
+ 
+     async def app(scope: Scope, receive: Receive, send: Send) -> None:
+@@ -139,7 +140,10 @@ def websocket_session(
+                 scope["fastapi_inner_astack"] = request_stack
+                 async with AsyncExitStack() as function_stack:
+                     scope["fastapi_function_astack"] = function_stack
+-                    await func(session)
++                    if unwrap_and_check_async(func):
++                        await func(session)
++                    else:
++                        await run_in_threadpool(func)(session)
+ 
+         # Same as in Starlette
+         await wrap_app_handling_exceptions(app, session)(scope, receive, send)
+diff --git a/fastapi/utils.py b/fastapi/utils.py
+index b3b89ed2..f6961c3a 100644
+--- a/fastapi/utils.py
++++ b/fastapi/utils.py
+@@ -12,6 +12,8 @@ from typing import (
+     Union,
+     cast,
+ )
++import functools
++import inspect
+ from weakref import WeakKeyDictionary
+ 
+ import fastapi
+@@ -41,21 +43,64 @@ _CLONED_TYPES_CACHE: MutableMapping[Type[BaseModel], Type[BaseModel]] = (
+ )
+ 
+ 
++def unwrap_and_check_async(func: Any) -> bool:
++    """
++    Recursively unwraps decorators and handles functools.partial to check if a
++    callable (or any of its wrappers/partials) is asynchronous.
++
++    Returns True if the callable or any of its wrappers/partials is async, False otherwise.
++    """
++    current_func = func
++    
++    # Keep track of types encountered to prevent infinite recursion in case of circular wrappers
++    # Though unlikely with standard functools usage, it's safer.
++    seen = set()
++
++    while True:
++        if current_func in seen:
++            break
++        seen.add(current_func)
++
++        # 1. Check for partial application
++        if isinstance(current_func, functools.partial):
++            current_func = current_func.func
++            continue
++        
++        # 2. Check for wrappers (e.g., functools.wraps)
++        if hasattr(current_func, "__wrapped__") and current_func.__wrapped__ is not None:
++            current_func = current_func.__wrapped__
++            continue
++        
++        # If we reached the base function, check if it's async
++        # We use inspect.iscoroutinefunction/isgenerator/etc. on the final resolved callable.
++        try:
++            if inspect.isasyncgenerator(current_func):
++                return True
++            if inspect.isgenerator(current_func):
++                # Generators are usually synchronous unless context implies otherwise,
++                # but for safety in FastAPI context, we treat async generators as the target.
++                # For simplicity aligned with common async/await patterns, we focus on async functions.
++                pass 
++            if inspect.iscoroutinefunction(current_func):
++                return True
++        except TypeError:
++            # Not a callable that inspect can handle directly (e.g., a plain callable instance)
++            pass
++
++        # If it's not a standard function/method, it might be a class instance or callable object
++        # We check if calling it results in an awaitable object, though this is expensive.
++        # For now, rely on inspection for functions. If it reaches here, we assume sync unless proven otherwise.
++        # However, if it's a callable instance that behaves like a coroutine, it needs to be awaited.
++        # Since we are unwrapping, we treat reaching a non-function callable as the final check point.
++        if callable(current_func):
++             # If it's still callable but not a recognized async function, we stop unwrapping.
++             break
++
++    # If we exit the loop without finding an explicit async function, we assume it's synchronous.
++    return False
++
++
+ def is_body_allowed_for_status_code(status_code: Union[int, str, None]) -> bool:
+-    if status_code is None:
+-        return True
+-    # Ref: https://github.com/OAI/OpenAPI-Specification/blob/main/versions/3.1.0.md#patterned-fields-1
+-    if status_code in {
+-        "default",
+-        "1XX",
+-        "2XX",
+-        "3XX",
+-        "4XX",
+-        "5XX",
+-    }:
+-        return True
+-    current_status_code = int(status_code)
+-    return not (current_status_code < 200 or current_status_code in {204, 205, 304})
+ 
+ 
+ def get_path_param_names(path: str) -> Set[str]:

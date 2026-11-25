@@ -1,0 +1,489 @@
+"""Deterministic CPU checks of the on-policy distillation loss, masks, alignment and resume."""
+import copy
+import json
+from pathlib import Path
+import sys
+
+import pytest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+torch = pytest.importorskip('torch')
+
+import align
+import records
+from loss import merge_stats, reference_loss, span_terms
+from run import Sampler
+
+MODELS = Path('/alex/gemma_swe_artifacts/models')
+needs_tokenizers = pytest.mark.skipif(not (MODELS / 'Inkling-2-Mini/tokenizer.json').exists(),
+                                      reason='local teacher/student tokenizers not present')
+
+
+# ---------------------------------------------------------------- loss
+
+def test_single_token_spans_are_the_printed_sampled_token_loss():
+    torch.manual_seed(0)
+    student = torch.randn(7, dtype=torch.double).mul(.3).sub(1).requires_grad_(True)
+    behavior = student.detach() + torch.randn(7, dtype=torch.double) * .05
+    teacher = torch.randn(7, dtype=torch.double).sub(1)
+    span, weight = torch.arange(7), torch.ones(7)
+    coefficient, stats = span_terms(student, behavior, span, teacher, weight, (0.8, 1.2))
+    (coefficient.double() * student).sum().backward()
+    ours = student.grad.clone()
+    student.grad = None
+    printed = reference_loss(student, behavior, span, teacher, weight)
+    printed.backward()
+    assert torch.allclose(ours, student.grad, atol=1e-6)
+    # loss_i = -ratio_i * A_i with A detached and the ratio differentiable.
+    ratio, advantage = (student - behavior).exp().detach(), teacher - student.detach()
+    assert torch.allclose(student.grad, -(ratio * advantage), atol=1e-12)
+    assert stats['loss_sum'] == pytest.approx(printed.item()) and stats['tokens'] == 7
+
+
+def test_expected_gradient_is_the_reverse_kl_gradient():
+    """Summed over every possible sample, the sampled-token gradient is exactly grad KL(p || q)."""
+    logits = torch.tensor([0.2, -1.0, 0.7, 0.1], dtype=torch.double, requires_grad=True)
+    teacher = torch.tensor([1.5, 0.0, -2.0, 0.3], dtype=torch.double).log_softmax(0)
+    logp = logits.log_softmax(0)
+    kl = (logp.exp() * (logp - teacher)).sum()
+    exact, = torch.autograd.grad(kl, logits)
+    expected = torch.zeros(4, dtype=torch.double)
+    for y in range(4):
+        sample = logits.log_softmax(0)[y:y + 1]
+        coefficient, _ = span_terms(sample, sample.detach(), torch.zeros(1, dtype=torch.long),
+                                    teacher[y:y + 1], torch.ones(1), None)
+        gradient, = torch.autograd.grad((coefficient.double() * sample).sum(), logits)
+        expected += logp[y].exp().detach() * gradient
+    assert torch.allclose(expected, exact, atol=1e-6)
+    assert exact[2] > 0 and exact[0] < 0  # Descent lowers the token the teacher dislikes, raises its favourite.
+
+
+def test_expected_span_gradient_is_the_span_reverse_kl_gradient():
+    """A two-token student span against one teacher event: exact over all 9 outcomes."""
+    first = torch.tensor([0.3, -0.2, 0.5], dtype=torch.double, requires_grad=True)
+    second = torch.tensor([[0.1, 0.4, -0.3], [0.0, -1.0, 0.6], [0.9, 0.2, -0.5]], dtype=torch.double, requires_grad=True)
+    teacher = torch.randn(9, dtype=torch.double, generator=torch.Generator().manual_seed(3)).log_softmax(0).view(3, 3)
+    joint = first.log_softmax(0)[:, None] + second.log_softmax(1)
+    kl = (joint.exp() * (joint - teacher)).sum()
+    exact = torch.autograd.grad(kl, (first, second))
+    expected = [torch.zeros_like(first), torch.zeros_like(second)]
+    for a in range(3):
+        for b in range(3):
+            tokens = torch.stack([first.log_softmax(0)[a], second.log_softmax(1)[a, b]])
+            coefficient, stats = span_terms(tokens, tokens.detach(), torch.zeros(2, dtype=torch.long),
+                                            teacher[a, b].view(1), torch.ones(1), None)
+            gradients = torch.autograd.grad((coefficient.double() * tokens).sum(), (first, second))
+            for total, gradient in zip(expected, gradients):
+                total += joint[a, b].exp().detach() * gradient
+            assert stats['multi_token_spans'] == 1 and stats['tokens'] == 2
+    assert all(torch.allclose(e, x, atol=1e-6) for e, x in zip(expected, exact))
+
+
+def test_ratio_clip_bounds_the_weight_and_teacher_is_detached():
+    student = torch.tensor([-1.0, -1.0], dtype=torch.double, requires_grad=True)
+    behavior = torch.tensor([-2.0, -1.0], dtype=torch.double)  # ratio e^1 and 1
+    teacher = torch.tensor([-0.5, -0.5], dtype=torch.double, requires_grad=True)
+    coefficient, stats = span_terms(student, behavior, torch.arange(2), teacher, torch.ones(2), (0.8, 1.2))
+    assert coefficient.tolist() == pytest.approx([-1.2 * 0.5, -0.5])
+    assert stats['ratio_clipped'] == 1 and stats['ratio_max'] == pytest.approx(2.718281828)
+    reference_loss(student, behavior, torch.arange(2), teacher, torch.ones(2)).backward()
+    assert teacher.grad is None or not teacher.grad.abs().sum()
+    masked, stats = span_terms(student, behavior, torch.arange(2), teacher, torch.tensor([0., 1.]), (0.8, 1.2))
+    assert masked[0] == 0 and stats['tokens'] == 1 and stats['masked_tokens'] == 1
+
+
+# ---------------------------------------------------------------- learner
+
+def tiny_learner(adapter_seed=0, lr=1e-2):
+    peft = pytest.importorskip('peft')
+    from transformers import Gemma4Config, Gemma4ForConditionalGeneration, Gemma4TextConfig
+    from trainer import RECIPE, Learner
+    torch.manual_seed(0)
+    text = Gemma4TextConfig(
+        vocab_size=48, hidden_size=16, intermediate_size=32, num_hidden_layers=4, num_attention_heads=2,
+        num_key_value_heads=1, head_dim=8, global_head_dim=8, vocab_size_per_layer_input=48,
+        hidden_size_per_layer_input=4, layer_types=['sliding_attention', 'full_attention'] * 2, sliding_window=8,
+        num_kv_shared_layers=2, max_position_embeddings=64, final_logit_softcapping=3.0)
+    config = Gemma4Config(text_config=text, vision_config=None, audio_config=None)
+    config._attn_implementation = 'eager'
+    model = peft.get_peft_model(Gemma4ForConditionalGeneration(config), peft.LoraConfig(
+        r=4, lora_alpha=4, lora_dropout=0., target_modules=r'.*\.(q_proj|v_proj|gate_proj)'))
+    torch.manual_seed(adapter_seed)
+    for name, parameter in model.named_parameters():  # Nonzero B so both factors receive gradient.
+        if 'lora_B' in name:
+            torch.nn.init.normal_(parameter, std=.05)
+    return Learner(model, dict(RECIPE, lr=lr), 'cpu', head_chunk=3)
+
+
+def sequence(ids, regions, seed=1):
+    generator = torch.Generator().manual_seed(seed)
+    turns = []
+    for start, stop in regions:
+        count = stop - start
+        spans = [0, 0] + list(range(1, count - 1)) if count > 2 else list(range(count))  # First span has two tokens.
+        turns.append(dict(start=start, stop=stop, token_span=spans,
+                          behavior_logp=(-torch.rand(count, generator=generator) - 2.8).tolist(),
+                          teacher_span_logp=(-torch.rand(max(spans) + 1, generator=generator) * 4).tolist(),
+                          span_weight=[1.] * (max(spans) + 1)))
+    return dict(input_ids=ids, turns=turns)
+
+
+def alone(item):
+    from trainer import pack
+    return pack([item], 0)[0]
+
+
+def reference_gradient(learner, sequences):
+    """Autograd of sum(printed span loss) / supervised tokens through the plain model logits."""
+    learner.model.train()
+    learner.model.zero_grad()
+    total, tokens = 0., 0
+    for item in sequences:
+        ids = torch.tensor([item['input_ids']])
+        logp = learner.model(input_ids=ids, use_cache=False).logits[0].double().log_softmax(-1)
+        for turn in item['turns']:
+            rows = torch.arange(turn['start'] - 1, turn['stop'] - 1)
+            chosen = logp[rows, ids[0, rows + 1]]
+            total = total + reference_loss(chosen, torch.tensor(turn['behavior_logp']).double(),
+                                           torch.tensor(turn['token_span']),
+                                           torch.tensor(turn['teacher_span_logp']).double(),
+                                           torch.tensor(turn['span_weight']))
+            tokens += len(rows)
+    (total / tokens).backward()
+    gradients = [p.grad.clone() for p in learner.parameters]
+    learner.model.zero_grad()
+    return gradients, (total / tokens).item()
+
+
+def test_accumulation_over_uneven_sequences_matches_the_group_objective():
+    learner = tiny_learner()
+    learner.recipe['ratio_clip'] = None
+    torch.manual_seed(5)
+    a = sequence(torch.randint(2, 48, (30,)).tolist(), [(4, 9), (15, 30)])
+    b = sequence(torch.randint(2, 48, (11,)).tolist(), [(7, 11)], seed=2)
+    expected, loss = reference_gradient(learner, [a, b])
+    learner.reset()
+    learner.accumulate([alone(a)])
+    learner.accumulate([alone(b)])
+    tokens = learner.group['tokens']
+    assert tokens == 5 + 15 + 4
+    assert learner.group['loss_sum'] / tokens == pytest.approx(loss, rel=1e-4)
+    for parameter, reference in zip(learner.parameters, expected):
+        assert torch.allclose(parameter.grad / tokens, reference.float(), atol=2e-5, rtol=2e-3)
+    assert all(p.grad is None for p in learner.frozen)
+
+
+def test_prefix_tree_gives_the_gradient_of_the_separate_sequences():
+    from trainer import pack, tree_gate
+    learner = tiny_learner()
+    learner.recipe['ratio_clip'] = None
+    torch.manual_seed(8)
+    trunk = torch.randint(2, 48, (14,)).tolist()  # Longer than the sliding window of 8.
+    tail = lambda n: torch.randint(2, 48, (n,)).tolist()
+    a = sequence(trunk + tail(6), [(14, 20)])
+    b = sequence(trunk + tail(12), [(16, 20), (22, 26)], seed=2)       # Same context, other continuation.
+    c = sequence(a['input_ids'] + tail(5), [(20, 25)], seed=3)          # Extends a: a's turn is context here.
+    d = sequence(trunk[:6] + tail(9), [(6, 15)], seed=4)                # Branches inside the trunk.
+    e = sequence(a['input_ids'], [(14, 20)], seed=5)                    # The same tokens sampled twice.
+    items = [a, b, c, d, e]
+    expected, loss = reference_gradient(learner, items)
+    trees = pack(items, 1000)
+    assert len(trees) == 1 and len(trees[0]['tokens']) == 14 + 6 + 12 + 5 + 9 < sum(len(i['input_ids']) for i in items)
+    learner.reset()
+    learner.accumulate([trees[0]])
+    tokens = learner.group['tokens']
+    assert tokens == 6 + 8 + 5 + 9 + 6 and learner.group['sequence_tokens'] == sum(len(i['input_ids']) for i in items)
+    assert learner.group['loss_sum'] / tokens == pytest.approx(loss, rel=1e-4)
+    for parameter, reference in zip(learner.parameters, expected):
+        assert torch.allclose(parameter.grad / tokens, reference.float(), atol=2e-5, rtol=2e-3)
+    # A token limit splits the group into several trees without changing the result.
+    learner.reset()
+    several = pack(items, 30)
+    assert len(several) > 1 and sum(len(tree['members']) for tree in several) == 5
+    for tree in several:
+        learner.accumulate([tree])
+    for parameter, reference in zip(learner.parameters, expected):
+        assert torch.allclose(parameter.grad / tokens, reference.float(), atol=2e-5, rtol=2e-3)
+    assert tree_gate(learner)['tree_max_abs_logp_difference'] < 1e-4
+    # The probe estimate is the group loss when nothing is clipped: minus mean(ratio * advantage).
+    total = {}
+    for tree in several:
+        merge_stats(total, learner.probe(tree))
+    assert total['kl_sum'] / total['tokens'] == pytest.approx(loss, rel=1e-4)
+
+
+def test_padded_batches_give_the_gradient_of_the_separate_sequences():
+    from trainer import batches, pack
+    learner = tiny_learner()
+    learner.recipe['ratio_clip'] = None
+    torch.manual_seed(9)
+    items = [sequence(torch.randint(2, 48, (n,)).tolist(), regions, seed=n)
+             for n, regions in ((30, [(4, 9), (15, 30)]), (11, [(7, 11)]), (26, [(20, 26)]), (12, [(2, 12)]))]
+    expected, loss = reference_gradient(learner, items)
+    groups = batches([tree for item in items for tree in pack([item], 0)], 60)
+    assert [[len(tree['tokens']) for tree in group] for group in groups] == [[30, 26], [12, 11]]
+    learner.reset()
+    for group in groups:
+        learner.accumulate(group)
+    tokens = learner.group['tokens']
+    assert tokens == 5 + 15 + 4 + 6 + 10 and learner.group['context_tokens'] == 30 + 26 + 12 + 11
+    assert learner.group['loss_sum'] / tokens == pytest.approx(loss, rel=1e-4)
+    for parameter, reference in zip(learner.parameters, expected):
+        assert torch.allclose(parameter.grad / tokens, reference.float(), atol=2e-5, rtol=2e-3)
+
+
+def test_only_generated_regions_are_supervised_and_later_tokens_cannot_leak():
+    learner = tiny_learner()
+    torch.manual_seed(6)
+    ids = torch.randint(2, 48, (24,)).tolist()
+    item = sequence(ids, [(5, 9), (14, 18)])
+    learner.accumulate([alone(item)])
+    first = [p.grad.clone() for p in learner.parameters]
+    assert learner.group['scored_tokens'] == 8  # Context, tool output and the tail are not counted.
+    learner.reset()
+    changed = copy.deepcopy(item)
+    changed['input_ids'][18:] = [3] * 6  # Tokens after the last generated turn.
+    learner.accumulate([alone(changed)])
+    assert all(torch.equal(a, p.grad) for a, p in zip(first, learner.parameters))
+    learner.reset()
+    changed = copy.deepcopy(item)
+    changed['input_ids'][10] = (ids[10] + 1) % 46 + 2  # Tool output between the turns conditions the second turn.
+    learner.accumulate([alone(changed)])
+    assert any(not torch.equal(a, p.grad) for a, p in zip(first, learner.parameters))
+
+
+def test_step_updates_only_lora_with_constant_rate_and_resume_is_exact(tmp_path):
+    torch.manual_seed(7)
+    groups = [[sequence(torch.randint(2, 48, (20,)).tolist(), [(3, 8), (12, 20)], seed=s)] for s in range(4)]
+    def train(learner, items):
+        results = []
+        for group in items:
+            for item in group:
+                learner.accumulate([alone(item)])
+            results.append(learner.step())
+        return results
+    straight = tiny_learner()
+    base = [p.detach().clone() for p in straight.frozen]
+    results = train(straight, groups)
+    assert all(torch.equal(a, b) for a, b in zip(base, straight.frozen))
+    assert all(r['lr'] == 1e-2 and r['grad_norm'] > 0 and r['adapter_step_norm'] > 0 for r in results)
+    assert straight.optimizer.defaults['betas'] == (0.9, 0.999) and straight.optimizer.defaults['weight_decay'] == 0
+    first = tiny_learner()
+    train(first, groups[:2])
+    first.checkpoint(tmp_path / 'c', dict(update=2, sampler=dict(epoch=1)))
+    second = tiny_learner(adapter_seed=99)  # Different initial adapter: everything must come from the checkpoint.
+    assert second.restore(tmp_path / 'c') == dict(update=2, sampler=dict(epoch=1))
+    assert second.updates == 2
+    train(second, groups[2:])
+    for a, b in zip(straight.parameters, second.parameters):
+        assert torch.equal(a, b)
+    (tmp_path / 'c/state.pt').write_bytes(b'damaged')
+    with pytest.raises(ValueError):
+        tiny_learner().restore(tmp_path / 'c')
+
+
+def test_head_path_matches_model_logits_and_empty_group_does_not_step():
+    from trainer import head_gate
+    learner = tiny_learner()
+    assert head_gate(learner, list(range(2, 40)))['max_abs_logp_difference'] < 1e-5
+    assert learner.step() == dict(skipped='no supervised tokens') and learner.updates == 0
+
+
+# ---------------------------------------------------------------- sampler and chains
+
+def test_sampler_is_balanced_resumable_and_admits_new_tasks():
+    pool = [f't{i}' for i in range(10)]
+    sampler, seen = Sampler(1), []
+    for _ in range(5):
+        group = sampler.next(pool, 4)
+        assert len(set(group)) == 4
+        seen += group
+    assert all(seen.count(t) == 2 for t in pool)  # 20 draws: every task exactly twice.
+    resumed = Sampler(1, json.loads(json.dumps(sampler.state)))
+    assert resumed.next(pool, 4) == sampler.next(pool, 4)
+    grown = Sampler(1, json.loads(json.dumps(sampler.state)))
+    more = pool + ['new1', 'new2']
+    drawn = [t for _ in range(3) for t in grown.next(more, 4)]
+    assert 'new1' in drawn and 'new2' in drawn  # Added tasks join the pass already under way.
+
+
+def call(index, prompt, output, problem=None):
+    return dict(index=index, prompt_ids=prompt, output_ids=output, problem=problem)
+
+
+def test_chain_shares_exact_prefixes_and_splits_at_compaction():
+    a = call(0, [1, 2, 3], [4, 5])
+    b = call(1, [1, 2, 3, 4, 5, 6, 7], [8])              # extends a: history + tool result
+    summary = call(2, [9, 9], [10, 11])                   # compaction request: unrelated prompt
+    c = call(3, [1, 2, 20, 21], [22])                     # after compaction: history was replaced
+    d = call(4, [1, 2, 20, 21, 22, 23], [24], problem='filtered_sampling')
+    sequences = records.chain([a, b, summary, c, d])
+    assert [s[0] for s in sequences] == [[1, 2, 3, 4, 5, 6, 7, 8], [9, 9, 10, 11], [1, 2, 20, 21, 22, 23, 24]]
+    assert [(x['index'], start) for x, start in sequences[0][1]] == [(0, 3), (1, 7)]
+    # Turn a's tokens reappear as history in b's prompt but stay one supervised region (3..5).
+    assert [(x['index'], start) for x, start in sequences[2][1]] == [(3, 4), (4, 6)]
+
+
+# ---------------------------------------------------------------- alignment with the real tokenizers
+
+@pytest.fixture(scope='module')
+def tokenizers():
+    from transformers import AutoTokenizer
+    from teacher import Teacher
+    student = AutoTokenizer.from_pretrained(str(MODELS / 'gemma-4-e4b-it-qat-w4a16-ct'))
+    return student, Teacher('http://unused', AutoTokenizer.from_pretrained(str(MODELS / 'Inkling-2-Mini')))
+
+
+def aligned(tokenizers, text, message, in_thought=False, natural_stop=True):
+    student, teacher = tokenizers
+    ids = student(text, add_special_tokens=False)['input_ids']
+    context = [{'role': 'user', 'content': 'task'}]
+    prefix = teacher.render(context, None)
+    full = teacher.render(context + [align.teacher_message(align.canonical_message(message))], None)
+    result = align.align_turn(student, teacher.tokenizer, ids, student('\n', add_special_tokens=False)['input_ids'],
+                              message, in_thought=in_thought, natural_stop=natural_stop,
+                              rendered_teacher=full[len(prefix):])
+    pairs = [(student.decode(ids[a:b]), teacher.tokenizer.decode(result['teacher_ids'][c:d]))
+             for a, b, c, d in result['spans']]
+    assert ''.join(s for s, _ in pairs) == text and ''.join(t for _, t in pairs) == result['teacher_text']
+    assert [x for a, b, _, _ in result['spans'] for x in range(a, b)] == list(range(len(ids)))
+    return pairs, result
+
+
+def tool(name, **arguments):
+    return dict(role='assistant', content='', tool_calls=[dict(function=dict(name=name, arguments=json.dumps(arguments)))])
+
+
+@needs_tokenizers
+def test_code_edit_aligns_text_through_json_escapes(tokenizers):
+    new = '    def f(self):\n\t\treturn "naïve ✓ 日本" + \'\\n\'\n'
+    text = ('<|tool_call>call:edit_file{filepath:<|"|>src/pkg/a_b.py<|"|>,new_string:<|"|>' + new +
+            '<|"|>,old_string:<|"|>pass<|"|>}<tool_call|><|tool_response>')
+    pairs, result = aligned(tokenizers, text, tool('edit_file', filepath='src/pkg/a_b.py', new_string=new, old_string='pass'))
+    assert pairs[0] == ('<|tool_call>call:', '<|message_model|>')
+    assert pairs[-1] == ('<|tool_response>', '<|content_model_end_sampling|>')
+    assert ('\n', '\\n') in pairs and any(s == '▁"'.replace('▁', ' ') and t == ' \\"' for s, t in pairs)
+    # Every text span is the same characters once the teacher's JSON escaping is undone.
+    start = next(i for i, (s, _) in enumerate(pairs) if s.endswith(':<|"|>') and pairs[i - 1][0] == 'string') + 1
+    stop = next(i for i in range(start, len(pairs)) if '<|"|>' in pairs[i][0])
+    assert all(json.loads('"' + t + '"') == s for s, t in pairs[start:stop])
+    assert max(b - a for a, b, _, _ in result['spans']) <= 4
+
+
+@needs_tokenizers
+def test_reply_text_thinking_and_summary_turns(tokenizers):
+    pairs, _ = aligned(tokenizers, 'The fix is in `rich/text.py`.\n<turn|>',
+                       dict(role='assistant', content='The fix is in `rich/text.py`.'))
+    assert pairs[0][1].startswith('<|message_model|><|content_text|>') and pairs[0][0] == 'The'
+    assert pairs[-1][0].endswith('<turn|>') and pairs[-1][1].endswith('<|content_model_end_sampling|>')
+    message = dict(tool('run_command', command='ls'), reasoning_content='Look around first.')
+    text = '<|channel>thought\nLook around first.\n<channel|><|tool_call>call:run_command{command:<|"|>ls<|"|>}<tool_call|><|tool_response>'
+    pairs, _ = aligned(tokenizers, text, message)
+    assert pairs[0][1].startswith('<|message_model|><|content_thinking|>')
+    assert any('<channel|>' in s and '<|end_message|>' in t for s, t in pairs)
+    # The prompt already opened the thought channel (continuation after a tool result).
+    aligned(tokenizers, text[len('<|channel>thought\n'):], message, in_thought=True)
+    # Thinking off: prose closed by a bare channel-close token, which the server reports as reasoning.
+    pairs, _ = aligned(tokenizers, text[len('<|channel>thought\n'):], message)
+    assert pairs[0][1].startswith('<|message_model|><|content_thinking|>')
+    aligned(tokenizers, 'Done.\n<channel|><|tool_call>call:submit_patch{}<tool_call|><eos>',
+            dict(tool('submit_patch'), reasoning_content='Done.'))
+
+
+@needs_tokenizers
+def test_two_calls_numbers_and_empty_arguments(tokenizers):
+    message = dict(role='assistant', content='', tool_calls=[
+        dict(function=dict(name='read_file', arguments=json.dumps(dict(end_line=40, filepath='a.py', start_line=1)))),
+        dict(function=dict(name='submit_patch', arguments='{}'))])
+    text = ('<|tool_call>call:read_file{end_line:40,filepath:<|"|>a.py<|"|>,start_line:1}<tool_call|>'
+            '<|tool_call>call:submit_patch{}<tool_call|><|tool_response>')
+    pairs, _ = aligned(tokenizers, text, message)
+    assert ('40', '40') in pairs or any(s.startswith('40') for s, _ in pairs)
+    assert sum('<|end_message|>' in t for _, t in pairs) == 2
+
+
+@needs_tokenizers
+@pytest.mark.parametrize('text,message,reason', [
+    ('<|tool_call>call:edit_file{old_string:<|"|>a<|"|>,filepath:<|"|>b<|"|>}<tool_call|><|tool_response>',
+     tool('edit_file', old_string='a', filepath='b'), 'unsorted_tool_args'),
+    ('<|tool_call>call:run_command{command:<|"|>ls<|"|>}<tool_call|>and then<turn|>',
+     tool('run_command', command='ls'), 'text_after_tool_call'),
+    ('<|tool_call>call:run_command{command:<|"|>ls<|"|>}<tool_call|><|tool_response>',
+     tool('run_command', command='ls -la'), 'parse_mismatch'),
+    ('<|tool_call>call:run_command{command:<|"|>ls', dict(role='assistant', content=''), 'tool_call_syntax'),
+])
+def test_turns_that_cannot_be_compared_are_named(tokenizers, text, message, reason):
+    with pytest.raises(align.Unaligned) as error:
+        aligned(tokenizers, text, message)
+    assert error.value.args[0] == reason
+
+
+@needs_tokenizers
+def test_truncated_turn_is_excluded_and_missing_stop_token_leaves_teacher_stop_unscored(tokenizers):
+    with pytest.raises(align.Unaligned) as error:
+        aligned(tokenizers, 'half a sentence', dict(role='assistant', content='half a sentence'), natural_stop=False)
+    assert error.value.args[0] == 'truncated_turn'
+    pairs, result = aligned(tokenizers, 'Done.', dict(role='assistant', content='Done.'))
+    assert not result['end_scored'] and '<|content_model_end_sampling|>' not in result['teacher_text']
+
+
+# ---------------------------------------------------------------- episode records
+
+class FakeTeacher:
+    """Deterministic stand-in: log-probability -(token id mod 7) / 10 for every forced token."""
+    context_length = 100000
+    def __init__(self, real):
+        self.tokenizer, self.render, self.requests = real.tokenizer, real.render, []
+    def score(self, prefix_ids, forced_ids):
+        self.requests.append((len(prefix_ids), list(forced_ids)))
+        return [-(token % 7) / 10 for token in forced_ids]
+
+
+def recorded(student, messages, message, text, tools=None, **parameters):
+    template = dict(tokenize=False, add_generation_prompt=True)
+    from teacher import normalized
+    prompt = student(student.apply_chat_template(normalized(messages), tools=tools, **template), add_special_tokens=False)['input_ids']
+    output = student(text, add_special_tokens=False)['input_ids']
+    sampling = dict(temperature=1.0, top_p=1.0, extra_body=dict(top_k=-1)) | parameters
+    return dict(call_id=1, request=dict(messages=messages, tools=tools, parameters=sampling), response=dict(
+        prompt_token_ids=prompt, usage=dict(prompt_tokens=len(prompt)), choices=[dict(
+            finish_reason='tool_calls' if message.get('tool_calls') else 'stop', message=message, token_ids=output,
+            logprobs=dict(content=[dict(token='t', logprob=-0.25) for _ in output]))]))
+
+
+@needs_tokenizers
+def test_episode_records_become_scored_sequences_with_causal_teacher_context(tokenizers, tmp_path):
+    student, teacher = tokenizers
+    fake = FakeTeacher(teacher)
+    first = tool('run_command', command='cat a.py')
+    first['tool_calls'][0].update(id='c1', type='function')
+    history = [{'role': 'system', 'content': 'You fix bugs.'}, {'role': 'user', 'content': 'Fix a.py'}]
+    later = history + [first, {'role': 'tool', 'tool_call_id': 'c1', 'content': '{"stdout": "x = 1 SECRET_TOOL_OUTPUT"}'}]
+    call_text = '<|tool_call>call:run_command{command:<|"|>cat a.py<|"|>}<tool_call|><|tool_response>'
+    rows = [recorded(student, history, first, call_text),
+            recorded(student, later, dict(role='assistant', content='It sets x.'), 'It sets x.<turn|>'),
+            recorded(student, history, first, call_text, temperature=0.2)]
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+    built = records.build_episode(tmp_path, student, fake)
+    stats = built['stats']
+    assert stats['aligned_calls'] == 2 and stats['excluded'] == {'filtered_sampling': 1}
+    # The second prompt extends the first prompt plus its output: one sequence, two supervised regions.
+    assert stats['sequences'] == 1
+    item = built['sequences'][0]
+    assert item['input_ids'] == rows[1]['response']['prompt_token_ids'] + rows[1]['response']['choices'][0]['token_ids']
+    one, two = item['turns']
+    assert one['stop'] <= two['start'] and two['stop'] == len(item['input_ids'])
+    tool_output = student.decode(item['input_ids'][one['stop']:two['start']])
+    assert 'SECRET_TOOL_OUTPUT' in tool_output  # Tool output is context between the regions, never a target.
+    assert stats['supervised_tokens'] == (one['stop'] - one['start']) + (two['stop'] - two['start'])
+    for turn in (one, two):
+        assert len(turn['token_span']) == len(turn['behavior_logp']) == turn['stop'] - turn['start']
+        assert turn['token_span'] == sorted(turn['token_span']) and turn['token_span'][-1] + 1 == len(turn['teacher_span_logp'])
+    # The teacher scored the first action without the tool result, the second with it.
+    decode = teacher.tokenizer.decode
+    first_prefix, second_prefix = (teacher.render(m, None) for m in (history, later))
+    assert 'SECRET_TOOL_OUTPUT' not in first_prefix and 'SECRET_TOOL_OUTPUT' in second_prefix
+    assert fake.requests[0][0] == len(teacher.tokenizer(first_prefix, add_special_tokens=False)['input_ids'])
+    assert 'cat a.py' in decode(fake.requests[0][1]) and 'It sets x.' in decode(fake.requests[1][1])
+    # Span scores are sums of the teacher's token log-probabilities.
+    assert sum(one['teacher_span_logp']) == pytest.approx(sum(-(t % 7) / 10 for t in fake.requests[0][1]))

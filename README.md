@@ -22,6 +22,7 @@ For future model selection, benchmark whether smaller variants improve task succ
 | Run and grade local agent tasks | [Benchmark setup and commands](benchmarks/README.md) |
 | Prepare external SFT data | [Data admission and rebuilding](benchmarks/sft_data/README.md) |
 | Train/profile small and large Gemma | [Training performance tools](benchmarks/training_perf/README.md) |
+| Distill Inkling-2-Mini into E4B from the student's own rollouts | [On-policy distillation](benchmarks/opd/README.md) |
 | Inspect canonical task numbers and task metadata | `benchmarks/task_ids.json`, `benchmarks/task_atlas/build.py` |
 | Measure workstation hardware | [GPU setup tools](benchmarks/gpu_setup/README.md) |
 | Work on the retained QAT training runtime | [GRPO lab contract](grpo_workstation_lab/AGENTS.md) |

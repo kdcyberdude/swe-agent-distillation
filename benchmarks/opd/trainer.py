@@ -1,0 +1,534 @@
+"""Student LoRA learner for on-policy distillation.
+
+Runs as one long-lived process on the student GPU and takes JSON commands on
+stdin (accumulate, step, probe, adapter, checkpoint, release, exit); replies are stdout lines
+starting with `@@OPD `. Gradients of one collection group are accumulated over
+memory-sized sequences as an unnormalized sum and divided by the group's
+supervised-token count at the update, so uneven microbatches are weighted right.
+"""
+import argparse
+import hashlib
+import json
+import math
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from loss import merge_stats, span_terms
+
+BASE = Path('/alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct')
+# Attention and MLP projections of every text decoder layer; no embeddings, head, vision or audio.
+TARGETS = r'model\.language_model\.layers\.\d+\.(self_attn\.(q_proj|k_proj|v_proj|o_proj)|mlp\.(gate_proj|up_proj|down_proj))'
+RECIPE = dict(rank=32, alpha=32, dropout=0., targets=TARGETS, lr=2e-5, schedule='constant', warmup=0,
+              optimizer='torch.optim.AdamW', betas=[0.9, 0.999], eps=1e-8, weight_decay=0., clip_norm=1.,
+              ratio_clip=[0.8, 1.2], seed=3407)
+
+
+def pack(sequences, limit):
+    """Lay sequences out as prefix trees of at most `limit` tokens each (one longer sequence stays whole).
+
+    The calls of one rollout repeat most of their context. In a tree every distinct prefix is one run of
+    tokens, computed once; a later sequence only adds the tokens after its longest shared prefix. Returns
+    [dict(tokens, depth, segments=[(start, stop, parent)], members=[(sequence, index)])], where depth is a
+    token's position in its own sequence and index maps a sequence's positions to tree tokens.
+    """
+    packs, current = [], None
+    for sequence in sequences:
+        ids = sequence['input_ids']
+        while True:
+            if current is None:
+                current = dict(tokens=[], depth=[], segments=[], members=[], children={})
+            node, index = -1, []
+            for token in ids:
+                child = current['children'].get((node, token))
+                if child is None:
+                    break
+                index.append(child)
+                node = child
+            if not current['tokens'] or len(current['tokens']) + len(ids) - len(index) <= limit:
+                break
+            packs.append(current)
+            current = None
+        start = len(current['tokens'])
+        if len(index) < len(ids):
+            current['segments'].append((start, start + len(ids) - len(index), node))
+        for position in range(len(index), len(ids)):
+            here = len(current['tokens'])
+            current['children'][(node, ids[position])] = here
+            current['tokens'].append(ids[position])
+            current['depth'].append(position)
+            index.append(here)
+            node = here
+        current['members'].append((sequence, index))
+    if current is not None:
+        packs.append(current)
+    for item in packs:
+        del item['children']
+    return packs
+
+
+def batches(items, budget):
+    """Group plain sequences for one forward pass: longest length times count is at most `budget` tokens.
+
+    Shorter sequences are padded on the right, which changes nothing for the tokens before the padding.
+    """
+    plain = sorted((item for item in items if len(item['segments']) == 1), key=lambda item: -len(item['tokens']))
+    groups, current = [[item] for item in items if len(item['segments']) != 1], []
+    for item in plain:
+        if current and len(current[0]['tokens']) * (len(current) + 1) > budget:
+            groups.append(current)
+            current = []
+        current.append(item)
+    return groups + ([current] if current else [])
+
+
+def sha(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+class Learner:
+    def __init__(self, model, recipe, device, head_chunk=512):
+        import torch
+        self.torch, self.model, self.recipe, self.device, self.head_chunk = torch, model, recipe, device, head_chunk
+        named = list(model.named_parameters())
+        if any(p.requires_grad != ('.lora_' in name) for name, p in named):
+            raise ValueError('only LoRA parameters may be trainable')
+        self.parameters = [p for _, p in named if p.requires_grad]
+        self.frozen = [p for _, p in named if not p.requires_grad]
+        self.head = model.get_output_embeddings()
+        if any(p.requires_grad for p in self.head.parameters()):
+            raise ValueError('the output head must stay frozen')
+        config = model.config
+        self.softcap = getattr(config.get_text_config() if hasattr(config, 'get_text_config') else config,
+                               'final_logit_softcapping', None)
+        self.optimizer = torch.optim.AdamW(self.parameters, lr=recipe['lr'], betas=tuple(recipe['betas']),
+                                           eps=recipe['eps'], weight_decay=recipe['weight_decay'])
+        text = config.get_text_config() if hasattr(config, 'get_text_config') else config
+        self.sliding_window = text.sliding_window
+        self.dtype = self.head.weight.dtype
+        # The attention implementation decides the mask format: boolean (True = attend) or additive.
+        from transformers.masking_utils import create_sliding_window_causal_mask
+        # Longer than the window: for a shorter input the model needs no sliding mask and returns none.
+        sample = create_sliding_window_causal_mask(config=text, inputs_embeds=torch.zeros(1, self.sliding_window + 2, 1, dtype=self.dtype),
+                                                   attention_mask=None, past_key_values=None)
+        self.additive_masks = sample.dtype != torch.bool
+        self.updates = 0
+        self.reset()
+
+    def reset(self):
+        self.optimizer.zero_grad(set_to_none=True)
+        self.group = {}
+
+    def masks(self, item):
+        """Attention masks of a prefix tree: a token sees itself and the tokens before it in its own sequence."""
+        torch = self.torch
+        length = len(item['tokens'])
+        allowed = torch.zeros(length, length, dtype=torch.bool, device=self.device)
+        for start, stop, parent in item['segments']:
+            if parent >= 0:
+                allowed[start:stop] = allowed[parent]
+            allowed[start:stop, start:stop] = torch.ones(stop - start, stop - start, dtype=torch.bool,
+                                                         device=self.device).tril_()
+        depth = torch.tensor(item['depth'], device=self.device)
+        window = allowed.clone()
+        for start in range(0, length, 4096):  # Same rule as the model's own mask: key position > query position - window.
+            window[start:start + 4096] &= depth[None, :] > depth[start:start + 4096, None] - self.sliding_window
+        result = {'full_attention': allowed[None, None], 'sliding_attention': window[None, None]}
+        if self.additive_masks:
+            low = torch.finfo(self.dtype).min
+            result = {k: torch.zeros(v.shape, dtype=self.dtype, device=self.device).masked_fill_(~v, low)
+                      for k, v in result.items()}
+        return result, depth[None]
+
+    def hidden(self, items):
+        """Final hidden states, one row per token: of one tree, or of several plain sequences padded to one batch
+        (row = sequence number * longest length + position). The vocabulary head is skipped."""
+        torch = self.torch
+        width = max(len(item['tokens']) for item in items)
+        ids = torch.tensor([item['tokens'] + [0] * (width - len(item['tokens'])) for item in items], device=self.device)
+        captured = {}
+        def hook(module, arguments):
+            captured['h'] = arguments[0]
+            return (arguments[0][:, :1],)
+        handle = self.head.register_forward_pre_hook(hook)
+        try:
+            if all(len(item['segments']) == 1 for item in items):  # Plain sequences: the model's own causal masks.
+                self.model(input_ids=ids, use_cache=False)
+            else:
+                masks, depth = self.masks(items[0])
+                self.model(input_ids=ids, attention_mask=masks, position_ids=depth, use_cache=False)
+        finally:
+            handle.remove()
+        if 'h' not in captured or captured['h'].shape[:2] != ids.shape:
+            raise RuntimeError('the model did not route full hidden states through its output head')
+        return captured['h'].reshape(ids.numel(), -1)
+
+    def token_logp(self, hidden, targets, entropy=False):
+        """log p(target) at each row of hidden states (float32), optionally with entropy."""
+        torch = self.torch
+        logits = self.head(hidden)
+        if self.softcap is not None:
+            logits = torch.tanh(logits / self.softcap) * self.softcap
+        logp = logits.float().log_softmax(-1)
+        chosen = logp.gather(-1, targets[:, None])[:, 0]
+        return (chosen, -(logp.exp() * logp).sum(-1)) if entropy else chosen
+
+    def supervised(self, items):
+        """Hidden rows that predict a generated token, the tokens, and their annotations, in sequence order."""
+        torch = self.torch
+        width = max(len(item['tokens']) for item in items)
+        rows, targets, token_span, teacher, weight, behavior, offset = [], [], [], [], [], [], 0
+        for number, item in enumerate(items):
+            for sequence, index in item['members']:
+                for turn in sequence['turns']:
+                    if turn['start'] < 1:
+                        raise ValueError('a generated turn needs at least one context token')
+                    rows += [number * width + i for i in index[turn['start'] - 1:turn['stop'] - 1]]
+                    targets += sequence['input_ids'][turn['start']:turn['stop']]
+                    if 'token_span' in turn:
+                        token_span += [offset + s for s in turn['token_span']]
+                        teacher += turn['teacher_span_logp']
+                        weight += turn['span_weight']
+                        behavior += turn['behavior_logp']
+                        offset += len(turn['teacher_span_logp'])
+        if token_span and (len(token_span) != len(rows) or len(behavior) != len(rows)):
+            raise ValueError('turn annotations do not cover its generated tokens')
+        return (torch.tensor(rows, device=self.device), torch.tensor(targets, device=self.device),
+                torch.tensor(token_span), torch.tensor(teacher, dtype=torch.double), torch.tensor(weight),
+                torch.tensor(behavior))
+
+    def score(self, item):
+        """Current log-probability of every generated token of one tree (no gradient)."""
+        torch = self.torch
+        self.model.eval()
+        rows, targets = self.supervised([item])[:2]
+        with torch.no_grad():
+            hidden = self.hidden([item])[rows]
+            parts = [self.token_logp(hidden[i:i + self.head_chunk], targets[i:i + self.head_chunk])
+                     for i in range(0, len(rows), self.head_chunk)]
+        return torch.cat(parts).cpu()
+
+    def probe(self, item):
+        """Sums for the importance-weighted reverse-KL estimate of one tree at the current weights (no gradient)."""
+        torch = self.torch
+        _, _, token_span, teacher, weight, behavior = self.supervised([item])
+        current = self.score(item).double()
+        spans = len(teacher)
+        own = torch.zeros(spans, dtype=torch.double).index_add_(0, token_span, current)
+        old = torch.zeros(spans, dtype=torch.double).index_add_(0, token_span, behavior.double())
+        size = torch.zeros(spans, dtype=torch.double).index_add_(0, token_span, torch.ones(len(current), dtype=torch.double))
+        keep = weight.double()
+        ratio = (own - old).exp()
+        return dict(kl_sum=(keep * ratio * (own - teacher)).sum().item(), gap_sum=(keep * (teacher - own)).sum().item(),
+                    tokens=(keep * size).sum().item())
+
+    def accumulate(self, items):
+        """Add the unnormalized loss gradient of one forward pass (see `hidden`) to the group; returns its statistics."""
+        torch = self.torch
+        self.model.train()
+        rows, targets, token_span, teacher, weight, behavior = self.supervised(items)
+        full = self.hidden(items)
+        leaf = full.detach()[rows].requires_grad_(True)
+        logp, entropy = [], []
+        for i in range(0, len(rows), self.head_chunk):
+            part = leaf[i:i + self.head_chunk]
+            chosen, h = self.token_logp(part, targets[i:i + self.head_chunk], entropy=True)
+            # Each token's log-probability depends on its own hidden row only, so this
+            # leaves d log p_i / d h_i in leaf.grad for every row.
+            chosen.sum().backward()
+            logp.append(chosen.detach())
+            entropy.append(h.detach())
+        logp = torch.cat(logp).cpu()
+        coefficient, stats = span_terms(logp, behavior, token_span, teacher, weight, self.recipe['ratio_clip'])
+        gradient = torch.zeros_like(full)
+        # index_add: two sequences of a tree can supervise the same token position.
+        gradient.index_add_(0, rows, (leaf.grad * coefficient.to(self.device)[:, None]).to(full.dtype))
+        full.backward(gradient)
+        stats.update(entropy_sum=torch.cat(entropy).sum().item(), scored_tokens=len(rows),
+                     context_tokens=sum(len(item['tokens']) for item in items),
+                     sequences=sum(len(item['members']) for item in items),
+                     sequence_tokens=sum(len(s['input_ids']) for item in items for s, _ in item['members']))
+        if not all(math.isfinite(v) for v in stats.values()):
+            raise FloatingPointError('nonfinite loss statistics')
+        merge_stats(self.group, stats)
+        return stats
+
+    def step(self, max_behavior_gap=None):
+        """One optimizer update from the accumulated group."""
+        torch = self.torch
+        tokens = self.group.get('tokens', 0)
+        if tokens <= 0:
+            self.reset()
+            return dict(skipped='no supervised tokens')
+        gap = self.group['behavior_gap_sum'] / self.group['scored_tokens']
+        if max_behavior_gap is not None and gap > max_behavior_gap:
+            self.reset()
+            return dict(refused='server and learner log-probabilities differ', behavior_logp_gap_mean=gap)
+        if any(p.grad is not None for p in self.frozen):
+            raise FloatingPointError('gradient reached a frozen base parameter')
+        for p in self.parameters:
+            if p.grad is not None:
+                p.grad /= tokens
+        norm = torch.nn.utils.clip_grad_norm_(self.parameters, self.recipe['clip_norm'], error_if_nonfinite=True).item()
+        before = [p.detach().clone() for p in self.parameters]
+        self.optimizer.step()
+        moved = math.sqrt(sum((p.detach() - b).double().square().sum().item() for p, b in zip(self.parameters, before)))
+        if any(not torch.isfinite(p).all() for p in self.parameters):
+            raise FloatingPointError('nonfinite adapter')
+        g = self.group
+        result = dict(loss=g['loss_sum'] / tokens, grad_norm=norm, adapter_step_norm=moved,
+                      lr=self.optimizer.param_groups[0]['lr'], supervised_tokens=tokens, spans=g['spans'],
+                      masked_span_tokens=g['masked_tokens'], sequences=g['sequences'],
+                      context_tokens=g['context_tokens'], sequence_tokens=g['sequence_tokens'],
+                      teacher_logp_per_token=g['teacher_logp_sum'] / tokens,
+                      student_logp_per_token=g['student_logp_sum'] / tokens,
+                      # Mean over supervised student tokens of log q(span) - log p(span): an aligned score gap.
+                      aligned_score_gap_per_token=(g['teacher_logp_sum'] - g['student_logp_sum']) / tokens,
+                      advantage_min=g['advantage_min'], advantage_max=g['advantage_max'],
+                      ratio_min=g['ratio_min'], ratio_max=g['ratio_max'], ratio_clipped_spans=g['ratio_clipped'],
+                      behavior_logp_gap_mean=g['behavior_gap_sum'] / g['scored_tokens'],
+                      behavior_logp_gap_max=g['behavior_gap_max'],
+                      multi_token_spans=g['multi_token_spans'], entropy=g['entropy_sum'] / g['scored_tokens'])
+        self.updates += 1
+        self.reset()
+        return result
+
+    def save_adapter(self, directory):
+        self.model.save_pretrained(str(directory), safe_serialization=True)
+
+    def checkpoint(self, directory, extra):
+        torch = self.torch
+        directory = Path(directory)
+        directory.mkdir(parents=True)
+        self.save_adapter(directory / 'adapter')
+        state = dict(optimizer=self.optimizer.state_dict(), updates=self.updates, recipe=self.recipe,
+                     torch_rng=torch.get_rng_state(), extra=extra)
+        if self.device != 'cpu':
+            state['cuda_rng'] = torch.cuda.get_rng_state()
+        torch.save(state, directory / 'state.pt')
+        (directory / 'sha256.json').write_text(json.dumps(
+            {str(p.relative_to(directory)): sha(p) for p in sorted(directory.rglob('*')) if p.is_file()}, indent=2) + '\n')
+
+    def restore(self, directory, optimizer=True):
+        """Load adapter weights and, for a resume, the optimizer and counters."""
+        torch = self.torch
+        from peft import set_peft_model_state_dict
+        from safetensors.torch import load_file
+        directory = Path(directory)
+        hashes = json.loads((directory / 'sha256.json').read_text()) if (directory / 'sha256.json').exists() else {}
+        if any(sha(directory / name) != digest for name, digest in hashes.items()):
+            raise ValueError('checkpoint integrity mismatch')
+        adapter = directory / 'adapter' if (directory / 'adapter').is_dir() else directory
+        result = set_peft_model_state_dict(self.model, load_file(str(adapter / 'adapter_model.safetensors')))
+        if result.unexpected_keys or any('.lora_' in key for key in result.missing_keys):
+            raise ValueError('adapter keys differ from the learner')
+        if not optimizer:
+            return None
+        state = torch.load(directory / 'state.pt', map_location='cpu', weights_only=False)
+        fixed = ('rank', 'alpha', 'targets', 'optimizer')
+        if any(state['recipe'][key] != self.recipe[key] for key in fixed):
+            raise ValueError('checkpoint was trained with another adapter shape or optimizer')
+        self.optimizer.load_state_dict(state['optimizer'])
+        for group in self.optimizer.param_groups:  # Constant rate; a changed --lr takes effect on resume.
+            group['lr'] = self.recipe['lr']
+        torch.set_rng_state(state['torch_rng'])
+        if 'cuda_rng' in state and self.device != 'cpu':
+            torch.cuda.set_rng_state(state['cuda_rng'])
+        self.updates = state['updates']
+        return state['extra']
+
+
+def load_unsloth(recipe, work):
+    """Exact published INT4 E4B base kept packed, plus LoRA (the project's qualified SFT path)."""
+    os.environ['CUBLAS_WORKSPACE_CONFIG'] = ':4096:8'
+    from unsloth import FastModel
+    import torch
+    torch.use_deterministic_algorithms(True)
+    torch.manual_seed(recipe['seed'])
+    if not os.environ.get('CUDA_VISIBLE_DEVICES', '').startswith('GPU-') or torch.cuda.device_count() != 1:
+        raise ValueError('requires one GPU selected by UUID')
+    model, _ = FastModel.from_pretrained(str(BASE), max_seq_length=32768, load_in_4bit=True, dtype=torch.bfloat16,
+                                         full_finetuning=False, local_files_only=True)
+    if (not any(getattr(m, '_unsloth_int4_packed_linear', False) for m in model.modules())
+            or any(type(m).__name__ == 'Linear4bit' for m in model.modules())):
+        raise ValueError('exact packed base required; NF4 substitution refused')
+    model = FastModel.get_peft_model(
+        model, r=recipe['rank'], lora_alpha=recipe['alpha'], target_modules=recipe['targets'],
+        finetune_vision_layers=False, finetune_language_layers=True, finetune_attention_modules=True,
+        finetune_mlp_modules=True, use_gradient_checkpointing='unsloth', lora_dropout=recipe['dropout'], bias='none',
+        random_state=recipe['seed'], temporary_location=str(work / 'offload'))
+    return model
+
+
+def head_gate(learner, input_ids):
+    """The learner's own head path must reproduce the model's logits."""
+    torch = learner.torch
+    learner.model.eval()
+    ids = torch.tensor([input_ids], device=learner.device)
+    sequence = dict(input_ids=input_ids, turns=[dict(start=1, stop=len(input_ids))])
+    with torch.no_grad():
+        logits = learner.model(input_ids=ids, use_cache=False).logits[0, :-1].float()
+        reference = logits.log_softmax(-1).gather(-1, ids[0, 1:, None])[:, 0].cpu()
+    difference = (learner.score(pack([sequence], 0)[0]) - reference).abs().max().item()
+    if not difference < 1e-3:
+        raise ValueError(f'head path differs from the model logits by {difference}')
+    return dict(max_abs_logp_difference=difference, tokens=len(input_ids) - 1)
+
+
+def tree_gate(learner):
+    """Sequences computed together as one prefix tree must score like the same sequences computed alone.
+
+    BF16 results move with the input's shape (mean 0.03 nats per token on E4B for the same tokens inside a
+    longer input), so the tree is held to that measured noise, and the mask path itself to exactness: one
+    sequence given as two tree segments has the model's own causal masks and must score identically.
+    """
+    torch = learner.torch
+    window, vocabulary = learner.sliding_window, learner.head.weight.shape[0] - 2
+    def run(kind, count):
+        return [2 + (kind * 7919 + i * (kind + 2)) % vocabulary for i in range(count)]
+    def whole(ids):
+        return dict(input_ids=ids, turns=[dict(start=1, stop=len(ids))])
+    trunk = run(0, window + window // 2)  # Longer than the sliding window, so the window rule is exercised.
+    sequences = [whole(ids) for ids in (
+        trunk + run(1, window // 2), trunk + run(2, window + 7), trunk[:window - 5] + run(3, window // 2),
+        trunk[:window + 9] + run(4, 40) + run(1, 30))]
+    together = pack(sequences, 10**9)
+    if len(together) != 1 or len(together[0]['segments']) != len(sequences):
+        raise ValueError('test sequences did not form one tree')
+    alone = [learner.score(pack([s], 0)[0]) for s in sequences]
+    chain = pack([sequences[1]], 0)[0]
+    cut = len(chain['tokens']) // 2
+    masked = dict(chain, segments=[(0, cut, -1), (cut, len(chain['tokens']), cut - 1)])
+    exact = (learner.score(masked) - alone[1]).abs().max().item()
+    longer = dict(input_ids=sequences[0]['input_ids'] + run(5, window), turns=sequences[0]['turns'])
+    noise = (learner.score(pack([longer], 0)[0]) - alone[0]).abs().mean().item()
+    difference = (learner.score(together[0]) - torch.cat(alone)).abs()
+    result = dict(explicit_mask_max_abs_logp_difference=exact, shape_noise_mean_abs_logp=noise,
+                  tree_mean_abs_logp_difference=difference.mean().item(),
+                  tree_max_abs_logp_difference=difference.max().item(),
+                  tokens=len(difference), tree_tokens=len(together[0]['tokens']))
+    if not exact < 1e-3 or not result['tree_mean_abs_logp_difference'] < 3 * noise + 1e-3:
+        raise ValueError(f'prefix-tree scores differ from separate scores: {result}')
+    return result
+
+
+def reply(value):
+    print('@@OPD ' + json.dumps(value), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--work', type=Path, required=True, help='Scratch directory of this run')
+    parser.add_argument('--resume', type=Path, help='Checkpoint directory to continue from')
+    parser.add_argument('--init-adapter', type=Path, help='Adapter weights for a fresh run (default: new LoRA, B=0)')
+    parser.add_argument('--lr', type=float, default=RECIPE['lr'])
+    parser.add_argument('--kernel-backend', choices=('native', 'native-sparse-mlp'), default='native-sparse-mlp')
+    # Off: correct (tree_gate) but about ten times slower here, because the training stack's fast
+    # sliding-window attention only handles plain causal masks.
+    parser.add_argument('--pack-tokens', type=int, default=0,
+                        help='Largest prefix tree per forward pass; 0 computes every sequence alone')
+    parser.add_argument('--batch-tokens', type=int, default=0,
+                        help='Padded tokens per forward pass (longest sequence times count); 0 = one sequence each')
+    parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
+    parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
+    args = parser.parse_args()
+    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend)
+    kernels = None
+    if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
+        import torch
+        from peft import LoraConfig, get_peft_model
+        from transformers import AutoModelForCausalLM
+        torch.manual_seed(recipe['seed'])
+        recipe.update(targets=args.tiny_targets, kernel_backend='native', base=str(args.tiny_base))
+        model = get_peft_model(AutoModelForCausalLM.from_pretrained(args.tiny_base), LoraConfig(
+            r=recipe['rank'], lora_alpha=recipe['alpha'], lora_dropout=0., target_modules=args.tiny_targets))
+        device, base = 'cpu', args.tiny_base
+    else:
+        model = load_unsloth(recipe, args.work)
+        import torch
+        if args.kernel_backend != 'native':
+            sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'training_perf'))
+            from e4b_sft_kernels import install
+            kernels, _, _ = install(model, args.kernel_backend)
+        device, base = 'cuda', BASE
+    learner = Learner(model, recipe, device)
+    def gpu(name):
+        return getattr(torch.cuda, name)() if device == 'cuda' else 0
+    extra = None
+    if args.resume:
+        extra = learner.restore(args.resume)
+    elif args.init_adapter:
+        learner.restore(args.init_adapter, optimizer=False)
+    gate = head_gate(learner, list(range(2, 66 if args.tiny_base else 258)))
+    tree = tree_gate(learner)
+    gpu('empty_cache')
+    reply(dict(ready=True, updates=learner.updates, extra=extra, head_gate=gate, tree_gate=tree, recipe=recipe,
+               trainable_parameters=sum(p.numel() for p in learner.parameters),
+               resident_bytes=gpu('memory_allocated'),
+               base_config_sha256=sha(Path(base) / 'config.json')))
+    try:
+        for line in sys.stdin:
+            command = json.loads(line)
+            op = command['op']
+            if op == 'exit':
+                break
+            gpu('reset_peak_memory_stats')
+            if op == 'accumulate':
+                done, skipped = [], []
+                todo = batches([item for path in command['paths']
+                                for item in pack(json.loads(Path(path).read_text())['sequences'], args.pack_tokens)],
+                               args.batch_tokens)
+                while todo:
+                    items = todo.pop(0)
+                    # A backward that runs out of memory leaves partial sums, so keep a copy to restore.
+                    kept = [None if p.grad is None else p.grad.clone() for p in learner.parameters]
+                    try:
+                        done.append(learner.accumulate(items))
+                    except torch.OutOfMemoryError:
+                        for p, grad in zip(learner.parameters, kept):
+                            p.grad = grad
+                        gpu('empty_cache')
+                        if len(items) > 1:  # Too large together: one by one.
+                            todo = [[item] for item in items] + todo
+                        elif len(items[0]['members']) > 1:  # Too large as a tree: its sequences one by one.
+                            todo = [[single] for s, _ in items[0]['members'] for single in pack([s], 0)] + todo
+                        else:
+                            skipped.append(len(items[0]['tokens']))
+                    del kept
+                reply(dict(sequences=sum(s['sequences'] for s in done), forward_passes=len(done),
+                           oom_sequence_tokens=skipped, tokens=sum(s['tokens'] for s in done),
+                           peak_bytes=gpu('max_memory_allocated')))
+            elif op == 'step':
+                reply(dict(learner.step(command.get('max_behavior_gap')), updates=learner.updates,
+                           peak_bytes=gpu('max_memory_allocated')))
+            elif op == 'reset':
+                learner.reset()
+                reply(dict(reset=True))
+            elif op == 'probe':  # Fixed examples: how far the current weights are from the teacher on them.
+                total = {}
+                for path in command['paths']:
+                    for item in pack(json.loads(Path(path).read_text())['sequences'], args.pack_tokens):
+                        merge_stats(total, learner.probe(item))
+                gpu('empty_cache')
+                reply(dict(kl_per_token=total['kl_sum'] / total['tokens'], gap_per_token=total['gap_sum'] / total['tokens'],
+                           tokens=total['tokens'], peak_bytes=gpu('max_memory_allocated')))
+            elif op == 'adapter':
+                learner.save_adapter(command['path'])
+                reply(dict(saved=command['path']))
+            elif op == 'checkpoint':
+                learner.checkpoint(command['path'], command['extra'])
+                reply(dict(saved=command['path']))
+            elif op == 'release':
+                gpu('empty_cache')
+                reply(dict(resident_bytes=gpu('memory_allocated'), reserved_bytes=gpu('memory_reserved')))
+            else:
+                raise ValueError('unknown command ' + op)
+    finally:
+        if kernels is not None:
+            kernels.close()
+
+
+if __name__ == '__main__':
+    main()

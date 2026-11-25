@@ -1,0 +1,853 @@
+"""On-policy distillation of Inkling-2-Mini into Gemma 4 E4B (LoRA).
+
+Two loops run side by side, one per GPU.
+
+Rollout GPU, in waves: the student server loads the newest adapter and runs
+`--wave-groups` groups of `--group-size` distinct tasks at once, one fresh rollout
+each in the ADK harness; the server then stops, the frozen teacher starts on the
+same card, scores every generated turn on the context the student saw, and stops.
+
+Learner GPU, without pause: one optimizer update per collected group, in order.
+A group is therefore trained a few updates after the adapter that sampled it
+(recorded as `policy_lag`; the loss's importance ratio accounts for it).
+`--wave-groups 1 --wave-ahead 0` waits for every update instead: no lag.
+
+    run.py start  --run /alex/gemma_swe_artifacts/opd/NAME --learner-gpu GPU-... --rollout-gpu GPU-...
+    run.py resume --run /alex/gemma_swe_artifacts/opd/NAME
+    run.py create --run ... [options]   # Only writes the options; the first `resume` then starts it.
+
+Stop with Ctrl-C / SIGTERM: the loop ends after the current update; collected
+groups not yet trained are set aside and drawn again on resume. A second signal
+aborts at once. Exit code 75: the pool needs a restart (new task libraries to hide).
+
+Every `--eval-every` updates the rollout GPU, when it would otherwise wait for the
+learner, evaluates the newest adapter on the external tasks (`eval_e4b.py`).
+"""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+import contextlib
+from datetime import datetime, timezone
+import gzip
+import hashlib
+import importlib.util
+import json
+import os
+from pathlib import Path
+import random
+import shutil
+import signal
+import subprocess
+import sys
+import threading
+import time
+from urllib.request import Request, urlopen
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parents[1]
+ADK = ROOT / 'benchmarks/official_adk'
+ARTIFACTS = Path('/alex/gemma_swe_artifacts')
+NETWORK = 'inkling-adk-net'
+STUDENT = 'gemma-4-e4b-it-qat-w4a16-ct'  # Name the harness asks for; the server maps it to the current adapter.
+STUDENT_DIR = ARTIFACTS / 'models' / STUDENT
+TEACHER_DIR = ARTIFACTS / 'models/Inkling-2-Mini'
+VLLM_IMAGE = 'gemma-swe-adk-perf:0.30.0-split-v1'
+SGLANG_IMAGE = 'lmsysorg/sglang:inkling-2-mini'
+EXCLUDED_GPU = 'GPU-de4ab831-1ea8-9d1b-1077-336952bb134c'
+TENSORBOARD_DEPS = ARTIFACTS / 'e4b_compaction_sft_20261106/tensorboard-deps'
+SOURCES = ['runtime.py', 'agent_profiles.py', 'context_monitor.py', 'fork_worker.py', 'readonly_inputs.py',
+           'setup_admission.py', 'source-lock.json', 'actor_isolation.py', 'single_gpu_runtime.py']
+DEFAULTS = dict(
+    learner_gpu=None, rollout_gpu=None, teacher_server=None, student_server=None,
+    pool=str(ARTIFACTS / 'training_env_20261123/prompt_split.json'), pool_key='optimize',
+    group_size=8, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
+    task_minutes=60.0, max_tool_calls=200, max_output_tokens=8192, compaction_tokens=14336,
+    lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24,
+    pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
+    max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
+    actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[])
+
+
+def now():
+    return datetime.now(timezone.utc).isoformat()
+
+
+def write(path, value):
+    temporary = path.with_suffix(path.suffix + '.tmp')
+    temporary.write_text(json.dumps(value, indent=2, default=str) + '\n')
+    temporary.replace(path)
+
+
+def append(path, value):
+    with path.open('a') as stream:
+        stream.write(json.dumps(value, default=str) + '\n')
+
+
+def sha(path):
+    with Path(path).open('rb') as stream:
+        return hashlib.file_digest(stream, 'sha256').hexdigest()
+
+
+def call(command, timeout=60):
+    return subprocess.check_output(command, text=True, timeout=timeout).strip()
+
+
+def running(name):
+    return subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', name],
+                          capture_output=True, text=True).stdout.strip() == 'true'
+
+
+def address(name, port):
+    ip = call(['docker', 'inspect', '-f', '{{(index .NetworkSettings.Networks "%s").IPAddress}}' % NETWORK, name])
+    return f'http://{ip}:{port}'
+
+
+def http(url, body=None, timeout=120):
+    request = Request(url, data=None if body is None else json.dumps(body).encode(),
+                      headers={'Content-Type': 'application/json'}, method='GET' if body is None else 'POST')
+    with urlopen(request, timeout=timeout) as response:
+        text = response.read().decode()
+    return json.loads(text) if text.strip().startswith(('{', '[')) else text
+
+
+def wait_http(url, name, seconds):
+    deadline = time.monotonic() + seconds
+    while True:
+        with contextlib.suppress(OSError):
+            return http(url, timeout=10)
+        if not running(name):
+            raise RuntimeError(f'{name} exited before it answered')
+        if time.monotonic() > deadline:
+            raise TimeoutError(f'{name} did not answer in {seconds}s')
+        time.sleep(5)
+
+
+def load_pool(o):
+    value = json.loads(Path(o['pool']).read_text())
+    pool = list(value[o['pool_key']] if isinstance(value, dict) else value)
+    held_out = set(json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['held_out'])
+    if held_out & set(pool) and not o['include_held_out']:
+        raise SystemExit(f'{len(held_out & set(pool))} pool tasks are held out for evaluation; '
+                         'drop them or pass --include-held-out 1')
+    return pool
+
+
+def manifest(run, o, pool, update):
+    """Record what defines each task's starting state the first time it is offered."""
+    path = run / 'tasks.json'
+    known = json.loads(path.read_text()) if path.exists() else {}
+    if set(pool) <= set(known):
+        return
+    for line in (ROOT / 'data/tasks.jsonl').read_text().splitlines():
+        row = json.loads(line)
+        if row['instance_id'] in pool and row['instance_id'] not in known:
+            known[row['instance_id']] = dict(
+                repo=row['repo'], base_commit=row['base_commit'], actor_image=o['actor_image'],
+                problem_statement_sha256=hashlib.sha256(row['problem_statement'].encode()).hexdigest(),
+                snapshot=str(ROOT / 'data/snapshots'), first_offered_update=update)
+    if set(pool) - set(known):
+        raise SystemExit(f'Unknown tasks in the pool: {sorted(set(pool) - set(known))[:5]}')
+    write(path, known)
+
+
+class Sampler:
+    """Shuffled passes over the pool; tasks added later join the current pass."""
+    def __init__(self, seed, state=None):
+        self.seed, self.state = seed, state or dict(epoch=0, queue=[], served=[])
+
+    def next(self, pool, count):
+        s, chosen = self.state, []
+        s['queue'] = [t for t in s['queue'] if t in pool]
+        rng = random.Random(f"{self.seed}:{s['epoch']}:{len(s['served'])}")
+        for task in pool:
+            if task not in s['queue'] and task not in s['served']:
+                s['queue'].insert(rng.randrange(len(s['queue']) + 1), task)
+        while len(chosen) < min(count, len(pool)):
+            if not s['queue'] or all(t in chosen for t in s['queue']):
+                s['epoch'] += 1
+                s['served'] = []
+                fresh = list(pool)
+                random.Random(f"{self.seed}:{s['epoch']}").shuffle(fresh)
+                s['queue'] += [t for t in fresh if t not in s['queue']]
+            task = next(t for t in s['queue'] if t not in chosen)
+            s['queue'].remove(task)
+            s['served'].append(task)
+            chosen.append(task)
+        return chosen
+
+
+class Trainer:
+    """The learner process; one JSON command in, one JSON reply out."""
+    def __init__(self, command, env, log):
+        self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        stderr=log, text=True, bufsize=1)
+        self.log = log
+        self.ready = self.read()
+
+    def read(self):
+        for line in self.process.stdout:
+            if line.startswith('@@OPD '):
+                return json.loads(line[6:])
+            self.log.write(line)
+        raise RuntimeError('learner exited; see trainer.log')
+
+    def __call__(self, op, **fields):
+        self.process.stdin.write(json.dumps(dict(op=op, **fields)) + '\n')
+        self.process.stdin.flush()
+        return self.read()
+
+    def close(self):
+        if self.process.poll() is None:
+            with contextlib.suppress(OSError):
+                self.process.stdin.write('{"op": "exit"}\n')
+                self.process.stdin.close()
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                self.process.wait(120)
+            self.process.kill()
+
+
+def teacher_command(o, name, run):
+    return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
+            '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{TEACHER_DIR}:/model:ro',
+            '-v', f'{run / "sglang-cache"}:/root/.cache', '-e', 'HF_HUB_OFFLINE=1',
+            '-e', 'SGLANG_OPT_INKLING2_VERIFY_REL_BIAS_KERNEL=1', '-e', 'SGLANG_LOGPROB_CHUNK_SIZE=512',
+            SGLANG_IMAGE, 'sglang', 'serve', '--model-path', '/model', '--served-model-name', 'Inkling-2-Mini',
+            '--tp', '1', '--ep', '1', '--attention-backend', 'fa4', '--dtype', 'bfloat16', '--page-size', '128',
+            # Scoring only: no speculative decoding, and room for prompts that tokenize longer than the student's.
+            '--context-length', str(o['teacher_context']), '--max-running-requests', '2',
+            # Started for every wave: skipping graph capture and warm-up brings startup from 3 minutes to
+            # about 20 s, with the same scoring speed (measured).
+            '--disable-prefill-cuda-graph', '--disable-decode-cuda-graph', '--skip-server-warmup',
+            '--host', '0.0.0.0', '--port', '30000']
+
+
+def student_command(o, name, run, adapter):
+    return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
+            '--ipc=host', '--network', NETWORK, '-v', f'{STUDENT_DIR}:/model:ro', '-v', f'{run / "adapters"}:/adapters:ro',
+            '-v', f'{run / "vllm-cache"}:/root/.cache', '-e', 'HF_HUB_OFFLINE=1', '-e', 'VLLM_NO_USAGE_STATS=1',
+            '-e', 'CUDA_VISIBLE_DEVICES=0',  # The image defaults to none: it is also the CPU-only actor image.
+            '-e', 'VLLM_ALLOW_RUNTIME_LORA_UPDATING=True', '-e', 'VLLM_SERVER_DEV_MODE=1',
+            '--entrypoint', '/usr/bin/python3', VLLM_IMAGE, '-m', 'vllm.entrypoints.cli.main', 'serve', '/model',
+            '--served-model-name', 'gemma-4-e4b-base', '--host', '0.0.0.0', '--port', '8000', '--dtype', 'bfloat16',
+            # The KV cache size is given explicitly; the fraction then only gates startup.
+            '--max-model-len', '32768', '--gpu-memory-utilization', '0.4',
+            '--kv-cache-memory-bytes', str(int(o['student_kv_gib'] * 2**30)), '--language-model-only',
+            '--max-num-seqs', str(o['wave_groups'] * o['group_size']), '--enable-prefix-caching',
+            # Neutral sampling defaults (not the checkpoint's top-k 64 / top-p 0.95); log-probabilities are
+            # those of the unmodified distribution.
+            '--generation-config', 'vllm', '--logprobs-mode', 'raw_logprobs',
+            '--enable-auto-tool-choice', '--tool-call-parser', 'gemma4', '--reasoning-parser', 'gemma4',
+            '--enable-lora', '--max-loras', '1', '--max-lora-rank', '32', '--enable-sleep-mode',
+            '--lora-modules', f'{STUDENT}=/adapters/{adapter}']
+
+
+def actor_config(o, cpus, student):
+    sys.path.insert(0, str(ADK))
+    from local_settings import DEFAULTS as HOST
+    tasks = map(json.loads, (ROOT / 'data/tasks.jsonl').read_text().splitlines())
+    libraries = sorted({row['repo'].split('/')[-1].lower().replace('-', '_') for row in tasks})
+    extra = dict(logprobs=True, top_logprobs=0, return_token_ids=True, top_k=-1, min_p=0.0, repetition_penalty=1.0)
+    if not o['thinking_budget']:
+        extra['chat_template_kwargs'] = dict(enable_thinking=False)
+    return HOST | dict(
+        repository_root=str(ROOT), model=STUDENT, model_dir=str(STUDENT_DIR), agent_profile='pi',
+        builtin_submission=True, submission_dir='/submission-source', task_minutes=o['task_minutes'],
+        max_tool_calls=o['max_tool_calls'], max_output_tokens=o['max_output_tokens'],
+        # Samples come from the unmodified student distribution: temperature 1, no truncation, no penalties.
+        temperature=1.0, top_p=1.0, thinking_budget=o['thinking_budget'], dynamic_output_budget=False,
+        competition_settings=False, compaction_tokens=o['compaction_tokens'], context_length=32768,
+        tensor_parallel=1, pipeline_parallel=1, data_parallel=1, tool_call_parser='gemma4', reasoning_parser='gemma4',
+        external_server=dict(host=student, port=8000), record_logprobs=True, extra_body=extra,
+        cpu_threads=len(cpus), memory_gib=o['memory_gib'], workspace_setup_slots=o['setup_slots'], isolate_actor=True,
+        wheels_dir='/private-input/wheels', startup_timeout=1800, cloak_task_libraries=libraries,
+        package_validation_names=['swegemma', 'adk-submission', 'adk-eval-core', 'google-adk', 'google-genai'],
+        concurrent_tasks=o['wave_groups'] * o['group_size'])
+
+
+def actor_command(o, name, run, cpus):
+    work = run / 'actor'
+    return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--network', NETWORK,
+            '--cpuset-cpus', ','.join(map(str, cpus)), '--cpus', str(len(cpus)),
+            '--memory', f"{o['memory_gib']}g", '--memory-swap', f"{o['memory_gib']}g", '--shm-size', '8g',
+            '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'GEMMA_SWE_DATA_DIR=/private-input/data',
+            '-e', 'GEMMA_SWE_WHEELS_DIR=/private-input/wheels', '-e', 'PYTHONDONTWRITEBYTECODE=1',
+            '-e', 'TMPDIR=/kaggle/working/tmp', '-e', 'HF_HUB_OFFLINE=1',
+            '-v', f'{run / "sources"}:/reproduction:ro', '-v', f'{work}:/kaggle/working',
+            '-v', f'{ROOT / "data"}:/private-input/data:ro', '-v', f'{ROOT / "data/wheels"}:/private-input/wheels:ro',
+            '-v', f'{run / "submission-source"}:/submission-source:ro',
+            '--entrypoint', '/opt/adk/bin/python', o['actor_image'], '/reproduction/single_gpu_runtime.py', 'serve']
+
+
+def identity(o):
+    """What a resumed run must still be training and scoring with."""
+    files = {}
+    for directory in (STUDENT_DIR, TEACHER_DIR):
+        for name in ('config.json', 'tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja',
+                     'generation_config.json', 'hf_quant_config.json', 'download_provenance.json'):
+            if (directory / name).is_file():
+                files[f'{directory.name}/{name}'] = sha(directory / name)
+        files[f'{directory.name}/weights_bytes'] = sum(p.stat().st_size for p in directory.glob('*.safetensors'))
+    images = {image: call(['docker', 'image', 'inspect', '-f', '{{.Id}}', image])
+              for image in (VLLM_IMAGE, SGLANG_IMAGE, o['actor_image'])}
+    return dict(files=files, images=images)
+
+
+def episode(run, actor, task, key, seconds):
+    """One student attempt, through verification. Returns its result row."""
+    directory = run / 'actor/episodes' / key
+    directory.mkdir(parents=True)
+    began = time.monotonic()
+    command = ['docker', 'exec', actor, '/opt/adk/bin/python', '/reproduction/fork_worker.py', 'task',
+               '--instance', task, '--episode-key', key, '--seconds', str(seconds)]
+    try:
+        with (directory / 'cli_stderr.log').open('w') as log:
+            code = subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=seconds + 60).returncode
+    except subprocess.TimeoutExpired:
+        code = 124
+    result = directory / 'result.json'
+    row = json.loads(result.read_text()) if result.exists() else dict(status='no_result')
+    return dict(episode_key=key, instance_id=task, status=row.get('status'), worker_exit_code=code,
+                resolved=(row.get('verification') or {}).get('resolved'),
+                error=str((row.get('official_result') or {}).get('error_message') or '')[:300],
+                elapsed_seconds=time.monotonic() - began, finished_utc=now())
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument('mode', choices=('start', 'resume', 'create'))
+    parser.add_argument('--run', type=Path, required=True, help='Run directory on the artifact disk')
+    parser.add_argument('--max-updates', type=int, help='Stop when this many updates exist in total (default: never)')
+    for key, value in DEFAULTS.items():
+        flag = '--' + key.replace('_', '-')
+        if key == 'trainer_arg':
+            parser.add_argument(flag, action='append')
+        else:
+            parser.add_argument(flag, type=type(value) if value is not None else str)
+    args = parser.parse_args()
+    run = args.run.resolve()
+    if not run.is_relative_to(ARTIFACTS):
+        parser.error('Store runs on the artifact disk')
+    given = {k: v for k, v in vars(args).items() if k in DEFAULTS and v is not None}
+    if args.mode in ('start', 'create'):
+        if (run / 'config.json').exists():
+            parser.error('This run exists; use resume')
+        o = DEFAULTS | given
+        run.mkdir(parents=True, exist_ok=True)
+    else:
+        o = DEFAULTS | json.loads((run / 'config.json').read_text()) | given  # Options added later get defaults.
+    if not (o['student_server'] and o['teacher_server']) and not o['rollout_gpu']:
+        parser.error('Give --rollout-gpu (a GPU UUID) or both --student-server and --teacher-server')
+    if EXCLUDED_GPU in (o['learner_gpu'], o['rollout_gpu']):
+        parser.error('That GPU is excluded')
+    lock = (run / 'run.lock').open('a')  # One process per run: the service and a manual resume exclude each other.
+    try:
+        import fcntl
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        raise SystemExit('Another process is running this run')
+    write(run / 'config.json', o)
+    if args.mode == 'create':
+        return
+    fresh = not (run / 'checkpoints/latest').exists()  # A created run starts on its first resume.
+    for name in call(['docker', 'ps', '-a', '-q', '--filter', f'label=opd={run.name}']).split():
+        subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)  # Left by an earlier process.
+
+    sys.path.insert(0, str(HERE))
+    from transformers import AutoTokenizer
+    from records import build_episode
+    from teacher import Teacher
+
+    for name in ('adapters', 'groups', 'checkpoints', 'actor/episodes', 'actor/tmp', 'actor/cache', 'sources'):
+        (run / name).mkdir(parents=True, exist_ok=True)
+    for name in SOURCES:
+        shutil.copyfile(ADK / name, run / 'sources' / name)
+    shutil.rmtree(run / 'sources/profiles', ignore_errors=True)
+    shutil.copytree(ADK / 'profiles', run / 'sources/profiles')
+    current = identity(o)
+    if not fresh and current['files'] != json.loads((run / 'identity.json').read_text())['files']:
+        raise SystemExit('Model, tokenizer or template files changed since this run started')
+    write(run / 'identity.json', current)
+    launch = dict(started_utc=now(), mode=args.mode, options=o, opd_source_sha256={p.name: sha(p) for p in sorted(HERE.glob('*.py'))},
+                  harness_source_sha256={name: sha(ADK / name) for name in SOURCES})
+
+    tag = str(os.getpid())
+    student = o['student_server'] or f'opd-student-{tag}'
+    teacher_name = o['teacher_server'] or f'opd-teacher-{tag}'
+    actor = f'opd-actors-{tag}'
+    owned = [actor] + [name for name, given_name in ((student, o['student_server']), (teacher_name, o['teacher_server']))
+                       if not given_name]
+    cpus = sorted(os.sched_getaffinity(0))[o['cpu_start']:o['cpu_start'] + o['cpu_count']]
+    config = actor_config(o, cpus, student)
+    submission = run / 'submission-source'
+    shutil.rmtree(submission, ignore_errors=True)
+    from agent_profiles import write_mini_submission
+    write_mini_submission(submission, config, 'pi')
+    if o['system_prompt']:
+        shutil.copyfile(o['system_prompt'], submission / 'prompts/system.md')
+    if o['overlay_dir']:
+        shutil.copytree(o['overlay_dir'], submission, dirs_exist_ok=True)
+    write(run / 'actor/config.json', config)
+    launch['agent_yaml'] = (submission / 'agent.yaml').read_text()
+    launch['system_prompt_sha256'] = sha(submission / 'prompts/system.md')
+    for stale in ('fork.sock', 'fork_ready.json', 'server-ready.json', 'submission.zip'):
+        with contextlib.suppress(FileNotFoundError):
+            (run / 'actor' / stale).unlink()
+
+    stop = dict(requested=False)
+    def on_signal(signum, frame):
+        if stop['requested']:
+            raise KeyboardInterrupt
+        stop['requested'] = True
+        print('Stopping after the current update; signal again to abort now.', flush=True)
+    signal.signal(signal.SIGINT, on_signal)
+    signal.signal(signal.SIGTERM, on_signal)
+
+    gpus = [gpu for gpu in (o['learner_gpu'], len(owned) > 1 and o['rollout_gpu']) if gpu]
+    owners = call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']) if gpus else ''
+    if any(gpu in owners for gpu in gpus):
+        raise SystemExit('A selected GPU has a live compute owner')
+    spec = importlib.util.spec_from_file_location('uuid_lease_launcher', ROOT / 'benchmarks/training_perf/run.py')
+    launcher = importlib.util.module_from_spec(spec)
+    sys.path.insert(0, str(ROOT / 'benchmarks/training_perf'))
+    spec.loader.exec_module(launcher)
+    def queue_status(stage):
+        with (run / f'gpu-queue-{stage}-{tag}.json').open('w') as stream:
+            subprocess.run([sys.executable, str(ROOT / 'benchmarks/training_perf/gpu_queue.py'), 'status'],
+                           stdout=stream, stderr=subprocess.STDOUT, timeout=60)
+    with contextlib.suppress(subprocess.CalledProcessError):
+        call(['docker', 'network', 'create', '--internal', NETWORK])
+
+    trainer, grading, state = None, [], dict(update=-1)
+    wave_size = o['wave_groups'] * o['group_size']
+    grader = ThreadPoolExecutor(max_workers=4 * wave_size)
+    # Collected groups not yet trained, oldest first; the one being trained stays in until its adapter is out.
+    waiting, cond, shared = [], threading.Condition(), dict(error=None, done=False)
+    with (launcher.gpu_leases(ROOT / 'grpo_workstation_lab/orchestration', gpus) if gpus else contextlib.nullcontext()), \
+            (run / 'trainer.log').open('a') as trainer_log:
+        try:
+            queue_status('admission')
+            # Learner first: it reports the update to continue from and writes the adapter the server loads.
+            latest = run / 'checkpoints/latest'
+            command =['uv', 'run', '--offline', '--no-project', '--python', str(ROOT / 'benchmarks/.venv/bin/python'),
+                       'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
+                       '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])]
+            if not fresh:
+                command += ['--resume', str(latest.resolve())]
+            elif o['init_adapter']:
+                command += ['--init-adapter', o['init_adapter']]
+            old = ARTIFACTS / 'e4b_compaction_sft_20261106'
+            env = dict(os.environ, CUDA_VISIBLE_DEVICES=o['learner_gpu'] or '', HF_HUB_OFFLINE='1', HF_DATASETS_OFFLINE='1',
+                       PYTHONPATH=f'{old}/tensorboard-deps:{old}/deps:{ARTIFACTS}/e4b_distillation_20261106/deps',
+                       HF_HOME=str(run / 'trainer-work/huggingface'), UNSLOTH_COMPILE_LOCATION=str(run / 'trainer-work/unsloth'),
+                       UNSLOTH_DISABLE_STATISTICS='1', TOKENIZERS_PARALLELISM='false', WANDB_MODE='disabled',
+                       UV_CACHE_DIR='/tmp/e4b-audit-uv-cache', OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='1')
+            (run / 'trainer-work').mkdir(exist_ok=True)
+            trainer = Trainer(command + (o['trainer_arg'] or []), env, trainer_log)
+            state = trainer.ready['extra'] or dict(update=0, sampler=None, tokens=0, episodes=0)
+            state.setdefault('group', state['update'])  # Groups consumed; ahead of `update` after a skipped step.
+            sampler = Sampler(o['seed'], state['sampler'])
+            launch.update(trainer=trainer.ready, resumed_update=state['update'], fresh=fresh)
+            append(run / 'launches.jsonl', launch)
+            sys.path.append(str(TENSORBOARD_DEPS))
+            from torch.utils.tensorboard import SummaryWriter
+            board = SummaryWriter(str(run.parent / 'tensorboard' / run.name), flush_secs=30)
+            def scalars(prefix, values, step):
+                for key, value in values.items():
+                    if isinstance(value, dict):
+                        scalars(f'{prefix}_{key}', value, step)
+                    elif isinstance(value, (int, float)) and not isinstance(value, bool):
+                        board.add_scalar(f'{prefix}/{key}', value, step)
+
+            def adapter_name(update):
+                return f'v{update:06d}'
+            def write_adapter():
+                """The learner's current weights, where the student server can load them."""
+                path = run / 'adapters' / adapter_name(state['update'])
+                shutil.rmtree(path, ignore_errors=True)
+                trainer('adapter', path=str(path))
+            def serve(update):
+                """Make the server sample from the adapter of this update, and prove which file it holds."""
+                name = adapter_name(update)
+                if not running(student):
+                    if o['student_server']:
+                        raise RuntimeError(f'{student} is not running')
+                    subprocess.run(['docker', 'rm', '-f', student], capture_output=True)
+                    while not o['teacher_server'] and o['rollout_gpu'] in call(
+                            ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                        time.sleep(1)  # The teacher has left the card.
+                    call(student_command(o, student, run, name))
+                    wait_http(address(student, 8000) + '/v1/models', student, 1800)
+                url = address(student, 8000)
+                if http(url + '/is_sleeping')['is_sleeping']:
+                    http(url + '/wake_up', {})
+                # Unload, then load: vLLM 0.30.0's in-place reload (`load_inplace`) leaves the server about
+                # seven times slower (19 instead of 141 tokens/s per stream, measured) until the adapter is reloaded.
+                with contextlib.suppress(OSError):  # Nothing loaded yet; a failed unload makes the load below fail.
+                    http(url + '/v1/unload_lora_adapter', dict(lora_name=STUDENT))
+                http(url + '/v1/load_lora_adapter', dict(lora_name=STUDENT, lora_path=f'/adapters/{name}'))
+                http(url + '/reset_prefix_cache', {})  # Cached states were computed with the previous adapter.
+                served = {m['id']: m.get('root') for m in http(url + '/v1/models')['data']}
+                if served.get(STUDENT) != f'/adapters/{name}':
+                    raise RuntimeError(f'student server serves {served.get(STUDENT)}, expected {name}')
+                for path in (run / 'adapters').iterdir():
+                    if path.name < name:
+                        shutil.rmtree(path)
+                return url
+
+            def save():
+                """Complete resumable checkpoint of the current update; `latest` moves only once it is whole.
+
+                Every update is saved (about 1.5 s); one checkpoint per `--keep-minutes` stays, the others are
+                replaced by the next one."""
+                checkpoint = run / 'checkpoints' / f"update-{state['update']:06d}"
+                if not checkpoint.exists():
+                    keep = time.time() - state.get('kept_epoch', 0) >= o['keep_minutes'] * 60
+                    if keep:
+                        state['kept_epoch'] = time.time()
+                    trainer('checkpoint', path=str(checkpoint), extra=state)
+                    if not keep:
+                        (checkpoint / 'transient').touch()
+                    previous = latest.resolve() if latest.exists() else None
+                    link = run / 'checkpoints/latest.tmp'
+                    with contextlib.suppress(FileNotFoundError):
+                        link.unlink()
+                    link.symlink_to(checkpoint.name)
+                    link.replace(latest)
+                    if previous and previous != checkpoint and (previous / 'transient').exists():
+                        shutil.rmtree(previous)
+                return checkpoint
+
+            save()  # A fresh run can be resumed before its first update too.
+            # One line per GPU per second: utilization, memory, power. report.py joins it with the update phases.
+            telemetry = subprocess.Popen(
+                ['nvidia-smi', '--query-gpu=timestamp,uuid,utilization.gpu,memory.used,power.draw',
+                 '--format=csv,noheader,nounits', '-l', '1'], stdout=(run / 'gpu.csv').open('a'), stderr=subprocess.DEVNULL)
+            probe_paths = sorted(str(path) for path in Path(o['probe']).glob('*.json')) if o['probe'] else []
+            def probe():
+                """Distance to the teacher on fixed examples that are never trained on."""
+                result = trainer('probe', paths=probe_paths)
+                append(run / 'probe.jsonl', dict(update=state['update'], utc=now(), **result))
+                return result
+            if probe_paths and not any(json.loads(line)['update'] == state['update'] for line in
+                                       ((run / 'probe.jsonl').read_text().splitlines() if (run / 'probe.jsonl').exists() else [])):
+                probe()
+            for path in (run / 'adapters').iterdir():  # Left by an earlier process; the checkpoint holds the weights.
+                shutil.rmtree(path)
+            write_adapter()
+            for path in (run / 'groups').glob('g??????'):  # Collected but never trained: set aside, draw again.
+                if int(path.name[1:]) >= state['group']:
+                    path.rename(run / 'groups' / f'{path.name}-aborted-{time.time_ns()}')
+            published = dict(update=state['update'])
+            serve(state['update'])
+            call(actor_command(o, actor, run, cpus))
+            if o['extra_network']:
+                call(['docker', 'network', 'connect', o['extra_network'], actor])
+            deadline = time.monotonic() + 1800
+            while not (run / 'actor/server-ready.json').exists():
+                if not running(actor) or time.monotonic() > deadline:
+                    raise RuntimeError('actor container did not become ready')
+                time.sleep(2)
+            capacity = 4 * wave_size  # Rollouts of this wave plus verifiers still finishing from earlier ones.
+            forks = subprocess.Popen(['docker', 'exec', actor, '/opt/adk/bin/python', '/reproduction/fork_worker.py',
+                                      'serve', '--capacity', str(capacity), '--seconds', str(30 * 24 * 3600)],
+                                     stdout=(run / 'fork_server.log').open('a'), stderr=subprocess.STDOUT)
+            deadline = time.monotonic() + 180
+            while not (run / 'actor/fork_ready.json').exists():
+                if forks.poll() is not None or time.monotonic() > deadline:
+                    raise RuntimeError('ADK preload failed')
+                time.sleep(.2)
+
+            student_tokenizer = AutoTokenizer.from_pretrained(str(STUDENT_DIR))
+            teacher_tokenizer = AutoTokenizer.from_pretrained(str(TEACHER_DIR))
+            def score_episode(key, group, teacher):
+                began = time.monotonic()
+                try:
+                    built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher)
+                except FileNotFoundError:  # The agent never reached a model call.
+                    return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1})
+                path = group / 'examples' / (key + '.json')
+                path.write_text(json.dumps(dict(sequences=built['sequences'])))
+                return dict(built['stats'], episode_key=key, score_seconds=time.monotonic() - began, path=str(path))
+            pools = []
+            recent = []  # Training rollouts graded lately; their solve rate is a coarse progress signal.
+            def grades():
+                for future in [f for f in grading if f.done()]:
+                    grading.remove(future)
+                    row = future.result()
+                    append(run / 'episodes.jsonl', row)
+                    recent.append(bool(row['resolved']))
+                    del recent[:-48]
+                    board.add_scalar('rollouts/resolved_last_48', sum(recent) / len(recent), published['update'])
+                    record = run / 'actor/episodes' / row['episode_key'] / 'provider_logprobs.jsonl'
+                    if record.exists():  # Raw requests/responses are the bulk of an episode; keep them compressed.
+                        with record.open('rb') as source, gzip.open(str(record) + '.gz', 'wb', 6) as target:
+                            shutil.copyfileobj(source, target)
+                        record.unlink()
+
+            def collect(first, count, policy):
+                """One wave on the rollout GPU: rollouts for `count` groups from adapter `policy`, then teacher scores."""
+                began, started = time.monotonic(), time.time()
+                try:  # The pool file may change while the run goes on; a bad edit keeps the previous pool.
+                    pool = load_pool(o)
+                    manifest(run, o, pool, policy)
+                    pools.append(pool)
+                except (OSError, ValueError, KeyError, SystemExit) as error:
+                    if not pools:
+                        raise
+                    pool = pools[-1]
+                    print(json.dumps(dict(pool_unchanged=str(error))), flush=True)
+                known = json.loads((run / 'tasks.json').read_text())
+                unhidden = {known[t]['repo'].split('/')[-1].lower().replace('-', '_') for t in pool} \
+                    - set(config['cloak_task_libraries'])
+                if unhidden:  # The actor hides libraries listed at its start: restart to include new ones.
+                    print(json.dumps(dict(restart_for_libraries=sorted(unhidden))), flush=True)
+                    shared['restart'] = True
+                    stop['requested'] = True
+                    return None
+                url = serve(policy)
+                while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.
+                    time.sleep(2)
+                groups, futures = [], {}
+                seconds = int((o['task_minutes'] + 30) * 60)
+                for index in range(first, first + count):
+                    group = run / 'groups' / f'g{index:06d}'
+                    (group / 'examples').mkdir(parents=True)
+                    before = json.loads(json.dumps(sampler.state))
+                    tasks = sampler.next(pool, o['group_size'])
+                    after = json.loads(json.dumps(sampler.state))
+                    keys = {task: f'{task}__g{index:06d}_{time.time_ns() % 10**6:06d}' for task in tasks}
+                    write(group / 'group.json', dict(
+                        group=index, policy_update=policy, policy_adapter=adapter_name(policy), tasks=tasks,
+                        episode_keys=keys, pool_size=len(pool),
+                        pool_sha256=hashlib.sha256(json.dumps(sorted(pool)).encode()).hexdigest(),
+                        sampler_before=before, started_utc=now()))
+                    futures.update({key: grader.submit(episode, run, actor, task, key, seconds) for task, key in keys.items()})
+                    groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
+                unfinished = set(futures)
+                while unfinished:  # A rollout is ready for scoring when its agent returns; grading continues behind.
+                    unfinished = {key for key in unfinished if not futures[key].done()
+                                  and not (run / 'actor/episodes' / key / 'actor_finished.json').exists()}
+                    if stop['requested']:
+                        return None
+                    if not running(student) or not running(actor):
+                        raise RuntimeError('student server or actor container exited during collection')
+                    time.sleep(1)
+                generated = time.monotonic()
+                grading.extend(futures.values())
+                # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
+                if o['student_server'] or o['teacher_server']:
+                    http(url + '/sleep?level=1', {})
+                else:
+                    with (run / 'opd-student.log').open('a') as stream:
+                        subprocess.run(['docker', 'logs', '--tail', '40', student], stdout=stream,
+                                       stderr=subprocess.STDOUT, timeout=60)
+                    subprocess.run(['docker', 'rm', '-f', student], capture_output=True, timeout=120)
+                if not o['teacher_server']:
+                    subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
+                    while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                        time.sleep(1)
+                    call(teacher_command(o, teacher_name, run))
+                teacher_url = address(teacher_name, 30000)
+                wait_http(teacher_url + '/health', teacher_name, 900)
+                teacher = Teacher(teacher_url, teacher_tokenizer, o['reasoning_effort'], o['teacher_context'])
+                teacher_ready = time.monotonic()
+                # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
+                # once evict each other's states and take seven times longer for the same work (measured).
+                for group in groups:
+                    group['rows'] = [score_episode(key, group['directory'], teacher) for key in group['keys'].values()]
+                if not o['teacher_server']:
+                    with (run / 'opd-teacher.log').open('a') as stream:
+                        subprocess.run(['docker', 'logs', '--tail', '60', teacher_name], stdout=stream,
+                                       stderr=subprocess.STDOUT, timeout=60)
+                    subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True, timeout=120)
+                done = time.monotonic()
+                grades()
+                total = lambda name: sum(row.get(name, 0) for group in groups for row in group['rows'])
+                wave = dict(first_group=first, groups=count, policy_update=policy, started_epoch=started, utc=now(),
+                            rollouts=len(futures), calls=total('calls'), generated_tokens=total('generated_tokens'),
+                            teacher_tokens=total('teacher_tokens'),
+                            seconds=dict(generate=generated - began, teacher_start=teacher_ready - generated,
+                                         score=done - teacher_ready, total=done - began))
+                append(run / 'waves.jsonl', wave)
+                scalars('wave', wave, policy)
+                print(json.dumps(dict(wave=wave)), flush=True)
+                return groups
+
+            def more():
+                """How many groups the next wave should hold, given what is trained and waiting."""
+                if len(waiting) > o['wave_ahead']:
+                    return 0
+                if args.max_updates is None:
+                    return o['wave_groups']
+                return max(0, min(o['wave_groups'], args.max_updates - published['update'] - len(waiting)))
+            def abandon_eval():
+                """Kill a running evaluation: its driver, then its server and task containers."""
+                process, output = shared.pop('eval', None) or (None, None)
+                if process is None or process.poll() is not None:
+                    return
+                os.killpg(process.pid, signal.SIGKILL)
+                process.wait()
+                for name in [f'e4b-eval-{process.pid}'] + call(
+                        ['docker', 'ps', '-a', '-q', '--filter', f'label=inkling_rollouts={output.name}']).split():
+                    subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+            evals = [json.loads(line) for line in (run / 'evals.jsonl').read_text().splitlines()] \
+                if (run / 'evals.jsonl').exists() else []
+            evaluated = dict(update=max([row['update'] for row in evals], default=0))  # Update 0: measured outside.
+            def due():
+                return bool(o['eval_every'] and o['rollout_gpu'] and not o['student_server']
+                            and published['update'] - evaluated['update'] >= o['eval_every'])
+            def evaluate(update):
+                """The adapter of `update` on the external tasks (eval_e4b.py: Gemma's sampling, same harness
+                prompt as training), on the rollout GPU while it would otherwise wait for the learner."""
+                began = time.monotonic()
+                evaluated['update'] = update
+                output = run / 'evals' / f'{run.name}_eval_u{update:06d}_{tag}'
+                output.parent.mkdir(exist_ok=True)
+                while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                    time.sleep(1)
+                command = [sys.executable, str(HERE / 'eval_e4b.py'), '--gpu-uuid', o['rollout_gpu'], '--leased',
+                           '--adapter', str(run / 'adapters' / adapter_name(update)),
+                           '--concurrency', str(o['eval_concurrency']), '--output', str(output),
+                           '--cpu-start', str((o['cpu_start'] + o['cpu_count']) % len(os.sched_getaffinity(0))),
+                           '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
+                if o['system_prompt']:
+                    command += ['--system-prompt', o['system_prompt']]
+                with (run / 'evals' / (output.name + '.log')).open('a') as log:
+                    process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
+                shared['eval'] = (process, output)
+                while process.poll() is None:
+                    if stop['requested']:
+                        return abandon_eval()
+                    time.sleep(2)
+                shared['eval'] = None
+                rows = [json.loads(line) for line in (output / 'progress.jsonl').read_text().splitlines()] \
+                    if (output / 'progress.jsonl').exists() else []
+                solved = sum(bool((row.get('verification') or {}).get('resolved')) for row in rows)
+                result = dict(update=update, utc=now(), solved=solved, attempts=len(rows), exit_code=process.returncode,
+                              errors=sum(row.get('status') != 'complete' for row in rows),
+                              seconds=time.monotonic() - began, output=str(output))
+                append(run / 'evals.jsonl', result)
+                board.add_scalar('eval/solved', solved, update)
+                board.add_scalar('eval/solve_rate', solved / max(len(rows), 1), update)
+                print(json.dumps(dict(eval=result)), flush=True)
+            def produce():
+                try:
+                    index = state['group']
+                    while True:
+                        with cond:
+                            while not more() and not due() and not stop['requested'] and not shared['done']:
+                                cond.wait(1)
+                            if stop['requested'] or shared['done']:
+                                return
+                            count, policy = more(), published['update']
+                        if not count:
+                            evaluate(policy)
+                            continue
+                        groups = collect(index, count, policy)
+                        if groups is None:
+                            return
+                        index += count
+                        with cond:
+                            waiting.extend(groups)
+                            cond.notify_all()
+                except BaseException as error:
+                    shared['error'] = error
+                    with cond:
+                        cond.notify_all()
+            producer = threading.Thread(target=produce, daemon=True)
+            producer.start()
+
+            while not stop['requested'] and (args.max_updates is None or state['update'] < args.max_updates):
+                began, started = time.monotonic(), time.time()
+                with cond:
+                    while not waiting and not shared['error'] and not stop['requested']:
+                        cond.wait(1)
+                    if shared['error']:
+                        raise RuntimeError('rollout loop failed') from shared['error']
+                    if stop['requested']:
+                        break
+                    item = waiting[0]
+                group, rows, tasks = item['directory'], item['rows'], item['tasks']
+                lag = state['update'] - item['policy']
+                ready = time.monotonic()
+                trainer('reset')
+                memory = [trainer('accumulate', paths=[row['path'] for row in rows if row.get('sequences')])]
+                # The server-against-learner check only means something for the adapter the learner still holds.
+                step = trainer('step', max_behavior_gap=o['max_behavior_gap'] if lag == 0 else None)
+                if 'refused' in step:
+                    raise RuntimeError(f'Update refused: {step}')
+                trained = time.monotonic()
+                excluded = {}
+                for row in rows:
+                    for reason, count in row.get('excluded', {}).items():
+                        excluded[reason] = excluded.get(reason, 0) + count
+                total = lambda name: sum(row.get(name, 0) for row in rows)
+                if 'skipped' not in step:
+                    state['update'] += 1
+                probed = probe() if probe_paths and 'skipped' not in step and state['update'] % o['probe_every'] == 0 else None
+                probe_done = time.monotonic()
+                state.update(group=item['index'] + 1, sampler=item['sampler'],
+                             tokens=state['tokens'] + step.get('supervised_tokens', 0), episodes=state['episodes'] + len(rows))
+                if 'skipped' not in step:
+                    write_adapter()
+                checkpoint = save()
+                with cond:
+                    published['update'] = state['update']
+                    waiting.pop(0)
+                    cond.notify_all()
+                done = time.monotonic()
+                event = dict(
+                    event='update', update=state['update'], group=item['index'], policy_update=item['policy'],
+                    policy_lag=lag, utc=now(), **step, tasks=tasks,
+                    calls=total('calls'), aligned_calls=total('aligned_calls'), excluded_calls=excluded,
+                    generated_tokens=total('generated_tokens'), tool_call_turns=total('tool_call_turns'),
+                    repeated_calls=total('repeated_calls'),
+                    train_tokens_per_second=step.get('context_tokens', 0) / max(trained - ready, 1e-9),
+                    teacher_tokens=total('teacher_tokens'), end_tokens_unscored=total('end_unscored'),
+                    oom_sequence_tokens=[t for m in memory for t in m['oom_sequence_tokens']],
+                    train_peak_gib=max([m['peak_bytes'] for m in memory] + [step.get('peak_bytes', 0)]) / 2**30,
+                    probe_kl_per_token=probed and probed['kl_per_token'], started_epoch=started,
+                    seconds=dict(wait=ready - began, train=trained - ready, probe=probe_done - trained,
+                                 publish_checkpoint=done - probe_done, total=done - began),
+                    total_supervised_tokens=state['tokens'], total_episodes=state['episodes'])
+                append(run / 'events.jsonl', event)
+                scalars('update', event, state['update'])
+                write(group / 'group.json', json.loads((group / 'group.json').read_text()) | dict(
+                    finished_utc=now(), episodes=rows, update_after=state['update'], step=step))
+                write(run / 'status.json', dict(update=state['update'], utc=now(), last=event, checkpoint=str(checkpoint)))
+                print(json.dumps({k: event.get(k) for k in ('update', 'policy_lag', 'loss', 'aligned_score_gap_per_token',
+                      'grad_norm', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
+                      'probe_kl_per_token', 'seconds')}), flush=True)
+            with cond:
+                shared['done'] = True
+                cond.notify_all()
+            producer.join()
+            if shared['error']:
+                raise RuntimeError('rollout loop failed') from shared['error']
+            for future in list(grading):  # Let verifiers of the collected waves finish their rows.
+                with contextlib.suppress(Exception):
+                    future.result(timeout=900)
+            grades()
+        finally:
+            if trainer is not None:
+                trainer.close()
+            with contextlib.suppress(NameError):
+                telemetry.terminate()
+            with contextlib.suppress(NameError):
+                board.close()
+            with contextlib.suppress(NameError):
+                abandon_eval()
+            stop['requested'] = True  # Ends the rollout thread if it is still collecting.
+            grader.shutdown(wait=False, cancel_futures=True)
+            for name in owned:
+                with (run / f'{name.rsplit("-", 1)[0]}.log').open('a') as stream:
+                    subprocess.run(['docker', 'logs', '--tail', '2000', name], stdout=stream, stderr=subprocess.STDOUT, timeout=60)
+                subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+            with contextlib.suppress(Exception):
+                queue_status('completion')
+    print('OPD_STOPPED update=%d' % state['update'], flush=True)
+    if shared.get('restart'):
+        sys.exit(75)
+
+
+if __name__ == '__main__':
+    main()

@@ -74,9 +74,14 @@ def sglang_command(o, name):
     return command
 
 
-def task_libraries():
+def task_dir(o):
+    """Directory with tasks.jsonl and snapshots/ (grader-only inputs): data/ or --task-source."""
+    return o.task_source or ROOT / 'data'
+
+
+def task_libraries(data):
     """Import names of the libraries the tasks repair (fastapi/fastapi -> fastapi)."""
-    rows = map(json.loads, (ROOT / 'data/tasks.jsonl').read_text().splitlines())
+    rows = map(json.loads, (data / 'tasks.jsonl').read_text().splitlines())
     return sorted({row['repo'].split('/')[-1].lower().replace('-', '_') for row in rows})
 
 
@@ -98,12 +103,12 @@ def config_for(o, cpus):
         competition_settings=False, compaction_tokens=14336, context_length=32768,
         tensor_parallel=1, pipeline_parallel=1, data_parallel=1,
         tool_call_parser='inkling2', reasoning_parser='inkling',
-        external_server=dict(host='inkling-sglang', port=30000), record_logprobs=True,
+        external_server=dict(host=o.server_name or 'inkling-sglang', port=30000), record_logprobs=True,
         extra_body=dict(chat_template_kwargs=dict(reasoning_effort=o.reasoning_effort),
                         logprobs=True, top_logprobs=o.top_logprobs),
         cpu_threads=len(cpus), memory_gib=o.memory_gib, workspace_setup_slots=o.setup_slots,
         isolate_actor=True, wheels_dir=wheels_dir(o), startup_timeout=1800,
-        cloak_task_libraries=task_libraries() if o.cloak_task_libraries else [],
+        cloak_task_libraries=task_libraries(task_dir(o)) if o.cloak_task_libraries else [],
         package_validation_names=['swegemma', 'adk-submission', 'adk-eval-core', 'google-adk', 'google-genai'],
         concurrent_tasks=o.concurrency)
 
@@ -119,14 +124,19 @@ def prepare(o, base):
     shutil.rmtree(source / 'profiles', ignore_errors=True)
     shutil.copytree(HERE / 'profiles', source / 'profiles')
     if (base / 'cohort.json').exists():
+        recorded = json.loads((base / 'cohort_provenance.json').read_text()).get('task_source')
+        if recorded != (str(o.task_source) if o.task_source else None):
+            raise SystemExit(f'{base} was created with task source {recorded}')
         return json.loads((base / 'cohort.json').read_text())
     ids = json.loads((ROOT / 'benchmarks/task_ids.json').read_text())
-    raw = (ROOT / 'data/tasks.jsonl').read_bytes()
+    raw = (task_dir(o) / 'tasks.jsonl').read_bytes()
     tasks = [json.loads(line) for line in raw.splitlines() if line.strip()]
-    cohort = [dict(number=ids.index(t['instance_id']) + 1, instance_id=t['instance_id'], repo=t['repo'])
-              for t in tasks]
+    # External tasks have no canonical number (benchmarks/task_ids.json covers data/tasks.jsonl only).
+    cohort = [dict(number=None if o.task_source else ids.index(t['instance_id']) + 1,
+                   instance_id=t['instance_id'], repo=t['repo']) for t in tasks]
     write(base / 'cohort.json', cohort)
     write(base / 'cohort_provenance.json', dict(count=len(cohort), tasks_sha256=hashlib.sha256(raw).hexdigest(),
+          task_source=str(o.task_source) if o.task_source else None,
           rollouts=o.rollouts, order='rollout-major, published task order'))
     return cohort
 
@@ -170,7 +180,7 @@ def run_episode(o, base, actor, task, rollout, records):
         row.update(worker_exit_code=code, **({'status': 'wrapper_timeout'} if code == 124 else {}))
     if row.get('status') != 'complete' and not SERVER_DEAD.is_set():
         time.sleep(15)  # SGLang takes a few seconds to exit after a scheduler crash.
-        if subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', actor.replace('actors', 'sglang')],
+        if subprocess.run(['docker', 'inspect', '-f', '{{.State.Running}}', o.server_name or actor.replace('actors', 'sglang')],
                           capture_output=True, text=True).stdout.strip() != 'true':
             SERVER_DEAD.set()
     message = str((row.get('official_result') or {}).get('error_message') or '')
@@ -240,7 +250,9 @@ def summarize(base, cohort, rollouts):
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('--output', type=Path, required=True)
-    p.add_argument('--gpu-uuid', required=True)
+    p.add_argument('--gpu-uuid', help='RTX 5090 to start a server on (not with --server-name)')
+    p.add_argument('--server-name', help='Reuse this running SGLang container on the rollout network (its network alias '
+                   'is the same name); it is not started, leased or removed here')
     p.add_argument('--model-dir', type=Path, default=Path('/alex/gemma_swe_artifacts/models/Inkling-2-Mini'))
     p.add_argument('--rollouts', type=int, default=4, help='Last rollout number to run')
     p.add_argument('--first-rollout', type=int, default=1, help='First rollout number to run')
@@ -250,6 +262,14 @@ def main():
                    help='Hide installed copies and wheels of the library a task repairs from its agent')
     p.add_argument('--skip-ids', type=Path,
                    help='With --unresolved-only: JSON list of ids to leave out (e.g. reference fix fails the grader)')
+    p.add_argument('--task-source', type=Path,
+                   help='Directory with tasks.jsonl and snapshots/ to run instead of data/ (e.g. the external '
+                   'evaluation set); it also supplies the cloaked library names')
+    p.add_argument('--task-ids', type=Path, help='JSON list of ids to run; other tasks are left out')
+    p.add_argument('--system-prompt', type=Path, help='Agent system prompt file; default: profiles/pi/system.md')
+    p.add_argument('--overlay-dir', type=Path,
+                   help='Copy this directory over the written submission (agent.yaml, prompts/, skills/), after --system-prompt')
+    p.add_argument('--extra-network', help='Additional Docker network to attach to the actor container')
     p.add_argument('--concurrency', type=int, default=16, help='Concurrent ADK task actors')
     p.add_argument('--max-running-requests', type=int, default=16)
     p.add_argument('--mem-fraction', type=float, help="SGLang --mem-fraction-static; default: SGLang's own")
@@ -265,17 +285,23 @@ def main():
     p.add_argument('--task-minutes', type=float, default=60)
     p.add_argument('--max-tool-calls', type=int, default=200, help='Per-task tool-call budget (submission: 200)')
     p.add_argument('--cpu-count', type=int, default=24)
+    p.add_argument('--cpu-start', type=int, default=0, help='First CPU (in affinity order) for the actor container')
     p.add_argument('--memory-gib', type=int, default=96)
     p.add_argument('--setup-slots', type=int, default=4)
     p.add_argument('--stop-after-minutes', type=float, help='Stop admitting work after this long (tuning windows)')
     p.add_argument('--sglang-image', default=SGLANG_IMAGE)
     p.add_argument('--actor-image', default=ACTOR_IMAGE)
     o = p.parse_args()
+    if o.task_source:
+        o.task_source = o.task_source.resolve()
     base = o.output.resolve()
     if not base.is_relative_to(Path('/alex/gemma_swe_artifacts')):
         p.error('Store rollout outputs on the artifact disk')
     inventory = call(['nvidia-smi', '--query-gpu=uuid,name', '--format=csv,noheader'])
-    if not any(line.split(',')[0].strip() == o.gpu_uuid and 'RTX 5090' in line for line in inventory.splitlines()) \
+    if o.server_name:
+        if call(['docker', 'inspect', '-f', '{{.State.Running}}', o.server_name]) != 'true':
+            p.error(f'{o.server_name} is not running')
+    elif not any(line.split(',')[0].strip() == o.gpu_uuid and 'RTX 5090' in line for line in inventory.splitlines()) \
             or o.gpu_uuid == 'GPU-de4ab831-1ea8-9d1b-1077-336952bb134c':
         p.error('Select an allowed RTX 5090 by exact UUID')
     cohort = prepare(o, base)
@@ -287,19 +313,23 @@ def main():
     reconcile(base, records)
     for name in ['tmp', 'cache']:
         (run / name).mkdir(exist_ok=True)
-    cpus = sorted(os.sched_getaffinity(0))[:o.cpu_count]
+    cpus = sorted(os.sched_getaffinity(0))[o.cpu_start:o.cpu_start + o.cpu_count]
     config = config_for(o, cpus)
     submission = base / 'submission-source'
     shutil.rmtree(submission, ignore_errors=True)  # Rewritten per launch; launches.jsonl keeps its agent.yaml.
     sys.path.insert(0, str(HERE))
     from agent_profiles import write_mini_submission
     write_mini_submission(submission, config, 'pi')
+    if o.system_prompt:
+        shutil.copyfile(o.system_prompt, submission / 'prompts/system.md')
+    if o.overlay_dir:
+        shutil.copytree(o.overlay_dir, submission, dirs_exist_ok=True)
     write(run / 'config.json', config)
     tag = str(os.getpid())
-    server, actor = f'inkling-sglang-{tag}', f'inkling-actors-{tag}'
+    server, actor = o.server_name or f'inkling-sglang-{tag}', f'inkling-actors-{tag}'
     with contextlib.suppress(subprocess.CalledProcessError):
         call(['docker', 'network', 'create', '--internal', NETWORK])
-    if o.gpu_uuid in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+    if not o.server_name and o.gpu_uuid in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
         raise RuntimeError('Selected GPU has a live compute owner')
     sys.path.insert(0, str(ROOT / 'benchmarks/training_perf'))
     spec = importlib.util.spec_from_file_location('uuid_lease_launcher', ROOT / 'benchmarks/training_perf/run.py')
@@ -311,15 +341,17 @@ def main():
     for stale in ('fork.sock', 'fork_ready.json', 'server-ready.json', 'submission.zip'):
         with contextlib.suppress(FileNotFoundError):
             (run / stale).unlink()
-    launch = dict(started_utc=datetime.now(timezone.utc).isoformat(), sglang=sglang_command(o, server),
+    launch = dict(started_utc=datetime.now(timezone.utc).isoformat(),
+                  sglang=f'reused {server}' if o.server_name else sglang_command(o, server),
                   agent_yaml=(submission / 'agent.yaml').read_text(),
                   source_sha256={p.name: hashlib.sha256(p.read_bytes()).hexdigest()
                                  for p in sorted((base / 'sources').glob('*.py'))},
                   options={k: str(v) for k, v in vars(o).items()})
     append(base / 'launches.jsonl', launch)
-    with launcher.gpu_leases(lab, [o.gpu_uuid]):
+    with contextlib.nullcontext() if o.server_name else launcher.gpu_leases(lab, [o.gpu_uuid]):
         try:
-            call(launch['sglang'])
+            if not o.server_name:
+                call(launch['sglang'])
             actor_command = [
                 'docker', 'run', '-d', '--name', actor, '--label', 'inkling_rollouts=' + base.name,
                 '--network', NETWORK, '--cpuset-cpus', ','.join(map(str, cpus)), '--cpus', str(len(cpus)),
@@ -328,12 +360,18 @@ def main():
                 '-e', f'GEMMA_SWE_WHEELS_DIR={wheels_dir(o)}', '-e', 'PYTHONDONTWRITEBYTECODE=1',
                 '-e', 'TMPDIR=/kaggle/working/tmp', '-e', 'HF_HUB_OFFLINE=1',
                 '-v', f'{base / "sources"}:/reproduction:ro', '-v', f'{run}:/kaggle/working',
-                '-v', f'{ROOT / "data"}:/private-input/data:ro', '-v', f'{ROOT / "data/wheels"}:{wheels_dir(o)}:ro',
+                # Grader-only task inputs; /private-input is unreadable to acting UIDs.
+                *(['-v', f'{o.task_source / "tasks.jsonl"}:/private-input/data/tasks.jsonl:ro',
+                   '-v', f'{o.task_source / "snapshots"}:/private-input/data/snapshots:ro'] if o.task_source
+                  else ['-v', f'{ROOT / "data"}:/private-input/data:ro']),
+                '-v', f'{ROOT / "data/wheels"}:{wheels_dir(o)}:ro',
                 '-v', f'{submission}:/submission-source:ro',
                 '--entrypoint', '/opt/adk/bin/python', o.actor_image, '/reproduction/single_gpu_runtime.py', 'serve']
             with contextlib.suppress(FileNotFoundError):
                 (run / 'server-ready.json').unlink()
             call(actor_command)
+            if o.extra_network:
+                call(['docker', 'network', 'connect', o.extra_network, actor])
             ready_by = time.monotonic() + 1800
             while not (run / 'server-ready.json').exists():
                 for name in (server, actor):
@@ -355,6 +393,9 @@ def main():
                 time.sleep(.2)
             threading.Thread(target=telemetry, args=(o, base, server, stop), daemon=True).start()
             tasks = cohort
+            if o.task_ids:
+                wanted = set(json.loads(o.task_ids.read_text()))
+                tasks = [t for t in cohort if t['instance_id'] in wanted]
             if o.unresolved_only:  # Retry passes: only tasks never resolved by any earlier rollout.
                 progress = base / 'progress.jsonl'  # Absent on a fresh output that only uses --skip-ids.
                 rows = [json.loads(l) for l in progress.read_text().splitlines() if l.strip()] \
@@ -363,7 +404,7 @@ def main():
                           and int(r['rollout']) < o.first_rollout}
                 if o.skip_ids:
                     solved |= set(json.loads(o.skip_ids.read_text()))
-                tasks = [t for t in cohort if t['instance_id'] not in solved]
+                tasks = [t for t in tasks if t['instance_id'] not in solved]
                 print(f'UNRESOLVED_ONLY {len(tasks)}/{len(cohort)} tasks', flush=True)
             queue = [(r, t) for r in range(o.first_rollout, o.rollouts + 1) for t in tasks
                      if not finished(base, episode_key(t, r))]
@@ -393,14 +434,14 @@ def main():
                         row = future.result()
                         append(base / 'progress.jsonl', row)
                         summarize(base, cohort, o.rollouts)
-                        print(json.dumps({k: row.get(k) for k in ('task_number', 'rollout', 'status', 'verification',
+                        print(json.dumps({k: row.get(k) for k in ('task_number', 'instance_id', 'rollout', 'status', 'verification',
                                                                   'elapsed_seconds')}, default=str), flush=True)
             write(base / ('completion.json' if not queue else 'window.json'),
                   dict(utc=datetime.now(timezone.utc).isoformat(), remaining=len(queue)))
         finally:
             stop.set()
             # Actor first: stopping SGLang under live episodes would record connection errors as model errors.
-            for name, log in ((actor, 'actors.log'), (server, 'sglang.log')):
+            for name, log in ((actor, 'actors.log'),) + (() if o.server_name else ((server, 'sglang.log'),)):
                 with (base / log).open('a') as stream:
                     subprocess.run(['docker', 'logs', name], stdout=stream, stderr=subprocess.STDOUT, timeout=60)
                 subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=60)

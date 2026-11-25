@@ -662,13 +662,20 @@ def test_inkling_external_sglang_registry_and_logprob_recording(tmp_path, monkey
 
     options = type('O', (), dict(model_dir=tmp_path, task_minutes=60, reasoning_effort=0.0, top_logprobs=5,
                                  memory_gib=96, setup_slots=4, concurrency=16, max_output_tokens=8192, dynamic_output_budget=False, max_tool_calls=200,
-                                 cloak_task_libraries=False))()
+                                 cloak_task_libraries=False, server_name=None, task_source=None))()
     c = inkling_rollouts.config_for(options, [0, 1])
     assert c['cloak_task_libraries'] == [] and c['wheels_dir'] == '/public-wheels'
     options.cloak_task_libraries = True
     cloaked = inkling_rollouts.config_for(options, [0, 1])
     assert {'fastapi', 'rich', 'requests', 'httpx'} <= set(cloaked['cloak_task_libraries'])
     assert cloaked['wheels_dir'] == '/private-input/wheels'  # /private-input is unreadable to acting UIDs
+    # --task-source: the cloak names come from that set's repositories, not the training pool.
+    external = tmp_path / 'external'
+    external.mkdir()
+    (external / 'tasks.jsonl').write_text(json.dumps(dict(instance_id='python-statemachine_1', repo='fgmacedo/python-statemachine')) + '\n')
+    options.task_source = external
+    assert inkling_rollouts.config_for(options, [0, 1])['cloak_task_libraries'] == ['python_statemachine']
+    options.task_source = None
     source = tmp_path / 'inkling'
     write_mini_submission(source, c, 'pi')
     assert 'thinking_budget' not in (source / 'agent.yaml').read_text()

@@ -1,0 +1,135 @@
+"""Turn one student episode's recorded model calls into teacher-scored training sequences.
+
+Input: the episode's provider_logprobs.jsonl (every chat request and full response,
+with the server's own prompt and output token IDs and sampled-token log-probabilities).
+Output: token sequences holding the exact context the student saw, with one
+supervised region per generated turn. Calls whose prompt extends an earlier
+call's prompt plus output share one sequence, so shared history is computed once.
+"""
+from collections import Counter
+import json
+from pathlib import Path
+
+from align import Unaligned, align_turn, canonical_message, teacher_message
+
+MAX_SPAN_TOKENS = 64
+# An absent value means the server default. run.py starts the student server with
+# `--generation-config vllm`, whose defaults are temperature 1 and no filtering; the
+# harness's compaction request sends no temperature at all.
+RAW_SAMPLING = dict(temperature=(None, 1, 1.0), top_p=(None, 1, 1.0), top_k=(None, 0, -1), min_p=(None, 0, 0.0),
+                    repetition_penalty=(None, 1, 1.0), presence_penalty=(None, 0, 0.0),
+                    frequency_penalty=(None, 0, 0.0))
+
+
+def read_calls(episode):
+    """Recorded calls in request order, each with a `problem` when it cannot be trained on."""
+    calls = []
+    for index, line in enumerate((Path(episode) / 'provider_logprobs.jsonl').read_text().splitlines()):
+        row = json.loads(line)
+        call = dict(index=index, call_id=row['call_id'], request=row['request'], problem=None)
+        response = row.get('response')
+        if not response or not response.get('choices'):
+            calls.append(dict(call, problem='no_response'))
+            continue
+        choice = response['choices'][0]
+        fields = choice.get('provider_specific_fields') or {}
+        output = choice.get('token_ids') or fields.get('token_ids')
+        prompt = response.get('prompt_token_ids') or fields.get('prompt_token_ids')
+        content = (choice.get('logprobs') or {}).get('content') or []
+        call.update(prompt_ids=prompt, output_ids=output, behavior_logp=[item['logprob'] for item in content],
+                    message=choice['message'], finish_reason=choice.get('finish_reason'), usage=response.get('usage'))
+        parameters = row['request']['parameters']
+        sampling = dict(parameters.get('extra_body') or {}, **{k: v for k, v in parameters.items() if k != 'extra_body'})
+        if not prompt or not output or not all(type(t) is int for t in prompt + output):
+            call['problem'] = 'missing_token_ids'
+        elif len(call['behavior_logp']) != len(output):
+            call['problem'] = 'logprob_count'
+        elif any(sampling.get(key) not in allowed for key, allowed in RAW_SAMPLING.items()):
+            call['problem'] = 'filtered_sampling'  # Recorded log-probabilities would not be the sampling policy's.
+        calls.append(call)
+    return calls
+
+
+def chain(calls):
+    """Group calls into sequences. Returns [(input_ids, [(call, start)])]."""
+    sequences = []
+    for call in calls:
+        if call['problem'] in ('no_response', 'missing_token_ids'):
+            continue
+        prompt = call['prompt_ids']
+        match = max((s for s in sequences if len(s[0]) <= len(prompt) and prompt[:len(s[0])] == s[0]),
+                    key=lambda s: len(s[0]), default=None)
+        if match is None:
+            match = [None, []]
+            sequences.append(match)
+        match[0] = prompt + call['output_ids']
+        match[1].append((call, len(prompt)))
+    return sequences
+
+
+def score_call(call, student_tokenizer, teacher):
+    """Alignment and teacher log-probabilities for one call, or raise Unaligned."""
+    if call['problem']:
+        raise Unaligned(call['problem'])
+    messages, tools = call['request']['messages'], call['request'].get('tools')
+    prefix = teacher.render(messages, tools)
+    full = teacher.render(messages + [teacher_message(canonical_message(call['message']))], tools)
+    if not full.startswith(prefix):
+        raise Unaligned('teacher_prefix')
+    tail = student_tokenizer.decode(call['prompt_ids'][-4:], skip_special_tokens=False)
+    aligned = align_turn(student_tokenizer, teacher.tokenizer, call['output_ids'], call['prompt_ids'][-1:],
+                         call['message'], in_thought=tail.endswith('<|channel>thought\n'),
+                         natural_stop=call['finish_reason'] in ('stop', 'tool_calls'),
+                         rendered_teacher=full[len(prefix):])
+    prefix_ids = teacher.tokenizer(prefix, add_special_tokens=False)['input_ids']
+    if len(prefix_ids) + len(aligned['teacher_ids']) > teacher.context_length:
+        raise Unaligned('teacher_context_overflow')
+    teacher_logp = teacher.score(prefix_ids, aligned['teacher_ids'])
+    token_span, span_logp, weight = [], [], []
+    for number, (s_lo, s_hi, t_lo, t_hi) in enumerate(aligned['spans']):
+        token_span += [number] * (s_hi - s_lo)
+        span_logp.append(sum(teacher_logp[t_lo:t_hi]))
+        weight.append(float(max(s_hi - s_lo, t_hi - t_lo) <= MAX_SPAN_TOKENS))
+    return dict(token_span=token_span, teacher_span_logp=span_logp, span_weight=weight,
+                teacher_tokens=len(aligned['teacher_ids']), teacher_prompt_tokens=len(prefix_ids),
+                end_scored=aligned['end_scored'], spans=aligned['spans'])
+
+
+def build_episode(episode, student_tokenizer, teacher):
+    """Training sequences and exclusion accounting for one episode directory."""
+    calls = read_calls(episode)
+    reasons, sequences, sizes = Counter(), [], Counter()
+    stats = dict(calls=len(calls), aligned_calls=0, generated_tokens=0, supervised_tokens=0, masked_span_tokens=0,
+                 tool_call_turns=0, repeated_calls=0, context_tokens=0, teacher_tokens=0, end_unscored=0)
+    previous = None
+    for call in calls:
+        made = [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
+        stats['generated_tokens'] += len(call.get('output_ids') or [])
+        stats['tool_call_turns'] += bool(made)
+        stats['repeated_calls'] += bool(made) and made == previous  # Same tool, same arguments, twice in a row.
+        previous = made or previous
+    for input_ids, members in chain(calls):
+        turns = []
+        for call, start in members:
+            try:
+                scored = score_call(call, student_tokenizer, teacher)
+            except Unaligned as error:
+                reasons[error.args[0]] += 1
+                continue
+            kept = sum(scored['span_weight'][s] for s in scored['token_span'])
+            stats['aligned_calls'] += 1
+            stats['supervised_tokens'] += int(kept)
+            stats['masked_span_tokens'] += len(scored['token_span']) - int(kept)
+            stats['teacher_tokens'] += scored['teacher_tokens']
+            stats['end_unscored'] += not scored['end_scored']
+            for s_lo, s_hi, _, _ in scored['spans']:
+                sizes[min(s_hi - s_lo, 9)] += 1
+            turns.append(dict(call=call['index'], start=start, stop=start + len(call['output_ids']),
+                              behavior_logp=call['behavior_logp'], token_span=scored['token_span'],
+                              teacher_span_logp=scored['teacher_span_logp'], span_weight=scored['span_weight']))
+        if turns:
+            stats['context_tokens'] += len(input_ids)
+            sequences.append(dict(input_ids=input_ids, turns=turns))
+    stats.update(excluded=dict(reasons), sequences=len(sequences),
+                 span_student_tokens={str(k) + ('+' if k == 9 else ''): v for k, v in sorted(sizes.items())})
+    return dict(sequences=sequences, stats=stats)

@@ -1,0 +1,120 @@
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..419dfa13 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -62,21 +62,43 @@ from fastapi.utils import (
+ from pydantic import BaseModel
+ from starlette import routing
+ from starlette._exception_handler import wrap_app_handling_exceptions
+-from starlette._utils import is_async_callable
+-from starlette.concurrency import run_in_threadpool
+-from starlette.exceptions import HTTPException
+-from starlette.requests import Request
+-from starlette.responses import JSONResponse, Response
+-from starlette.routing import (
+-    BaseRoute,
+-    Match,
+-    compile_path,
+-    get_name,
++from typing import (
++    Awaitable,
++    Callable,
++    Collection,
++    Coroutine,
++    Dict,
++    List,
++    Mapping,
++    Optional,
++    Sequence,
++    Set,
++    Tuple,
++    Type,
++    Union,
+ )
+-from starlette.routing import Mount as Mount  # noqa
+-from starlette.types import AppType, ASGIApp, Lifespan, Receive, Scope, Send
+-from starlette.websockets import WebSocket
+-from typing_extensions import Annotated, deprecated
++
++def _is_async_callable(func: Callable) -> bool:
++    """
++    Recursively checks if a callable is a coroutine function, ignoring partial wrappers and decorators.
++    """
++    try:
++        # Handle functools.partial
++        if isinstance(func, functools.partial):
++            return _is_async_callable(func.func)
++
++        # Get the actual callable (handles decorators like @wraps)
++        actual_func = inspect.unwrap(func)
++
++        if inspect.iscoroutinefunction(actual_func):
++            return True
++
++        if inspect.isgenerator(actual_func):
++            return False
++
++        return False
++    except Exception:
++        return False
+ 
+ 
+ # Copy of starlette.routing.request_response modified to include the
+@@ -89,7 +111,7 @@ def request_response(
+     and returns an ASGI application.
+     """
+     f: Callable[[Request], Awaitable[Response]] = (
+-        func if is_async_callable(func) else functools.partial(run_in_threadpool, func)  # type:ignore
++        func if _is_async_callable(func) else functools.partial(run_in_threadpool, func)  # type:ignore
+     )
+ 
+     async def app(scope: Scope, receive: Receive, send: Send) -> None:
+@@ -118,6 +140,32 @@ def request_response(
+         # Same as in Starlette
+         await wrap_app_handling_exceptions(app, request)(scope, receive, send)
+ 
++    return app    async def app(scope: Scope, receive: Receive, send: Send) -> None:
++        request = Request(scope, receive, send)
++
++        async def app(scope: Scope, receive: Receive, send: Send) -> None:
++            # Starts customization
++            response_awaited = False
++            async with AsyncExitStack() as request_stack:
++                scope["fastapi_inner_astack"] = request_stack
++                async with AsyncExitStack() as function_stack:
++                    scope["fastapi_function_astack"] = function_stack
++                    response = await f(request)
++                await response(scope, receive, send)
++                # Continues customization
++                response_awaited = True
++            if not response_awaited:
++                raise FastAPIError(
++                    "Response not awaited. There's a high chance that the "
++                    "application code is raising an exception and a dependency with yield "
++                    "has a block with a bare except, or a block with except Exception, "
++                    "and is not raising the exception again. Read more about it in the "
++                    "docs: https://fastapi.tiangolo.com/tutorial/dependencies/dependencies-with-yield/#dependencies-with-yield-and-except"
++                )
++
++        # Same as in Starlette
++        await wrap_app_handling_exceptions(app, request)(scope, receive, send)
++
+     return app
+ 
+ 
+diff --git a/fastapi/utils.py b/fastapi/utils.py
+index b3b89ed2..36bc85a4 100644
+--- a/fastapi/utils.py
++++ b/fastapi/utils.py
+@@ -1,6 +1,11 @@
+ import re
+ import warnings
+ from dataclasses import is_dataclass
++import re
++import warnings
++import functools
++import inspect
++from dataclasses import is_dataclass
+ from typing import (
+     TYPE_CHECKING,
+     Any,

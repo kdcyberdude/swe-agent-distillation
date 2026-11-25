@@ -1,0 +1,78 @@
+diff --git a/fastapi/dependencies/utils.py b/fastapi/dependencies/utils.py
+index 1a493a9f..a5530a2a 100644
+--- a/fastapi/dependencies/utils.py
++++ b/fastapi/dependencies/utils.py
+@@ -75,9 +75,42 @@ from starlette.datastructures import (
+ from starlette.requests import HTTPConnection, Request
+ from starlette.responses import Response
+ from starlette.websockets import WebSocket
+-from typing_extensions import Annotated, Literal, get_args, get_origin
++def is_function_async(func: Callable) -> bool:
++    """
++    Recursively unwraps callables (e.g., functools.partial, @wraps) to determine if the
++    underlying function is asynchronously defined or behaves asynchronously.
++    Returns True if any layer necessitates awaiting, False otherwise.
++    """
++    while True:
++        # Check for standard wrappers that store the original function
++        if hasattr(func, '__wrapped__'):
++            func = func.__wrapped__
++            continue
++
++        # Check if it is an async/awaitable function definition
++        try:
++            import inspect
++            if inspect.iscoroutinefunction(func):
++                return True
++        except ImportError:
++            # Should not happen in target environment, but safe check
++            pass
++
++        # Check for partial application (which might not expose __wrapped__ cleanly)
++        import functools
++        if isinstance(func, functools.partial):
++            func = func.func
++            continue
++
++        # If we arrive at a regular function or object, and it's callable, assume sync unless proven otherwise
++        if callable(func) and not inspect.isroutine(func):
++            break # Stop if we hit a callable instance that isn't a known function type
++
++        # If we hit a non-callable object, we stop.
++        break
+ 
+-from .. import temp_pydantic_v1_params
++    # Final check for standard function definition if all unwrapping failed or reached base
++    return inspect.iscoroutinefunction(func) if hasattr(func, '__wrapped__') and hasattr(func.__wrapped__, '__wrapped__') else False
+ 
+ multipart_not_installed_error = (
+     'Form data requires "python-multipart" to be installed. \n'
+diff --git a/fastapi/routing.py b/fastapi/routing.py
+index c10175b1..36a57744 100644
+--- a/fastapi/routing.py
++++ b/fastapi/routing.py
+@@ -24,6 +24,15 @@ from typing import (
+ )
+ 
+ from annotated_doc import Doc
++ 
++def _is_async_callable(func: Callable) -> bool:
++    """Wrapper around is_function_async suitable for routing logic."""
++    import functools
++    if isinstance(func, functools.partial):
++        return _is_async_callable(func.func)
++    return is_function_async(func)
++
++ 
+ from fastapi import params, temp_pydantic_v1_params
+ from fastapi._compat import (
+     ModelField,
+@@ -89,7 +98,7 @@ def request_response(
+     and returns an ASGI application.
+     """
+     f: Callable[[Request], Awaitable[Response]] = (
+-        func if is_async_callable(func) else functools.partial(run_in_threadpool, func)  # type:ignore
++        func if _is_async_callable(func) else functools.partial(run_in_threadpool, func)  # type:ignore
+     )
+ 
+     async def app(scope: Scope, receive: Receive, send: Send) -> None:
