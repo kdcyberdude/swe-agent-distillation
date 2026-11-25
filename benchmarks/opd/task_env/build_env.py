@@ -41,6 +41,10 @@ COPY repo /testbed
 WORKDIR /testbed
 ENV PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 '''
+# The official verifier runs `python -m pytest`; some OpenSWE environments test with another runner.
+PYTEST = '''
+RUN ["/bin/bash", "-lc", "python -m pytest --version >/dev/null 2>&1 || pip install -q pytest"]
+'''
 LIMITS = ['--memory', '8g', '--memory-swap', '8g', '--label', 'opd_task_env=build', '--rm', '--force-rm']
 
 
@@ -66,7 +70,8 @@ def recipes(rows):
                 row = json.loads(line)
                 if row['instance_id'] in openswe:
                     out[openswe[row['instance_id']]] = dict(repo=row['repo'], base_commit=row['base_commit'],
-                                                            dockerfile=row['Dockerfile'], recipe='openswe_dockerfile')
+                                                            dockerfile=row['Dockerfile'] + PYTEST,
+                                                            recipe='openswe_dockerfile')
     return out
 
 
