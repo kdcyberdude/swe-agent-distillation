@@ -260,6 +260,17 @@ image). Every validated image is archived on /alex (`env/images/`: zstd layers s
 plus `<task>.json`, indexed in `index.jsonl`); training and inference load it from there and never pull, so
 they need no network. Up to `--keep-gib` of validated images also stay on `/` as a hot set. Concurrent pulls
 are read from `env/pull_workers` (change it while the validator runs); `env/bandwidth.jsonl` logs MB/s.
+Builds and pulls are independent queues: builds (`--build-workers`) and checks share the CPU pairs of
+`--cpus`, a pulled image is checked as soon as it arrives, and images of one repository are pulled back to
+back. OpenSWE builds install packages through a PyPI caching proxy on the Docker bridge when one answers on
+`172.17.0.1:5181`, so each package crosses the uplink once; the built image ends with pypi.org as its index:
+
+```sh
+ENV=/alex/gemma_swe_artifacts/opd_tasks_20261125/env
+PROXPI_CACHE_DIR=$ENV/pypi_cache PROXPI_CACHE_SIZE=60000000000 nohup taskset -c 24-47 nice -n 5 \
+  uv run --no-project --with proxpi --with gunicorn gunicorn -b 172.17.0.1:5181 -w 1 --threads 48 \
+  --timeout 1800 proxpi.server:app > $ENV/pypi_proxy.log 2>&1 &
+```
 
 Train on them in order:
 
