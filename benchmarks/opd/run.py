@@ -660,7 +660,7 @@ def main():
                         external.ensure_image(task, o['image_floor_gib'])
                 while not stop['requested']:
                     with contextlib.suppress(Exception):
-                        upcoming = sampler.peek(set(training_pool()), 3 * wave_size)
+                        upcoming = sampler.peek(set(training_pool()), 4 * wave_size) + list(external.warmed)
                         external.evict(set(upcoming))
                         here = external.present()
                         todo = [t for t in upcoming if t in external.rows and t not in base_pool
@@ -670,8 +670,23 @@ def main():
                         with ThreadPoolExecutor(2) as loads:
                             list(loads.map(load, todo))
                     time.sleep(30)
+            def warmer():
+                """Start the actors of the next wave's external tasks while the current wave runs, so their attempts
+                begin at once (an actor takes 45 s to 3 minutes to come up)."""
+                seconds = int((o['task_minutes'] + 30) * 60)
+                with ThreadPoolExecutor(4) as starts:
+                    while not stop['requested']:
+                        with contextlib.suppress(Exception):
+                            pool = set(external.ready(training_pool(), set(base_pool)))
+                            nxt = [t for t in sampler.peek(pool, wave_size) if t in external.rows and t not in base_pool]
+                            external.cool(set(nxt))
+                            for task in nxt:
+                                starts.submit(external.warm, run, o, task, seconds, config, cpus, NETWORK,
+                                              o['extra_network'], running)
+                        time.sleep(10)
             if external is not None and orders:
                 threading.Thread(target=prefetch, daemon=True).start()
+                threading.Thread(target=warmer, daemon=True).start()
 
             student_tokenizer = AutoTokenizer.from_pretrained(str(STUDENT_DIR))
             teacher_tokenizer = AutoTokenizer.from_pretrained(str(TEACHER_DIR))
@@ -793,6 +808,8 @@ def main():
                     subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
                     while o['rollout_gpu'] in call(['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
                         time.sleep(1)
+                card_free = time.monotonic()
+                if not o['teacher_server']:
                     call(teacher_command(o, teacher_name, run))
                 teacher_url = address(teacher_name, 30000)
                 wait_http(teacher_url + '/health', teacher_name, 900)
@@ -814,6 +831,7 @@ def main():
                             rollouts=len(futures), calls=total('calls'), generated_tokens=total('generated_tokens'),
                             teacher_tokens=total('teacher_tokens'),
                             seconds=dict(generate=generated - began, teacher_start=teacher_ready - generated,
+                                         student_stop=card_free - generated, teacher_boot=teacher_ready - card_free,
                                          score=done - teacher_ready, total=done - began))
                 append(run / 'waves.jsonl', wave)
                 scalars('wave', wave, policy)
@@ -990,6 +1008,9 @@ def main():
                 board.close()
             with contextlib.suppress(NameError):
                 abandon_eval()
+            if external is not None:
+                stop['requested'] = True
+                external.cool(set(), minutes=0)  # Warm actors not yet taken.
             stop['requested'] = True  # Ends the rollout thread if it is still collecting.
             grader.shutdown(wait=False, cancel_futures=True)
             for name in owned:

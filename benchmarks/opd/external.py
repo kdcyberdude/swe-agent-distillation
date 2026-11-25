@@ -242,6 +242,7 @@ class ExternalTasks:
         self.refresh()
         self.count = 0
         self.loaded, self.active = set(), {}  # Images this process loaded; attempts running per task.
+        self.warmed, self.warming, self.warm_since = {}, set(), {}  # Started actors waiting for their attempt.
 
     def files(self):
         return (self.source / 'tasks.jsonl', self.status_path, self.status_path.parent / 'images/index.jsonl')
@@ -345,61 +346,113 @@ class ExternalTasks:
                 '-v', f'{at["submission"]}:/submission-source:ro',
                 '--entrypoint', '/opt/adk/bin/python', pinned(row), '/task_env/entry.py', 'serve']
 
-    def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running, layout=None):
-        """One attempt in the task's own actor. Environment failures return status 'env_error'."""
+    def start_actor(self, run, o, task, work, seconds, config, cpus, network, extra_network, running, layout=None):
+        """Start the task's own actor and its ADK fork server: (name, server, None) or (name, server, error)."""
         layout = layout or self.layout(run)
-        self.count += 1
-        self.active[task] = self.active.get(task, 0) + 1
-        name = f'opd-task-{os.getpid()}-{self.count}'
-        work = layout['ext'] / key
+        with self.lock:
+            self.count += 1
+            name = f'opd-task-{os.getpid()}-{self.count}'
         work.mkdir(parents=True, exist_ok=True)
+        error = self.ensure_image(task)
+        if error:
+            return name, None, error
+        (work / 'config.json').write_text(json.dumps(config | dict(
+            cpu_threads=o['task_cpus'], memory_gib=o['task_memory_gib'], concurrent_tasks=1, workspace_setup_slots=1,
+            cloak_task_libraries=[], wheels_dir='/private-input/wheels'), indent=2))
+        started = subprocess.run(self.command(task, name, work, run, o, cpus, network, layout),
+                                 capture_output=True, text=True, timeout=300)
+        if started.returncode:
+            return name, None, 'container_start: ' + started.stderr.strip()[-250:]
+        if extra_network:
+            subprocess.run(['docker', 'network', 'connect', extra_network, name], capture_output=True, timeout=60)
+        # With every network attached: no DNS and no route out (no newer packages, no GitHub).
+        check = subprocess.run(['docker', 'exec', name, '/opt/adk/bin/python', '/task_env/entry.py', 'netcheck'],
+                               capture_output=True, text=True, timeout=120)
+        if check.returncode:
+            return name, None, 'actor_network_reachable: ' + (check.stdout + check.stderr).strip()[-200:]
+        deadline = time.monotonic() + 900
+        while not (work / 'server-ready.json').exists():
+            if not running(name) or time.monotonic() > deadline:
+                return name, None, 'actor_not_ready'
+            time.sleep(2)
+        server = subprocess.Popen(['docker', 'exec', name, '/opt/adk/bin/python', '/reproduction/fork_worker.py',
+                                   'serve', '--capacity', '2', '--seconds', str(seconds + 600)],
+                                  stdout=(work / 'fork_server.log').open('a'), stderr=subprocess.STDOUT)
+        deadline = time.monotonic() + 300
+        while not (work / 'fork_ready.json').exists():
+            if server.poll() is not None or time.monotonic() > deadline:
+                return name, server, 'adk_preload_failed'
+            time.sleep(.5)
+        return name, server, None
+
+    @staticmethod
+    def stop_actor(name, server, work):
+        with (work / 'container.log').open('a') as stream:
+            subprocess.run(['docker', 'logs', '--tail', '300', name], stdout=stream, stderr=subprocess.STDOUT,
+                           timeout=60)
+        subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+        if server is not None and server.poll() is None:
+            server.kill()
+
+    def warm(self, run, o, task, seconds, config, cpus, network, extra_network, running, layout=None):
+        """Start an actor for a task the next draws will take, so its attempt begins without waiting."""
+        layout = layout or self.layout(run)
+        with self.lock:
+            if task in self.warmed or task in self.warming:
+                return
+            self.warming.add(task)
+        work = layout['ext'] / f'warm-{task}-{time.time_ns()}'
+        try:
+            name, server, error = self.start_actor(run, o, task, work, seconds, config, cpus, network, extra_network,
+                                                   running, layout)
+            if error:
+                self.stop_actor(name, server, work)
+                return
+            with self.lock:
+                self.warmed[task] = (name, server, work)
+                self.warm_since[task] = time.monotonic()
+        finally:
+            with self.lock:
+                self.warming.discard(task)
+
+    def cool(self, keep, minutes=20):
+        """Remove warm actors of tasks no longer among the next draws (after `minutes`: a task drawn a moment ago
+        is no longer 'next' but its attempt is about to take the actor)."""
+        with self.lock:
+            gone = [(t, self.warmed.pop(t)) for t in list(self.warmed)
+                    if t not in keep and time.monotonic() - self.warm_since.get(t, 0) > minutes * 60]
+        for task, (name, server, work) in gone:
+            self.stop_actor(name, server, work)
+
+    def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running, layout=None):
+        """One attempt in the task's own actor (a warm one when ready). Environment failures: status 'env_error'."""
+        layout = layout or self.layout(run)
+        self.active[task] = self.active.get(task, 0) + 1
         began = time.monotonic()
 
         def failed(reason):
             return dict(episode_key=key, instance_id=task, status='env_error', error=reason[:300],
                         elapsed_seconds=time.monotonic() - began, finished_utc=now())
-        error = self.ensure_image(task)
-        if error:
-            self.active[task] -= 1
-            return failed(error)
-        (work / 'config.json').write_text(json.dumps(config | dict(
-            cpu_threads=o['task_cpus'], memory_gib=o['task_memory_gib'], concurrent_tasks=1, workspace_setup_slots=1,
-            cloak_task_libraries=[], wheels_dir='/private-input/wheels'), indent=2))
-        server = None
+        with self.lock:
+            warm = self.warmed.pop(task, None)
+        if warm and running(warm[0]):
+            name, server, work = warm
+        else:
+            if warm:
+                self.stop_actor(*warm)
+            work = layout['ext'] / key
+            name, server, error = self.start_actor(run, o, task, work, seconds, config, cpus, network, extra_network,
+                                                   running, layout)
+            if error:
+                self.active[task] -= 1
+                self.stop_actor(name, server, work)
+                return failed(error)
+        waited = time.monotonic() - began
         try:
-            started = subprocess.run(self.command(task, name, work, run, o, cpus, network, layout),
-                                     capture_output=True, text=True, timeout=300)
-            if started.returncode:
-                return failed('container_start: ' + started.stderr.strip()[-250:])
-            if extra_network:
-                subprocess.run(['docker', 'network', 'connect', extra_network, name], capture_output=True, timeout=60)
-            # With every network attached: no DNS and no route out (no newer packages, no GitHub).
-            check = subprocess.run(['docker', 'exec', name, '/opt/adk/bin/python', '/task_env/entry.py', 'netcheck'],
-                                   capture_output=True, text=True, timeout=120)
-            if check.returncode:
-                return failed('actor_network_reachable: ' + (check.stdout + check.stderr).strip()[-200:])
-            deadline = time.monotonic() + 900
-            while not (work / 'server-ready.json').exists():
-                if not running(name) or time.monotonic() > deadline:
-                    return failed('actor_not_ready')
-                time.sleep(2)
-            server = subprocess.Popen(['docker', 'exec', name, '/opt/adk/bin/python', '/reproduction/fork_worker.py',
-                                       'serve', '--capacity', '2', '--seconds', str(seconds + 600)],
-                                      stdout=(work / 'fork_server.log').open('a'), stderr=subprocess.STDOUT)
-            deadline = time.monotonic() + 300
-            while not (work / 'fork_ready.json').exists():
-                if server.poll() is not None or time.monotonic() > deadline:
-                    return failed('adk_preload_failed')
-                time.sleep(.5)
             row = attempt(name)
             if row.get('status') in (None, 'no_result') and row.get('worker_exit_code'):
                 return dict(row, status='env_error', error=f"worker exit {row['worker_exit_code']} without a result")
-            return row
+            return dict(row, actor_wait_seconds=waited, warm_actor=bool(warm))
         finally:
             self.active[task] -= 1
-            with (work / 'container.log').open('a') as stream:
-                subprocess.run(['docker', 'logs', '--tail', '300', name], stdout=stream, stderr=subprocess.STDOUT,
-                               timeout=60)
-            subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
-            if server is not None and server.poll() is None:
-                server.kill()
+            self.stop_actor(name, server, work)
