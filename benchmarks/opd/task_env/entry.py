@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shlex
 import shutil
 import subprocess
 import sys
@@ -432,6 +433,15 @@ def prepare(python, repo, tops=(), dists=()):
         os.chmod(repo, 0o700)
     else:  # The interpreter is the repository's own venv: only that venv stays reachable.
         os.chmod(repo, 0o711)
+        # Its base Python can live under a private home (uv's /root/.local/share/uv/python): that installation
+        # becomes readable and its parents traversable (x only), nothing else there.
+        home = Path(os.path.realpath(python)).parent.parent
+        hidden = [p for p in home.parents if not p.stat().st_mode & 0o001]
+        if not str(home).startswith(repo + '/') and (hidden or (home.stat().st_mode & 0o005) != 0o005):
+            os.system(f'chmod -R a+rX {shlex.quote(str(home))}')  # Only a private one (no copy-up of /usr).
+            for parent in hidden:
+                if not parent.stat().st_mode & 0o001:
+                    os.chmod(parent, parent.stat().st_mode | 0o001)
         for entry in os.listdir(repo):
             if entry != venv and not os.path.islink(os.path.join(repo, entry)):
                 os.chmod(os.path.join(repo, entry), 0o700)
