@@ -44,6 +44,14 @@ import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
 PULLED = ENV / 'pulled.jsonl'
+# Network failures of git, pip, apt or a pull (DNS, connection, timeouts, registry throttling): the
+# infrastructure's, not the task's. They are retried with backoff and never become a task's final status.
+NETWORK = re.compile(r'could not resolve|name resolution|name or service not known|no such host|network is unreachable|'
+                     r'connection (refused|reset|timed out|aborted|broken)|timed out|read ?timeout|i/o timeout|'
+                     r'handshake timeout|max retries exceeded|newconnectionerror|failed to establish a new connection|'
+                     r'temporary failure resolving|early eof|remote end hung up|unexpected eof|toomanyrequests|'
+                     r'rate limit|502 bad gateway|503 service unavailable|504 gateway', re.I)
+FETCHING = ('checkout_failed', 'pull_failed', 'build_failed', 'base_build_failed', 'disk_floor')
 RETRY = ('validator_error', 'pull_failed', 'container_error', 'disk_floor', 'checkout_failed', 'base_build_failed')
 LOCK = threading.Lock()
 
@@ -121,6 +129,27 @@ def archive(image, task):
     return str(manifest)
 
 
+def infra(task, reason):
+    """True when `reason` (a failed checkout, build or pull) came from the network or the disk, not the task."""
+    reason = str(reason or '').removeprefix('no_env_recipe (training env: ')
+    if not reason.startswith(FETCHING):
+        return False
+    if reason.startswith('disk_floor'):
+        return True
+    text = '' if reason.startswith('build_failed: timed out after') else reason  # A slow build is the task's.
+    if reason.startswith('build_failed'):
+        log = build_env.BUILD / 'logs' / f'{task}.log'
+    elif reason.startswith('base_build_failed'):
+        log = build_env.BUILD / 'base' / reason.split(': ')[1] / 'build.log'
+    else:
+        log = None
+    if log and log.exists():
+        with log.open('rb') as stream:  # pip and apt log their network retries long before the final error.
+            stream.seek(max(0, log.stat().st_size - 2**20))
+            text += stream.read().decode(errors='replace')
+    return bool(NETWORK.search(text))
+
+
 def grouped(tasks, refs, window=100):
     """Within each window of `tasks`, images of one repository next to each other (they share base layers)."""
     def key(task):
@@ -136,20 +165,31 @@ def grouped(tasks, refs, window=100):
 
 
 class Slots:
-    """CPU pairs; a waiter with a lower `rank` (checks: 0, builds: 1) is served first."""
-    def __init__(self, names):
-        self.free, self.waiting = list(names), {}
+    """CPU pairs; a waiter with a lower `rank` (checks: 0, builds: 1) is served first. Pairs in `lent` are
+    handed out only while `lent_ok` (the owner's training is not running)."""
+    def __init__(self, names, lent=()):
+        self.free, self.waiting, self.lent, self.lent_ok = list(names), {}, set(lent), True
         self.condition = threading.Condition()
+
+    def usable(self):
+        return [name for name in self.free if self.lent_ok or name not in self.lent]
 
     def get(self, rank):
         with self.condition:
             self.waiting[rank] = self.waiting.get(rank, 0) + 1
             try:
-                while not self.free or any(n for r, n in self.waiting.items() if r < rank):
-                    self.condition.wait()
-                return self.free.pop(0)
+                while not self.usable() or any(n for r, n in self.waiting.items() if r < rank):
+                    self.condition.wait(30)
+                name = self.usable()[0]
+                self.free.remove(name)
+                return name
             finally:
                 self.waiting[rank] -= 1
+
+    def lend(self, ok):
+        with self.condition:
+            self.lent_ok = ok
+            self.condition.notify_all()
 
     def put(self, name):
         with self.condition:
@@ -250,17 +290,29 @@ def main():
                         help='concurrent image builds (each takes a CPU slot; one slot is always left for checks)')
     parser.add_argument('--recheck', nargs='*', default=[], help='check these tasks again first, whatever their status')
     parser.add_argument('--cpus', default='32-43', help='CPU range; each check gets two of them')
+    parser.add_argument('--lent-cpus', help='part of --cpus used only while no opd-actors-*/opd-student* container runs '
+                        '(the owner\'s training); checked every 30 s, running jobs there finish')
     parser.add_argument('--timeout', type=int, default=300, help='verifier timeout (training uses 300)')
-    parser.add_argument('--floor-gib', type=float, default=250, help='stop pulling below this much free space on /')
+    parser.add_argument('--floor-gib', type=float, default=250, help='pause pulls and builds below this free space on /')
+    parser.add_argument('--alex-floor-gib', type=float, default=200,
+                        help='pause pulls and builds below this free space on /alex (the archives)')
     parser.add_argument('--keep-gib', type=float, default=250, help='validated images kept locally, in total')
     parser.add_argument('--keep-failed-images', action='store_true', help='for debugging the validator')
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
     first, last = map(int, args.cpus.split('-'))
     names = [f'{start}-{start + 1}' for start in range(first, last, 2)][:args.workers]
-    slots = Slots(names)
+    lent = set()
+    if args.lent_cpus:
+        low, high = map(int, args.lent_cpus.split('-'))
+        lent = {name for name in names if low <= int(name.split('-')[0]) <= high}
+    slots = Slots(names, lent)
     workers = len(names)
     status = latest_status()
+    requeue = [t for t, row in status.items() if not row.get('ok') and infra(t, row.get('reason'))]
+    for task in requeue:  # Earlier network/disk failures: the task is checked again.
+        append(STATUS, dict(instance_id=task, requeued=True, ok=None, reason='requeued: infrastructure failure: '
+                            + str(status.pop(task)['reason'])[:200], checked_at=now()))
     rows = {json.loads(line)['instance_id'] for line in (TASKS / 'tasks.jsonl').read_text().splitlines()}
     refs = images(args.images or args.order, args.recipes)
     recipes = build_env.recipes(candidates(args.images or args.order, args.recipes))
@@ -274,13 +326,41 @@ def main():
     bundle = json.loads((RUNTIME / 'bundle.json').read_text())
     limit = ratelimit()
     append(ENV / 'ratelimit.jsonl', dict(utc=now(), when='start', **limit))
-    print(json.dumps(dict(todo=len(todo), workers=workers, ratelimit=limit)), flush=True)
+    print(json.dumps(dict(todo=len(todo), requeued=len(requeue), workers=workers, ratelimit=limit)), flush=True)
     kept = dict(bytes=sum(r.get('image_bytes', 0) for r in status.values() if r.get('ok') and r.get('image_kept')))
-    stop = threading.Event()
     pulls = dict(count=0)
     gate = Gate(ENV / 'pull_workers', args.pull_workers)
     building = min(args.build_workers, len(names) - 1) or 1
     threading.Thread(target=bandwidth, args=(gate, threading.Event()), daemon=True).start()
+
+    def owner():
+        """Lent CPUs go back while the owner's training containers run."""
+        while lent:
+            names = subprocess.run(['docker', 'ps', '--format', '{{.Names}}'], capture_output=True, text=True).stdout
+            busy = any(n.startswith(('opd-actors-', 'opd-student')) for n in names.split())
+            if busy == slots.lent_ok:
+                append(ENV / 'cpus.jsonl', dict(utc=now(), owner_training=busy, lent_cpus=args.lent_cpus))
+                print(json.dumps(dict(owner_training=busy, lent_cpus_used=not busy)), flush=True)
+            slots.lend(not busy)
+            time.sleep(30)
+    threading.Thread(target=owner, daemon=True).start()
+
+    def room():
+        """Wait while / or /alex is below its floor."""
+        paused = None
+        while True:
+            low = [f'{path} {shutil.disk_usage(path).free / 2**30:.0f} GiB free (floor {floor:.0f})'
+                   for path, floor in (('/', args.floor_gib), ('/alex', args.alex_floor_gib))
+                   if shutil.disk_usage(path).free < floor * 2**30]
+            if not low:
+                if paused:
+                    append(ENV / 'pauses.jsonl', dict(utc=now(), resumed=True))
+                return
+            if paused is None:
+                paused = True
+                append(ENV / 'pauses.jsonl', dict(utc=now(), paused=low))
+                print(json.dumps(dict(paused=low)), flush=True)
+            time.sleep(60)
 
     def backfill():
         """Validated images from before archiving existed: archive those still on this machine."""
@@ -294,10 +374,7 @@ def main():
         image = refs[task]
         if image_id(image):
             return dict(pulled=image in pulled_before, pull_seconds=0)
-        while not stop.is_set() and shutil.disk_usage('/').free < args.floor_gib * 2**30:
-            stop.set()
-        if stop.is_set():
-            return dict(error='disk_floor: free space on / below %d GiB' % args.floor_gib)
+        room()
         if task in recipes:
             began, cpus = time.monotonic(), slots.get(rank=1)
             try:
@@ -334,6 +411,16 @@ def main():
         if due:
             after_batch()
 
+    def fetch_retrying(task):
+        for attempt in range(5):
+            got = fetch(task)
+            if not got.get('error') or not infra(task, got['error']):
+                return got
+            append(ENV / 'infra_errors.jsonl', dict(utc=now(), task=task, attempt=attempt, error=got['error'][-300:]))
+            if attempt < 4:
+                time.sleep(60 * 2 ** attempt)
+        return dict(got, infra=True)
+
     def one(task, got):
         image = refs.get(task)
         row = dict(instance_id=task, ok=False, reason=None, image=image, image_digest=None, actor_image=None,
@@ -344,6 +431,9 @@ def main():
             return row
         if task in recipes:
             row.update(recipe=recipes[task]['recipe'])
+        if got.get('infra'):  # Still the network after the backoff: no status row, the next run checks it.
+            print(json.dumps(dict(instance_id=task, infra=got['error'][-200:])), flush=True)
+            return row
         if got.get('error'):
             row.update(reason=got['error'], checked_at=now(), build_seconds=got.get('build_seconds'))
             if task in recipes and recipes[task]['recipe'] == 'training_env_derived':
@@ -393,13 +483,13 @@ def main():
         return row
 
     def built(task):
-        return one(task, fetch(task) if task in rows else None)
+        return one(task, fetch_retrying(task) if task in rows else None)
 
     waiting = threading.Semaphore(0)  # pulls started whose image is not yet checked, beyond the active pulls
 
     def pulled(task):
         try:
-            return one(task, fetch(task) if task in rows else None)
+            return one(task, fetch_retrying(task) if task in rows else None)
         finally:
             waiting.release()
 

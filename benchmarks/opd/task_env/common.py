@@ -23,13 +23,17 @@ def bundle_mounts(runtime=RUNTIME, task_env=HERE):
 
 
 def latest_status(path=STATUS):
-    """instance_id -> its newest status row (the file is append-only, one row per attempt)."""
+    """instance_id -> its newest status row (the file is append-only, one row per attempt). A row with
+    `requeued: true` clears the task: its earlier failure was the infrastructure's (network, disk), not the task's."""
     rows = {}
     if Path(path).exists():
         for line in Path(path).read_text().splitlines():
             if line.strip():
                 row = json.loads(line)
-                rows[row['instance_id']] = row
+                if row.get('requeued'):
+                    rows.pop(row['instance_id'], None)
+                else:
+                    rows[row['instance_id']] = row
     return rows
 
 

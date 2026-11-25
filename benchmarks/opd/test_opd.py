@@ -721,3 +721,25 @@ def test_validator_groups_pulls_by_repository_and_serves_checks_before_builds():
     slots.put(order[0])
     threads[0].join()
     assert order[2:] == ['24-25', 1]
+
+
+def test_network_failures_are_requeued_and_lent_cpus_return_to_the_owner(tmp_path):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import common
+    import validate
+    assert validate.infra('t', 'checkout_failed: fatal: unable to access: Could not resolve host: github.com')
+    assert validate.infra('t', 'no_env_recipe (training env: checkout_failed: Could not resolve host: github.com)')
+    assert validate.infra('t', 'pull_failed: pull timed out after 1500s')
+    assert not validate.infra('t', "checkout_failed: fatal: couldn't find remote ref abc")
+    assert not validate.infra('t', 'reference_unresolved: connection refused in a test')
+    assert not validate.infra('no_such_task_log', 'build_failed: timed out after 3600s')
+    status = tmp_path / 'status.jsonl'
+    status.write_text(''.join(json.dumps(r) + '\n' for r in (
+        dict(instance_id='a', ok=False, reason='checkout_failed: Could not resolve host'),
+        dict(instance_id='a', requeued=True, ok=None), dict(instance_id='b', ok=True, reason=None))))
+    assert set(common.latest_status(status)) == {'b'}
+    slots = validate.Slots(['0-1', '24-25'], lent={'0-1'})
+    slots.lend(False)
+    assert slots.get(rank=0) == '24-25' and slots.usable() == []
+    slots.lend(True)
+    assert slots.get(rank=0) == '0-1'
