@@ -192,6 +192,12 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   and the rest replayed from earlier stages in turn; within a stage the least-drawn task comes first, and a
   group keeps its repositories distinct while it can. TensorBoard: `curriculum/active_stage`,
   `curriculum/stageN_solve_rate`, `curriculum/stageN_tool_calls`; unlocks also go to `curriculum.jsonl`.
+  A task is parked after two episodes that ran out of tool calls (or hit the repeated-call stop) or three
+  failures in a row, and returns with a fresh history when the next stage unlocks; a task solved three times
+  in a row is retired and comes back only as replay (`curriculum/stageN_parked`, `_retired`).
+- `--stop-repeats N`: in training episodes the N-th identical tool call in a row (same tool and arguments)
+  ends the episode through the harness's own tool-call budget stop, so it counts as a budget stop (reward −1);
+  `runtime.py` wraps the tools keeping their schemas, and the episode notes `repeat_stop.json`.
 - `--eval-tasks LIST.json`: the in-run evaluation runs only these task ids.
 
 The logged `aligned_score_gap_per_token` is the mean of `log q(span) − log p(span)` per supervised

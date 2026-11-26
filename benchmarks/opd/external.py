@@ -160,19 +160,27 @@ class CurriculumSampler(GrowingSampler):
     a group keeps its repositories distinct while it can. `rows` (task -> order row with stage and repo) is
     refreshed in place by run.py when the order file is rebuilt; tasks join their stage as they appear.
 
+    A task is parked (not drawn) after two episodes stopped by the tool-call budget (or the repeated-call stop) or
+    three failures in a row; parked tasks return, with a fresh history, when the next stage unlocks. A task solved
+    three times in a row is retired: drawn only as an earlier-stage replay. When nothing else is left, parked and
+    retired tasks fill a group rather than leave it short.
+
     State: stage, served (task -> times drawn), bad, replay (rotation over earlier stages), results
-    (stage -> newest [task, solved, tool calls] rows)."""
+    (stage -> newest [task, solved, tool calls] rows), history (task -> outcomes S solved, B budget, F failed),
+    parked (task -> stage), retired."""
     def __init__(self, orders, rows, state=None, window=64, promote=0.3, share=0.6, last=4):
         super().__init__(orders, state or dict(kind='curriculum', stage=1, served={}, bad={}, replay=0, results={}))
+        for key, empty in (('history', {}), ('parked', {}), ('retired', [])):
+            self.state.setdefault(key, empty)
         self.rows, self.window, self.promote, self.share, self.last = rows, window, promote, share, last
 
     def stage_of(self, task):
         return (self.rows.get(task) or {}).get('stage')
 
-    def candidate(self, pool, stages, exclude, repos):
+    def candidate(self, pool, stages, exclude, repos, skip=()):
         s = self.state
         tasks = [t for t in self.sequence() if t in pool and t not in s['bad'] and t not in exclude
-                 and self.stage_of(t) in stages]
+                 and t not in skip and self.stage_of(t) in stages]
         distinct = [t for t in tasks if self.rows[t].get('repo') not in repos] or tasks
         return min(distinct, key=lambda t: s['served'].get(t, 0), default=None)
 
@@ -186,9 +194,12 @@ class CurriculumSampler(GrowingSampler):
         for _ in range(count - current):
             plan.append(s['replay'] % (active - 1) + 1)
             s['replay'] += 1
+        parked, retired = set(s['parked']), set(s['retired'])
+        unlocked = set(range(1, active + 1))
         for stage in plan:
-            task = (self.candidate(pool, {stage}, chosen, repos)
-                    or self.candidate(pool, set(range(1, active + 1)), chosen, repos))
+            task = (self.candidate(pool, {stage}, chosen, repos, parked | (retired if stage == active else set()))
+                    or self.candidate(pool, unlocked, chosen, repos, parked)
+                    or self.candidate(pool, unlocked, chosen, repos))
             if task is None:
                 break  # Fewer usable tasks than a group: the group runs short.
             chosen.append(task)
@@ -201,17 +212,28 @@ class CurriculumSampler(GrowingSampler):
                                  self.promote, self.share, self.last)
         return copy.next(pool, count)
 
-    def record(self, task, solved, tool_calls=None):
-        """A graded training episode; returns the newly unlocked stage when it unlocks one."""
+    def record(self, task, solved, tool_calls=None, budget=False):
+        """A graded training episode (`budget`: stopped by the tool-call budget or the repeated-call stop); returns
+        the newly unlocked stage when it unlocks one."""
         s, stage = self.state, self.stage_of(task)
         if stage is None:
             return None
+        history = s['history'].setdefault(task, [])
+        history.append('S' if solved else 'B' if budget else 'F')
+        if task not in s['parked'] and task not in s['retired']:
+            if history[-3:] == ['S'] * 3:
+                s['retired'].append(task)
+            elif history.count('B') >= 2 or (len(history) >= 3 and 'S' not in history[-3:]):
+                s['parked'][task] = stage
         rows = s['results'].setdefault(str(stage), [])
         rows.append([task, bool(solved), tool_calls])
         del rows[:-self.window]
         if (stage == s['stage'] < self.last and len(rows) >= self.window
                 and sum(r[1] for r in rows) >= self.promote * len(rows)):
             s['stage'] += 1
+            for task in s['parked']:  # Back with a fresh history: the student is better now.
+                s['history'].pop(task, None)
+            s['parked'] = {}
             return s['stage']
         return None
 
@@ -222,6 +244,9 @@ class CurriculumSampler(GrowingSampler):
             calls = [r[2] for r in rows if r[2] is not None]
             out[stage] = dict(solve_rate=sum(r[1] for r in rows) / len(rows), episodes=len(rows),
                               tool_calls=sum(calls) / len(calls) if calls else None)
+        for stage in out:
+            out[stage].update(parked=sum(str(v) == stage for v in self.state['parked'].values()),
+                              retired=sum(str(self.stage_of(t)) == stage for t in self.state['retired']))
         return out
 
 

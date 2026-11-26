@@ -364,6 +364,46 @@ def record_model_calls(episode):
     LiteLlm.generate_content_async = recorded
 
 
+def install_repeat_stop(context_class, episode, limit):
+    """Training only (`max_repeated_calls`): the `limit`-th identical tool call in a row (same tool, same arguments)
+    ends the episode through the harness's own tool-call budget stop, after that call returns; noted in
+    repeat_stop.json. The tools keep their signatures (functools.wraps), so the agent sees the same schemas."""
+    import dataclasses
+    import functools
+    import inspect
+    original = context_class.create_tools
+
+    def create_tools(self):
+        tools = original(self)
+        seen = dict(last=None, count=0)
+
+        def note(name, args, kwargs):
+            key = json.dumps([name, args, kwargs], sort_keys=True, default=str)
+            seen['count'] = seen['count'] + 1 if key == seen['last'] else 1
+            seen['last'] = key
+            if seen['count'] >= limit and self.budget is not None:
+                self.budget = dataclasses.replace(self.budget, tool_calls=self.tool_calls_used)
+                (episode / 'repeat_stop.json').write_text(json.dumps(dict(
+                    tool=name, repeats=seen['count'], tool_calls=self.tool_calls_used)))
+
+        def wrap(name, fn):
+            if inspect.iscoroutinefunction(fn):
+                @functools.wraps(fn)
+                async def tool(*args, **kwargs):
+                    result = await fn(*args, **kwargs)
+                    note(name, args, kwargs)
+                    return result
+            else:
+                @functools.wraps(fn)
+                def tool(*args, **kwargs):
+                    result = fn(*args, **kwargs)
+                    note(name, args, kwargs)
+                    return result
+            return tool
+        return {name: wrap(name, fn) for name, fn in tools.items()}
+    context_class.create_tools = create_tools
+
+
 def evaluate(c, instance, episode_key=None):
     from swegemma.config import EvalConfig
     from swegemma.evaluate import Evaluator
@@ -394,6 +434,8 @@ def evaluate(c, instance, episode_key=None):
                             **({'token_trace':True} if c.get('trace_provider_token_ids') else {}))
     elif c.get('observe_provider_calls'):
         guard_output_budget(episode, c['context_length'], enforce=False)
+    if c.get('max_repeated_calls'):
+        install_repeat_stop(SwegemmaContext, episode, c['max_repeated_calls'])
     if c.get('isolate_actor'):
         from actor_isolation import install
         install(episode, instance.rsplit('_', 1)[0].lower().replace('-', '_'), c.get('cloak_task_libraries') or ())

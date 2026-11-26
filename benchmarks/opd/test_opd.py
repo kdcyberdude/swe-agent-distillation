@@ -1032,7 +1032,7 @@ def test_curriculum_stages_unlock_replay_earlier_stages_and_keep_repos_distinct(
         assert sampler.record(task, solved, 10) is None
     assert sampler.record('s2_0', True, 5) is None  # Another stage's result never unlocks.
     assert sampler.record('s1_4', True, 20) == 2  # Newest four of stage 1: half solved.
-    assert sampler.stats()['1'] == dict(solve_rate=0.5, episodes=4, tool_calls=12.5)
+    assert sampler.stats()['1'] == dict(solve_rate=0.5, episodes=4, tool_calls=12.5, parked=0, retired=0)
     group = sampler.next(pool, 5)
     stages = [rows[t]['stage'] for t in group]
     assert stages.count(2) == 3 and stages.count(1) == 2, group  # 60% active stage, the rest replayed.
@@ -1048,3 +1048,27 @@ def test_curriculum_stages_unlock_replay_earlier_stages_and_keep_repos_distinct(
     before = saved[0]['served'].get('s3_5', 0)
     patch_saved_states(saved, 's3_0', 'env', 's3_5')
     assert saved[0]['bad'] == {'s3_0': 'env'} and saved[0]['served']['s3_5'] == before + 1
+
+
+def test_curriculum_parks_hopeless_tasks_until_the_next_unlock_and_retires_mastered_ones_to_replay():
+    from external import CurriculumSampler
+    rows = {f'a{i}': dict(stage=1, repo=f'r{i}') for i in range(4)} | {f'b{i}': dict(stage=2, repo=f'q{i}') for i in range(4)}
+    sampler = CurriculumSampler([list(rows)], rows, window=100, promote=0.3, share=0.5)
+    pool = set(rows)
+    for outcome in ('B', 'B'):  # Twice out of tool calls (budget or repeated calls).
+        sampler.record('a0', False, 30, budget=outcome == 'B')
+    for _ in range(3):
+        sampler.record('a1', False, 10)  # Three failures in a row.
+        sampler.record('a2', True, 5)  # Three solves in a row.
+    assert sampler.state['parked'] == {'a0': 1, 'a1': 1} and sampler.state['retired'] == ['a2']
+    assert sampler.stats()['1']['parked'] == 2 and sampler.stats()['1']['retired'] == 1
+    assert sampler.next(pool, 1) == ['a3']  # Only the task still being learned.
+    # Nothing else left: a retired task fills the group first, then a parked one.
+    assert sorted(sampler.next(pool, 3)) == ['a0', 'a2', 'a3']
+    sampler.window = 9
+    sampler.record('a3', True, 4)  # 4 of the newest 9 stage-1 episodes solved: stage 2 unlocks.
+    assert sampler.state['stage'] == 2 and sampler.state['parked'] == {} and 'a0' not in sampler.state['history']
+    group = sampler.next(pool, 4)
+    assert len([t for t in group if rows[t]['stage'] == 1]) == 2
+    assert sorted(t for t in group if rows[t]['stage'] == 2) == ['b0', 'b1']
+    assert 'a2' in {t for _ in range(4) for t in sampler.next(pool, 4)}  # Retired tasks still come back as replay.

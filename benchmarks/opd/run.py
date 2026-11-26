@@ -75,7 +75,7 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
-    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None)
+    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0)
 
 
 def now():
@@ -327,12 +327,12 @@ def identity(o):
     return dict(files=files, images=images)
 
 
-def episode(run, actor, task, key, seconds, max_tool_calls=None):
+def episode(run, actor, task, key, seconds, settings=None):
     """One student attempt, through verification. Returns its result row."""
     directory = run / 'actor/episodes' / key
     directory.mkdir(parents=True)
-    if max_tool_calls:  # fork_worker.py reads it for this episode only.
-        (directory / 'config_override.json').write_text(json.dumps(dict(max_tool_calls=max_tool_calls)))
+    if settings:  # fork_worker.py merges these into the harness settings for this episode only.
+        (directory / 'config_override.json').write_text(json.dumps(settings))
     began = time.monotonic()
     command = ['docker', 'exec', actor, '/opt/adk/bin/python', '/reproduction/fork_worker.py', 'task',
                '--instance', task, '--episode-key', key, '--seconds', str(seconds)]
@@ -344,7 +344,8 @@ def episode(run, actor, task, key, seconds, max_tool_calls=None):
     result = directory / 'result.json'
     row = json.loads(result.read_text()) if result.exists() else dict(status='no_result')
     return dict(episode_key=key, instance_id=task, status=row.get('status'), worker_exit_code=code,
-                resolved=(row.get('verification') or {}).get('resolved'), max_tool_calls=max_tool_calls,
+                resolved=(row.get('verification') or {}).get('resolved'),
+                max_tool_calls=(settings or {}).get('max_tool_calls'), repeat_stop=(directory / 'repeat_stop.json').exists(),
                 tool_calls=(row.get('official_result') or {}).get('tool_calls'),
                 error=str((row.get('official_result') or {}).get('error_message') or '')[:300],
                 elapsed_seconds=time.monotonic() - began, finished_utc=now())
@@ -781,11 +782,15 @@ def main():
                 time.sleep(.2)
 
             def call_budget(policy):
-                """Tool calls allowed in a training episode of adapter `policy`: starts small and grows, so episodes
-                stay short while the student learns to finish (None: the configured limit throughout)."""
-                if not o['budget_start']:
-                    return None
-                return min(o['max_tool_calls'], int(o['budget_start'] + o['budget_growth'] * policy))
+                """Harness settings of a training episode of adapter `policy`: a tool-call budget that starts small and
+                grows, so episodes stay short while the student learns to finish, and the repeated-call stop."""
+                settings = {}
+                if o['budget_start']:
+                    settings['max_tool_calls'] = min(o['max_tool_calls'],
+                                                     int(o['budget_start'] + o['budget_growth'] * policy))
+                if o['stop_repeats']:
+                    settings['max_repeated_calls'] = o['stop_repeats']
+                return settings or None
 
             def attempt(task, key, seconds, budget=None):
                 try:
@@ -876,7 +881,8 @@ def main():
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
                     if o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
-                        unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'))
+                        unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'),
+                                                  'tool call budget' in str(row.get('error') or ''))
                         if unlocked:
                             append(run / 'curriculum.jsonl', dict(utc=now(), unlocked_stage=unlocked,
                                                                   update=published['update'], stats=sampler.stats()))
@@ -888,6 +894,8 @@ def main():
                             if value['tool_calls'] is not None:
                                 board.add_scalar(f'curriculum/stage{stage}_tool_calls', value['tool_calls'],
                                                  published['update'])
+                            for name in ('parked', 'retired'):
+                                board.add_scalar(f'curriculum/stage{stage}_{name}', value[name], published['update'])
                     del recent[:-48]
                     board.add_scalar('rollouts/resolved_last_48', sum(recent) / len(recent), published['update'])
                     record = run / 'actor/episodes' / row['episode_key'] / 'provider_logprobs.jsonl'
