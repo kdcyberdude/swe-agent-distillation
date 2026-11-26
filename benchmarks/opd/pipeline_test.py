@@ -99,7 +99,7 @@ def main():
         assert event['policy_lag'] or event['behavior_logp_gap_max'] < 1e-3, event['behavior_logp_gap_max']
         assert event['lr'] == 0.01 and not event['oom_sequence_tokens']
     assert events[1]['adapter_step_norm'] > 0
-    groups = sorted((run / 'groups').glob('g00000?'))
+    groups = sorted((run / 'groups').glob('g00000[0-8]'))  # The first three launches.
     tasks = [task for group in groups for task in json.loads((group / 'group.json').read_text())['tasks']]
     assert len(tasks) == 18 and sorted(tasks.count(t) for t in set(tasks)) == [6, 6, 6]  # Three tasks, balanced passes.
     summaries = patches = observations = 0
