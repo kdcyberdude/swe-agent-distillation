@@ -440,6 +440,8 @@ class ExternalTasks:
         def failed(reason):
             return dict(episode_key=key, instance_id=task, status='env_error', error=reason[:300],
                         elapsed_seconds=time.monotonic() - began, finished_utc=now())
+        while task in self.warming:  # Its actor is starting already: a second start would only take as long.
+            time.sleep(1)
         with self.lock:
             warm = self.warmed.pop(task, None)
         if warm and running(warm[0]):
