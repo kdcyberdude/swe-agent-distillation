@@ -78,14 +78,13 @@ def statement(candidate, rows):
 
 def source_rows(wanted):
     """{(dataset, source instance id): row} for the wanted pairs."""
-    import pandas as pd
     found = {}
     for dataset, pattern in FILES.items():
         ids = {i for d, i in wanted if d == dataset}
         if not ids:
             continue
         for path in sorted(glob.glob(str(SHARDS / pattern))):
-            frame = pd.read_parquet(path)
+            frame = read_parquet(path)
             for row in frame[frame.instance_id.isin(ids)].to_dict('records'):
                 found.setdefault((dataset, row['instance_id']), row)
     return found
