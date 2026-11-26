@@ -62,15 +62,15 @@ benchmarks/.venv/bin/python benchmarks/opd/run.py start --run /alex/gemma_swe_ar
   ```
 
 **Validator (unattended).**
-- It runs in the background as run 19 (restarted after the 2026-11-26 02:32Z reboot) and survives the session that started it:
-  - PID 671871, under nice 19;
-  - source `env/validator_src/d6f8d3256e5/src` (`git archive d6f8d3256e5 benchmarks/opd benchmarks/official_adk`);
-  - log `env/validate_run19.log`;
+- It runs in the background as run 20 (2026-11-26; run 19 restarted it after the 02:32Z reboot) and survives the session that started it:
+  - PID 1682601, under nice 19;
+  - source `env/validator_src/bead5026f26/src` (`git archive bead5026f26 benchmarks/opd benchmarks/official_adk`);
+  - log `env/validate_run20.log`;
   - progress written every 30 minutes to `env/progress.log`;
   - per-source skips go to `status.jsonl`.
-- **Stop it:** `kill 671871`, then `kill -KILL` its orphaned `docker build -t opd-env/...`, `docker pull` and `opdtaskenv-*-671871` children (they survive the parent); unrecorded checks are redone on restart.
-- **Two graders (owner, 2026-11-26):** a status row is ok with `grader: competition` (passes the competition verifier) or `grader: dataset` (fails it but passes the dataset's own check from `tasks/grader/dataset.jsonl`); `test_cmd` records the command. Run 18 rechecked 272 of the 721 earlier class-(c) skips before the reboot; the other 449 were re-appended to `recheck.txt` for run 19 (ids appended before a start are not read by that run).
-- **Janitor:** PID 668843 (`kill 668843`), from the same snapshot.
+- **Stop it:** `kill 1682601`, then `kill -KILL` its orphaned `docker build -t opd-env/...`, `docker pull` and `opdtaskenv-*-1682601` children (they survive the parent); unrecorded checks are redone on restart.
+- **Two graders (owner, 2026-11-26):** a status row is ok with `grader: competition` (passes the competition verifier) or `grader: dataset` (fails it but passes the dataset's own check from `tasks/grader/dataset.jsonl`); `test_cmd` records the command. Run 18 rechecked 272 of the 721 earlier class-(c) skips before the reboot; the rest were re-appended to `recheck.txt` at each restart (374 for run 20; ids appended before a start are not read by that run).
+- **Janitor:** PID 668843 (`kill 668843`), from snapshot d6f8d3256e5.
 - **After a crash/reboot:** appended JSONL files can end in a NUL-filled line (2026-11-26: `bandwidth.jsonl`, `pulled.jsonl`; originals kept as `*.pre_reboot_nul_20261126`), which stops the validator at start; drop the all-NUL lines.
 - **Archive spill to / (owner, 2026-11-26):** when `env/spill_enabled` exists and /alex is below `--alex-floor-gib`, new archives go to `/home/kd/opd_env_images` on / (manifest there, real path in `images/index.jsonl`; each new layer there with a symlink in `images/layers`), and every relevance tier is admitted. Work pauses only when / is below `--floor-gib` (both disks at floors: noted in `progress.log`). Training must read layers with the `common.load` from this commit or later (zstd is fed on stdin; older code runs `zstd -dc <path>`, which ignores symlinks), so create `env/spill_enabled` only after main has that `load`.
 - It exits when the queue is empty. Infrastructure failures retry 3 times with backoff, plus 3 requeue rounds per run. A later restart with `--retry` (command in `README.md`, plus `--after-batch 'python3 -I benchmarks/opd/task_env/grow_order.py'`) retries only those.
