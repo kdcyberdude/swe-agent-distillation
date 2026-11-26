@@ -539,6 +539,10 @@ def main():
             elif op == 'checkpoint':
                 learner.checkpoint(command['path'], command['extra'])
                 reply(dict(saved=command['path']))
+            elif op == 'rollback':  # --brake: an earlier checkpoint's weights and optimizer at a new rate.
+                learner.recipe['lr'] = command['lr']
+                learner.restore(Path(command['path']), optimizer=True)
+                reply(dict(restored=command['path'], lr=command['lr']))
             elif op == 'load_adapter':  # A helper process: the main learner's current weights.
                 learner.restore(Path(command['path']), optimizer=False)
                 reply(dict(loaded=command['path']))

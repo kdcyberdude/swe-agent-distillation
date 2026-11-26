@@ -213,6 +213,13 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   student learned to rerun one `git grep`/`git status` until its budget ran out while the loss fell.
   Such calls were 1.6% of r5's calls at its first policy and 31% at update 21, with solves 11/32 → 0/32.
   `wasted_calls` per episode is in the scored rows.
+- `--brake 1` (on from `e4b-inkling-r6`): the run watches its own training solves per policy. When the two
+  newest policies with at least `--brake-episodes` (24) graded episodes both solve less than `--brake-ratio`
+  (0.5) times the best earlier policy at the same curriculum stage (best at least `--brake-minimum`, 0.15),
+  the learner restores the newest kept checkpoint at or before that best policy (weights and optimizer),
+  halves `--lr` (floor `--brake-min-lr`), publishes it as a new update, and discards groups sampled before
+  it. `rollbacks.jsonl` and `event: rollback` / `event: discarded` in `events.jsonl` record it. On r5's
+  numbers it would have rolled back at policy 13 (11/32 at policy 5, then 2/32 and 0/32).
 - `--eval-tasks LIST.json`: the in-run evaluation runs only these task ids.
 
 The logged `aligned_score_gap_per_token` is the mean of `log q(span) − log p(span)` per supervised

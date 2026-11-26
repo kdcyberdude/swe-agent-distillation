@@ -75,7 +75,8 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
-    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0)
+    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0,
+    brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6)
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -228,6 +229,26 @@ class Trainer:
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(120)
             self.process.kill()
+
+
+def brake_target(tallies, floor, ratio, minimum, episodes):
+    """The policy to roll back to when training solves collapse, else None.
+
+    `tallies` maps policy update -> [graded episodes, solved, active curriculum stage]. Only policies from
+    `floor` on with at least `episodes` graded count; the best of them is compared with the two newest at the
+    same stage (a stage unlock makes the tasks harder, which is not a collapse). Both newest below `ratio` times
+    a best of at least `minimum`: roll back to the best. r5 would have stopped at policy 13 (11/32 at policy 5,
+    then 2/32 and 0/32) instead of training to 0/32 for another ten updates."""
+    final = sorted(p for p, (n, _, _) in tallies.items() if p >= floor and n >= episodes)
+    if len(final) < 3:
+        return None
+    stage = tallies[final[-1]][2]
+    same = [p for p in final if tallies[p][2] == stage]
+    rate = lambda p: tallies[p][1] / tallies[p][0]
+    best = max(same[:-2] or [None], key=lambda p: -1 if p is None else rate(p))
+    if best is None or rate(best) < minimum:
+        return None
+    return best if all(rate(p) < ratio * rate(best) for p in same[-2:]) else None
 
 
 def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
@@ -593,6 +614,30 @@ def main():
                 return mine, theirs
 
             (run / 'trainer-work-helper').mkdir(exist_ok=True)
+
+            def roll_back(best):
+                """--brake: weights and optimizer of the newest kept checkpoint at or before policy `best`, at half the
+                learning rate, published as a new update; groups sampled before it are discarded."""
+                kept = sorted(int(p.name.split('-')[1]) for p in (run / 'checkpoints').glob('update-*')
+                              if not (p / 'transient').exists())
+                choice = max([u for u in kept if u <= best], default=kept[0])
+                lr = max(o['brake_min_lr'], o['lr'] / 2)
+                trainer('rollback', path=str(run / 'checkpoints' / f'update-{choice:06d}'), lr=lr)
+                o['lr'] = lr
+                write(run / 'config.json', o)
+                state['update'] += 1
+                state['brake_floor'] = state['update']
+                write_adapter()
+                save()
+                with cond:
+                    published['update'] = shared['brake_floor'] = state['update']
+                    shared['rollback'] = None
+                    cond.notify_all()
+                event = dict(event='rollback', utc=now(), best_policy=best, checkpoint=choice, lr=lr,
+                             update=state['update'])
+                append(run / 'events.jsonl', event)
+                append(run / 'rollbacks.jsonl', event)
+                print(json.dumps(event), flush=True)
             state = trainer.ready['extra'] or dict(update=0, sampler=None, tokens=0, episodes=0)
             state.setdefault('group', state['update'])  # Groups consumed; ahead of `update` after a skipped step.
             base_pool = load_pool(o)
@@ -782,6 +827,22 @@ def main():
             if retried:
                 print(json.dumps(dict(retry_skipped_tasks=retried)), flush=True)
             published = dict(update=state['update'])
+            # --brake: graded episodes per policy (rebuilt from the records, so a restart keeps the baseline).
+            policy_of, tallies = {}, {}
+            shared['brake_floor'], shared['rollback'] = state.get('brake_floor', 0), None
+            for path in (run / 'groups').glob('*/group.json'):
+                made = json.loads(path.read_text())
+                stage = ((made.get('sampler_before') or {}).get('stage')) or 0
+                for key in made['episode_keys'].values():
+                    policy_of[key] = (made['policy_update'], stage)
+            if (run / 'episodes.jsonl').exists():
+                for line in (run / 'episodes.jsonl').read_text().splitlines():
+                    row = json.loads(line)
+                    if row['episode_key'] in policy_of and row.get('status') not in ('env_error', 'infra_error'):
+                        policy, stage = policy_of[row['episode_key']]
+                        tally = tallies.setdefault(policy, [0, 0, stage])
+                        tally[0] += 1
+                        tally[1] += bool(row['resolved'])
             serve(state['update'])
             call(actor_command(o, actor, run, cpus))
             if o['extra_network']:
@@ -900,6 +961,17 @@ def main():
                     row = future.result()
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
+                    if o['brake'] and row['episode_key'] in policy_of and row.get('status') not in (
+                            'env_error', 'infra_error'):
+                        policy, stage = policy_of[row['episode_key']]
+                        tally = tallies.setdefault(policy, [0, 0, stage])
+                        tally[0] += 1
+                        tally[1] += bool(row['resolved'])
+                        target = brake_target(tallies, shared['brake_floor'], o['brake_ratio'], o['brake_minimum'],
+                                              o['brake_episodes'])
+                        if target is not None and shared['rollback'] is None:
+                            shared['rollback'] = target
+                            print(json.dumps(dict(brake=target, tallies=tallies)), flush=True)
                     if o['curriculum'] and not row.get('tool_calls') and 'ContextWindowExceeded' in str(
                             row.get('error') or ''):  # The task text alone fills the context: not the student's fault.
                         sampler.unfit(row['instance_id'])
@@ -998,6 +1070,8 @@ def main():
                         external.claim(tasks)
                     after = json.loads(json.dumps(sampler.state))
                     keys = {task: f'{task}__g{index:06d}_{time.time_ns() % 10**6:06d}' for task in tasks}
+                    policy_of.update({key: (policy, before.get('stage') or 0) for key in keys.values()}
+                                     if isinstance(before, dict) else {key: (policy, 0) for key in keys.values()})
                     write(group / 'group.json', dict(
                         group=index, policy_update=policy, policy_adapter=adapter_name(policy), tasks=tasks,
                         episode_keys=keys, pool_size=len(pool),
@@ -1180,6 +1254,16 @@ def main():
                     if stop['requested']:
                         break
                     item = waiting[0]
+                if shared['rollback'] is not None:
+                    roll_back(shared['rollback'])
+                    continue
+                if item['policy'] < shared['brake_floor']:  # Sampled by a policy the brake rolled back.
+                    with cond:
+                        waiting.pop(0)
+                        cond.notify_all()
+                    append(run / 'events.jsonl', dict(event='discarded', group=item['index'], policy_update=item['policy'],
+                                                      utc=now()))
+                    continue
                 group, rows, tasks = item['directory'], item['rows'], item['tasks']
                 lag = state['update'] - item['policy']
                 ready = time.monotonic()

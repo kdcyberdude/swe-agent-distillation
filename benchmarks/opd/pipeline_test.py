@@ -60,6 +60,17 @@ def main():
         subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '9', '--wave-groups', '4',
                         '--wave-ahead', '4', '--helper', '2', '--budget-start', '4', '--budget-growth', '0',
                         '--episode-weighting', '1', '--reward-weight', '0.1'], check=True, env=env)
+        # --brake: early policies are recorded as solving everything, later ones nothing, so the first graded
+        # episode of the fourth launch rolls back to the newest kept checkpoint at or before the best policy.
+        policy_of = {key: json.loads(path.read_text())['policy_update'] for path in (run / 'groups').glob('*/group.json')
+                     for key in json.loads(path.read_text())['episode_keys'].values()}
+        rows = [json.loads(line) for line in (run / 'episodes.jsonl').read_text().splitlines()]
+        for row in rows:
+            row['resolved'] = policy_of.get(row['episode_key'], 99) <= 1
+        (run / 'episodes.jsonl').write_text(''.join(json.dumps(row) + '\n' for row in rows))
+        subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '13', '--wave-groups', '2',
+                        '--wave-ahead', '2', '--brake', '1', '--brake-episodes', '1', '--brake-minimum', '0.1'],
+                       check=True, env=env)
         sys.path.insert(0, str(HERE))
         from run import address, http
         sent = http(address(names['student'], 8000) + '/requests')
@@ -68,7 +79,9 @@ def main():
             subprocess.run(['docker', 'logs', '--tail', '30', name])
             subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
 
-    events = [json.loads(line) for line in (run / 'events.jsonl').read_text().splitlines()]
+    logged = [json.loads(line) for line in (run / 'events.jsonl').read_text().splitlines()]
+    updates = [e for e in logged if e.get('event', 'update') == 'update']
+    events = [e for e in updates if e['update'] <= 9]  # The first three launches.
     launches = [json.loads(line) for line in (run / 'launches.jsonl').read_text().splitlines()]
     assert [e['update'] for e in events] == list(range(1, 10)), events
     assert [e['policy_lag'] for e in events[:3]] == [0, 0, 0] and max(e['policy_lag'] for e in events) > 0, events
@@ -76,9 +89,9 @@ def main():
     assert any(e['helper_episodes'] for e in events[5:]), [e.get('helper_episodes') for e in events]
     assert launches[0]['fresh'] and launches[1]['resumed_update'] == 2 and launches[1]['trainer']['updates'] == 2
     # One checkpoint per 600 minutes is kept (update 0) plus the newest; the ones between were replaced.
-    assert sorted(p.name for p in (run / 'checkpoints').iterdir()) == ['latest', 'update-000000', 'update-000009']
+    assert sorted(p.name for p in (run / 'checkpoints').iterdir()) == ['latest', 'update-000000', 'update-000013']
     board = list((run.parent / 'tensorboard' / run.name).glob('events.out.tfevents.*'))
-    assert len(board) == 3 and all(p.stat().st_size > 1000 for p in board), board  # One file per launch.
+    assert len(board) == 4 and all(p.stat().st_size > 1000 for p in board), board  # One file per launch.
     for event in events:
         assert event['aligned_calls'] > 0 and event['supervised_tokens'] > 0 and event['grad_norm'] > 0
         # The server's log-probabilities equal the learner's on the same tokens: the contexts were rebuilt
@@ -110,9 +123,14 @@ def main():
     scored = [row for path in (run / 'groups').glob('g*/scored.json') for row in json.loads(path.read_text())['rows']]
     assert any('episode_scale' in row and 'reward' in row for row in scored), scored
     assert observations > 0 and patches > 0, 'repository write was not observed'
+    rollbacks = [json.loads(line) for line in (run / 'rollbacks.jsonl').read_text().splitlines()]
+    assert rollbacks and rollbacks[0]['best_policy'] <= 1 and rollbacks[0]['checkpoint'] <= rollbacks[0]['best_policy']
+    assert rollbacks[0]['lr'] == 0.005 and json.loads((run / 'config.json').read_text())['lr'] == 0.005
+    after = [e for e in updates if e['update'] > rollbacks[0]['update']]
+    assert after and all(e['policy_update'] >= rollbacks[0]['update'] for e in after), after
     excluded = {}
     for event in events:
-        for reason, count in event['excluded_calls'].items():
+        for reason, count in event.get('excluded_calls', {}).items():
             excluded[reason] = excluded.get(reason, 0) + count
     print(json.dumps(dict(run=str(run), updates=len(events), compaction_summary_calls=summaries,
                           episodes_with_patch=patches, excluded_calls=excluded,

@@ -1141,3 +1141,17 @@ def test_a_wasted_repeat_gets_a_fixed_negative_advantage_instead_of_teacher_cred
     for span, value in enumerate(two['teacher_span_logp']):  # Behaviour log-probability -0.25 per token, minus 1.
         assert value == pytest.approx(-1.25 * sizes[span])
     assert set(two['span_weight']) == {1.}
+
+
+def test_brake_rolls_back_to_the_best_policy_only_on_a_collapse_at_one_stage():
+    from run import brake_target
+    # r5: 11/32 at policy 5 (stage 2), then 2/32 and 0/32.
+    r5 = {0: [30, 11, 1], 1: [29, 12, 1], 5: [32, 11, 2], 9: [27, 2, 2], 13: [22, 0, 2]}
+    assert brake_target(r5, 0, 0.5, 0.15, 20) == 5
+    assert brake_target({p: v for p, v in r5.items() if p < 13}, 0, 0.5, 0.15, 20) is None  # One bad wave only.
+    assert brake_target(r5, 9, 0.5, 0.15, 20) is None  # Policies before the floor (a rollback) do not count.
+    # A stage unlock makes tasks harder: stage-1 numbers are not compared with stage-2 ones.
+    unlock = {0: [32, 12, 1], 1: [32, 12, 1], 5: [32, 4, 2], 9: [32, 4, 2]}
+    assert brake_target(unlock, 0, 0.5, 0.15, 20) is None
+    assert brake_target({0: [32, 2, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Never good.
+    assert brake_target({0: [10, 9, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Too few graded.
