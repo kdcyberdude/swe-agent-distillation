@@ -202,8 +202,10 @@ class Sampler:
 class Trainer:
     """The learner process; one JSON command in, one JSON reply out."""
     def __init__(self, command, env, log, wait=True):
+        # Its own process group: the command is `uv run ... trainer.py`, and killing only uv leaves the
+        # trainer holding its GPU (r8's rollout server then failed to wake with CUDA out of memory).
         self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                        stderr=log, text=True, bufsize=1)
+                                        stderr=log, text=True, bufsize=1, start_new_session=True)
         self.log = log
         self.ready = self.read() if wait else None
 
@@ -229,7 +231,19 @@ class Trainer:
                 self.process.stdin.close()
             with contextlib.suppress(subprocess.TimeoutExpired):
                 self.process.wait(120)
-            self.process.kill()
+        self.kill()
+
+    def kill(self):
+        """End the whole process group and wait (up to a minute) until none of it is left."""
+        for _ in range(600):
+            try:
+                os.killpg(self.process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                break
+            with contextlib.suppress(subprocess.TimeoutExpired, ChildProcessError):
+                self.process.wait(0.1)
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            self.process.wait(5)
 
 
 def brake_target(tallies, floor, ratio, minimum, episodes):
@@ -583,7 +597,7 @@ def main():
                 with helper_cond:
                     helper['wanted'] = True
                     if helper['booting'] is not None:
-                        helper['booting'].process.kill()
+                        helper['booting'].kill()
                     while helper['busy'] or helper['booting'] is not None:
                         helper_cond.wait(1)
                     ended, helper['trainer'] = helper['trainer'], None
@@ -1384,7 +1398,7 @@ def main():
             with contextlib.suppress(NameError):
                 for ended in (helper['booting'], helper['trainer']):
                     if ended is not None:
-                        ended.process.kill()
+                        ended.kill()
             with contextlib.suppress(NameError):
                 board.close()
             with contextlib.suppress(NameError):

@@ -1193,3 +1193,24 @@ def test_teacher_model_path_is_mounted_and_defaults_to_inkling():
     o['teacher_model'] = '/models/ckpt200'
     command = opd_run.teacher_command(o, 'teacher', Path('/runs/r'))
     assert '/models/ckpt200:/model:ro' in command and f'{opd_run.TEACHER_DIR}:/model:ro' not in command
+
+
+def test_killing_a_trainer_ends_its_grandchildren(tmp_path):
+    """`uv run` starts trainer.py as a child; killing only uv left r8's helper holding the rollout GPU."""
+    import os
+    import subprocess
+    import time
+    from run import Trainer
+    pid_file = tmp_path / 'grandchild'
+    command = ['sh', '-c', f'sleep 300 & echo $! > {pid_file}; wait']
+    with (tmp_path / 'log').open('w') as log:
+        trainer = Trainer(command, dict(os.environ), log, wait=False)
+        for _ in range(100):
+            if pid_file.exists() and pid_file.read_text().strip():
+                break
+            time.sleep(0.05)
+        grandchild = int(pid_file.read_text())
+        trainer.kill()
+    time.sleep(0.2)
+    state = subprocess.run(['ps', '-o', 'stat=', '-p', str(grandchild)], capture_output=True, text=True).stdout.strip()
+    assert state in ('', 'Z'), state
