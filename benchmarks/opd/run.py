@@ -73,7 +73,9 @@ DEFAULTS = dict(
     max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
     actor_image='gemma-swe-train-env:20261123-v3', extra_network='opd-blackhole', seed=3407, trainer_arg=[],
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
-    task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0)
+    task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
+    budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
+    curriculum=0, curriculum_start=16, curriculum_step=8, curriculum_promote=0.5, eval_tasks=None)
 
 
 def now():
@@ -325,10 +327,12 @@ def identity(o):
     return dict(files=files, images=images)
 
 
-def episode(run, actor, task, key, seconds):
+def episode(run, actor, task, key, seconds, max_tool_calls=None):
     """One student attempt, through verification. Returns its result row."""
     directory = run / 'actor/episodes' / key
     directory.mkdir(parents=True)
+    if max_tool_calls:  # fork_worker.py reads it for this episode only.
+        (directory / 'config_override.json').write_text(json.dumps(dict(max_tool_calls=max_tool_calls)))
     began = time.monotonic()
     command = ['docker', 'exec', actor, '/opt/adk/bin/python', '/reproduction/fork_worker.py', 'task',
                '--instance', task, '--episode-key', key, '--seconds', str(seconds)]
@@ -340,7 +344,7 @@ def episode(run, actor, task, key, seconds):
     result = directory / 'result.json'
     row = json.loads(result.read_text()) if result.exists() else dict(status='no_result')
     return dict(episode_key=key, instance_id=task, status=row.get('status'), worker_exit_code=code,
-                resolved=(row.get('verification') or {}).get('resolved'),
+                resolved=(row.get('verification') or {}).get('resolved'), max_tool_calls=max_tool_calls,
                 error=str((row.get('official_result') or {}).get('error_message') or '')[:300],
                 elapsed_seconds=time.monotonic() - began, finished_utc=now())
 
@@ -387,9 +391,9 @@ def main():
 
     sys.path.insert(0, str(HERE))
     from transformers import AutoTokenizer
-    from records import build_episode
+    from records import build_episode, episode_reward, reweight
     from teacher import Teacher
-    from external import (ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order,
+    from external import (CurriculumSampler, ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order,
                           runtime_skip, warn)
     from task_env.common import RUNTIME, STATUS, pinned
 
@@ -621,12 +625,16 @@ def main():
                     refresh_pool()
                 if not grown['usable']:
                     raise SystemExit('No task of the training order can run')
-                kind = 'grow' if o['grow'] else 'ordered'
+                kind = 'curriculum' if o['curriculum'] else 'grow' if o['grow'] else 'ordered'
                 saved = state['sampler'] if (state['sampler'] or {}).get('kind') == kind else None
                 if state['sampler'] and saved is None:
                     print(f'WARNING: the saved sampler state is not a {kind} one; the order starts at its beginning',
                           flush=True)
-                sampler = GrowingSampler(orders, saved) if o['grow'] else OrderedSampler(orders, saved)
+                if o['curriculum']:
+                    sampler = CurriculumSampler(orders, saved, o['curriculum_start'], o['curriculum_step'],
+                                                o['curriculum_promote'])
+                else:
+                    sampler = GrowingSampler(orders, saved) if o['grow'] else OrderedSampler(orders, saved)
             else:
                 sampler = Sampler(o['seed'], state['sampler'])
 
@@ -767,12 +775,19 @@ def main():
                     raise RuntimeError('ADK preload failed')
                 time.sleep(.2)
 
-            def attempt(task, key, seconds):
+            def call_budget(policy):
+                """Tool calls allowed in a training episode of adapter `policy`: starts small and grows, so episodes
+                stay short while the student learns to finish (None: the configured limit throughout)."""
+                if not o['budget_start']:
+                    return None
+                return min(o['max_tool_calls'], int(o['budget_start'] + o['budget_growth'] * policy))
+
+            def attempt(task, key, seconds, budget=None):
                 try:
                     if external is not None and task in external.rows and task not in base_pool:
                         return external.episode(run, o, task, key, seconds, config, cpus, NETWORK, o['extra_network'],
-                                                lambda name: episode(run, name, task, key, seconds), running)
-                    return episode(run, actor, task, key, seconds)
+                                                lambda name: episode(run, name, task, key, seconds, budget), running)
+                    return episode(run, actor, task, key, seconds, budget)
                 except Exception as error:  # A machine hiccup (docker timeout) loses this attempt, not the run.
                     return dict(episode_key=key, instance_id=task, status='infra_error', resolved=False,
                                 error=repr(error)[:2000])
@@ -825,10 +840,28 @@ def main():
                 try:
                     built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher)
                 except FileNotFoundError:  # The agent never reached a model call.
-                    return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1})
+                    return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')
-                path.write_text(json.dumps(dict(sequences=built['sequences'])))
-                return dict(built['stats'], episode_key=key, score_seconds=time.monotonic() - began, path=str(path))
+                return dict(built['stats'], episode_key=key, score_seconds=time.monotonic() - began,
+                            path=str(path)), built['sequences']
+
+            def score_group(group, teacher, futures):
+                """Teacher scores of a group's episodes, then (options) equal weight per episode and the test result
+                as a reward beside the teacher signal; writes the examples the learner reads."""
+                scored = [score_episode(key, group['directory'], teacher) for key in group['keys'].values()]
+                rows, sequences = [r for r, _ in scored], [s for _, s in scored]
+                kept = [(row, seq) for row, seq in zip(rows, sequences) if seq]
+                tokens = [row['supervised_tokens'] for row, _ in kept]
+                rewards = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
+                    if o['reward_weight'] else [0.] * len(kept)
+                mean_tokens, mean_reward = sum(tokens) / max(len(kept), 1), sum(rewards) / max(len(kept), 1)
+                for (row, seq), size, reward in zip(kept, tokens, rewards):
+                    scale = mean_tokens / size if o['episode_weighting'] and size else 1.
+                    bonus = o['reward_weight'] * (reward - mean_reward)
+                    reweight(seq, scale, bonus)
+                    row.update(reward=reward, reward_advantage=reward - mean_reward, episode_scale=scale)
+                    Path(row['path']).write_text(json.dumps(dict(sequences=seq)))
+                return rows
             pools = []
             recent = []  # Training rollouts graded lately; their solve rate is a coarse progress signal.
             def grades():
@@ -837,6 +870,14 @@ def main():
                     row = future.result()
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
+                    if o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
+                        unlocked = sampler.record(row['instance_id'], row['resolved'])
+                        if unlocked:
+                            append(run / 'curriculum.jsonl', dict(utc=now(), unlocked=unlocked,
+                                                                  update=published['update']))
+                            print(json.dumps(dict(curriculum_unlocked=unlocked)), flush=True)
+                        board.add_scalar('rollouts/curriculum_unlocked', sampler.state['unlocked'],
+                                         published['update'])
                     del recent[:-48]
                     board.add_scalar('rollouts/resolved_last_48', sum(recent) / len(recent), published['update'])
                     record = run / 'actor/episodes' / row['episode_key'] / 'provider_logprobs.jsonl'
@@ -860,7 +901,7 @@ def main():
                     g['tasks'].append(new)
                     g['keys'][new] = new_key
                     owner[new_key] = g
-                    futures[new_key] = grader.submit(attempt, new, new_key, seconds)
+                    futures[new_key] = grader.submit(attempt, new, new_key, seconds, call_budget(g['policy']))
                     unfinished.add(new_key)
                 # Saved sampler states of this group and later ones: the task is bad, its replacement served.
                 patch_saved_states([later['sampler'] for later in groups[groups.index(g):]], task,
@@ -919,7 +960,8 @@ def main():
                         episode_keys=keys, pool_size=len(pool),
                         pool_sha256=hashlib.sha256(json.dumps(sorted(pool)).encode()).hexdigest(),
                         sampler_before=before, started_utc=now()))
-                    futures.update({key: grader.submit(attempt, task, key, seconds) for task, key in keys.items()})
+                    futures.update({key: grader.submit(attempt, task, key, seconds, call_budget(policy))
+                                    for task, key in keys.items()})
                     groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
                 owner = {key: g for g in groups for key in g['keys'].values()}
                 unfinished = set(futures)
@@ -964,7 +1006,7 @@ def main():
                 # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
                 # once evict each other's states and take seven times longer for the same work (measured).
                 for group in groups:
-                    group['rows'] = [score_episode(key, group['directory'], teacher) for key in group['keys'].values()]
+                    group['rows'] = score_group(group, teacher, futures)
                 if resident:
                     admin(teacher_url + '/release_memory_occupation')
                 elif not o['teacher_server']:
@@ -1030,6 +1072,8 @@ def main():
                            '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
                 if o['system_prompt']:
                     command += ['--system-prompt', o['system_prompt']]
+                if o['eval_tasks']:
+                    command += ['--task-ids', o['eval_tasks']]
                 with (run / 'evals' / (output.name + '.log')).open('a') as log:
                     process = subprocess.Popen(command, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                 shared['eval'] = (process, output)

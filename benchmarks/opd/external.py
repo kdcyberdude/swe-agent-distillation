@@ -151,6 +151,35 @@ class GrowingSampler:
         self.state['bad'][task] = reason
 
 
+class CurriculumSampler(GrowingSampler):
+    """`--curriculum 1`: the order file ranks tasks easiest first. Only the first `unlocked` usable tasks are drawn
+    (in rounds, as GrowingSampler); when the solve rate over the last `unlocked` graded episodes since the last
+    unlock reaches `promote`, the next `step` tasks of the order join. State adds unlocked and results
+    ([task, solved] since the last unlock)."""
+    def __init__(self, orders, state=None, start=16, step=8, promote=0.5):
+        super().__init__(orders, state or dict(kind='curriculum', round=1, served=[], this_round=[], bad={},
+                                               unlocked=start, results=[]))
+        self.step, self.promote = step, promote
+
+    def pick(self, pool, exclude):
+        usable = [t for t in self.sequence() if t in pool and t not in self.state['bad']]
+        return super().pick(set(usable[:self.state['unlocked']]), exclude)
+
+    def record(self, task, solved):
+        """A graded training episode; returns the new unlocked count when this unlocks harder tasks."""
+        s = self.state
+        s['results'].append([task, bool(solved)])
+        window = s['results'][-s['unlocked']:]
+        if len(window) >= s['unlocked'] and sum(r[1] for r in window) >= self.promote * len(window):
+            s.update(unlocked=s['unlocked'] + self.step, results=[], round=s['round'] + 1, this_round=[])
+            return s['unlocked']
+        return None
+
+    def peek(self, pool, count):
+        copy = CurriculumSampler(self.orders, json.loads(json.dumps(self.state)), self.step, self.promote)
+        return copy.next(pool, count)
+
+
 def preflight(order, pool, external, status, task_source, image_present, held_out=(), archives=None):
     """Split the training order into usable tasks and skipped ones (with reasons).
 
@@ -224,7 +253,7 @@ def patch_saved_states(states, task, reason, replacement):
             state['bad'][task] = reason
             if replacement is not None and replacement not in state['ahead']:
                 state['ahead'].append(replacement)
-        elif state.get('kind') == 'grow':
+        elif state.get('kind') in ('grow', 'curriculum'):
             state['bad'][task] = reason
             if replacement is not None:
                 if replacement not in state['served']:

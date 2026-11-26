@@ -165,7 +165,25 @@ Differences from the papers, on purpose:
 - The importance ratio is not hard-clipped. Outside `[0.8, 1.2]` the weight is the clipped ratio and the
   gradient keeps flowing (truncated importance sampling); inside it is the differentiable ratio. SWE-OPD's
   public code could not be checked for its clip. With fresh groups the ratio is 1 up to backend numerics.
-- No advantage normalization, no reward, no teacher takeover, no top-k distribution loss.
+- No advantage normalization, no teacher takeover, no top-k distribution loss; a reward only with `--reward-weight` (below).
+
+### Recipe options against looping (off by default; on in `e4b-inkling-r2`)
+
+Run `e4b-inkling-r1` (pure token-mean OPD, 200-call budget) lowered its loss from 0.40 to 0.17 over 39
+updates while its eval went from 2/53 solved (base) to 0/46, with 41 of 46 episodes repeating one
+command until the 200-call budget. A token mean lets long looping episodes carry most of the gradient,
+repeated text is cheap for the teacher to predict, and nothing in the signal rewards submitting.
+
+- `--episode-weighting 1`: every span weight of an episode is multiplied by
+  `mean episode tokens of the group / its tokens`, so the group loss is the mean of per-episode token means
+  (the denominator, the group's supervised tokens, is unchanged).
+- `--reward-weight β`: the episode's test result is a reward, `R = 1` solved, `−1` stopped by the
+  tool-call budget, else `0`, and `β · (R − mean R of the group)` is added to every token's advantage
+  (it enters through the stored teacher log-probability, so `teacher_logp_per_token` and
+  `aligned_score_gap_per_token` include it). The group waits for its episodes' verification before scoring.
+- `--budget-start N --budget-growth g`: a training episode of adapter `u` may make
+  `min(max_tool_calls, N + g·u)` tool calls (written to the episode's `config_override.json`, which
+  `fork_worker.py` merges into the harness settings). Evaluation keeps the full budget.
 
 The logged `aligned_score_gap_per_token` is the mean of `log q(span) − log p(span)` per supervised
 student token. It is an aligned score gap under the student's own samples, not a KL estimate with error

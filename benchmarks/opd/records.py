@@ -133,3 +133,21 @@ def build_episode(episode, student_tokenizer, teacher):
     stats.update(excluded=dict(reasons), sequences=len(sequences),
                  span_student_tokens={str(k) + ('+' if k == 9 else ''): v for k, v in sorted(sizes.items())})
     return dict(sequences=sequences, stats=stats)
+
+
+def episode_reward(row):
+    """Outcome of one training episode: 1 solved, -1 stopped by the tool-call budget (looping or lost), else 0."""
+    if row.get('resolved'):
+        return 1.
+    return -1. if 'tool call budget' in str(row.get('error') or '') else 0.
+
+
+def reweight(sequences, scale, bonus):
+    """In place: every span weight times `scale` (equal weight per episode in the group's token mean) and `bonus`
+    added to each span's advantage per student token (a reward beside the teacher's score: A = log q - log p + bonus
+    for every token; it enters through the teacher log-probability, which the loss uses only in A)."""
+    for sequence in sequences:
+        for turn in sequence['turns']:
+            sizes = Counter(turn['token_span'])
+            turn['span_weight'] = [w * scale for w in turn['span_weight']]
+            turn['teacher_span_logp'] = [t + bonus * sizes[i] for i, t in enumerate(turn['teacher_span_logp'])]

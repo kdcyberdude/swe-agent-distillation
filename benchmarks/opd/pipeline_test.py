@@ -58,7 +58,8 @@ def main():
                         '--wave-ahead', '2'], check=True, env=env)
         # A helper learner: after the last wave the learner has queued groups, and the helper takes part of them.
         subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '9', '--wave-groups', '4',
-                        '--wave-ahead', '4', '--helper', '2'], check=True, env=env)
+                        '--wave-ahead', '4', '--helper', '2', '--budget-start', '4', '--budget-growth', '0',
+                        '--episode-weighting', '1', '--reward-weight', '0.1'], check=True, env=env)
         sys.path.insert(0, str(HERE))
         from run import address, http
         sent = http(address(names['student'], 8000) + '/requests')
@@ -100,6 +101,14 @@ def main():
         patch = directory / 'workspace.patch'
         patches += 'OPD_SMOKE.md' in (patch.read_text() if patch.exists() else (directory / 'agent.patch').read_text())
     assert summaries > 0, 'no context compaction was exercised'
+    # The third launch: a 4-call budget reached the harness, and its groups were weighted per episode with rewards.
+    rows = [json.loads(line) for line in (run / 'episodes.jsonl').read_text().splitlines()]
+    budgeted = [row for row in rows if row.get('max_tool_calls') == 4]
+    assert budgeted and not any('(200 calls)' in str(row.get('error')) for row in budgeted), budgeted
+    assert all(json.loads((run / 'actor/episodes' / row['episode_key'] / 'config_override.json').read_text())
+               == dict(max_tool_calls=4) for row in budgeted)
+    scored = [row for path in (run / 'groups').glob('g*/scored.json') for row in json.loads(path.read_text())['rows']]
+    assert any('episode_scale' in row and 'reward' in row for row in scored), scored
     assert observations > 0 and patches > 0, 'repository write was not observed'
     excluded = {}
     for event in events:

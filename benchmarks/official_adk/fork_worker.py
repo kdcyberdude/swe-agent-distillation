@@ -230,7 +230,10 @@ if __name__ == '__main__':
     elif args.mode == 'serve':
         runtime = preload()
         config = json.loads((args.directory / 'config.json').read_text())
-        serve(args.directory, lambda instance, key: runtime.evaluate(config.copy(), instance, key),
+        def settings(key):  # An episode may carry its own settings (e.g. a tool-call budget) beside its records.
+            override = args.directory / 'episodes' / key / 'config_override.json'
+            return config | (json.loads(override.read_text()) if override.exists() else {})
+        serve(args.directory, lambda instance, key: runtime.evaluate(settings(key), instance, key),
               args.capacity, args.seconds, actor_nice=config.get('actor_nice',0),
               actor_cpus=config.get('actor_cpus'))
     elif args.mode == 'stop':

@@ -983,3 +983,49 @@ def test_an_unreachable_fork_server_is_retried_in_a_fresh_actor_and_never_skips_
     tasks, episode, *_ = fake_actors(tmp_path / 'task', monkeypatch, ['broken'])
     assert episode()['status'] == 'env_error'    # A worker failing for another reason is still the task's.
     assert tasks.active['t'] == 0
+
+
+def test_episode_weighting_and_reward_make_the_group_loss_a_mean_of_episode_losses_plus_the_reward():
+    import torch
+    def episode(gaps, behavior):
+        return [dict(input_ids=[0] * (len(gaps) + 1), turns=[dict(
+            start=1, stop=len(gaps) + 1, token_span=list(range(len(gaps))), behavior_logp=behavior,
+            teacher_span_logp=[b + g for b, g in zip(behavior, gaps)], span_weight=[1] * len(gaps))])]
+    long, short = episode([0.1] * 30, [-1.] * 30), episode([0.9] * 2, [-2.] * 2)
+    sizes, rewards = [30, 2], [-1., 1.]
+    mean_tokens, mean_reward = sum(sizes) / 2, sum(rewards) / 2
+    for seq, size, reward in zip((long, short), sizes, rewards):
+        records.reweight(seq, mean_tokens / size, 0.1 * (reward - mean_reward))
+    total = {}
+    for seq in (long, short):
+        turn = seq[0]['turns'][0]
+        behavior = torch.tensor(turn['behavior_logp'], dtype=torch.double)
+        _, stats = span_terms(behavior, behavior, torch.tensor(turn['token_span']),
+                              torch.tensor(turn['teacher_span_logp'], dtype=torch.double),
+                              torch.tensor(turn['span_weight']), [0.8, 1.2])
+        merge_stats(total, stats)
+    # At the sampling policy the loss is -A per token; each episode counts once, whatever its length.
+    assert total['tokens'] == pytest.approx(32)
+    assert total['loss_sum'] / total['tokens'] == pytest.approx(-((0.1 - 0.1) + (0.9 + 0.1)) / 2)
+
+
+def test_episode_reward_solved_budget_and_other():
+    assert records.episode_reward(dict(resolved=True, error='')) == 1
+    assert records.episode_reward(dict(resolved=False, error='Agent exceeded tool call budget (40 calls)')) == -1
+    assert records.episode_reward(dict(resolved=False, error='')) == 0
+
+
+def test_curriculum_draws_only_unlocked_tasks_and_unlocks_more_after_enough_solves():
+    from external import CurriculumSampler
+    order = [f't{i}' for i in range(10)]
+    sampler = CurriculumSampler([order], start=4, step=2, promote=0.5)
+    pool = set(order) - {'t1'}  # t1 is not usable: t4 takes its place among the first four.
+    assert sorted(sampler.next(pool, 8)) == ['t0', 't2', 't3', 't4']
+    assert sampler.peek(pool, 2) == ['t0', 't2']
+    for task, solved in [('t0', True), ('t2', False), ('t3', False)]:
+        assert sampler.record(task, solved) is None
+    assert sampler.record('t4', False) is None  # One of four solved: below half.
+    assert sampler.record('t0', True) is None  # Last four: one solved.
+    assert sampler.record('t2', True) == 6  # Last four: two solved.
+    assert sorted(sampler.next(pool, 8)) == ['t0', 't2', 't3', 't4', 't5', 't6']
+    assert sampler.state['results'] == [] and sampler.state['kind'] == 'curriculum'
