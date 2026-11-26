@@ -78,6 +78,9 @@ DEFAULTS = dict(
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0)
 
 
+CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
+
+
 def now():
     return datetime.now(timezone.utc).isoformat()
 
@@ -753,6 +756,9 @@ def main():
                 sampler.state = json.loads(json.dumps(kept['sampler']))
             if waiting:
                 print(json.dumps(dict(resumed_scored_groups=[g['index'] for g in waiting])), flush=True)
+            progress = run / 'curriculum_state.json'  # Written after every graded episode: newer than any group's.
+            if o['curriculum'] and progress.exists():
+                sampler.state.update(json.loads(progress.read_text()))
             # A worker that exits without a result can be an actor fault, not the task (until 2026-11-26 a warm
             # actor's fork server ended after 100 minutes): such tasks get one more try in each launch.
             bad = (sampler.state or {}).get('bad') or {}
@@ -883,6 +889,7 @@ def main():
                     if o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
                         unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'),
                                                   'tool call budget' in str(row.get('error') or ''))
+                        write(run / 'curriculum_state.json', {k: sampler.state[k] for k in CURRICULUM_PROGRESS})
                         if unlocked:
                             append(run / 'curriculum.jsonl', dict(utc=now(), unlocked_stage=unlocked,
                                                                   update=published['update'], stats=sampler.stats()))
@@ -989,8 +996,8 @@ def main():
                             replace(groups, owner, futures, unfinished, key, set(ready), seconds)
                     unfinished = {key for key in unfinished if not futures[key].done()
                                   and not (run / 'actor/episodes' / key / 'actor_finished.json').exists()}
-                    if stop['requested']:
-                        return None
+                    # A stop lets the wave finish and be scored: the next launch trains it at once instead of
+                    # leaving the learner idle for a whole wave (a second signal aborts).
                     if not running(student) or not running(actor):
                         raise RuntimeError('student server or actor container exited during collection')
                     time.sleep(1)
