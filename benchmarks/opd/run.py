@@ -637,9 +637,23 @@ def main():
             for path in (run / 'adapters').iterdir():  # Left by an earlier process; the checkpoint holds the weights.
                 shutil.rmtree(path)
             write_adapter()
-            for path in (run / 'groups').glob('g??????'):  # Collected but never trained: set aside, draw again.
-                if int(path.name[1:]) >= state['group']:
+            # Scored but never trained (an earlier process stopped): trained first, in order. Groups collected
+            # but not scored are set aside and drawn again.
+            for path in sorted((run / 'groups').glob('g??????')):
+                if int(path.name[1:]) < state['group']:
+                    continue
+                kept = None
+                if int(path.name[1:]) == state['group'] + len(waiting) and (path / 'scored.json').exists():
+                    kept = json.loads((path / 'scored.json').read_text())
+                    if not all(Path(row['path']).exists() for row in kept['rows'] if row.get('sequences')):
+                        kept = None
+                if kept is None:
                     path.rename(run / 'groups' / f'{path.name}-aborted-{time.time_ns()}')
+                    continue
+                waiting.append(dict(kept, directory=path))
+                sampler.state = json.loads(json.dumps(kept['sampler']))
+            if waiting:
+                print(json.dumps(dict(resumed_scored_groups=[g['index'] for g in waiting])), flush=True)
             published = dict(update=state['update'])
             serve(state['update'])
             call(actor_command(o, actor, run, cpus))
@@ -871,6 +885,8 @@ def main():
                 append(run / 'waves.jsonl', wave)
                 scalars('wave', wave, policy)
                 print(json.dumps(dict(wave=wave)), flush=True)
+                for g in groups:  # Scored and not yet trained: a restart trains these instead of drawing again.
+                    write(g['directory'] / 'scored.json', {k: v for k, v in g.items() if k != 'directory'})
                 return groups
 
             def more():
@@ -935,7 +951,7 @@ def main():
                 print(json.dumps(dict(eval=result)), flush=True)
             def produce():
                 try:
-                    index = state['group']
+                    index = state['group'] + len(waiting)
                     while True:
                         with cond:
                             while not more() and not due() and not stop['requested'] and not shared['done']:
