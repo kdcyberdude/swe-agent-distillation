@@ -136,10 +136,10 @@ def build_episode(episode, student_tokenizer, teacher):
 
 
 def episode_reward(row):
-    """Outcome of one training episode: 1 solved, -1 stopped by the tool-call budget (looping or lost), else 0."""
-    if row.get('resolved'):
-        return 1.
-    return -1. if 'tool call budget' in str(row.get('error') or '') else 0.
+    """Outcome of one training episode: 1 solved, else 0. Unsolved outcomes are not ranked: in run e4b-inkling-r4 a
+    -1 for running out of tool calls (0 for any other failure) taught the student to submit an empty patch early
+    (empty submissions 1/32 at update 10, 31/32 at update 29, solves 16/32 to 0)."""
+    return 1. if row.get('resolved') else 0.
 
 
 def reweight(sequences, scale, bonus):

@@ -177,8 +177,8 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
 - `--episode-weighting 1`: every span weight of an episode is multiplied by
   `mean episode tokens of the group / its tokens`, so the group loss is the mean of per-episode token means
   (the denominator, the group's supervised tokens, is unchanged).
-- `--reward-weight β`: the episode's test result is a reward, `R = 1` solved, `−1` stopped by the
-  tool-call budget, else `0`, and `β · (R − mean R of the group)` is added to every token's advantage
+- `--reward-weight β`: the episode's test result is a reward, `R = 1` solved, else `0` (an earlier `−1` for
+  running out of tool calls made giving up early pay: r4 learned to submit empty patches), and `β · (R − mean R of the group)` is added to every token's advantage
   (it enters through the stored teacher log-probability, so `teacher_logp_per_token` and
   `aligned_score_gap_per_token` include it). The group waits for its episodes' verification before scoring.
 - `--budget-start N --budget-growth g`: a training episode of adapter `u` may make
@@ -196,7 +196,7 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   failures in a row, and returns with a fresh history when the next stage unlocks; a task solved three times
   in a row is retired and comes back only as replay (`curriculum/stageN_parked`, `_retired`).
 - `--stop-repeats N`: in training episodes the N-th identical tool call in a row (same tool and arguments)
-  ends the episode through the harness's own tool-call budget stop, so it counts as a budget stop (reward −1);
+  ends the episode through the harness's own tool-call budget stop, so it counts as a budget stop (unsolved; it also counts toward parking);
   `runtime.py` wraps the tools keeping their schemas, and the episode notes `repeat_stop.json`.
 - `--eval-tasks LIST.json`: the in-run evaluation runs only these task ids.
 

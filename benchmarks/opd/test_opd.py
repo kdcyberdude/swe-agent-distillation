@@ -1009,9 +1009,9 @@ def test_episode_weighting_and_reward_make_the_group_loss_a_mean_of_episode_loss
     assert total['loss_sum'] / total['tokens'] == pytest.approx(-((0.1 - 0.1) + (0.9 + 0.1)) / 2)
 
 
-def test_episode_reward_solved_budget_and_other():
+def test_episode_reward_is_solved_or_not():
     assert records.episode_reward(dict(resolved=True, error='')) == 1
-    assert records.episode_reward(dict(resolved=False, error='Agent exceeded tool call budget (40 calls)')) == -1
+    assert records.episode_reward(dict(resolved=False, error='Agent exceeded tool call budget (40 calls)')) == 0
     assert records.episode_reward(dict(resolved=False, error='')) == 0
 
 
