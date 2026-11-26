@@ -18,7 +18,8 @@ official-layout snapshot at the base commit, prepare the environment as a traini
 One row per attempt is appended to STATUS. Images of failed tasks that this validator pulled are removed.
 Every validated image is archived on /alex (common.save: shared zstd layer store ENV/images/layers plus
 ENV/images/<task>.json, indexed in ENV/images/index.jsonl); training and inference load it from there and never
-pull. Validated images stay on / as a hot set up to --keep-gib, then they are removed after archiving.
+pull. Below the /alex floor, archives spill to SPILL on / (manifest and new layers there, a symlink per layer in
+ENV/images/layers, the real manifest path in the index). Validated images stay on / as a hot set up to --keep-gib, then they are removed after archiving.
 Built tasks (OpenSWE Dockerfiles, tasks without a recipe) and published images are two independent queues:
 builds and checks share the 2-CPU slots of --cpus and never wait for a pull, and a pulled image is checked
 as soon as its pull ends (checks take a free slot before a new build does). The number of concurrent pulls
@@ -43,12 +44,15 @@ import time
 from urllib.request import Request, urlopen
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from common import (ENV, INDEX, RUNTIME, STATUS, TASKS, archived, bundle_mounts, image_id, latest_status,  # noqa: E402
+from common import (ENV, IMAGES, INDEX, RUNTIME, STATUS, TASKS, archived, bundle_mounts, image_id, latest_status,  # noqa: E402
                     pull, save)
 import build_env  # noqa: E402
 
 ADK = Path(__file__).resolve().parents[2] / 'official_adk'
 PULLED = ENV / 'pulled.jsonl'
+# Archives spill here, on the root drive, once /alex is below its floor (owner, 2026-11-26).
+SPILL = Path('/home/kd/opd_env_images')
+FLOORS = dict(root=250.0, alex=200.0)  # GiB; set from --floor-gib / --alex-floor-gib in main()
 # Network failures of git, pip, apt or a pull (DNS, connection, timeouts, registry throttling): the
 # infrastructure's, not the task's. They are retried with backoff and never become a task's final status.
 NETWORK = re.compile(r'could not resolve|name resolution|name or service not known|no such host|network is unreachable|'
@@ -148,10 +152,25 @@ def candidates(paths, recipes):
     return rows
 
 
+def spilling():
+    """Spill allowed: ENV/spill_enabled exists (created once training's common.load reads symlinked layers)."""
+    return (ENV / 'spill_enabled').exists()
+
+
+def archive_root():
+    """IMAGES on /alex; SPILL on / when /alex is below its floor; None when both disks are below their floors."""
+    if shutil.disk_usage('/alex').free >= FLOORS['alex'] * 2**30:
+        return IMAGES
+    return SPILL if spilling() and shutil.disk_usage('/').free >= FLOORS['root'] * 2**30 else None
+
+
 def archive(image, task):
     """Archive a validated image (common.save) and index it; None when that failed (the image is then kept)."""
     try:
-        manifest = save(image, task)
+        root = archive_root()
+        if root is None:
+            raise RuntimeError('disk_floor: / and /alex are both below their floors')
+        manifest = save(image, task, root=root)
     except Exception as error:  # noqa: BLE001
         print(json.dumps(dict(instance_id=task, archive_error=str(error)[:300])), flush=True)
         return None
@@ -359,6 +378,7 @@ def main():
     parser.add_argument('--keep-failed-images', action='store_true', help='for debugging the validator')
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
+    FLOORS.update(root=args.floor_gib, alex=args.alex_floor_gib)
     first, last = map(int, args.cpus.split('-'))
     names = [f'{start}-{start + 1}' for start in range(first, last, 2)][:args.workers]
     lent = set()
@@ -488,13 +508,14 @@ def main():
     threading.Thread(target=evictor, daemon=True).start()
 
     def room():
-        """Wait while / or /alex is below its floor."""
+        """Wait while / is below its floor (Docker's hot set and the training actors); /alex below its floor alone
+        does not stop work while spilling() (archives then go to SPILL on /)."""
         paused = None
         while True:
             low = [f'{path} {shutil.disk_usage(path).free / 2**30:.0f} GiB free (floor {floor:.0f})'
                    for path, floor in (('/', args.floor_gib), ('/alex', args.alex_floor_gib))
                    if shutil.disk_usage(path).free < floor * 2**30]
-            if not low:
+            if not any(item.startswith('/ ') for item in low) and (spilling() or not low):
                 if paused:
                     append(ENV / 'pauses.jsonl', dict(utc=now(), resumed=True))
                 return
@@ -502,14 +523,20 @@ def main():
                 paused = True
                 append(ENV / 'pauses.jsonl', dict(utc=now(), paused=low))
                 print(json.dumps(dict(paused=low)), flush=True)
+                if len(low) == 2:
+                    with (ENV / 'progress.log').open('a') as stream:
+                        stream.write(f'{now()[:16]}Z both disks at their floors ({"; ".join(low)}): '
+                                     'new tasks are not admitted\n')
             time.sleep(60)
 
     held_c = set()
 
     def admit(task):
-        """Relevance-C tasks are not started while /alex is within --alex-c-margin-gib of its floor."""
+        """Relevance-C tasks are not started while /alex is within --alex-c-margin-gib of its floor, unless archives
+        can spill to / (above its floor): then every tier is admitted."""
         free = shutil.disk_usage('/alex').free / 2**30
-        if rank.get(task, 1) < 2 or free >= args.alex_floor_gib + args.alex_c_margin_gib:
+        if (rank.get(task, 1) < 2 or free >= args.alex_floor_gib + args.alex_c_margin_gib
+                or spilling() and shutil.disk_usage('/').free >= args.floor_gib * 2**30):
             return True
         with LOCK:
             first = not held_c

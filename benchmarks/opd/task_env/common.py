@@ -73,12 +73,16 @@ def archived(path=INDEX):
     return latest_status(path)
 
 
-def save(image, name, timeout=3600):
+def save(image, name, timeout=3600, root=IMAGES):
     """Archive a local image under IMAGES: its layers once each in the shared store (zstd, by diff id: images
-    that share base layers share files) and a small manifest IMAGES/<name>.json. Returns the manifest path."""
+    that share base layers share files) and a small manifest IMAGES/<name>.json. Returns the manifest path.
+    With another `root` (the spill directory on / when /alex is full), new layers and the manifest go there and
+    each new layer gets a symlink in LAYERS, so load() reads either store unchanged."""
     inspect = json.loads(subprocess.check_output(['docker', 'image', 'inspect', image], text=True))[0]
     layer_ids = [d.split(':', 1)[1] for d in inspect['RootFS']['Layers']]
+    store = Path(root) / 'layers'
     LAYERS.mkdir(parents=True, exist_ok=True)
+    store.mkdir(parents=True, exist_ok=True)
     files, sizes = {}, {}
     source = subprocess.Popen(['docker', 'save', image], stdout=subprocess.PIPE)
     try:
@@ -93,13 +97,19 @@ def save(image, name, timeout=3600):
                         while stream.read(1 << 20):
                             pass
                         continue
-                    part = Path(f'{target}.{os.getpid()}.part')
+                    stored = store / f'{digest}.zst'
+                    part = Path(f'{stored}.{os.getpid()}.part')
                     sink = subprocess.Popen(['zstd', '-q', '-T2', '-3', '-f', '-o', str(part)], stdin=subprocess.PIPE)
                     shutil.copyfileobj(stream, sink.stdin, 1 << 20)
                     sink.stdin.close()
                     if sink.wait(timeout=timeout):
                         raise RuntimeError(f'zstd failed for layer {digest}')
-                    part.rename(target)
+                    part.rename(stored)
+                    if stored != target:
+                        link = Path(f'{target}.{os.getpid()}.link')
+                        link.unlink(missing_ok=True)
+                        link.symlink_to(stored)
+                        link.rename(target)
                 elif member.isfile():
                     files[member.name] = base64.b64encode(tar.extractfile(member).read()).decode()
                 elif member.isdir():
@@ -110,7 +120,7 @@ def save(image, name, timeout=3600):
     missing = [d for d in layer_ids if d not in sizes]
     if missing:
         raise RuntimeError(f'docker save {image}: layers not in the stream: {missing[:2]}')
-    manifest = IMAGES / f'{name}.json'
+    manifest = Path(root) / f'{name}.json'
     tmp = Path(f'{manifest}.part')
     tmp.write_text(json.dumps(dict(image=image, image_id=inspect['Id'], layers=layer_ids, sizes=sizes, files=files)))
     tmp.rename(manifest)
@@ -152,7 +162,9 @@ def load(manifest, timeout=3600):
             for digest in sorted(needed):
                 info = tarfile.TarInfo(f'blobs/sha256/{digest}')
                 info.size, info.mode = meta['sizes'][digest], 0o644
-                source = subprocess.Popen(['zstd', '-dc', str(LAYERS / f'{digest}.zst')], stdout=subprocess.PIPE)
+                # On stdin: zstd ignores a symlinked input path, and layers spilled to / are symlinks in LAYERS.
+                with open(LAYERS / f'{digest}.zst', 'rb') as layer:
+                    source = subprocess.Popen(['zstd', '-dc'], stdin=layer, stdout=subprocess.PIPE)
                 tar.addfile(info, source.stdout)
                 if source.wait(timeout=timeout):
                     return False, f'layer {digest} unreadable'
