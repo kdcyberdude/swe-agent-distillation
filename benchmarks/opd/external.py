@@ -9,6 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 import contextlib
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -152,32 +153,86 @@ class GrowingSampler:
 
 
 class CurriculumSampler(GrowingSampler):
-    """`--curriculum 1`: the order file ranks tasks easiest first. Only the first `unlocked` usable tasks are drawn
-    (in rounds, as GrowingSampler); when the solve rate over the last `unlocked` graded episodes since the last
-    unlock reaches `promote`, the next `step` tasks of the order join. State adds unlocked and results
-    ([task, solved] since the last unlock)."""
-    def __init__(self, orders, state=None, start=16, step=8, promote=0.5):
-        super().__init__(orders, state or dict(kind='curriculum', round=1, served=[], this_round=[], bad={},
-                                               unlocked=start, results=[]))
-        self.step, self.promote = step, promote
+    """`--curriculum 1`: tasks carry a difficulty `stage` (1 tiny .. 4 large) in the order file. Training starts on
+    stage 1; when the solve rate of the newest `window` graded episodes of the active stage reaches `promote`, the
+    next stage unlocks. With earlier stages unlocked, a group is `share` active-stage tasks and the rest replayed
+    from the earlier stages in turn. Within a stage the least-served task comes first (file order breaks ties), and
+    a group keeps its repositories distinct while it can. `rows` (task -> order row with stage and repo) is
+    refreshed in place by run.py when the order file is rebuilt; tasks join their stage as they appear.
 
-    def pick(self, pool, exclude):
-        usable = [t for t in self.sequence() if t in pool and t not in self.state['bad']]
-        return super().pick(set(usable[:self.state['unlocked']]), exclude)
+    State: stage, served (task -> times drawn), bad, replay (rotation over earlier stages), results
+    (stage -> newest [task, solved, tool calls] rows)."""
+    def __init__(self, orders, rows, state=None, window=64, promote=0.3, share=0.6, last=4):
+        super().__init__(orders, state or dict(kind='curriculum', stage=1, served={}, bad={}, replay=0, results={}))
+        self.rows, self.window, self.promote, self.share, self.last = rows, window, promote, share, last
 
-    def record(self, task, solved):
-        """A graded training episode; returns the new unlocked count when this unlocks harder tasks."""
+    def stage_of(self, task):
+        return (self.rows.get(task) or {}).get('stage')
+
+    def candidate(self, pool, stages, exclude, repos):
         s = self.state
-        s['results'].append([task, bool(solved)])
-        window = s['results'][-s['unlocked']:]
-        if len(window) >= s['unlocked'] and sum(r[1] for r in window) >= self.promote * len(window):
-            s.update(unlocked=s['unlocked'] + self.step, results=[], round=s['round'] + 1, this_round=[])
-            return s['unlocked']
-        return None
+        tasks = [t for t in self.sequence() if t in pool and t not in s['bad'] and t not in exclude
+                 and self.stage_of(t) in stages]
+        distinct = [t for t in tasks if self.rows[t].get('repo') not in repos] or tasks
+        return min(distinct, key=lambda t: s['served'].get(t, 0), default=None)
+
+    def next(self, pool, count):
+        s, chosen, repos = self.state, [], set()
+        active = s['stage']
+        if not any(t in pool and t not in s['bad'] and (self.stage_of(t) or 99) <= active for t in self.sequence()):
+            raise RuntimeError('no usable task left in the unlocked stages')
+        current = count if active == 1 else math.ceil(self.share * count)
+        plan = [active] * current
+        for _ in range(count - current):
+            plan.append(s['replay'] % (active - 1) + 1)
+            s['replay'] += 1
+        for stage in plan:
+            task = (self.candidate(pool, {stage}, chosen, repos)
+                    or self.candidate(pool, set(range(1, active + 1)), chosen, repos))
+            if task is None:
+                break  # Fewer usable tasks than a group: the group runs short.
+            chosen.append(task)
+            repos.add(self.rows[task].get('repo'))
+            s['served'][task] = s['served'].get(task, 0) + 1
+        return chosen
 
     def peek(self, pool, count):
-        copy = CurriculumSampler(self.orders, json.loads(json.dumps(self.state)), self.step, self.promote)
+        copy = CurriculumSampler(self.orders, self.rows, json.loads(json.dumps(self.state)), self.window,
+                                 self.promote, self.share, self.last)
         return copy.next(pool, count)
+
+    def record(self, task, solved, tool_calls=None):
+        """A graded training episode; returns the newly unlocked stage when it unlocks one."""
+        s, stage = self.state, self.stage_of(task)
+        if stage is None:
+            return None
+        rows = s['results'].setdefault(str(stage), [])
+        rows.append([task, bool(solved), tool_calls])
+        del rows[:-self.window]
+        if (stage == s['stage'] < self.last and len(rows) >= self.window
+                and sum(r[1] for r in rows) >= self.promote * len(rows)):
+            s['stage'] += 1
+            return s['stage']
+        return None
+
+    def stats(self):
+        """Per stage: solve rate and mean tool calls of its newest graded episodes."""
+        out = {}
+        for stage, rows in self.state['results'].items():
+            calls = [r[2] for r in rows if r[2] is not None]
+            out[stage] = dict(solve_rate=sum(r[1] for r in rows) / len(rows), episodes=len(rows),
+                              tool_calls=sum(calls) / len(calls) if calls else None)
+        return out
+
+
+def read_rows(path):
+    """Order rows by task id (the newest row of a task wins)."""
+    rows = {}
+    for line in complete_lines(path):
+        if line.strip():
+            row = json.loads(line)
+            rows[row.get('task_id') or row['instance_id']] = row
+    return rows
 
 
 def preflight(order, pool, external, status, task_source, image_present, held_out=(), archives=None):
@@ -253,7 +308,11 @@ def patch_saved_states(states, task, reason, replacement):
             state['bad'][task] = reason
             if replacement is not None and replacement not in state['ahead']:
                 state['ahead'].append(replacement)
-        elif state.get('kind') in ('grow', 'curriculum'):
+        elif state.get('kind') == 'curriculum':
+            state['bad'][task] = reason
+            if replacement is not None:
+                state['served'][replacement] = state['served'].get(replacement, 0) + 1
+        elif state.get('kind') == 'grow':
             state['bad'][task] = reason
             if replacement is not None:
                 if replacement not in state['served']:

@@ -1015,17 +1015,36 @@ def test_episode_reward_solved_budget_and_other():
     assert records.episode_reward(dict(resolved=False, error='')) == 0
 
 
-def test_curriculum_draws_only_unlocked_tasks_and_unlocks_more_after_enough_solves():
-    from external import CurriculumSampler
-    order = [f't{i}' for i in range(10)]
-    sampler = CurriculumSampler([order], start=4, step=2, promote=0.5)
-    pool = set(order) - {'t1'}  # t1 is not usable: t4 takes its place among the first four.
-    assert sorted(sampler.next(pool, 8)) == ['t0', 't2', 't3', 't4']
-    assert sampler.peek(pool, 2) == ['t0', 't2']
-    for task, solved in [('t0', True), ('t2', False), ('t3', False)]:
-        assert sampler.record(task, solved) is None
-    assert sampler.record('t4', False) is None  # One of four solved: below half.
-    assert sampler.record('t0', True) is None  # Last four: one solved.
-    assert sampler.record('t2', True) == 6  # Last four: two solved.
-    assert sorted(sampler.next(pool, 8)) == ['t0', 't2', 't3', 't4', 't5', 't6']
-    assert sampler.state['results'] == [] and sampler.state['kind'] == 'curriculum'
+def test_curriculum_stages_unlock_replay_earlier_stages_and_keep_repos_distinct():
+    from external import CurriculumSampler, patch_saved_states
+    rows = {}
+    for stage in (1, 2, 3):
+        for i in range(6):
+            rows[f's{stage}_{i}'] = dict(stage=stage, repo=f'r{i % 3}')
+    order = list(rows)
+    sampler = CurriculumSampler([order], rows, window=4, promote=0.5, share=0.6)
+    pool = set(order) - {'s1_0'}
+    first = sampler.next(pool, 3)
+    assert first == ['s1_1', 's1_2', 's1_3']  # Stage 1 only; s1_4 shares r1 with s1_1, so s1_3 (r0) comes first.
+    assert len({rows[t]['repo'] for t in first}) == 3
+    assert sampler.peek(pool, 2) == ['s1_4', 's1_5']  # Least served first.
+    for task, solved in [('s1_1', True), ('s1_2', False), ('s1_3', False)]:
+        assert sampler.record(task, solved, 10) is None
+    assert sampler.record('s2_0', True, 5) is None  # Another stage's result never unlocks.
+    assert sampler.record('s1_4', True, 20) == 2  # Newest four of stage 1: half solved.
+    assert sampler.stats()['1'] == dict(solve_rate=0.5, episodes=4, tool_calls=12.5)
+    group = sampler.next(pool, 5)
+    stages = [rows[t]['stage'] for t in group]
+    assert stages.count(2) == 3 and stages.count(1) == 2, group  # 60% active stage, the rest replayed.
+    for task in ('s2_0', 's2_1', 's2_2', 's2_3'):
+        sampler.record(task, True)
+    assert sampler.state['stage'] == 3
+    stages = [rows[t]['stage'] for t in sampler.next(pool, 5)]
+    assert stages.count(3) == 3 and set(stages) == {1, 2, 3}, stages  # Earlier stages take turns.
+    rows['s1_new'] = dict(stage=1, repo='r9')  # The order file was rebuilt with a new stage-1 task.
+    order.insert(6, 's1_new')
+    assert 's1_new' in sampler.next(pool | {'s1_new'}, 5)
+    saved = [json.loads(json.dumps(sampler.state))]
+    before = saved[0]['served'].get('s3_5', 0)
+    patch_saved_states(saved, 's3_0', 'env', 's3_5')
+    assert saved[0]['bad'] == {'s3_0': 'env'} and saved[0]['served']['s3_5'] == before + 1

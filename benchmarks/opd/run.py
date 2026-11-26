@@ -75,7 +75,7 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
-    curriculum=0, curriculum_start=16, curriculum_step=8, curriculum_promote=0.5, eval_tasks=None)
+    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None)
 
 
 def now():
@@ -345,6 +345,7 @@ def episode(run, actor, task, key, seconds, max_tool_calls=None):
     row = json.loads(result.read_text()) if result.exists() else dict(status='no_result')
     return dict(episode_key=key, instance_id=task, status=row.get('status'), worker_exit_code=code,
                 resolved=(row.get('verification') or {}).get('resolved'), max_tool_calls=max_tool_calls,
+                tool_calls=(row.get('official_result') or {}).get('tool_calls'),
                 error=str((row.get('official_result') or {}).get('error_message') or '')[:300],
                 elapsed_seconds=time.monotonic() - began, finished_utc=now())
 
@@ -393,7 +394,7 @@ def main():
     from transformers import AutoTokenizer
     from records import build_episode, episode_reward, reweight
     from teacher import Teacher
-    from external import (CurriculumSampler, ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order,
+    from external import (CurriculumSampler, ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order, read_rows,
                           runtime_skip, warn)
     from task_env.common import RUNTIME, STATUS, pinned
 
@@ -409,6 +410,7 @@ def main():
         shutil.copytree(HERE / 'task_env', run / 'sources/task_env', ignore=shutil.ignore_patterns('__pycache__'))
         external = ExternalTasks(o['task_source'], o['task_status'] or STATUS, o['task_runtime'] or RUNTIME)
     orders = [read_order(path) for path in (o['train_order'], o['train_order_2']) if path]
+    order_rows = read_rows(o['train_order']) if o['curriculum'] else {}  # Stages and repos; refreshed in place.
     current = identity(o)
     if not fresh and current['files'] != json.loads((run / 'identity.json').read_text())['files']:
         raise SystemExit('Model, tokenizer or template files changed since this run started')
@@ -614,6 +616,9 @@ def main():
                 stamp = order_stamp()
                 if stamp != grown['stamp']:
                     orders[:] = [read_order(path) for path in (o['train_order'], o['train_order_2']) if path]
+                    if o['curriculum']:
+                        order_rows.clear()
+                        order_rows.update(read_rows(o['train_order']))
                     grown['stamp'], changed = stamp, True
                 if changed:
                     check_order()
@@ -631,8 +636,8 @@ def main():
                     print(f'WARNING: the saved sampler state is not a {kind} one; the order starts at its beginning',
                           flush=True)
                 if o['curriculum']:
-                    sampler = CurriculumSampler(orders, saved, o['curriculum_start'], o['curriculum_step'],
-                                                o['curriculum_promote'])
+                    sampler = CurriculumSampler(orders, order_rows, saved, o['curriculum_window'],
+                                                o['curriculum_promote'], o['curriculum_share'])
                 else:
                     sampler = GrowingSampler(orders, saved) if o['grow'] else OrderedSampler(orders, saved)
             else:
@@ -871,13 +876,18 @@ def main():
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
                     if o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
-                        unlocked = sampler.record(row['instance_id'], row['resolved'])
+                        unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'))
                         if unlocked:
-                            append(run / 'curriculum.jsonl', dict(utc=now(), unlocked=unlocked,
-                                                                  update=published['update']))
-                            print(json.dumps(dict(curriculum_unlocked=unlocked)), flush=True)
-                        board.add_scalar('rollouts/curriculum_unlocked', sampler.state['unlocked'],
-                                         published['update'])
+                            append(run / 'curriculum.jsonl', dict(utc=now(), unlocked_stage=unlocked,
+                                                                  update=published['update'], stats=sampler.stats()))
+                            print(json.dumps(dict(curriculum_unlocked_stage=unlocked)), flush=True)
+                        board.add_scalar('curriculum/active_stage', sampler.state['stage'], published['update'])
+                        for stage, value in sampler.stats().items():
+                            board.add_scalar(f'curriculum/stage{stage}_solve_rate', value['solve_rate'],
+                                             published['update'])
+                            if value['tool_calls'] is not None:
+                                board.add_scalar(f'curriculum/stage{stage}_tool_calls', value['tool_calls'],
+                                                 published['update'])
                     del recent[:-48]
                     board.add_scalar('rollouts/resolved_last_48', sum(recent) / len(recent), published['update'])
                     record = run / 'actor/episodes' / row['episode_key'] / 'provider_logprobs.jsonl'

@@ -184,6 +184,15 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
 - `--budget-start N --budget-growth g`: a training episode of adapter `u` may make
   `min(max_tool_calls, N + g·u)` tool calls (written to the episode's `config_override.json`, which
   `fork_worker.py` merges into the harness settings). Evaluation keeps the full budget.
+- `--curriculum 1` with a staged order file (`stage` 1 tiny … 4 large per row, e.g.
+  `opd_tasks_20261125/v2/train_order_curriculum.jsonl`, rebuilt in place by atomic rename and re-read before
+  each group, so newly validated tasks join their stage without a restart): training starts on stage 1. The
+  next stage unlocks when the newest `--curriculum-window` (64) graded episodes of the active stage are at
+  least `--curriculum-promote` (0.3) solved. From then on a group is `--curriculum-share` (60%) active stage
+  and the rest replayed from earlier stages in turn; within a stage the least-drawn task comes first, and a
+  group keeps its repositories distinct while it can. TensorBoard: `curriculum/active_stage`,
+  `curriculum/stageN_solve_rate`, `curriculum/stageN_tool_calls`; unlocks also go to `curriculum.jsonl`.
+- `--eval-tasks LIST.json`: the in-run evaluation runs only these task ids.
 
 The logged `aligned_score_gap_per_token` is the mean of `log q(span) − log p(span)` per supervised
 student token. It is an aligned score gap under the student's own samples, not a KL estimate with error
