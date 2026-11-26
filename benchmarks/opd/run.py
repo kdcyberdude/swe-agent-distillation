@@ -854,6 +854,8 @@ def main():
                 unfinished.discard(key)
                 new = runtime_skip(run, sampler, pool, g['tasks'], task, row.get('error') or 'env_error')
                 if new is not None:
+                    if external is not None:
+                        external.claim([new])
                     new_key = f'{new}__g{g["index"]:06d}_{time.time_ns() % 10**6:06d}'
                     g['tasks'].append(new)
                     g['keys'][new] = new_key
@@ -894,7 +896,9 @@ def main():
                     manifest(run, o, pool, policy, external)
                 ready = external.ready(pool, set(base_pool)) if external is not None else pool
                 plan = shared.get('plan')
-                if plan and plan[0] == json.dumps(sampler.state, sort_keys=True):  # The warmer's ready set.
+                warm = set(external.warmed) | set(external.warming) | set(external.claimed) if external else set()
+                # The warmer's ready set, while it holds warm actors (a task validated since joins the wave after).
+                if plan and plan[0] == json.dumps(sampler.state, sort_keys=True) and warm & set(plan[1]):
                     present = set(ready)
                     ready = [t for t in plan[1] if t in present]
                 while sum(not f.done() for f in grading) > 2 * wave_size:  # Verifiers hold fork slots.
@@ -906,6 +910,8 @@ def main():
                     (group / 'examples').mkdir(parents=True)
                     before = json.loads(json.dumps(sampler.state))
                     tasks = sampler.next(ready, o['group_size'])
+                    if external is not None:
+                        external.claim(tasks)
                     after = json.loads(json.dumps(sampler.state))
                     keys = {task: f'{task}__g{index:06d}_{time.time_ns() % 10**6:06d}' for task in tasks}
                     write(group / 'group.json', dict(

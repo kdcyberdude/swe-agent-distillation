@@ -245,6 +245,7 @@ class ExternalTasks:
         self.count = 0
         self.loaded, self.active = set(), {}  # Images this process loaded; attempts running per task.
         self.warmed, self.warming, self.warm_since = {}, set(), {}  # Started actors waiting for their attempt.
+        self.claimed = {}  # Warm actors of drawn tasks: their attempts take them; cool() never touches them.
 
     def files(self):
         return (self.source / 'tasks.jsonl', self.status_path, self.status_path.parent / 'images/index.jsonl')
@@ -389,6 +390,13 @@ class ExternalTasks:
         return name, server, None
 
     @staticmethod
+    def fork_server_gone(run, key):
+        """The worker could not reach the actor's fork server (its socket was gone): an infrastructure failure."""
+        log = Path(run) / 'actor/episodes' / key / 'cli_stderr.log'
+        text = log.read_text(errors='replace') if log.exists() else ''
+        return 'fork.sock' in text and ('FileNotFoundError' in text or 'ConnectionRefusedError' in text)
+
+    @staticmethod
     def stop_actor(name, server, work):
         # Never raises: under heavy disk load `docker rm` has taken over 2 minutes, and a cleanup error must not
         # end the run. A removal that has not finished goes on in the background.
@@ -406,7 +414,7 @@ class ExternalTasks:
         """Start an actor for a task the next draws will take, so its attempt begins without waiting."""
         layout = layout or self.layout(run)
         with self.lock:
-            if task in self.warmed or task in self.warming:
+            if task in self.warmed or task in self.warming or task in self.claimed:
                 return
             self.warming.add(task)
         work = layout['ext'] / f'warm-{task}-{time.time_ns()}'
@@ -423,46 +431,64 @@ class ExternalTasks:
             with self.lock:
                 self.warming.discard(task)
 
+    def claim(self, tasks):
+        """Called when tasks are drawn: their warm actors now belong to their attempts. Without this, the warmer
+        (whose 'next tasks' move on at the draw) could remove an actor before its attempt took it."""
+        with self.lock:
+            for task in tasks:
+                if task in self.warmed:
+                    self.claimed[task] = self.warmed.pop(task)
+
     def cool(self, keep, minutes=20):
         """Remove warm actors of tasks no longer among the next draws (after `minutes`: a task drawn a moment ago
         is no longer 'next' but its attempt is about to take the actor)."""
         with self.lock:
             gone = [(t, self.warmed.pop(t)) for t in list(self.warmed)
                     if t not in keep and time.monotonic() - self.warm_since.get(t, 0) > minutes * 60]
+            if not minutes:  # Shutdown: claimed actors whose attempts never started too.
+                gone += [(t, self.claimed.pop(t)) for t in list(self.claimed)]
         with ThreadPoolExecutor(8) as stops:  # One at a time, 40 actors took minutes at shutdown.
             list(stops.map(lambda item: self.stop_actor(*item[1]), gone))
 
     def episode(self, run, o, task, key, seconds, config, cpus, network, extra_network, attempt, running, layout=None):
-        """One attempt in the task's own actor (a warm one when ready). Environment failures: status 'env_error'."""
+        """One attempt in the task's own actor (a warm one when ready). Environment failures: status 'env_error'.
+        A worker that cannot reach the actor's fork server is the actor's fault: the attempt is made once more in
+        a fresh actor, then reported as 'infra_error' (the task stays in the draw)."""
         layout = layout or self.layout(run)
-        self.active[task] = self.active.get(task, 0) + 1
         began = time.monotonic()
-
-        def failed(reason):
-            return dict(episode_key=key, instance_id=task, status='env_error', error=reason[:300],
-                        elapsed_seconds=time.monotonic() - began, finished_utc=now())
-        while task in self.warming:  # Its actor is starting already: a second start would only take as long.
-            time.sleep(1)
         with self.lock:
-            warm = self.warmed.pop(task, None)
-        if warm and running(warm[0]) and (warm[1] is None or warm[1].poll() is None):
-            name, server, work = warm
-        else:
-            if warm:
-                self.stop_actor(*warm)
-            work = layout['ext'] / key
-            name, server, error = self.start_actor(run, o, task, work, seconds, config, cpus, network, extra_network,
-                                                   running, layout)
-            if error:
-                self.active[task] -= 1
-                self.stop_actor(name, server, work)
-                return failed(error)
-        waited = time.monotonic() - began
+            self.active[task] = self.active.get(task, 0) + 1
         try:
-            row = attempt(name)
-            if row.get('status') in (None, 'no_result') and row.get('worker_exit_code'):
-                return dict(row, status='env_error', error=f"worker exit {row['worker_exit_code']} without a result")
-            return dict(row, actor_wait_seconds=waited, warm_actor=bool(warm))
+            while task in self.warming:  # Its actor is starting already: a second start would only take as long.
+                time.sleep(1)
+            with self.lock:
+                warm = self.claimed.pop(task, None) or self.warmed.pop(task, None)
+            for retry in (False, True):
+                used_warm = bool(warm) and running(warm[0]) and (warm[1] is None or warm[1].poll() is None)
+                if used_warm:
+                    name, server, work = warm
+                else:
+                    if warm:
+                        self.stop_actor(*warm)
+                    work = layout['ext'] / (key + ('-retry' if retry else ''))
+                    name, server, error = self.start_actor(run, o, task, work, seconds, config, cpus, network,
+                                                           extra_network, running, layout)
+                    if error:
+                        self.stop_actor(name, server, work)
+                        return dict(episode_key=key, instance_id=task, status='env_error', error=error[:300],
+                                    elapsed_seconds=time.monotonic() - began, finished_utc=now())
+                warm, waited = None, time.monotonic() - began
+                try:
+                    row = attempt(name)
+                finally:
+                    self.stop_actor(name, server, work)
+                if row.get('status') not in (None, 'no_result') or not row.get('worker_exit_code'):
+                    return dict(row, actor_wait_seconds=waited, warm_actor=used_warm, infra_retry=retry)
+                if not self.fork_server_gone(run, key):
+                    return dict(row, status='env_error', error=f"worker exit {row['worker_exit_code']} without a result")
+                episode_dir = Path(run) / 'actor/episodes' / key  # Kept beside, so the retry can use the key.
+                episode_dir.rename(episode_dir.with_name(f'{key}-infra-{time.time_ns()}'))
+            return dict(row, status='infra_error', error='fork server unreachable in two actors')
         finally:
-            self.active[task] -= 1
-            self.stop_actor(name, server, work)
+            with self.lock:
+                self.active[task] -= 1

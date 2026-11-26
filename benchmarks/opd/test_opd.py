@@ -929,3 +929,57 @@ def test_reference_reports_every_failing_test_and_daemon_errors_are_infrastructu
     assert validate.infra('t', 'container_error: docker: Error response from daemon: failed to create task')
     assert validate.infra('t', 'container_error: Cannot connect to the Docker daemon at unix:///var/run/docker.sock')
     assert not validate.infra('t', 'container_error: validation timed out')
+
+
+def fake_actors(tmp_path, monkeypatch, outcomes):
+    """ExternalTasks with stand-in actors; each attempt's worker exits per `outcomes` ('ok', 'nosock', 'broken')."""
+    write_task_source(tmp_path, ['t'])
+    status = tmp_path / 'status.jsonl'
+    status.write_text(json.dumps(dict(instance_id='t', ok=True, image='opd-env/t:env', task_python='/p',
+                                      repo_dir='/r')) + '\n')
+    tasks = ExternalTasks(tmp_path, status, tmp_path / 'runtime')
+    run = tmp_path / 'run'
+    started, stopped = [], []
+    def start_actor(run_, o, task, work, *args, **kwargs):
+        started.append(work.name)
+        return f'actor-{len(started)}', None, None
+    monkeypatch.setattr(tasks, 'start_actor', start_actor)
+    monkeypatch.setattr(tasks, 'stop_actor', lambda name, server, work: stopped.append(name))
+    def attempt(name, key='t__g000001_1'):
+        directory = run / 'actor/episodes' / key
+        directory.mkdir(parents=True)
+        outcome = outcomes.pop(0)
+        if outcome == 'nosock':
+            (directory / 'cli_stderr.log').write_text("client.connect(f'/proc/self/fd/{fd}/fork.sock')\n"
+                                                      'FileNotFoundError: [Errno 2] No such file or directory\n')
+        if outcome == 'ok':
+            return dict(episode_key=key, instance_id='t', status='complete', worker_exit_code=0, resolved=False)
+        return dict(episode_key=key, instance_id='t', status='no_result', worker_exit_code=1)
+    episode = lambda: tasks.episode(run, dict(), 't', 't__g000001_1', 60, {}, [], 'net', None, attempt,
+                                    lambda name: True)
+    return tasks, episode, started, stopped, run
+
+
+def test_a_drawn_tasks_warm_actor_is_claimed_and_never_cooled(tmp_path, monkeypatch):
+    tasks, episode, started, stopped, _ = fake_actors(tmp_path, monkeypatch, ['ok'])
+    tasks.warmed['t'], tasks.warm_since['t'] = ('warm-actor', None, tmp_path / 'w'), 0.  # Warm for a long time.
+    tasks.claim(['t'])                     # The wave drew it ...
+    tasks.cool(set())                      # ... and the warmer moved on to the next wave's tasks.
+    assert stopped == [] and 't' in tasks.claimed
+    row = episode()
+    assert row['status'] == 'complete' and row['warm_actor'] and started == [] and stopped == ['warm-actor']
+    assert tasks.active['t'] == 0
+
+
+def test_an_unreachable_fork_server_is_retried_in_a_fresh_actor_and_never_skips_the_task(tmp_path, monkeypatch):
+    tasks, episode, started, stopped, run = fake_actors(tmp_path, monkeypatch, ['nosock', 'ok'])
+    tasks.warmed['t'] = ('stale-actor', None, tmp_path / 'w')
+    row = episode()
+    assert row['status'] == 'complete' and row['infra_retry'] and not row['warm_actor']
+    assert started == ['t__g000001_1-retry'] and stopped == ['stale-actor', 'actor-1']
+    assert len(list((run / 'actor/episodes').glob('t__g000001_1-infra-*'))) == 1  # The failed record is kept.
+    tasks, episode, *_ = fake_actors(tmp_path / 'twice', monkeypatch, ['nosock', 'nosock'])
+    assert episode()['status'] == 'infra_error'  # Not env_error: run.py skips only env_error tasks.
+    tasks, episode, *_ = fake_actors(tmp_path / 'task', monkeypatch, ['broken'])
+    assert episode()['status'] == 'env_error'    # A worker failing for another reason is still the task's.
+    assert tasks.active['t'] == 0
