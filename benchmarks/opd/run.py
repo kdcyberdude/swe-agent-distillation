@@ -490,7 +490,8 @@ def main():
         if stop['requested']:
             raise KeyboardInterrupt
         stop['requested'] = True
-        print('Stopping after the current update; signal again to abort now.', flush=True)
+        print('Stopping after the current update and the wave being collected (up to --task-minutes); '
+              'signal again to abort now.', flush=True)
     signal.signal(signal.SIGINT, on_signal)
     signal.signal(signal.SIGTERM, on_signal)
 
