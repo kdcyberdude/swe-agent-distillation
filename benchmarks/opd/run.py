@@ -76,7 +76,8 @@ DEFAULTS = dict(
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
-    brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6)
+    brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
+    teacher_model=str(TEACHER_DIR))  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -269,7 +270,7 @@ def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
 
 def teacher_command(o, name, run):
     return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
-            '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{TEACHER_DIR}:/model:ro',
+            '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{o["teacher_model"]}:/model:ro',
             '-v', f'{run / "sglang-cache"}:/root/.cache', '-e', 'HF_HUB_OFFLINE=1',
             '-e', 'SGLANG_OPT_INKLING2_VERIFY_REL_BIAS_KERNEL=1', '-e', 'SGLANG_LOGPROB_CHUNK_SIZE=512',
             SGLANG_IMAGE, 'sglang', 'serve', '--model-path', '/model', '--served-model-name', 'Inkling-2-Mini',
@@ -356,7 +357,7 @@ def actor_command(o, name, run, cpus):
 def identity(o):
     """What a resumed run must still be training and scoring with."""
     files = {}
-    for directory in (STUDENT_DIR, TEACHER_DIR):
+    for directory in (STUDENT_DIR, Path(o['teacher_model'])):
         for name in ('config.json', 'tokenizer.json', 'tokenizer_config.json', 'chat_template.jinja',
                      'generation_config.json', 'hf_quant_config.json', 'download_provenance.json'):
             if (directory / name).is_file():
@@ -928,7 +929,7 @@ def main():
                 threading.Thread(target=warmer, daemon=True).start()
 
             student_tokenizer = AutoTokenizer.from_pretrained(str(STUDENT_DIR))
-            teacher_tokenizer = AutoTokenizer.from_pretrained(str(TEACHER_DIR))
+            teacher_tokenizer = AutoTokenizer.from_pretrained(o['teacher_model'])
             def score_episode(key, group, teacher):
                 began = time.monotonic()
                 try:

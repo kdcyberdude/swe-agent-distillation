@@ -1184,3 +1184,12 @@ def test_a_teacher_server_error_drops_the_turn_not_the_episode(tokenizers, tmp_p
     (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
     built = records.build_episode(tmp_path, student, Failing(teacher))
     assert built['stats']['excluded'] == {'teacher_error': 1} and built['sequences'] == []
+
+
+def test_teacher_model_path_is_mounted_and_defaults_to_inkling():
+    import run as opd_run
+    o = dict(opd_run.DEFAULTS, rollout_gpu='GPU-x')
+    assert o['teacher_model'] == str(opd_run.TEACHER_DIR)
+    o['teacher_model'] = '/models/ckpt200'
+    command = opd_run.teacher_command(o, 'teacher', Path('/runs/r'))
+    assert '/models/ckpt200:/model:ro' in command and f'{opd_run.TEACHER_DIR}:/model:ro' not in command

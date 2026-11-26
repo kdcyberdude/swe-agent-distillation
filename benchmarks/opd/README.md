@@ -222,6 +222,9 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   r7 therefore also replays more of the solvable stage (`--curriculum-share 0.4`), gives the outcome more
   weight (`--reward-weight 0.3`), doubles the repeat penalty, and keeps the call budget tight (40 + 0.25
   per update): r6's 75-call budget took mean calls from 36 to 64 at once, with repeat stops 6 → 13 of 32.
+- `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
+  tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
+  pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.
 - `--ppo-clip 1` (on from `e4b-inkling-r7`): the PPO minimum instead of truncated importance weights, as
   SWE-OPD's sampled-token loss: a span whose ratio is already past `[0.8, 1.2]` in the direction its
   advantage pushes gets no gradient. With groups up to four updates old, the truncated form kept pushing
