@@ -241,7 +241,8 @@ class Learner:
             logp.append(chosen.detach())
             entropy.append(h.detach())
         logp = torch.cat(logp).cpu()
-        coefficient, stats = span_terms(logp, behavior, token_span, teacher, weight, self.recipe['ratio_clip'])
+        coefficient, stats = span_terms(logp, behavior, token_span, teacher, weight, self.recipe['ratio_clip'],
+                                         self.recipe.get('ppo_clip', False))
         gradient = torch.zeros_like(full)
         # index_add: two sequences of a tree can supervise the same token position.
         gradient.index_add_(0, rows, (leaf.grad * coefficient.to(self.device)[:, None]).to(full.dtype))
@@ -450,10 +451,11 @@ def main():
                         help='Largest prefix tree per forward pass; 0 computes every sequence alone')
     parser.add_argument('--batch-tokens', type=int, default=0,
                         help='Padded tokens per forward pass (longest sequence times count); 0 = one sequence each')
+    parser.add_argument('--ppo-clip', action='store_true', help='PPO minimum instead of truncated importance weights')
     parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
-    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend)
+    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

@@ -59,7 +59,7 @@ def main():
         # A helper learner: after the last wave the learner has queued groups, and the helper takes part of them.
         subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '9', '--wave-groups', '4',
                         '--wave-ahead', '4', '--helper', '2', '--budget-start', '4', '--budget-growth', '0',
-                        '--episode-weighting', '1', '--reward-weight', '0.1'], check=True, env=env)
+                        '--episode-weighting', '1', '--reward-weight', '0.1', '--fail-weight', '0.5'], check=True, env=env)
         # --brake: early policies are recorded as solving everything, later ones nothing, so the first graded
         # episode of the fourth launch rolls back to the newest kept checkpoint at or before the best policy.
         policy_of = {key: json.loads(path.read_text())['policy_update'] for path in (run / 'groups').glob('*/group.json')
@@ -122,6 +122,13 @@ def main():
                == dict(max_tool_calls=4) for row in budgeted)
     scored = [row for path in (run / 'groups').glob('g*/scored.json') for row in json.loads(path.read_text())['rows']]
     assert any('episode_scale' in row and 'reward' in row for row in scored), scored
+    for path in (run / 'groups').glob('g*/scored.json'):  # --fail-weight 0.5: unsolved episodes at half weight.
+        rows_ = [r for r in json.loads(path.read_text())['rows'] if r.get('episode_scale') is not None and r.get('sequences')]
+        if rows_ and 'reward' in rows_[0] and json.loads((path.parent / 'group.json').read_text())['policy_update'] >= 5:
+            mean = sum(r['supervised_tokens'] for r in rows_) / len(rows_)
+            for r in rows_:
+                expected = mean / r['supervised_tokens'] * (1 if r['reward'] else 0.5)
+                assert abs(r['episode_scale'] - expected) < 1e-9, (r['episode_scale'], expected)
     assert observations > 0 and patches > 0, 'repository write was not observed'
     rollbacks = [json.loads(line) for line in (run / 'rollbacks.jsonl').read_text().splitlines()]
     assert rollbacks and rollbacks[0]['best_policy'] <= 1 and rollbacks[0]['checkpoint'] <= rollbacks[0]['best_policy']

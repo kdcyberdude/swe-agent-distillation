@@ -213,10 +213,24 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   student learned to rerun one `git grep`/`git status` until its budget ran out while the loss fell.
   Such calls were 1.6% of r5's calls at its first policy and 31% at update 21, with solves 11/32 → 0/32.
   `wasted_calls` per episode is in the scored rows.
+- `--fail-weight W` (0.3 from `e4b-inkling-r7`): an unsolved episode's spans count W times (with
+  `--episode-weighting`, on top of the per-episode scale). r4, r5 and r6 all started from the same healthy
+  adapter and all declined once most training attempts failed: r6's stage-1 solves rose 4/32 → 12/32 in nine
+  updates, then fell to 0–2 of 12 once stage 2 (3–10% solved) filled 60% of the groups, with tool calls,
+  budget hits, empty patches and repeats rising together. On a failed attempt the teacher grades the
+  student's own wandering one step at a time, which teaches its exploratory style without its competence.
+  r7 therefore also replays more of the solvable stage (`--curriculum-share 0.4`), gives the outcome more
+  weight (`--reward-weight 0.3`), doubles the repeat penalty, and keeps the call budget tight (40 + 0.25
+  per update): r6's 75-call budget took mean calls from 36 to 64 at once, with repeat stops 6 → 13 of 32.
+- `--ppo-clip 1` (on from `e4b-inkling-r7`): the PPO minimum instead of truncated importance weights, as
+  SWE-OPD's sampled-token loss: a span whose ratio is already past `[0.8, 1.2]` in the direction its
+  advantage pushes gets no gradient. With groups up to four updates old, the truncated form kept pushing
+  spans the policy had already moved.
 - `--brake 1` (on from `e4b-inkling-r6`): the run watches its own training solves per policy. When the two
   newest policies with at least `--brake-episodes` (24) graded episodes both solve less than `--brake-ratio`
   (0.5) times the best earlier policy at the same curriculum stage (best at least `--brake-minimum`, 0.15),
-  the learner restores the newest kept checkpoint at or before that best policy (weights and optimizer),
+  the learner restores the newest kept checkpoint at or before the best policy of any stage before the two (weights and
+  optimizer; r6's first rollback used the best stage-2 policy, which was already past the turn),
   halves `--lr` (floor `--brake-min-lr`), publishes it as a new update, and discards groups sampled before
   it. `rollbacks.jsonl` and `event: rollback` / `event: discarded` in `events.jsonl` record it. On r5's
   numbers it would have rolled back at policy 13 (11/32 at policy 5, then 2/32 and 0/32).

@@ -93,6 +93,16 @@ def test_ratio_clip_bounds_the_weight_and_teacher_is_detached():
     assert masked[0] == 0 and stats['tokens'] == 1 and stats['masked_tokens'] == 1
 
 
+def test_ppo_clip_freezes_spans_already_moved_in_their_advantage_direction():
+    student = torch.tensor([-1.0, -1.0, -1.0, -1.0], dtype=torch.double)
+    behavior = torch.tensor([-2.0, -2.0, -0.5, -1.0], dtype=torch.double)  # ratio e, e, e^-0.5, 1
+    teacher = torch.tensor([-0.5, -1.5, -1.5, -0.5], dtype=torch.double)  # advantage +0.5, -0.5, -0.5, +0.5
+    coefficient, _ = span_terms(student, behavior, torch.arange(4), teacher, torch.ones(4), (0.8, 1.2), ppo=True)
+    # Ratio above the band with a positive advantage, or below it with a negative one: no gradient.
+    # Otherwise the unclipped ratio times the advantage (PPO's other branch).
+    assert coefficient.tolist() == pytest.approx([0., -2.718281828 * -0.5, 0., -0.5])
+
+
 # ---------------------------------------------------------------- learner
 
 def tiny_learner(adapter_seed=0, lr=1e-2):
@@ -1147,12 +1157,16 @@ def test_brake_rolls_back_to_the_best_policy_only_on_a_collapse_at_one_stage():
     from run import brake_target
     # r5: 11/32 at policy 5 (stage 2), then 2/32 and 0/32.
     r5 = {0: [30, 11, 1], 1: [29, 12, 1], 5: [32, 11, 2], 9: [27, 2, 2], 13: [22, 0, 2]}
-    assert brake_target(r5, 0, 0.5, 0.15, 20) == 5
+    assert brake_target(r5, 0, 0.5, 0.15, 20) == 1  # Detected at stage 2; the best policy of any stage.
     assert brake_target({p: v for p, v in r5.items() if p < 13}, 0, 0.5, 0.15, 20) is None  # One bad wave only.
     assert brake_target(r5, 9, 0.5, 0.15, 20) is None  # Policies before the floor (a rollback) do not count.
     # A stage unlock makes tasks harder: stage-1 numbers are not compared with stage-2 ones.
     unlock = {0: [32, 12, 1], 1: [32, 12, 1], 5: [32, 4, 2], 9: [32, 4, 2]}
     assert brake_target(unlock, 0, 0.5, 0.15, 20) is None
+    # r6: detected at stage 2 (6/32 at 13, then 1/32 twice), rolled back to the best of any stage (policy 9).
+    r6 = {0: [32, 4, 1], 1: [32, 6, 1], 5: [32, 11, 1], 9: [32, 12, 1], 13: [32, 6, 2], 17: [32, 4, 2],
+          21: [32, 3, 2], 25: [32, 1, 2], 29: [24, 1, 2]}
+    assert brake_target(r6, 0, 0.5, 0.15, 20) == 9
     assert brake_target({0: [32, 2, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Never good.
     assert brake_target({0: [10, 9, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Too few graded.
 

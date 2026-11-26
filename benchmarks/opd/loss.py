@@ -15,7 +15,7 @@ span losses divided by the number of supervised student tokens (their Eq. 3).
 import torch
 
 
-def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_weight, clip):
+def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_weight, clip, ppo=False):
     """Per-token gradient coefficients and group-summable statistics.
 
     student_logp, behavior_logp: [N] log-probabilities of the sampled tokens under
@@ -26,6 +26,10 @@ def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_
     d/dtheta sum_i coefficient_i * log p_i(y_i), which equals the gradient of
     sum_s -ratio_s * A_s wherever ratio_s is inside `clip`; outside it the weight
     is the clipped ratio (truncated importance sampling, no PPO minimum).
+
+    With `ppo`, the PPO minimum instead (as SWE-OPD's sampled-token loss, eps 0.2): a span whose ratio is
+    already past the band in the direction its advantage pushes gets no gradient, so a policy that has moved
+    away from the one that sampled the group is not pushed further.
     """
     student_logp = student_logp.detach().double()
     spans = teacher_span_logp.numel()
@@ -37,6 +41,9 @@ def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_
     ratio = (current - behavior).exp()
     clipped = ratio.clamp(*clip) if clip else ratio
     weight = span_weight.double()
+    if ppo and clip:
+        frozen = ((ratio > clip[1]) & (advantage > 0)) | ((ratio < clip[0]) & (advantage < 0))
+        clipped = torch.where(frozen, torch.zeros_like(ratio), ratio)
     coefficient = (-(clipped * advantage * weight))[token_span].float()
     kept = weight > 0
     token_gap = (student_logp - behavior_logp.double()).abs()

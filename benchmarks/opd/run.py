@@ -75,7 +75,7 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
-    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0,
+    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6)
 
 
@@ -246,9 +246,11 @@ def brake_target(tallies, floor, ratio, minimum, episodes):
     same = [p for p in final if tallies[p][2] == stage]
     rate = lambda p: tallies[p][1] / tallies[p][0]
     best = max(same[:-2] or [None], key=lambda p: -1 if p is None else rate(p))
-    if best is None or rate(best) < minimum:
+    if best is None or rate(best) < minimum or not all(rate(p) < ratio * rate(best) for p in same[-2:]):
         return None
-    return best if all(rate(p) < ratio * rate(best) for p in same[-2:]) else None
+    # Back to the best policy of any stage: in r6 the collapse began before the stage-2 unlock, and the best
+    # stage-2 policy (13) was already past the turn (stage-1 replay 1/12 against 12/32 at policy 9).
+    return max((p for p in final if p < same[-2]), key=rate)
 
 
 def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
@@ -523,7 +525,8 @@ def main():
             latest = run / 'checkpoints/latest'
             command =['uv', 'run', '--offline', '--no-project', '--python', str(ROOT / 'benchmarks/.venv/bin/python'),
                        'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
-                       '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])]
+                       '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])] + (
+                           ['--ppo-clip'] if o['ppo_clip'] else [])
             helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
@@ -943,11 +946,15 @@ def main():
                 rows, sequences = [r for r, _ in scored], [s for _, s in scored]
                 kept = [(row, seq) for row, seq in zip(rows, sequences) if seq]
                 tokens = [row['supervised_tokens'] for row, _ in kept]
-                rewards = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
-                    if o['reward_weight'] else [0.] * len(kept)
+                needed = o['reward_weight'] or o['fail_weight'] != 1
+                outcomes = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
+                    if needed else [0.] * len(kept)
+                rewards = outcomes if o['reward_weight'] else [0.] * len(kept)
                 mean_tokens, mean_reward = sum(tokens) / max(len(kept), 1), sum(rewards) / max(len(kept), 1)
-                for (row, seq), size, reward in zip(kept, tokens, rewards):
+                for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
                     scale = mean_tokens / size if o['episode_weighting'] and size else 1.
+                    if needed and not solved:  # --fail-weight: the teacher's view of a failed attempt counts less.
+                        scale *= o['fail_weight']
                     bonus = o['reward_weight'] * (reward - mean_reward)
                     reweight(seq, scale, bonus)
                     row.update(reward=reward, reward_advantage=reward - mean_reward, episode_scale=scale)
