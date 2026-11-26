@@ -1238,6 +1238,9 @@ def main():
                     future.result(timeout=900)
             grades()
         finally:
+            # Cleanup is bounded by its timeouts; a second stop signal must not leave servers holding the GPUs.
+            signal.signal(signal.SIGINT, signal.SIG_IGN)
+            signal.signal(signal.SIGTERM, signal.SIG_IGN)
             if trainer is not None:
                 trainer.close()
             with contextlib.suppress(NameError):
