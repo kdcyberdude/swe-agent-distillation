@@ -246,6 +246,13 @@ class CurriculumSampler(GrowingSampler):
             return s['stage']
         return None
 
+    def unfit(self, task):
+        """The task's prompt alone overflows the student's context: parked without a result, so it neither
+        counts against the stage nor comes back before the next unlock."""
+        stage = self.stage_of(task)
+        if stage is not None and task not in self.state['parked']:
+            self.state['parked'][task] = stage
+
     def stats(self):
         """Per stage: solve rate and mean tool calls of its newest graded episodes."""
         out = {}

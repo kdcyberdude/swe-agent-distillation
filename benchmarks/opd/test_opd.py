@@ -1080,3 +1080,25 @@ def test_curriculum_state_saved_before_parking_existed_still_draws():
     sampler = CurriculumSampler([['a']], rows)
     sampler.state = dict(kind='curriculum', stage=1, served={}, bad={}, replay=0, results={})  # As run.py restores.
     assert sampler.next({'a'}, 1) == ['a'] and sampler.record('a', False) is None
+
+
+def test_helper_share_moves_towards_equal_finish_times(tmp_path):
+    from run import balanced_share
+    mine, theirs = tmp_path / 'a', tmp_path / 'b'
+    mine.write_bytes(b'x' * 600)
+    theirs.write_bytes(b'x' * 400)
+    # The helper took twice as long per byte: its fair share is 1/3, half a step from 0.4 is 0.3667.
+    share = balanced_share(0.4, [mine], [theirs], main_seconds=60., helper_seconds=80.)
+    assert share == pytest.approx(0.4 + 0.5 * ((400 / 80) / (600 / 60 + 400 / 80) - 0.4))
+    assert balanced_share(0.5, [mine], [theirs], 60., 60.) < 0.5  # Equal times for unequal bytes: helper slower.
+    assert balanced_share(0.3, [mine], [], 60., 60.) == 0.3
+    assert 0.1 <= balanced_share(0.1, [mine], [theirs], 1., 1000.) <= 0.6
+
+
+def test_curriculum_parks_a_task_whose_prompt_overflows_without_counting_it():
+    from external import CurriculumSampler
+    rows = {f'a{i}': dict(stage=1, repo=f'r{i}') for i in range(3)}
+    sampler = CurriculumSampler([list(rows)], rows, window=100, promote=0.3, share=0.5)
+    sampler.unfit('a0')
+    assert sampler.state['parked'] == {'a0': 1} and sampler.state['results'] == {}
+    assert 'a0' not in sampler.next(set(rows), 2)

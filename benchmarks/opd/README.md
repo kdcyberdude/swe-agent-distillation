@@ -80,6 +80,14 @@ learner's before the one optimizer step, so the update is the same as one learne
 (`test_a_group_split_between_main_and_helper_learners_equals_one_learner`). It is stopped (after its part
 of the current update) before every wave and evaluation and started again after; `helper_episodes` in
 `events.jsonl` counts the episodes it took. If it fails, the main learner computes that part itself.
+`--helper-share` is only the first split: the helper's adapter load and its part are queued together so
+both learners start at once, and after each shared update the split moves half way to the one at which
+both would have finished together (measured bytes per second, kept in the checkpoint; `helper_share` and
+`accumulate_seconds` in `events.jsonl`). A fixed 50/50 split left the learner GPU idle 10–40 s per
+shared update while the helper finished.
+
+With `--curriculum 1`, a task whose prompt alone overflows the student's context (no tool call made) is
+parked without a result: it neither counts against its stage nor comes back before the next unlock.
 
 (vLLM's in-place LoRA reload is not used: it left the server at 19 instead of 141 tokens/s per stream.)
 

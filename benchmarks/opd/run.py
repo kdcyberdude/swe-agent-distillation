@@ -230,6 +230,20 @@ class Trainer:
             self.process.kill()
 
 
+def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
+    """The helper's next share of an update's bytes, so both learners finish together.
+
+    The helper's time includes loading the adapter, and the main learner waits for the slower side, so each
+    side's measured bytes per second sets the split; half a step towards it per update keeps one odd group
+    from swinging the split."""
+    sizes = [sum(os.path.getsize(p) for p in side) for side in (mine, theirs)]
+    if min(sizes) <= 0 or min(main_seconds, helper_seconds) <= 0:
+        return share
+    main_rate, helper_rate = sizes[0] / main_seconds, sizes[1] / helper_seconds
+    target = helper_rate / (main_rate + helper_rate)
+    return min(0.6, max(0.1, share + 0.5 * (target - share)))
+
+
 def teacher_command(o, name, run):
     return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
             '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{TEACHER_DIR}:/model:ro',
@@ -886,7 +900,11 @@ def main():
                     row = future.result()
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
-                    if o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
+                    if o['curriculum'] and not row.get('tool_calls') and 'ContextWindowExceeded' in str(
+                            row.get('error') or ''):  # The task text alone fills the context: not the student's fault.
+                        sampler.unfit(row['instance_id'])
+                        write(run / 'curriculum_state.json', {k: sampler.state[k] for k in CURRICULUM_PROGRESS})
+                    elif o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
                         unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'),
                                                   'tool call budget' in str(row.get('error') or ''))
                         write(run / 'curriculum_state.json', {k: sampler.state[k] for k in CURRICULUM_PROGRESS})
@@ -1168,18 +1186,25 @@ def main():
                 trainer('reset')
                 paths = [row['path'] for row in rows if row.get('sequences')]
                 mine, theirs, partner = paths, [], helper_lease() if len(paths) > 1 else None
+                share = state.get('helper_share', o['helper_share'])
+                sides = {}
                 if partner is not None:
                     try:  # The helper computes its part with exactly the weights the learner holds now.
-                        partner('load_adapter', path=str(run / 'adapters' / adapter_name(state['update'])))
-                        mine, theirs = split(paths, o['helper_share'])
+                        mine, theirs = split(paths, share)
+                        # Both commands are queued at once: the main learner starts at the same moment.
+                        partner.send('load_adapter', path=str(run / 'adapters' / adapter_name(state['update'])))
                         partner.send('accumulate', paths=theirs)
                     except Exception as error:
                         helper_return(error)
                         mine, theirs, partner = paths, [], None
+                begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)]
+                sides['main'] = time.monotonic() - begun
                 if partner is not None:
                     try:
+                        partner.read()
                         memory.append(partner.read())
+                        sides['helper'] = time.monotonic() - begun
                         partner('export', path=str(helper_part))
                     except Exception as error:
                         helper_return(error)
@@ -1188,6 +1213,8 @@ def main():
                     else:
                         trainer('merge', path=str(helper_part))
                         helper_return()
+                        sides['merge'] = time.monotonic() - begun - sides['helper']
+                        state['helper_share'] = balanced_share(share, mine, theirs, sides['main'], sides['helper'])
                     helper_part.unlink(missing_ok=True)
                 # The server-against-learner check only means something for the adapter the learner still holds.
                 step = trainer('step', max_behavior_gap=o['max_behavior_gap'] if lag == 0 else None)
@@ -1227,7 +1254,8 @@ def main():
                     oom_sequence_tokens=[t for m in memory for t in m['oom_sequence_tokens']],
                     train_peak_gib=max([m['peak_bytes'] for m in memory] + [step.get('peak_bytes', 0)]) / 2**30,
                     probe_kl_per_token=probed and probed['kl_per_token'], started_epoch=started,
-                    helper_episodes=len(theirs),
+                    helper_episodes=len(theirs), helper_share=share if theirs else None,
+                    accumulate_seconds=sides,
                     seconds=dict(wait=ready - began, train=trained - ready, probe=probe_done - trained,
                                  publish_checkpoint=done - probe_done, total=done - began),
                     total_supervised_tokens=state['tokens'], total_episodes=state['episodes'])
