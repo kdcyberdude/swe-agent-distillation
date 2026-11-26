@@ -1045,6 +1045,9 @@ def main():
             def produce():
                 try:
                     index = state['group'] + len(waiting)
+                    if use_helper and o['resident'] and not more():  # Groups resumed: the helper starts at once.
+                        http(address(student, 8000) + '/sleep?level=1', {})  # The next wave wakes it.
+                        helper_start()
                     while True:
                         with cond:
                             while not more() and not due() and not stop['requested'] and not shared['done']:
