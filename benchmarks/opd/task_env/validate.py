@@ -310,6 +310,21 @@ def inspect(ref):
 
 HOT = ENV / 'task_env_current'  # symlink to a task_env directory; repointed to hot-patch the checker
 RECHECK = ENV / 'recheck.txt'  # task ids appended here are checked again by the running validator
+# Restart-safe rechecks: the lines of RECHECK already taken, and each taken id with the time it was queued; on start,
+# an id with no status row since it was queued is queued again (a restart neither loses nor repeats a recheck).
+RECHECK_SEEN = ENV / 'recheck_seen'
+RECHECK_LOG = ENV / 'recheck_queued.jsonl'
+
+
+def pending_rechecks(latest, skip=()):
+    """Ids taken from RECHECK whose check never recorded a status row after they were queued."""
+    queued = {}
+    if RECHECK_LOG.exists():
+        for line in RECHECK_LOG.read_text().splitlines():
+            if line.strip():
+                row = json.loads(line)
+                queued[row['task']] = row['utc']
+    return [t for t, utc in queued.items() if t not in skip and (latest.get(t) or {}).get('checked_at', '') < utc]
 
 
 def task_env():
@@ -342,6 +357,30 @@ def check(task, image, info, cpus, timeout):
     if not result.exists():
         return dict(ok=False, reason='container_error: ' + (run.stderr or run.stdout).strip()[-300:]), out
     return json.loads(result.read_text()), out
+
+
+def repair_tails(paths):
+    """After a power cut an appended file can end in NUL bytes or a torn line: drop them before appending (the
+    bytes go to <file>.torn, the repair to ENV/repaired.jsonl). Complete lines are never changed."""
+    for path in paths:
+        if not path.is_file():
+            continue
+        with path.open('rb+') as stream:
+            size = stream.seek(0, 2)
+            start = max(0, size - (1 << 20))
+            stream.seek(start)
+            tail = stream.read()
+            body = tail.rstrip(b'\x00')
+            cut = body.rfind(b'\n') + 1 if b'\n' in body else (0 if start == 0 else None)
+            if cut is None or (len(body) == len(tail) and cut == len(body)):
+                continue
+            torn = tail[cut:]
+            if torn.strip(b'\x00'):
+                with Path(f'{path}.torn').open('ab') as out:
+                    out.write(torn + b'\n')
+            stream.truncate(start + cut)
+        append(ENV / 'repaired.jsonl', dict(utc=now(), path=str(path), dropped_bytes=len(torn),
+                                            nul_bytes=torn.count(b'\x00')))
 
 
 def main():
@@ -379,6 +418,7 @@ def main():
     parser.add_argument('--retry', action='store_true', help=f'also redo tasks whose last reason starts with {RETRY}')
     args = parser.parse_args()
     FLOORS.update(root=args.floor_gib, alex=args.alex_floor_gib)
+    repair_tails([*sorted(p for p in ENV.glob('*.jsonl') if p.name != 'janitor.jsonl'), INDEX, RECHECK, RECHECK_LOG])
     first, last = map(int, args.cpus.split('-'))
     names = [f'{start}-{start + 1}' for start in range(first, last, 2)][:args.workers]
     lent = set()
@@ -716,11 +756,15 @@ def main():
         futures.extend(builder.submit(built, task) for task in queued)
 
         def rechecks():
-            seen = len(RECHECK.read_text().splitlines()) if RECHECK.exists() else 0
+            lines = RECHECK.read_text().splitlines() if RECHECK.exists() else []
+            seen = int(RECHECK_SEEN.read_text()) if RECHECK_SEEN.exists() else len(lines)
+            resumed = pending_rechecks(latest_status(), skip=set(todo))
+            if resumed:
+                print(json.dumps(dict(rechecks_resumed=len(resumed))), flush=True)
             while True:
-                time.sleep(60)
                 lines = RECHECK.read_text().splitlines() if RECHECK.exists() else []
-                for task in [l.strip() for l in lines[seen:] if l.strip()]:
+                taken = [l.strip() for l in lines[seen:] if l.strip()]
+                for task in resumed + taken:
                     if task not in rows or task not in refs:
                         continue
                     hot_queue.add(task)
@@ -728,7 +772,13 @@ def main():
                             else puller.submit(lambda t=task: (pulled(t, False), hot_queue.discard(t))))
                     futures.append(work)
                     print(json.dumps(dict(recheck_queued=task)), flush=True)
-                seen = len(lines)
+                for task in taken:
+                    append(RECHECK_LOG, dict(task=task, utc=now()))
+                seen, resumed = len(lines), []
+                part = RECHECK_SEEN.with_name(f'.{RECHECK_SEEN.name}.{os.getpid()}')
+                part.write_text(str(seen))
+                os.replace(part, RECHECK_SEEN)
+                time.sleep(60)
         threading.Thread(target=rechecks, daemon=True).start()
         started = 0
         for task in published:

@@ -1044,3 +1044,33 @@ def test_task_environment_needs_python3_with_venv_for_the_actor(monkeypatch):
         testbed, False)
     with pytest.raises(entry.Failed, match='actor_unsupported'):
         entry.task_environment(dict(pythons=[], venv_only=['/env/py3'], legacy=[testbed]), ['pkg'])
+
+
+def test_rechecks_queued_before_a_restart_are_resumed_until_recorded(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import validate
+    monkeypatch.setattr(validate, 'RECHECK_LOG', tmp_path / 'recheck_queued.jsonl')
+    assert validate.pending_rechecks({}) == []
+    (tmp_path / 'recheck_queued.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in (
+        dict(task='done', utc='2026-11-26T10:00:00+00:00'), dict(task='inflight', utc='2026-11-26T10:00:00+00:00'),
+        dict(task='never', utc='2026-11-26T10:00:00+00:00'), dict(task='in_todo', utc='2026-11-26T10:00:00+00:00'),
+        dict(task='again', utc='2026-11-26T09:00:00+00:00'), dict(task='again', utc='2026-11-26T11:00:00+00:00'))))
+    latest = {'done': dict(checked_at='2026-11-26T10:30:00+00:00'), 'inflight': dict(checked_at='2026-11-25T08:00:00+00:00'),
+              'again': dict(checked_at='2026-11-26T10:30:00+00:00')}
+    assert validate.pending_rechecks(latest, skip={'in_todo'}) == ['inflight', 'never', 'again']
+
+
+def test_repair_tails_drops_nul_bytes_and_torn_lines_after_a_power_cut(tmp_path, monkeypatch):
+    sys.path.insert(0, str(Path(__file__).resolve().parent / 'task_env'))
+    import validate
+    monkeypatch.setattr(validate, 'ENV', tmp_path)
+    clean, nul, torn, empty = (tmp_path / n for n in ('clean.jsonl', 'nul.jsonl', 'torn.jsonl', 'empty.jsonl'))
+    clean.write_bytes(b'{"a": 1}\n')
+    nul.write_bytes(b'{"a": 1}\n' + b'\x00' * 300)
+    torn.write_bytes(b'{"a": 1}\n{"b": ')
+    empty.write_bytes(b'')
+    validate.repair_tails([clean, nul, torn, empty, tmp_path / 'missing.jsonl'])
+    assert clean.read_bytes() == b'{"a": 1}\n' and nul.read_bytes() == b'{"a": 1}\n' and empty.read_bytes() == b''
+    assert torn.read_bytes() == b'{"a": 1}\n' and (tmp_path / 'torn.jsonl.torn').read_bytes() == b'{"b": \n'
+    assert not (tmp_path / 'nul.jsonl.torn').exists()
+    assert [json.loads(l)['path'] for l in (tmp_path / 'repaired.jsonl').read_text().splitlines()] == [str(nul), str(torn)]
