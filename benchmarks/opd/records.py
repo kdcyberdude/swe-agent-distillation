@@ -10,6 +10,8 @@ from collections import Counter
 import json
 from pathlib import Path
 import re
+import time
+from urllib.error import HTTPError
 
 from align import Unaligned, align_turn, canonical_message, teacher_message
 
@@ -85,7 +87,14 @@ def score_call(call, student_tokenizer, teacher):
     prefix_ids = teacher.tokenizer(prefix, add_special_tokens=False)['input_ids']
     if len(prefix_ids) + len(aligned['teacher_ids']) > teacher.context_length:
         raise Unaligned('teacher_context_overflow')
-    teacher_logp = teacher.score(prefix_ids, aligned['teacher_ids'])
+    for attempt in range(3):  # A teacher server error drops this one turn, never the whole wave.
+        try:
+            teacher_logp = teacher.score(prefix_ids, aligned['teacher_ids'])
+            break
+        except HTTPError as error:
+            if error.code < 500 or attempt == 2:
+                raise Unaligned('teacher_error') from error
+            time.sleep(5 * (attempt + 1))
     token_span, span_logp, weight = [], [], []
     for number, (s_lo, s_hi, t_lo, t_hi) in enumerate(aligned['spans']):
         token_span += [number] * (s_hi - s_lo)

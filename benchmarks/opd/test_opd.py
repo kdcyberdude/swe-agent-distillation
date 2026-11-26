@@ -1155,3 +1155,18 @@ def test_brake_rolls_back_to_the_best_policy_only_on_a_collapse_at_one_stage():
     assert brake_target(unlock, 0, 0.5, 0.15, 20) is None
     assert brake_target({0: [32, 2, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Never good.
     assert brake_target({0: [10, 9, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Too few graded.
+
+
+@needs_tokenizers
+def test_a_teacher_server_error_drops_the_turn_not_the_episode(tokenizers, tmp_path, monkeypatch):
+    from urllib.error import HTTPError
+    student, teacher = tokenizers
+    monkeypatch.setattr(records.time, 'sleep', lambda seconds: None)
+    class Failing(FakeTeacher):
+        def score(self, prefix_ids, forced_ids):
+            raise HTTPError('http://teacher/generate', 500, 'Internal Server Error', None, None)
+    history = [{'role': 'system', 'content': 'You fix bugs.'}, {'role': 'user', 'content': 'Fix a.py'}]
+    rows = [recorded(student, history, dict(role='assistant', content='Done.'), 'Done.<turn|>')]
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+    built = records.build_episode(tmp_path, student, Failing(teacher))
+    assert built['stats']['excluded'] == {'teacher_error': 1} and built['sequences'] == []
