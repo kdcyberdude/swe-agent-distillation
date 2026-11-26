@@ -96,7 +96,7 @@ def sha(path):
         return hashlib.file_digest(stream, 'sha256').hexdigest()
 
 
-def call(command, timeout=60):
+def call(command, timeout=300):  # Under heavy disk load `docker run -d` has taken over a minute.
     return subprocess.check_output(command, text=True, timeout=timeout).strip()
 
 
