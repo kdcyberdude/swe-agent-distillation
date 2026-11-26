@@ -68,10 +68,10 @@ DEFAULTS = dict(
     pool=str(ARTIFACTS / 'training_env_20261123/prompt_split.json'), pool_key='optimize',
     group_size=8, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
     task_minutes=60.0, max_tool_calls=200, max_output_tokens=8192, compaction_tokens=14336,
-    lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24, resident=1,
+    lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24, resident=1, helper=1, helper_share=0.5,
     pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
     max_behavior_gap=0.1, include_held_out=0, teacher_context=49152, cpu_count=24, cpu_start=0, memory_gib=96, setup_slots=4,
-    actor_image='gemma-swe-train-env:20261123-v3', extra_network='train-blackhole', seed=3407, trainer_arg=[],
+    actor_image='gemma-swe-train-env:20261123-v3', extra_network='opd-blackhole', seed=3407, trainer_arg=[],
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0)
 
@@ -194,11 +194,11 @@ class Sampler:
 
 class Trainer:
     """The learner process; one JSON command in, one JSON reply out."""
-    def __init__(self, command, env, log):
+    def __init__(self, command, env, log, wait=True):
         self.process = subprocess.Popen(command, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=log, text=True, bufsize=1)
         self.log = log
-        self.ready = self.read()
+        self.ready = self.read() if wait else None
 
     def read(self):
         for line in self.process.stdout:
@@ -207,9 +207,12 @@ class Trainer:
             self.log.write(line)
         raise RuntimeError('learner exited; see trainer.log')
 
-    def __call__(self, op, **fields):
+    def send(self, op, **fields):
         self.process.stdin.write(json.dumps(dict(op=op, **fields)) + '\n')
         self.process.stdin.flush()
+
+    def __call__(self, op, **fields):
+        self.send(op, **fields)
         return self.read()
 
     def close(self):
@@ -457,6 +460,10 @@ def main():
                            stdout=stream, stderr=subprocess.STDOUT, timeout=60)
     with contextlib.suppress(subprocess.CalledProcessError):
         call(['docker', 'network', 'create', '--internal', NETWORK])
+    if o['extra_network'] == 'opd-blackhole':  # Room for 1000 actors (train-blackhole has 64 addresses).
+        with contextlib.suppress(subprocess.CalledProcessError):
+            call(['docker', 'network', 'create', '--internal', '--subnet', '10.254.0.0/22', '--gateway',
+                  '10.254.3.254', 'opd-blackhole'])
 
     trainer, grading, state = None, [], dict(update=-1)
     wave_size = o['wave_groups'] * o['group_size']
@@ -472,6 +479,7 @@ def main():
             command =['uv', 'run', '--offline', '--no-project', '--python', str(ROOT / 'benchmarks/.venv/bin/python'),
                        'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
                        '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])]
+            helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
             elif o['init_adapter']:
@@ -484,6 +492,83 @@ def main():
                        UV_CACHE_DIR='/tmp/e4b-audit-uv-cache', OMP_NUM_THREADS='4', OPENBLAS_NUM_THREADS='1')
             (run / 'trainer-work').mkdir(exist_ok=True)
             trainer = Trainer(command + (o['trainer_arg'] or []), env, trainer_log)
+            # --helper 1: a second learner on the rollout GPU while its servers sleep takes part of each update.
+            helper_command[helper_command.index('--work') + 1] = str(run / 'trainer-work-helper')
+            helper_command += o['trainer_arg'] or []
+            helper_env = dict(env, CUDA_VISIBLE_DEVICES=o['rollout_gpu'] or '',
+                              UNSLOTH_COMPILE_LOCATION=str(run / 'trainer-work-helper/unsloth'))
+            helper = dict(trainer=None, booting=None, busy=False, wanted=False)
+            helper_cond = threading.Condition()
+            helper_part = Path('/dev/shm') / f'opd-{run.name}-{os.getpid()}-helper.pt'
+            use_helper = o['helper'] == 2 or bool(  # 2: also with external servers (the CPU pipeline test).
+                o['helper'] and o['rollout_gpu'] and not o['student_server'] and not o['teacher_server'])
+
+            def helper_start():
+                """The rollout GPU is free (servers asleep): start the helper learner in the background."""
+                if not use_helper:
+                    return
+                with helper_cond:
+                    helper['wanted'] = False
+                    if helper['trainer'] is not None or helper['booting'] is not None:
+                        return
+                    booting = helper['booting'] = Trainer(helper_command, helper_env, trainer_log, wait=False)
+                def boot():
+                    try:
+                        booting.ready = booting.read()
+                    except Exception as error:  # Killed by helper_stop, or failed: the main learner works alone.
+                        booting.close()
+                        print(json.dumps(dict(helper_exited=repr(error)[:300])), flush=True)
+                        booting.ready = None
+                    with helper_cond:
+                        helper['booting'] = None
+                        if booting.ready is not None and not helper['wanted']:
+                            helper['trainer'] = booting
+                        elif booting.ready is not None:
+                            booting.close()
+                        helper_cond.notify_all()
+                threading.Thread(target=boot, daemon=True).start()
+
+            def helper_stop():
+                """The rollout GPU is needed: wait for the helper's part of the current update, then end it."""
+                with helper_cond:
+                    helper['wanted'] = True
+                    if helper['booting'] is not None:
+                        helper['booting'].process.kill()
+                    while helper['busy'] or helper['booting'] is not None:
+                        helper_cond.wait(1)
+                    ended, helper['trainer'] = helper['trainer'], None
+                if ended is not None:
+                    ended.close()
+
+            def helper_lease():
+                with helper_cond:
+                    if helper['trainer'] is None or helper['wanted'] or helper['trainer'].process.poll() is not None:
+                        return None
+                    helper['busy'] = True
+                    return helper['trainer']
+
+            def helper_return(failed=None):
+                with helper_cond:
+                    ended = None
+                    if failed is not None:
+                        print(json.dumps(dict(helper_failed=repr(failed)[:300])), flush=True)
+                        ended, helper['trainer'] = helper['trainer'], None
+                    helper['busy'] = False
+                    helper_cond.notify_all()
+                if ended is not None:
+                    ended.close()
+
+            def split(paths, share):
+                """Episode files for the main learner and the helper, balanced by size (work grows with tokens)."""
+                mine, theirs, load = [], [], [0., 0.]
+                for path in sorted(paths, key=lambda p: -os.path.getsize(p)):
+                    size = os.path.getsize(path)
+                    side = 0 if load[0] / (1 - share) <= load[1] / share else 1
+                    (mine, theirs)[side].append(path)
+                    load[side] += size
+                return mine, theirs
+
+            (run / 'trainer-work-helper').mkdir(exist_ok=True)
             state = trainer.ready['extra'] or dict(update=0, sampler=None, tokens=0, episodes=0)
             state.setdefault('group', state['update'])  # Groups consumed; ahead of `update` after a skipped step.
             base_pool = load_pool(o)
@@ -654,6 +739,14 @@ def main():
                 sampler.state = json.loads(json.dumps(kept['sampler']))
             if waiting:
                 print(json.dumps(dict(resumed_scored_groups=[g['index'] for g in waiting])), flush=True)
+            # A worker that exits without a result can be an actor fault, not the task (until 2026-11-26 a warm
+            # actor's fork server ended after 100 minutes): such tasks get one more try in each launch.
+            bad = (sampler.state or {}).get('bad') or {}
+            retried = sorted(t for t, why in bad.items() if 'without a result' in str(why))
+            for task in retried:
+                del bad[task]
+            if retried:
+                print(json.dumps(dict(retry_skipped_tasks=retried)), flush=True)
             published = dict(update=state['update'])
             serve(state['update'])
             call(actor_command(o, actor, run, cpus))
@@ -959,10 +1052,15 @@ def main():
                             if stop['requested'] or shared['done']:
                                 return
                             count, policy = more(), published['update']
-                        if not count:
-                            evaluate(policy)
-                            continue
-                        groups = collect(index, count, policy)
+                        helper_stop()
+                        try:
+                            if not count:
+                                evaluate(policy)
+                                continue
+                            groups = collect(index, count, policy)
+                        finally:
+                            if not stop['requested']:
+                                helper_start()
                         if groups is None:
                             return
                         index += count
@@ -990,7 +1088,29 @@ def main():
                 lag = state['update'] - item['policy']
                 ready = time.monotonic()
                 trainer('reset')
-                memory = [trainer('accumulate', paths=[row['path'] for row in rows if row.get('sequences')])]
+                paths = [row['path'] for row in rows if row.get('sequences')]
+                mine, theirs, partner = paths, [], helper_lease() if len(paths) > 1 else None
+                if partner is not None:
+                    try:  # The helper computes its part with exactly the weights the learner holds now.
+                        partner('load_adapter', path=str(run / 'adapters' / adapter_name(state['update'])))
+                        mine, theirs = split(paths, o['helper_share'])
+                        partner.send('accumulate', paths=theirs)
+                    except Exception as error:
+                        helper_return(error)
+                        mine, theirs, partner = paths, [], None
+                memory = [trainer('accumulate', paths=mine)]
+                if partner is not None:
+                    try:
+                        memory.append(partner.read())
+                        partner('export', path=str(helper_part))
+                    except Exception as error:
+                        helper_return(error)
+                        memory.append(trainer('accumulate', paths=theirs))
+                        theirs = []
+                    else:
+                        trainer('merge', path=str(helper_part))
+                        helper_return()
+                    helper_part.unlink(missing_ok=True)
                 # The server-against-learner check only means something for the adapter the learner still holds.
                 step = trainer('step', max_behavior_gap=o['max_behavior_gap'] if lag == 0 else None)
                 if 'refused' in step:
@@ -1029,6 +1149,7 @@ def main():
                     oom_sequence_tokens=[t for m in memory for t in m['oom_sequence_tokens']],
                     train_peak_gib=max([m['peak_bytes'] for m in memory] + [step.get('peak_bytes', 0)]) / 2**30,
                     probe_kl_per_token=probed and probed['kl_per_token'], started_epoch=started,
+                    helper_episodes=len(theirs),
                     seconds=dict(wait=ready - began, train=trained - ready, probe=probe_done - trained,
                                  publish_checkpoint=done - probe_done, total=done - began),
                     total_supervised_tokens=state['tokens'], total_episodes=state['episodes'])
@@ -1058,6 +1179,10 @@ def main():
                 trainer.close()
             with contextlib.suppress(NameError):
                 telemetry.terminate()
+            with contextlib.suppress(NameError):
+                for ended in (helper['booting'], helper['trainer']):
+                    if ended is not None:
+                        ended.process.kill()
             with contextlib.suppress(NameError):
                 board.close()
             with contextlib.suppress(NameError):

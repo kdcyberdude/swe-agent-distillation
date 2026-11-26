@@ -57,9 +57,12 @@ Two loops run side by side.
    state saved with every checkpoint, tasks added to the pool file join the pass under way.
 3. All rollouts of the wave run at once, each in its own workspace. An attempt is ready as soon as its
    agent returns; grading continues on CPU in the background and only feeds `episodes.jsonl`.
-4. The student server is stopped, the teacher starts on the same card, scores each rollout (one rollout
-   at a time, its calls in order, so the prefix cache covers about 80% of the tokens; scoring eight at once
-   evicted each other's cache and took seven times longer), and is stopped.
+4. The student server sleeps (weights to host memory, 0.4 s), the teacher takes the card, scores each
+   rollout (one rollout at a time, its calls in order, so the prefix cache covers about 80% of the tokens;
+   scoring eight at once evicted each other's cache and took seven times longer), and releases its memory
+   again. With `--resident 1` (default) both servers stay up between waves: teacher release 10 s and resume
+   4 s with the same log-probabilities, against about 2 minutes for each fresh start (measured); `0`
+   starts and removes both every wave.
 5. The groups join the learner's queue. The next wave starts once at most `--wave-ahead` (default 2)
    groups are still waiting.
 
@@ -69,6 +72,14 @@ over its sequences, take one step, write adapter *k+1* (picked up by the next wa
 the importance ratio in the loss accounts for it. The server-against-learner log-probability guard
 (`--max-behavior-gap`) is applied when the lag is 0. `--wave-groups 1 --wave-ahead 0` gives the
 synchronous loop: no lag, slower.
+
+**Helper learner** (`--helper 1`, default): while the rollout GPU's servers sleep, a second learner
+process runs there and computes part of each update (`--helper-share`, by episode file size) with the
+weights the main learner holds. Its unnormalized gradient sums and statistics are added to the main
+learner's before the one optimizer step, so the update is the same as one learner computing it all
+(`test_a_group_split_between_main_and_helper_learners_equals_one_learner`). It is stopped (after its part
+of the current update) before every wave and evaluation and started again after; `helper_episodes` in
+`events.jsonl` counts the episodes it took. If it fails, the main learner computes that part itself.
 
 (vLLM's in-place LoRA reload is not used: it left the server at 19 instead of 141 tokens/s per stream.)
 
@@ -266,8 +277,13 @@ full load. Use `--system-prompt`, not `--overlay-dir`, for a harness prompt: an 
 would replace the untruncated training sampling.
 
 Resume reads the saved options; any option given again overrides it (`--lr`, `--group-size`,
-`--wave-groups`, `--wave-ahead`, `--eval-every`). Groups collected but not yet trained are set aside
-(`groups/gNNNNNN-aborted-*`) and their tasks drawn again from the saved sampler state.
+`--wave-groups`, `--wave-ahead`, `--eval-every`). Groups already scored (`groups/gNNNNNN/scored.json`)
+are trained first; groups collected but not scored are set aside (`groups/gNNNNNN-aborted-*`) and their
+tasks drawn again. A task skipped because its worker exited without a result gets one more try in each
+launch (that was an actor fault before: a warm actor's fork server ended after 100 minutes).
+
+External actors join `opd-blackhole` (internal, 1022 addresses; created when missing): `train-blackhole`
+has 64, fewer than the actors of a 6-group wave plus the warm ones.
 
 With `--grow 1` the run trains on the 110 pool tasks plus every task the background validator marks ok,
 in the order of `--train-order` (new tasks first, then rounds over all). Before each wave it re-reads the

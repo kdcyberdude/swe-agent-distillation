@@ -173,6 +173,34 @@ def test_accumulation_over_uneven_sequences_matches_the_group_objective():
     assert all(p.grad is None for p in learner.frozen)
 
 
+def test_a_group_split_between_main_and_helper_learners_equals_one_learner(tmp_path):
+    """Two processes on two GPUs share one update: the merged sums give the same step as one learner."""
+    torch.manual_seed(6)
+    items = [sequence(torch.randint(2, 48, (n,)).tolist(), [(3, n)], seed=n) for n in (20, 13, 25, 9)]
+    whole = tiny_learner()
+    whole.reset()
+    for item in items:
+        whole.accumulate([alone(item)])
+    main, helper = tiny_learner(), tiny_learner()
+    helper.model.load_state_dict(main.model.state_dict())
+    main.reset()
+    helper.reset()
+    for item in items[:1]:
+        main.accumulate([alone(item)])
+    for item in items[1:]:
+        helper.accumulate([alone(item)])
+    helper.export(tmp_path / 'part.pt')
+    assert helper.group == {} and all(p.grad is None for p in helper.parameters)
+    main.merge(tmp_path / 'part.pt')
+    assert main.group['tokens'] == whole.group['tokens']
+    assert main.group['loss_sum'] == pytest.approx(whole.group['loss_sum'], rel=1e-6)
+    for a, b in zip(main.parameters, whole.parameters):
+        assert torch.allclose(a.grad, b.grad, atol=1e-6, rtol=1e-5)
+    assert main.step()['loss'] == pytest.approx(whole.step()['loss'], rel=1e-6)
+    for a, b in zip(main.parameters, whole.parameters):
+        assert torch.allclose(a, b, atol=1e-6)
+
+
 def test_prefix_tree_gives_the_gradient_of_the_separate_sequences():
     from trainer import pack, tree_gate
     learner = tiny_learner()

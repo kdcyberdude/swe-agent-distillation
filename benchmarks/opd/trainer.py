@@ -295,6 +295,25 @@ class Learner:
         self.reset()
         return result
 
+    def export(self, path):
+        """A helper's part of a group (unnormalized gradient sums and statistics) for the main learner; resets."""
+        torch = self.torch
+        torch.save(dict(grads=[None if p.grad is None else p.grad.cpu() for p in self.parameters], group=self.group),
+                   path)
+        self.reset()
+
+    def merge(self, path):
+        """Add a helper's exported part: the group is then the same sum as if one learner had computed it all."""
+        torch = self.torch
+        part = torch.load(path, map_location='cpu', weights_only=False)
+        if len(part['grads']) != len(self.parameters):
+            raise ValueError('helper gradients do not match the learner parameters')
+        for p, grad in zip(self.parameters, part['grads']):
+            if grad is not None:
+                grad = grad.to(p.device, p.dtype)
+                p.grad = grad if p.grad is None else p.grad.add_(grad)
+        merge_stats(self.group, part['group'])
+
     def save_adapter(self, directory):
         self.model.save_pretrained(str(directory), safe_serialization=True)
 
@@ -520,6 +539,15 @@ def main():
             elif op == 'checkpoint':
                 learner.checkpoint(command['path'], command['extra'])
                 reply(dict(saved=command['path']))
+            elif op == 'load_adapter':  # A helper process: the main learner's current weights.
+                learner.restore(Path(command['path']), optimizer=False)
+                reply(dict(loaded=command['path']))
+            elif op == 'export':  # A helper process: its accumulated gradient sum and statistics, then reset.
+                learner.export(command['path'])
+                reply(dict(saved=command['path']))
+            elif op == 'merge':  # The main learner: add a helper's exported sums to this group's.
+                learner.merge(command['path'])
+                reply(dict(merged=command['path']))
             elif op == 'release':
                 gpu('empty_cache')
                 reply(dict(resident_bytes=gpu('memory_allocated'), reserved_bytes=gpu('memory_reserved')))

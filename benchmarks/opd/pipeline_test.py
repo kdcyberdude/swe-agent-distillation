@@ -56,6 +56,9 @@ def main():
                         '--wave-ahead', '0'], check=True, env=env)
         subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '5', '--wave-groups', '2',
                         '--wave-ahead', '2'], check=True, env=env)
+        # A helper learner: after the last wave the learner has queued groups, and the helper takes part of them.
+        subprocess.run([PYTHON, str(HERE / 'run.py'), 'resume', *common, '--max-updates', '9', '--wave-groups', '4',
+                        '--wave-ahead', '4', '--helper', '2'], check=True, env=env)
         sys.path.insert(0, str(HERE))
         from run import address, http
         sent = http(address(names['student'], 8000) + '/requests')
@@ -66,13 +69,15 @@ def main():
 
     events = [json.loads(line) for line in (run / 'events.jsonl').read_text().splitlines()]
     launches = [json.loads(line) for line in (run / 'launches.jsonl').read_text().splitlines()]
-    assert [e['update'] for e in events] == [1, 2, 3, 4, 5], events
+    assert [e['update'] for e in events] == list(range(1, 10)), events
     assert [e['policy_lag'] for e in events[:3]] == [0, 0, 0] and max(e['policy_lag'] for e in events) > 0, events
+    # The third launch had a helper learner: some update was split between the two processes.
+    assert any(e['helper_episodes'] for e in events[5:]), [e.get('helper_episodes') for e in events]
     assert launches[0]['fresh'] and launches[1]['resumed_update'] == 2 and launches[1]['trainer']['updates'] == 2
     # One checkpoint per 600 minutes is kept (update 0) plus the newest; the ones between were replaced.
-    assert sorted(p.name for p in (run / 'checkpoints').iterdir()) == ['latest', 'update-000000', 'update-000005']
+    assert sorted(p.name for p in (run / 'checkpoints').iterdir()) == ['latest', 'update-000000', 'update-000009']
     board = list((run.parent / 'tensorboard' / run.name).glob('events.out.tfevents.*'))
-    assert len(board) == 2 and all(p.stat().st_size > 1000 for p in board), board  # One file per launch.
+    assert len(board) == 3 and all(p.stat().st_size > 1000 for p in board), board  # One file per launch.
     for event in events:
         assert event['aligned_calls'] > 0 and event['supervised_tokens'] > 0 and event['grad_norm'] > 0
         # The server's log-probabilities equal the learner's on the same tokens: the contexts were rebuilt
@@ -82,7 +87,7 @@ def main():
     assert events[1]['adapter_step_norm'] > 0
     groups = sorted((run / 'groups').glob('g00000?'))
     tasks = [task for group in groups for task in json.loads((group / 'group.json').read_text())['tasks']]
-    assert len(tasks) == 10 and sorted(tasks.count(t) for t in set(tasks)) == [3, 3, 4]  # Three tasks, balanced passes.
+    assert len(tasks) == 18 and sorted(tasks.count(t) for t in set(tasks)) == [6, 6, 6]  # Three tasks, balanced passes.
     summaries = patches = observations = 0
     for directory in (run / 'actor/episodes').iterdir():
         log = directory / 'provider_logprobs.jsonl'

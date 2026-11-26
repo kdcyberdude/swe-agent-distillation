@@ -378,7 +378,8 @@ class ExternalTasks:
                 return name, None, 'actor_not_ready'
             time.sleep(2)
         server = subprocess.Popen(['docker', 'exec', name, '/opt/adk/bin/python', '/reproduction/fork_worker.py',
-                                   'serve', '--capacity', '2', '--seconds', str(seconds + 600)],
+                                   # A warm actor can wait hours for its draw; each attempt has its own limit.
+                                   'serve', '--capacity', '2', '--seconds', str(seconds + 600 + 24 * 3600)],
                                   stdout=(work / 'fork_server.log').open('a'), stderr=subprocess.STDOUT)
         deadline = time.monotonic() + 300
         while not (work / 'fork_ready.json').exists():
@@ -444,7 +445,7 @@ class ExternalTasks:
             time.sleep(1)
         with self.lock:
             warm = self.warmed.pop(task, None)
-        if warm and running(warm[0]):
+        if warm and running(warm[0]) and (warm[1] is None or warm[1].poll() is None):
             name, server, work = warm
         else:
             if warm:
