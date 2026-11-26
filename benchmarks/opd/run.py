@@ -661,10 +661,14 @@ def main():
                 time.sleep(.2)
 
             def attempt(task, key, seconds):
-                if external is not None and task in external.rows and task not in base_pool:
-                    return external.episode(run, o, task, key, seconds, config, cpus, NETWORK, o['extra_network'],
-                                            lambda name: episode(run, name, task, key, seconds), running)
-                return episode(run, actor, task, key, seconds)
+                try:
+                    if external is not None and task in external.rows and task not in base_pool:
+                        return external.episode(run, o, task, key, seconds, config, cpus, NETWORK, o['extra_network'],
+                                                lambda name: episode(run, name, task, key, seconds), running)
+                    return episode(run, actor, task, key, seconds)
+                except Exception as error:  # A machine hiccup (docker timeout) loses this attempt, not the run.
+                    return dict(episode_key=key, instance_id=task, status='infra_error', resolved=False,
+                                error=repr(error)[:2000])
 
             def prefetch():
                 """Load images of the next external tasks of the order (from their archives) before they are drawn;

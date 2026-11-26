@@ -7,6 +7,7 @@ running in the shared training actor.
 """
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
+import contextlib
 import json
 import os
 from pathlib import Path
@@ -388,10 +389,15 @@ class ExternalTasks:
 
     @staticmethod
     def stop_actor(name, server, work):
-        with (work / 'container.log').open('a') as stream:
+        # Never raises: under heavy disk load `docker rm` has taken over 2 minutes, and a cleanup error must not
+        # end the run. A removal that has not finished goes on in the background.
+        with contextlib.suppress(OSError, subprocess.SubprocessError), (work / 'container.log').open('a') as stream:
             subprocess.run(['docker', 'logs', '--tail', '300', name], stdout=stream, stderr=subprocess.STDOUT,
                            timeout=60)
-        subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+        try:
+            subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+        except subprocess.TimeoutExpired:
+            subprocess.Popen(['docker', 'rm', '-f', name], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         if server is not None and server.poll() is None:
             server.kill()
 
