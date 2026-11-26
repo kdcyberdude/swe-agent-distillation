@@ -170,9 +170,18 @@ class CurriculumSampler(GrowingSampler):
     parked (task -> stage), retired."""
     def __init__(self, orders, rows, state=None, window=64, promote=0.3, share=0.6, last=4):
         super().__init__(orders, state or dict(kind='curriculum', stage=1, served={}, bad={}, replay=0, results={}))
-        for key, empty in (('history', {}), ('parked', {}), ('retired', [])):
-            self.state.setdefault(key, empty)
+
         self.rows, self.window, self.promote, self.share, self.last = rows, window, promote, share, last
+
+    @property
+    def state(self):
+        return self._state
+
+    @state.setter
+    def state(self, value):  # Also a state saved before parking existed (run.py assigns restored states).
+        for key, empty in (('history', {}), ('parked', {}), ('retired', [])):
+            value.setdefault(key, empty)
+        self._state = value
 
     def stage_of(self, task):
         return (self.rows.get(task) or {}).get('stage')

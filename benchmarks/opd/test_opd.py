@@ -1072,3 +1072,11 @@ def test_curriculum_parks_hopeless_tasks_until_the_next_unlock_and_retires_maste
     assert len([t for t in group if rows[t]['stage'] == 1]) == 2
     assert sorted(t for t in group if rows[t]['stage'] == 2) == ['b0', 'b1']
     assert 'a2' in {t for _ in range(4) for t in sampler.next(pool, 4)}  # Retired tasks still come back as replay.
+
+
+def test_curriculum_state_saved_before_parking_existed_still_draws():
+    from external import CurriculumSampler
+    rows = {'a': dict(stage=1, repo='r')}
+    sampler = CurriculumSampler([['a']], rows)
+    sampler.state = dict(kind='curriculum', stage=1, served={}, bad={}, replay=0, results={})  # As run.py restores.
+    assert sampler.next({'a'}, 1) == ['a'] and sampler.record('a', False) is None
