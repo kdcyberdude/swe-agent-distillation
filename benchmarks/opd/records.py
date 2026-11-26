@@ -9,6 +9,7 @@ call's prompt plus output share one sequence, so shared history is computed once
 from collections import Counter
 import json
 from pathlib import Path
+import re
 
 from align import Unaligned, align_turn, canonical_message, teacher_message
 
@@ -95,12 +96,55 @@ def score_call(call, student_tokenizer, teacher):
                 end_scored=aligned['end_scored'], spans=aligned['spans'])
 
 
-def build_episode(episode, student_tokenizer, teacher):
-    """Training sequences and exclusion accounting for one episode directory."""
+READ_ONLY_TOOLS = {'read_file', 'run_command', 'list_files', 'search', 'grep', 'glob', 'find_files'}
+CHANGES_FILES = re.compile(r'sed\s+-i|>|\btee\b|\bpatch\b|git\s+(apply|checkout|stash|reset|commit|add|restore|am|merge|rebase)'
+                           r'|\b(mv|cp|rm|touch|mkdir|chmod|ln)\b|pip\s+install|setup\.py|python[0-9.]*\s+-c')
+
+
+def tool_key(function):
+    """One tool call as comparable text: name and canonical arguments."""
+    arguments = function.get('arguments')
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            pass
+    return function.get('name'), json.dumps(arguments, sort_keys=True)
+
+
+def wasted_calls(calls):
+    """Indices of calls that only repeat an earlier tool call while nothing could have changed in between.
+
+    Repeated text is the easiest text for the teacher to predict, so the per-token signal favours it: in runs
+    e4b-inkling-r1 and -r5 the student learned to rerun one `git grep` or `git status` until its budget ran out
+    while the loss kept falling. A repeat after an edit (rerunning tests) is not wasted."""
+    seen, wasted = set(), set()
+    for call in calls:
+        functions = [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
+        keys = [tool_key(f) for f in functions]
+        if keys and all(k in seen for k in keys):
+            wasted.add(call['index'])
+        for function, key in zip(functions, keys):
+            command = str(key[1])
+            if function.get('name') not in READ_ONLY_TOOLS or (
+                    function.get('name') == 'run_command' and CHANGES_FILES.search(command)):
+                seen.clear()  # The workspace may have changed: earlier observations are stale.
+            seen.add(key)
+    return wasted
+
+
+def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0.):
+    """Training sequences and exclusion accounting for one episode directory.
+
+    With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
+    advantage is -repeat_penalty per token instead (the teacher log-probability is set to the behaviour one minus
+    the penalty, every span weighted)."""
     calls = read_calls(episode)
+    wasted = wasted_calls(calls) if repeat_penalty else set()
     reasons, sequences, sizes = Counter(), [], Counter()
     stats = dict(calls=len(calls), aligned_calls=0, generated_tokens=0, supervised_tokens=0, masked_span_tokens=0,
-                 tool_call_turns=0, repeated_calls=0, context_tokens=0, teacher_tokens=0, end_unscored=0)
+                 tool_call_turns=0, repeated_calls=0, context_tokens=0, teacher_tokens=0, end_unscored=0,
+                 wasted_calls=len(wasted))
     previous = None
     for call in calls:
         made = [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
@@ -116,6 +160,13 @@ def build_episode(episode, student_tokenizer, teacher):
             except Unaligned as error:
                 reasons[error.args[0]] += 1
                 continue
+            if call['index'] in wasted:
+                behavior, sizes = Counter(), Counter(scored['token_span'])
+                for logp, span in zip(call['behavior_logp'], scored['token_span']):
+                    behavior[span] += logp
+                scored['teacher_span_logp'] = [behavior[i] - repeat_penalty * sizes[i]
+                                               for i in range(len(scored['teacher_span_logp']))]
+                scored['span_weight'] = [1.] * len(scored['span_weight'])
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])
             stats['aligned_calls'] += 1
             stats['supervised_tokens'] += int(kept)

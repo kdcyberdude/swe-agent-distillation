@@ -1,4 +1,5 @@
 """Deterministic CPU checks of the on-policy distillation loss, masks, alignment and resume."""
+from collections import Counter
 import copy
 import json
 from pathlib import Path
@@ -1102,3 +1103,41 @@ def test_curriculum_parks_a_task_whose_prompt_overflows_without_counting_it():
     sampler.unfit('a0')
     assert sampler.state['parked'] == {'a0': 1} and sampler.state['results'] == {}
     assert 'a0' not in sampler.next(set(rows), 2)
+
+
+def test_wasted_calls_are_repeats_with_nothing_changed_in_between():
+    def call(index, name, **arguments):
+        return dict(index=index, message=dict(tool_calls=[dict(function=dict(name=name, arguments=json.dumps(arguments)))]))
+    calls = [call(0, 'run_command', command='git grep -n x'),
+             call(1, 'read_file', filepath='a.py'),
+             call(2, 'run_command', command='git grep -n x'),  # Same search, nothing changed: wasted.
+             call(3, 'run_command', command='pytest -q'),
+             call(4, 'edit_file', filepath='a.py', old_string='1', new_string='2'),
+             call(5, 'run_command', command='pytest -q'),  # Rerun after an edit: useful.
+             call(6, 'run_command', command="sed -i 's/2/3/' a.py"),
+             call(7, 'run_command', command='pytest -q'),  # After a shell edit: useful.
+             call(8, 'run_command', command='pytest -q'),  # Again with no change: wasted.
+             call(9, 'submit_patch'), call(10, 'submit_patch'),  # A second identical submit: wasted.
+             dict(index=11, message=dict(role='assistant', content='done'))]
+    assert records.wasted_calls(calls) == {2, 8, 10}
+
+
+@needs_tokenizers
+def test_a_wasted_repeat_gets_a_fixed_negative_advantage_instead_of_teacher_credit(tokenizers, tmp_path):
+    student, teacher = tokenizers
+    first = tool('run_command', command='cat a.py')
+    first['tool_calls'][0].update(id='c1', type='function')
+    history = [{'role': 'system', 'content': 'You fix bugs.'}, {'role': 'user', 'content': 'Fix a.py'}]
+    later = history + [first, {'role': 'tool', 'tool_call_id': 'c1', 'content': '{"stdout": "x = 1"}'}]
+    call_text = '<|tool_call>call:run_command{command:<|"|>cat a.py<|"|>}<tool_call|><|tool_response>'
+    rows = [recorded(student, history, first, call_text), recorded(student, later, first, call_text)]
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+    plain = records.build_episode(tmp_path, student, FakeTeacher(teacher))
+    built = records.build_episode(tmp_path, student, FakeTeacher(teacher), repeat_penalty=1.0)
+    assert built['stats']['wasted_calls'] == 1 and plain['stats']['wasted_calls'] == 0
+    one, two = built['sequences'][0]['turns']
+    assert one == plain['sequences'][0]['turns'][0]  # The first call keeps its teacher score.
+    sizes = Counter(two['token_span'])
+    for span, value in enumerate(two['teacher_span_logp']):  # Behaviour log-probability -0.25 per token, minus 1.
+        assert value == pytest.approx(-1.25 * sizes[span])
+    assert set(two['span_weight']) == {1.}

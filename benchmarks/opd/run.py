@@ -75,7 +75,7 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
-    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0)
+    curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0)
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -868,7 +868,7 @@ def main():
             def score_episode(key, group, teacher):
                 began = time.monotonic()
                 try:
-                    built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher)
+                    built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'])
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')

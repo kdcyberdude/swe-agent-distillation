@@ -206,6 +206,13 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
 - `--stop-repeats N`: in training episodes the N-th identical tool call in a row (same tool and arguments)
   ends the episode through the harness's own tool-call budget stop, so it counts as a budget stop (unsolved; it also counts toward parking);
   `runtime.py` wraps the tools keeping their schemas, and the episode notes `repeat_stop.json`.
+- `--repeat-penalty P` (on at 1.0 from `e4b-inkling-r6`): a turn whose tool calls only repeat earlier calls
+  with no file-changing call in between (`records.wasted_calls`: any non-read tool, or a shell command that
+  can write, clears what was seen) gets advantage −P per token instead of the teacher's score. Repeated
+  text is the cheapest text for a teacher to predict, so the plain signal favours it: in r1 and r5 the
+  student learned to rerun one `git grep`/`git status` until its budget ran out while the loss fell.
+  Such calls were 1.6% of r5's calls at its first policy and 31% at update 21, with solves 11/32 → 0/32.
+  `wasted_calls` per episode is in the scored rows.
 - `--eval-tasks LIST.json`: the in-run evaluation runs only these task ids.
 
 The logged `aligned_score_gap_per_token` is the mean of `log q(span) − log p(span)` per supervised
