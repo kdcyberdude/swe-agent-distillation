@@ -255,6 +255,16 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   r9 trained each task once, on a pool where the teacher itself solves only ~60%; their solve rate could not show
   learning and failing tasks gave no path to copy. `mastery.json` lists teacher vs student calls per task.
   Teacher generation then verifies the easiest stages first.
+- `--lmbda 0 --offpolicy-steps S --offpolicy-passes P --wave-minutes M` (from `e4b-inkling-r11-sft`): supervised
+  training on the teacher's solved episodes only. Each update is S optimizer steps of `--offpolicy-episodes`
+  teacher episodes (new solves first, then seeded epochs; held-out tasks never; an episode at most P times). Student
+  rollouts are not scored by the teacher or trained on: they are the measurement (mastery.json: trained tasks and
+  held-out tasks), a wave every M minutes; the rollout GPU's other time goes to teacher generation. Why: r8, r9
+  and r10 all got worse from their first policy within 10-20 updates whatever the mix (r10, same 12 tasks repeated:
+  11/49 solved at policy 0, 0/28 by policy 11). The trajectories show the cause: edit calls fell from 17% to 3% of
+  calls, shell errors rose from 8 to 19 per episode and half the episodes never submit. Scoring the student's own
+  turns with the teacher rewards reading (always plausible to the teacher) and punishes committing an edit the
+  teacher would have written differently.
 - `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
   tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
   pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.

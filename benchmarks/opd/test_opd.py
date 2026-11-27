@@ -1319,3 +1319,25 @@ def test_mastery_sampler_repeats_easiest_verified_tasks_until_mastered():
     assert 't0' in sampler.next(pool, 6)
     stats = sampler.stats()
     assert stats['holdout']['solve_rate'] == 1.0 and stats['active']['parked'] == 1
+
+
+def test_lmbda_zero_trains_on_teacher_episodes_alone_and_lowers_their_nll():
+    """--lmbda 0 with no student data: each step is the NLL gradient of the teacher targets; repeated steps fit them."""
+    torch.manual_seed(11)
+    off_ids = [torch.randint(2, 48, (n,)).tolist() for n in (12, 17)]
+    off_items = [dict(input_ids=ids, turns=[dict(start=4, stop=len(ids), weight=1 / (len(ids) - 4))]) for ids in off_ids]
+    learner = tiny_learner()
+    learner.recipe['lmbda'] = 0.
+    for group in learner.optimizer.param_groups:
+        group['lr'] = 1e-2
+    losses = []
+    for _ in range(12):
+        learner.reset()
+        for item in off_items:
+            learner.accumulate_offpolicy([alone(item)])
+        result = learner.step()
+        assert result['supervised_tokens'] == 0 and 'skipped' not in result
+        losses.append(result['off_nll_per_unit'])
+    assert losses[-1] < losses[0] - 0.1 and all(b < a for a, b in zip(losses, losses[1:])), losses
+    learner.reset()
+    assert 'skipped' in learner.step()  # Nothing accumulated: no update.

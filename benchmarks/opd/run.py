@@ -87,7 +87,13 @@ DEFAULTS = dict(
     mastery_width=12, mastery_review=2, mastery_holdout=0.2, mastery_holdout_slots=2, mastery_master=2,
     mastery_park=12,
     # --budget-teacher-factor F: a verified task's tool-call budget is F x the teacher's calls (at least --budget-floor).
-    budget_teacher_factor=0.0, budget_floor=30)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    budget_teacher_factor=0.0, budget_floor=30,
+    # --lmbda 0: supervised training on the teacher's solved episodes only; student rollouts are then graded as a
+    # measurement, not scored by the teacher or trained on. --offpolicy-steps S optimizer steps per update, each on
+    # --offpolicy-episodes teacher episodes; an episode is trained at most --offpolicy-passes times (0: no limit);
+    # --wave-minutes M: a student wave starts no sooner than M minutes after the previous one (the rollout GPU's
+    # remaining time goes to --teacher-generate).
+    offpolicy_steps=1, offpolicy_passes=0, wave_minutes=0.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -881,11 +887,13 @@ def main():
                 tried), then new teacher solves, then the seeded order; never a held-out task."""
                 holdout = verified_tasks()[1]
                 with offpolicy_lock:
-                    usable = [row for row in offpolicy_rows if row['task'] not in holdout]
+                    uses, cap = state.setdefault('offpolicy_uses', {}), o['offpolicy_passes']
+                    open_ = lambda row: row['task'] not in holdout and (not cap or uses.get(row['path'], 0) < cap)
+                    usable = [row for row in offpolicy_rows if open_(row)]
                     by_task = {}
                     for row in usable:
                         by_task.setdefault(row['task'], []).append(row)
-                    matched = [t for t in tasks if t in by_task]
+                    matched = [t for t in tasks if t in by_task] if o['lmbda'] > 0 else []  # --lmbda 0: plain epochs.
                     random.Random(f"{o['seed']}:match:{state['update']}").shuffle(matched)
                     picked = [by_task[t][state['update'] % len(by_task[t])] for t in matched[:count]]
                     fresh = [row for row in usable if row['path'] in state['offpolicy_fresh'] and row not in picked]
@@ -896,10 +904,12 @@ def main():
                     while len(picked) < count and usable and cursor - state.get('offpolicy_cursor', 0) < 4 * len(offpolicy_rows):
                         row = offpolicy_order(cursor)
                         cursor += 1
-                        if row['task'] not in holdout and row['path'] not in used:
+                        if open_(row) and row['path'] not in used:
                             picked.append(row)
                             used.add(row['path'])
                     state['offpolicy_cursor'] = cursor
+                    for row in picked:
+                        uses[row['path']] = uses.get(row['path'], 0) + 1
                     return picked
             if o['curriculum'] == 2:
                 sampler.source = verified_tasks
@@ -1328,6 +1338,7 @@ def main():
             def collect(first, count, policy):
                 """One wave on the rollout GPU: rollouts for `count` groups from adapter `policy`, then teacher scores."""
                 began, started = time.monotonic(), time.time()
+                shared['wave_started'] = started
                 try:  # The pool file may change while the run goes on; a bad edit keeps the previous pool.
                     pool = load_pool(o)
                     manifest(run, o, pool, policy)
@@ -1426,7 +1437,7 @@ def main():
                 # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
                 # once evict each other's states and take seven times longer for the same work (measured).
                 for group in groups:
-                    group['rows'] = score_group(group, teacher, futures)
+                    group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
                 if o['teacher_generate']:
                     gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
                 elif resident:
@@ -1524,11 +1535,13 @@ def main():
                         helper_start()
                     while True:
                         with cond:
-                            while not more() and not due() and not stop['requested'] and not shared['done']:
+                            soon = lambda: time.time() - shared.get('wave_started', 0) < o['wave_minutes'] * 60
+                            while ((not more() or soon()) and not due() and not stop['requested']
+                                   and not shared['done']):
                                 cond.wait(1)
                             if stop['requested'] or shared['done']:
                                 return
-                            count, policy = more(), published['update']
+                            count, policy = 0 if due() and (soon() or not more()) else more(), published['update']
                         # A wave falls due the moment an update ends, which is also when the next update leases
                         # the helper; let the helper take that update first, or it never takes part (r8: every
                         # update on the main learner alone while the rollout GPU idled up to 11 minutes).
@@ -1584,6 +1597,13 @@ def main():
                 lag = state['update'] - item['policy']
                 ready = time.monotonic()
                 trainer('reset')
+                inner = []  # --offpolicy-steps: optimizer steps on teacher episodes before the update's last one.
+                for _ in range(o['offpolicy_steps'] - 1 if o['lmbda'] < 1 else 0):
+                    more_rows = offpolicy_pick(o['offpolicy_episodes'], tasks)
+                    if not more_rows:
+                        break
+                    trainer('accumulate_offpolicy', paths=[row['path'] for row in more_rows])
+                    inner.append(dict(trainer('step'), tasks=[row['task'] for row in more_rows]))
                 holdout = verified_tasks()[1]
                 paths = [row['path'] for row in rows if row.get('sequences')
                          and row['episode_key'].rsplit('__g', 1)[0] not in holdout]
@@ -1600,13 +1620,16 @@ def main():
                         helper_return(error)
                         mine, theirs, partner = paths, [], None
                 begun = time.monotonic()
-                memory = [trainer('accumulate', paths=mine)]
+                memory = [trainer('accumulate', paths=mine)] if mine else []
                 offpolicy = None
                 picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 else []
                 if picked:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
                     offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked])
                     offpolicy['tasks'] = [row['task'] for row in picked]
                     offpolicy['pool'] = len(offpolicy_rows)
+                if inner:
+                    offpolicy = dict(offpolicy or {}, inner_nll=[step_['off_nll_per_unit'] for step_ in inner],
+                                     inner_tasks=[t for step_ in inner for t in step_['tasks']])
                 sides['main'] = time.monotonic() - begun
                 if partner is not None:
                     try:
@@ -1626,6 +1649,8 @@ def main():
                     helper_part.unlink(missing_ok=True)
                 # The server-against-learner check only means something for the adapter the learner still holds.
                 step = trainer('step', max_behavior_gap=o['max_behavior_gap'] if lag == 0 else None)
+                if 'skipped' in step and inner:  # Teacher episodes ran out before the last step: the update stands.
+                    step = {k: v for k, v in inner[-1].items() if k != 'tasks'}
                 if 'refused' in step:
                     raise RuntimeError(f'Update refused: {step}')
                 trained = time.monotonic()
