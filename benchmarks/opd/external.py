@@ -373,6 +373,7 @@ class ExternalTasks:
         self.refresh()
         self.count = 0
         self.loaded, self.active = set(), {}  # Images this process loaded; attempts running per task.
+        self.unloadable = {}  # Task -> (archive manifest mtime, error): a corrupt archive is not reloaded every 30 s.
         self.warmed, self.warming, self.warm_since = {}, set(), {}  # Started actors waiting for their attempt.
         self.claimed = {}  # Warm actors of drawn tasks: their attempts take them; cool() never touches them.
 
@@ -421,10 +422,15 @@ class ExternalTasks:
             return 'image_unavailable: not on this machine and not archived'
         if shutil.disk_usage('/').free < floor_gib * 2**30:
             return f'image_missing: free space on / below {floor_gib} GiB'
+        stamp = Path(entry['manifest']).stat().st_mtime
+        if self.unloadable.get(task, (None,))[0] == stamp:  # Retried only once the archive is rewritten.
+            return self.unloadable[task][1]
         ok, message = load(entry['manifest'])
         if ok:
             self.loaded.add(task)
-        return None if ok else f'load_failed: {message}'
+            return None
+        self.unloadable[task] = (stamp, f'load_failed: {message}')
+        return self.unloadable[task][1]
 
     def evict(self, keep):
         """Remove images this process loaded for tasks not in `keep` and not running (the hot set on / stays small)."""

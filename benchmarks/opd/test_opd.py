@@ -2,6 +2,7 @@
 from collections import Counter
 import copy
 import json
+import os
 from pathlib import Path
 import sys
 
@@ -732,8 +733,12 @@ def test_images_come_from_their_archive_never_a_registry_and_loaded_ones_are_evi
     assert removed == []  # Upcoming: kept.
     tasks.evict(set())
     assert removed == [['docker', 'image', 'rm', 'sha256:built']] and tasks.loaded == set()
-    monkeypatch.setattr(external, 'load', lambda path: (False, 'unexpected EOF'))
+    failed = []
+    monkeypatch.setattr(external, 'load', lambda path: (failed.append(path), (False, 'unexpected EOF'))[1])
     assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF'
+    assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF' and len(failed) == 1
+    os.utime(manifest, (1, 1))  # The archive was rewritten: it is tried again.
+    assert tasks.ensure_image('built', floor_gib=0) == 'load_failed: unexpected EOF' and len(failed) == 2
     rows = {t: json.loads(json.dumps(dict(instance_id=t))) for t in ('built', 'gone')}
     (tmp_path / 'snapshots/built.tgz').write_bytes(b'x')
     (tmp_path / 'snapshots/gone.tgz').write_bytes(b'x')
