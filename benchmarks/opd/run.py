@@ -1449,44 +1449,49 @@ def main():
                     time.sleep(1)
                 generated = time.monotonic()
                 grading.extend(futures.values())
-                # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
-                resident = o['resident'] and not o['teacher_server']
-                if o['student_server'] or o['teacher_server'] or resident:
-                    http(url + '/sleep?level=1', {})  # Weights to host memory, cache dropped: 0.4 s each way.
-                else:
-                    with (run / 'opd-student.log').open('a') as stream:
-                        subprocess.run(['docker', 'logs', '--tail', '40', student], stdout=stream,
-                                       stderr=subprocess.STDOUT, timeout=60)
-                    subprocess.run(['docker', 'rm', '-f', student], capture_output=True, timeout=120)
-                if resident and running(teacher_name):
-                    card_free = time.monotonic()
-                    admin(address(teacher_name, 30000) + '/resume_memory_occupation')
-                else:
-                    if not o['teacher_server']:
-                        subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
-                        while not resident and o['rollout_gpu'] in call(
-                                ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
-                            time.sleep(1)
-                    card_free = time.monotonic()
-                    if not o['teacher_server']:
-                        call(teacher_command(o, teacher_name, run))
-                teacher_url = address(teacher_name, 30000)
-                wait_http(teacher_url + '/health', teacher_name, 900)
-                teacher = Teacher(teacher_url, teacher_tokenizer, o['reasoning_effort'], o['teacher_context'])
-                teacher_ready = time.monotonic()
-                # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
-                # once evict each other's states and take seven times longer for the same work (measured).
-                for group in groups:
-                    group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
-                if o['teacher_generate']:
-                    gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
-                elif resident:
-                    admin(teacher_url + '/release_memory_occupation')
-                elif not o['teacher_server']:
-                    with (run / 'opd-teacher.log').open('a') as stream:
-                        subprocess.run(['docker', 'logs', '--tail', '60', teacher_name], stdout=stream,
-                                       stderr=subprocess.STDOUT, timeout=60)
-                    subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True, timeout=120)
+                if o['lmbda'] > 0 or o['teacher_generate']:
+                    # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
+                    resident = o['resident'] and not o['teacher_server']
+                    if o['student_server'] or o['teacher_server'] or resident:
+                        http(url + '/sleep?level=1', {})  # Weights to host memory, cache dropped: 0.4 s each way.
+                    else:
+                        with (run / 'opd-student.log').open('a') as stream:
+                            subprocess.run(['docker', 'logs', '--tail', '40', student], stdout=stream,
+                                           stderr=subprocess.STDOUT, timeout=60)
+                        subprocess.run(['docker', 'rm', '-f', student], capture_output=True, timeout=120)
+                    if resident and running(teacher_name):
+                        card_free = time.monotonic()
+                        admin(address(teacher_name, 30000) + '/resume_memory_occupation')
+                    else:
+                        if not o['teacher_server']:
+                            subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True)
+                            while not resident and o['rollout_gpu'] in call(
+                                    ['nvidia-smi', '--query-compute-apps=gpu_uuid', '--format=csv,noheader']):
+                                time.sleep(1)
+                        card_free = time.monotonic()
+                        if not o['teacher_server']:
+                            call(teacher_command(o, teacher_name, run))
+                    teacher_url = address(teacher_name, 30000)
+                    wait_http(teacher_url + '/health', teacher_name, 900)
+                    teacher = Teacher(teacher_url, teacher_tokenizer, o['reasoning_effort'], o['teacher_context'])
+                    teacher_ready = time.monotonic()
+                    # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
+                    # once evict each other's states and take seven times longer for the same work (measured).
+                    for group in groups:
+                        group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
+                    if o['teacher_generate']:
+                        gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
+                    elif resident:
+                        admin(teacher_url + '/release_memory_occupation')
+                    elif not o['teacher_server']:
+                        with (run / 'opd-teacher.log').open('a') as stream:
+                            subprocess.run(['docker', 'logs', '--tail', '60', teacher_name], stdout=stream,
+                                           stderr=subprocess.STDOUT, timeout=60)
+                        subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True, timeout=120)
+                else:  # No teacher work in this run: the student keeps the card.
+                    card_free = teacher_ready = time.monotonic()
+                    for group in groups:
+                        group['rows'] = []
                 done = time.monotonic()
                 grades()
                 total = lambda name: sum(row.get(name, 0) for group in groups for row in group['rows'])
