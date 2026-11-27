@@ -78,7 +78,10 @@ DEFAULTS = dict(
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
-    lmbda=1.0, offpolicy=None, offpolicy_episodes=2)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    lmbda=1.0, offpolicy=None, offpolicy_episodes=2,
+    # --teacher-generate N: N teacher episodes on training tasks run whenever the rollout GPU would otherwise
+    # wait (paused during student waves and evaluations); trusted solves join the off-policy set at once.
+    teacher_generate=0, teacher_overlay=None, teacher_task_minutes=240.0, teacher_attempts=2)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -291,7 +294,10 @@ def teacher_command(o, name, run):
             SGLANG_IMAGE, 'sglang', 'serve', '--model-path', '/model', '--served-model-name', 'Inkling-2-Mini',
             '--tp', '1', '--ep', '1', '--attention-backend', 'fa4', '--dtype', 'bfloat16', '--page-size', '128',
             # Scoring only: no speculative decoding, and room for prompts that tokenize longer than the student's.
-            '--context-length', str(o['teacher_context']), '--max-running-requests', '2',
+            '--context-length', str(o['teacher_context']), '--max-running-requests', str(2 + o['teacher_generate']),
+            # --teacher-generate: the generating episodes talk to the chat API (scoring uses /generate).
+            *(['--grammar-backend', 'xgrammar', '--reasoning-parser', 'inkling', '--tool-call-parser', 'inkling2']
+              if o['teacher_generate'] else []),
             # Started for every wave: skipping graph capture and warm-up brings startup from 3 minutes to
             # about 20 s, with the same scoring speed (measured).
             '--disable-prefill-cuda-graph', '--disable-decode-cuda-graph', '--skip-server-warmup',
@@ -305,8 +311,8 @@ def teacher_command(o, name, run):
 ADMIN_KEY = 'opd-local'  # Only for the teacher's memory release/resume calls, inside the docker network.
 
 
-def admin(url):
-    request = Request(url, data=b'{}', method='POST', headers={'Content-Type': 'application/json',
+def admin(url, body=None):
+    request = Request(url, data=json.dumps(body or {}).encode(), method='POST', headers={'Content-Type': 'application/json',
                                                                 'Authorization': 'Bearer ' + ADMIN_KEY})
     with urlopen(request, timeout=600) as response:
         response.read()
@@ -432,6 +438,8 @@ def main():
         o = DEFAULTS | json.loads((run / 'config.json').read_text()) | given  # Options added later get defaults.
     if not (o['student_server'] and o['teacher_server']) and not o['rollout_gpu']:
         parser.error('Give --rollout-gpu (a GPU UUID) or both --student-server and --teacher-server')
+    if o['teacher_generate'] and not (o['task_source'] and (o['resident'] or o['teacher_server'])):
+        parser.error('--teacher-generate needs --task-source and a resident or external teacher')
     if EXCLUDED_GPU in (o['learner_gpu'], o['rollout_gpu']):
         parser.error('That GPU is excluded')
     lock = (run / 'run.lock').open('a')  # One process per run: the service and a manual resume exclude each other.
@@ -494,6 +502,20 @@ def main():
     if o['overlay_dir']:
         shutil.copytree(o['overlay_dir'], submission, dirs_exist_ok=True)
     write(run / 'actor/config.json', config)
+    teacher_config = teacher_layout = None
+    if o['teacher_generate']:  # The teacher's own harness: its model name, parsers and sampling (as inkling_rollouts.py).
+        teacher_config = config | dict(
+            model='Inkling-2-Mini', model_dir=o['teacher_model'], tool_call_parser='inkling2', reasoning_parser='inkling',
+            external_server=dict(host=teacher_name, port=30000), temperature=None, top_p=None, thinking_budget=None,
+            extra_body=dict(chat_template_kwargs=dict(reasoning_effort=o['reasoning_effort']), logprobs=True,
+                            top_logprobs=0),
+            task_minutes=o['teacher_task_minutes'], max_tool_calls=o['max_tool_calls'], max_output_tokens=8192)
+        teacher_layout = ExternalTasks.layout(run) | dict(submission=run / 'submission-teacher', actor_prefix='opd-tgen')
+        shutil.rmtree(teacher_layout['submission'], ignore_errors=True)
+        write_mini_submission(teacher_layout['submission'], teacher_config, 'pi')
+        if o['teacher_overlay']:
+            shutil.copytree(o['teacher_overlay'], teacher_layout['submission'], dirs_exist_ok=True)
+        launch['teacher_agent_yaml'] = (teacher_layout['submission'] / 'agent.yaml').read_text()
     launch['agent_yaml'] = (submission / 'agent.yaml').read_text()
     launch['system_prompt_sha256'] = sha(submission / 'prompts/system.md')
     for stale in ('fork.sock', 'fork_ready.json', 'server-ready.json', 'submission.zip'):
@@ -565,8 +587,9 @@ def main():
             helper = dict(trainer=None, booting=None, busy=False, wanted=False)
             helper_cond = threading.Condition()
             helper_part = Path('/dev/shm') / f'opd-{run.name}-{os.getpid()}-helper.pt'
-            use_helper = o['helper'] == 2 or bool(  # 2: also with external servers (the CPU pipeline test).
-                o['helper'] and o['rollout_gpu'] and not o['student_server'] and not o['teacher_server'])
+            use_helper = not o['teacher_generate'] and (o['helper'] == 2 or bool(  # 2: also with external servers
+                o['helper'] and o['rollout_gpu'] and not o['student_server'] and not o['teacher_server']))  # (CPU test).
+            # The rollout GPU's spare time goes to either the helper learner or teacher generation (both need the card).
 
             def helper_start():
                 """The rollout GPU is free (servers asleep): start the helper learner in the background."""
@@ -810,8 +833,21 @@ def main():
             # --lmbda < 1: off-policy teacher episodes (offpolicy.py), each once per epoch in a seeded order.
             offpolicy_rows = [json.loads(line) for line in (Path(o['offpolicy']) / 'index.jsonl').read_text().splitlines()
                               ] if o['offpolicy'] and o['lmbda'] < 1 else []
-            if o['lmbda'] < 1 and not offpolicy_rows:
+            live = run / 'offpolicy-live'  # --teacher-generate: this run's own teacher solves (offpolicy.py format).
+            if o['lmbda'] < 1 and (live / 'index.jsonl').exists():
+                offpolicy_rows += [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()]
+            if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
+            offpolicy_lock = threading.Lock()
+            state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
+            def offpolicy_pick(count):
+                with offpolicy_lock:
+                    picked = [row for row in offpolicy_rows if row['path'] in state['offpolicy_fresh'][:count]]
+                    del state['offpolicy_fresh'][:count]
+                    cursor = state.get('offpolicy_cursor', 0)
+                    rest = [offpolicy_order(cursor + i) for i in range(count - len(picked))] if offpolicy_rows else []
+                    state['offpolicy_cursor'] = cursor + len(rest)
+                    return picked + rest
             def offpolicy_order(position):
                 epoch, at = divmod(position, len(offpolicy_rows))
                 return offpolicy_rows[random.Random(f"{o['seed']}:offpolicy:{epoch}").sample(
@@ -955,6 +991,138 @@ def main():
 
             student_tokenizer = AutoTokenizer.from_pretrained(str(STUDENT_DIR))
             teacher_tokenizer = AutoTokenizer.from_pretrained(o['teacher_model'])
+
+            # --teacher-generate: teacher episodes whose model calls go to the resident teacher while the rollout GPU
+            # would otherwise wait. The gate opens after a wave's scoring and closes before the next wave or an
+            # evaluation: running episodes are paused (docker pause), the teacher drains and hands the card back.
+            gen = dict(open=False, awake=False, live=set(), running={}, attempts={}, solved=set(), student=None)
+            gen_cond = threading.Condition()
+            def gate_open(awake):
+                with gen_cond:
+                    gen['open'], gen['awake'] = True, awake  # awake: resident, its memory is to be released again.
+                    for name in gen['live']:
+                        subprocess.run(['docker', 'unpause', name], capture_output=True, timeout=120)
+                    gen_cond.notify_all()
+            def gate_close():
+                """Pause the generating episodes, let the teacher finish their requests, release its memory."""
+                with gen_cond:
+                    gen['open'] = False
+                    for name in gen['live']:
+                        subprocess.run(['docker', 'pause', name], capture_output=True, timeout=120)
+                if not gen['awake']:
+                    return
+                url, began = address(teacher_name, 30000), time.monotonic()
+                while running(teacher_name):
+                    try:
+                        admin(url + '/release_memory_occupation')  # Refused while requests are running.
+                        break
+                    except OSError:
+                        if time.monotonic() - began > 120:  # Requests of paused episodes: their call fails.
+                            with contextlib.suppress(OSError):
+                                admin(url + '/abort_request', dict(abort_all=True))
+                        if time.monotonic() - began > 600:
+                            raise RuntimeError('the teacher did not become idle to release the rollout GPU')
+                        time.sleep(2)
+                gen['awake'] = False
+                gen['drain_seconds'] = time.monotonic() - began
+
+            def teacher_attempt(task, key, name, seconds):
+                with gen_cond:  # Its model calls start only through an open gate.
+                    while not gen['open'] and not stop['requested']:
+                        gen_cond.wait(5)
+                    if stop['requested']:
+                        raise RuntimeError('stopping')
+                    gen['live'].add(name)
+                try:
+                    return episode(run, name, task, key, seconds)
+                finally:
+                    with gen_cond:
+                        gen['live'].discard(name)
+
+            def teacher_finished(task, key, row, began):
+                """Record a teacher episode; a resolved, trusted one joins the off-policy set (offpolicy.py)."""
+                from offpolicy import build_episode as build_offpolicy, read_rows as read_records
+                sys.path.insert(0, str(ADK))
+                from trace_quarantine import library, trace_reasons
+                directory = run / 'actor/episodes' / key
+                reasons, added = [], None
+                if row.get('resolved'):
+                    trajectory = directory / 'trajectory.json'
+                    reasons = trace_reasons(json.loads(trajectory.read_text())['steps'], library(task))[0] \
+                        if trajectory.exists() else ['trajectory_missing']
+                if row.get('resolved') and not reasons:
+                    if gen['student'] is None:  # The student's own tool declarations and template switches.
+                        sample = next(p for p in sorted((run / 'actor/episodes').glob('*__g*/provider_logprobs.jsonl*')))
+                        request = read_records(sample)[0]['request']
+                        gen['student'] = (AutoTokenizer.from_pretrained(str(STUDENT_DIR)), request['tools'],
+                                          (request['parameters'].get('extra_body') or {}).get('chat_template_kwargs') or {})
+                    built = build_offpolicy(directory, *gen['student'])
+                    if built['sequences']:
+                        live.mkdir(exist_ok=True)
+                        path = live / f'{key}.json'
+                        path.write_text(json.dumps(dict(sequences=built['sequences'], source=str(directory))))
+                        added = dict(path=str(path), task=task, source=str(directory),
+                                     **{k: v for k, v in built['stats'].items() if k != 'excluded'})
+                        append(live / 'index.jsonl', added)
+                        with offpolicy_lock:
+                            offpolicy_rows.append(added)
+                            state['offpolicy_fresh'].append(added['path'])
+                        gen['solved'].add(task)
+                record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
+                              added=bool(added), target_tokens=added and added['target_tokens'])
+                append(run / 'teacher_episodes.jsonl', record)
+                print(json.dumps(dict(teacher_episode={k: record.get(k) for k in (
+                    'instance_id', 'status', 'resolved', 'tool_calls', 'minutes', 'quarantine', 'added')})), flush=True)
+
+            def teacher_generation():
+                """Keep --teacher-generate teacher episodes going on training tasks not yet solved by the teacher:
+                first the tasks the student draws next, then the rest of the ready pool."""
+                excluded = set(json.loads(Path(o['eval_tasks']).read_text())) if o['eval_tasks'] else set()
+                if (run / 'teacher_episodes.jsonl').exists():
+                    for line in (run / 'teacher_episodes.jsonl').read_text().splitlines():
+                        row = json.loads(line)
+                        gen['attempts'][row['instance_id']] = gen['attempts'].get(row['instance_id'], 0) + 1
+                gen['solved'] |= {row['task'] for row in offpolicy_rows}
+                seconds = int(o['teacher_task_minutes'] * 60)
+                count = 0
+                with ThreadPoolExecutor(o['teacher_generate']) as pool:
+                    while not stop['requested']:
+                        try:
+                            for future, task in list(gen['running'].items()):
+                                if future.done():
+                                    del gen['running'][future]
+                            ready = [t for t in external.ready(training_pool(), set(base_pool))
+                                     if t in external.rows and t not in base_pool and t not in excluded
+                                     and t not in gen['solved'] and t not in gen['running'].values()
+                                     and gen['attempts'].get(t, 0) < o['teacher_attempts']]
+                            upcoming = sampler.peek(set(ready), 4 * wave_size) if ready else []
+                            rest = sorted(set(ready) - set(upcoming))
+                            random.Random(f"{o['seed']}:tgen:{count}").shuffle(rest)
+                            for task in (upcoming + rest)[:o['teacher_generate'] - len(gen['running'])]:
+                                count += 1
+                                gen['attempts'][task] = gen['attempts'].get(task, 0) + 1
+                                key = f'{task}__t{count:05d}_{time.time_ns() % 10**6:06d}'
+                                def one(task=task, key=key):
+                                    began = time.monotonic()
+                                    try:
+                                        row = external.episode(
+                                            run, o, task, key, seconds, teacher_config, cpus, NETWORK, o['extra_network'],
+                                            lambda name: teacher_attempt(task, key, name, seconds), running, teacher_layout)
+                                    except Exception as error:
+                                        row = dict(episode_key=key, instance_id=task, status='infra_error', error=repr(error)[:500])
+                                    if not stop['requested']:
+                                        try:
+                                            teacher_finished(task, key, row, began)
+                                        except Exception as error:
+                                            print(json.dumps(dict(teacher_episode_error=repr(error)[:300], key=key)), flush=True)
+                                gen['running'][pool.submit(one)] = task
+                        except Exception as error:  # A transient fault (docker, a status file being written).
+                            print(json.dumps(dict(teacher_generation_error=repr(error)[:300])), flush=True)
+                        time.sleep(15)
+                    with gen_cond:
+                        gen_cond.notify_all()
+            if o['teacher_generate'] and external is not None:
+                threading.Thread(target=teacher_generation, daemon=True).start()
             def score_episode(key, group, teacher):
                 began = time.monotonic()
                 try:
@@ -1077,6 +1245,8 @@ def main():
                     shared['restart'] = True
                     stop['requested'] = True
                     return None
+                if o['teacher_generate']:
+                    gate_close()
                 url = serve(policy)
                 if orders or external is not None:  # External tasks (own actors) join the shared-actor pool.
                     if o['grow'] and orders:
@@ -1157,7 +1327,9 @@ def main():
                 # once evict each other's states and take seven times longer for the same work (measured).
                 for group in groups:
                     group['rows'] = score_group(group, teacher, futures)
-                if resident:
+                if o['teacher_generate']:
+                    gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
+                elif resident:
                     admin(teacher_url + '/release_memory_occupation')
                 elif not o['teacher_server']:
                     with (run / 'opd-teacher.log').open('a') as stream:
@@ -1210,6 +1382,8 @@ def main():
                 evaluated['update'] = update
                 output = run / 'evals' / f'{run.name}_eval_u{update:06d}_{tag}'
                 output.parent.mkdir(exist_ok=True)
+                if o['teacher_generate']:
+                    gate_close()  # Generating episodes stay paused until the teacher is back after the next wave.
                 if o['resident']:  # The evaluation's own server needs the card: the next wave starts both again.
                     for name in (student, teacher_name):
                         subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
@@ -1326,12 +1500,11 @@ def main():
                 begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)]
                 offpolicy = None
-                if offpolicy_rows:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
-                    cursor = state.get('offpolicy_cursor', 0)
-                    picked = [offpolicy_order(cursor + i) for i in range(o['offpolicy_episodes'])]
+                picked = offpolicy_pick(o['offpolicy_episodes']) if o['lmbda'] < 1 else []
+                if picked:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
                     offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked])
                     offpolicy['tasks'] = [row['task'] for row in picked]
-                    state['offpolicy_cursor'] = cursor + len(picked)
+                    offpolicy['pool'] = len(offpolicy_rows)
                 sides['main'] = time.monotonic() - begun
                 if partner is not None:
                     try:
@@ -1432,6 +1605,8 @@ def main():
             if external is not None:
                 stop['requested'] = True
                 external.cool(set(), minutes=0)  # Warm actors not yet taken.
+                for name in call(['docker', 'ps', '-a', '-q', '--filter', f'name=opd-tgen-{tag}-']).split():
+                    subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
             stop['requested'] = True  # Ends the rollout thread if it is still collecting.
             grader.shutdown(wait=False, cancel_futures=True)
             for name in owned:

@@ -59,6 +59,17 @@ def gemma_value(value):
     return '<|"|>' + value + '<|"|>' if isinstance(value, str) else json.dumps(value)
 
 
+def script_step(body):
+    """The step after the last tool call still visible in the request; compaction keeps recent events."""
+    step = 0
+    for message in body['messages']:
+        for made in message.get('tool_calls') or []:
+            arguments = made['function']['arguments']
+            arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
+            step = SCRIPT.index((made['function']['name'], arguments)) + 1
+    return step
+
+
 class Student:
     def __init__(self, directory):
         from peft import LoraConfig, get_peft_model
@@ -113,14 +124,7 @@ class Student:
             assert not self.sleeping and body['model'] == STUDENT, 'requests must reach the awake adapter'
             prompt = self.prompt(body)
             self.requests.append({k: v for k, v in body.items() if k not in ('messages', 'tools')})
-            if body.get('tools'):
-                # The step after the last tool call still visible in the request; compaction keeps recent events.
-                step = 0
-                for message in body['messages']:
-                    for made in message.get('tool_calls') or []:
-                        arguments = made['function']['arguments']
-                        arguments = json.loads(arguments) if isinstance(arguments, str) else arguments
-                        step = SCRIPT.index((made['function']['name'], arguments)) + 1
+            step = script_step(body)
             if body.get('tools') and step < len(SCRIPT):
                 name, arguments = SCRIPT[step]
                 text = ('<|tool_call>call:' + name + '{' + ','.join(f'{k}:{gemma_value(v)}' for k, v in sorted(arguments.items()))
@@ -158,6 +162,22 @@ class Teacher:
             # As SGLang does: one row per token from `start`, the first without a log-probability.
             logp = [None] + token_logp(self.model, ids, start + 1)
             return dict(text='', meta_info=dict(input_token_logprobs=[[l, t, None] for l, t in zip(logp, ids[start:])]))
+        if path == '/tokenize':  # The harness counts context for compaction (a rough count is enough here).
+            count = len(json.dumps(body.get('messages') or body.get('prompt') or '')) // 4
+            return dict(count=count, max_model_len=32768, tokens=list(range(count)))
+        if path == '/v1/chat/completions':  # run.py --teacher-generate: the teacher's own episodes, the same script.
+            assert body['model'] == 'Inkling-2-Mini', body['model']
+            step = script_step(body)
+            if body.get('tools') and step < len(SCRIPT):
+                name, arguments = SCRIPT[step]
+                message = dict(role='assistant', content=None, tool_calls=[dict(
+                    id=f'call_t{step}', type='function', function=dict(name=name, arguments=json.dumps(arguments)))])
+                finish = 'tool_calls'
+            else:
+                message, finish = dict(role='assistant', content='Submitted.'), 'stop'
+            return dict(id='chatcmpl-teacher-stub', object='chat.completion', created=0, model='Inkling-2-Mini',
+                        choices=[dict(index=0, message=message, finish_reason=finish, logprobs=None)],
+                        usage=dict(prompt_tokens=1, completion_tokens=1, total_tokens=2))
         raise KeyError(path)
 
 
@@ -170,6 +190,7 @@ def serve(backend, port):
                 status, value = 200, backend.route(method, self.path.split('?')[0] if method == 'GET' else self.path, body)
             except Exception as error:  # Surface stub failures to the caller as HTTP errors.
                 status, value = 500, dict(error=f'{type(error).__name__}: {error}')
+                print(json.dumps(dict(stub_error=value['error'], path=self.path))[:2000], file=sys.stderr, flush=True)
             data = json.dumps(value).encode()
             self.send_response(status)
             self.send_header('Content-Type', 'application/json')

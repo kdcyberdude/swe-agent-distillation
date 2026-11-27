@@ -489,7 +489,7 @@ class ExternalTasks:
         layout = layout or self.layout(run)
         with self.lock:
             self.count += 1
-            name = f'opd-task-{os.getpid()}-{self.count}'
+            name = f"{layout.get('actor_prefix', 'opd-task')}-{os.getpid()}-{self.count}"
         work.mkdir(parents=True, exist_ok=True)
         error = self.ensure_image(task)
         if error:
@@ -596,8 +596,8 @@ class ExternalTasks:
         try:
             while task in self.warming:  # Its actor is starting already: a second start would only take as long.
                 time.sleep(1)
-            with self.lock:
-                warm = self.claimed.pop(task, None) or self.warmed.pop(task, None)
+            with self.lock:  # Warm actors carry the default layout's harness; another layout starts its own.
+                warm = None if layout.get('actor_prefix') else self.claimed.pop(task, None) or self.warmed.pop(task, None)
             for retry in (False, True):
                 used_warm = bool(warm) and running(warm[0]) and (warm[1] is None or warm[1].poll() is None)
                 if used_warm:

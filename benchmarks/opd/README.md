@@ -234,6 +234,17 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   prefix the teacher's per-token scores teach its style, not how to finish. The teacher's own solved trajectories
   show whole successful episodes in the same harness. Episodes are drawn once per epoch in a seeded order
   (`state['offpolicy_cursor']`); the off-policy pass runs on the main learner while the helper takes its share.
+- `--teacher-generate N --teacher-overlay DIR` (from `e4b-inkling-r9-mix`): the off-policy set grows during the
+  run. N teacher episodes on training tasks (first those the student draws next; never the eval tasks; at most
+  `--teacher-attempts` per task, none once the teacher solved it) run in their own task actors (`opd-tgen-*`)
+  with the teacher's harness (`submission-teacher`: model name, parsers, the overlay's prompt) and call the
+  resident teacher. Why: the rollout GPU waited for the learner about half of each cycle (wave ~8 min, two
+  updates ~18 min). The gate opens after a wave's scoring and closes before the next wave or an evaluation:
+  the episodes are `docker pause`d, the teacher finishes their running requests (abort after 120 s) and releases
+  the card. A resolved episode with no `trace_quarantine.py` reason is rendered by `offpolicy.py` into
+  `offpolicy-live/` and trained in the next update (`state['offpolicy_fresh']`), then in the seeded order.
+  Every episode is logged in `teacher_episodes.jsonl`. It replaces the helper learner (both need the card).
+  Paused time counts against `--teacher-task-minutes` (default 240).
 - `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
   tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
   pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.
@@ -320,6 +331,7 @@ CPU tests:
 PYTHONPATH=/alex/gemma_swe_artifacts/e4b_compaction_sft_20261106/deps:/alex/gemma_swe_artifacts/e4b_distillation_20261106/deps \
   uv run --no-project --python benchmarks/.venv/bin/python --with pytest python -m pytest benchmarks/opd -q
 benchmarks/.venv/bin/python benchmarks/opd/pipeline_test.py     # ~10 minutes, Docker, no GPU
+benchmarks/.venv/bin/python benchmarks/opd/pipeline_test.py --teacher   # --teacher-generate through the gate
 ```
 
 GPU smoke (two tasks per group, two updates, then one resumed update; about 15 minutes):

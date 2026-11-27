@@ -15,6 +15,7 @@ import gzip
 import json
 import os
 from pathlib import Path
+import signal
 import subprocess
 import sys
 import threading
@@ -220,5 +221,61 @@ def grow_main(task='mkdocs_click_29'):
     print('PIPELINE_GROW_TEST_PASSED')
 
 
+def teacher_main(task='mkdocs_click_29'):
+    """`--teacher-generate`: a teacher episode on a validated external task runs in its own actor with the
+    teacher's harness (model name, parsers) through the gate, beside the student's waves, and is recorded in
+    teacher_episodes.jsonl. The run is stopped by a signal once it is."""
+    env_dir = ARTIFACTS / 'opd_tasks_20261125/env'
+    run = ARTIFACTS / 'opd' / time.strftime('pipeline-tgen-%Y%m%dT%H%M%S')
+    (run / 'adapters').mkdir(parents=True)
+    env = dict(os.environ, CUDA_VISIBLE_DEVICES='', PYTHONPATH=DEPS)
+    subprocess.run([PYTHON, str(HERE / 'stub_servers.py'), 'make-tiny', str(run / 'tiny')], check=True, env=env)
+    pool = json.loads((ARTIFACTS / 'training_env_20261123/prompt_split.json').read_text())['optimize'][:2]
+    (run / 'pool.json').write_text(json.dumps(pool))
+    order = run / 'order.jsonl'
+    order.write_text(''.join(json.dumps(dict(task_id=t)) + '\n' for t in pool + [task]))
+    names = {kind: f'opd-stub-{kind}-{os.getpid()}' for kind in ('student', 'teacher')}
+    home = str(Path(os.path.realpath(PYTHON)).parents[1])
+    venv = str(Path(PYTHON).parents[1].resolve())
+    process = None
+    try:
+        for kind, port in (('student', 8000), ('teacher', 30000)):
+            subprocess.run(['docker', 'run', '-d', '--name', names[kind], '--network', 'inkling-adk-net', '--cpus', '4',
+                            '-v', f'{home}:{home}:ro', '-v', f'{ROOT}:{ROOT}:ro', '-v', f'{ARTIFACTS}:{ARTIFACTS}:ro',
+                            '-v', f'{venv}:{venv}:ro',
+                            '-v', f'{run / "adapters"}:/adapters:ro', '-e', 'CUDA_VISIBLE_DEVICES=', '-e', 'PYTHONPATH=' + DEPS,
+                            '-e', 'HF_HUB_OFFLINE=1', '--entrypoint', f'{venv}/bin/python', IMAGE,
+                            str(HERE / 'stub_servers.py'), kind, str(run / 'tiny'), str(port)], check=True)
+        common = ['--run', str(run), '--student-server', names['student'], '--teacher-server', names['teacher']]
+        process = subprocess.Popen([PYTHON, str(HERE / 'run.py'), 'start', *common, '--pool', str(run / 'pool.json'),
+                                    '--group-size', '2', '--compaction-tokens', '2500', '--lr', '0.01', '--cpu-start', '40',
+                                    '--cpu-count', '6', '--memory-gib', '16', '--setup-slots', '2', '--task-minutes', '10',
+                                    '--keep-minutes', '0', '--trainer-arg=--tiny-base', f'--trainer-arg={run / "tiny/student"}',
+                                    '--max-updates', '40', '--wave-groups', '1', '--wave-ahead', '0', '--train-order',
+                                    str(order), '--task-source', str(env_dir / 'tasks'), '--teacher-generate', '1',
+                                    '--teacher-attempts', '1', '--teacher-task-minutes', '10'], env=env)
+        deadline = time.monotonic() + 1800
+        while not (run / 'teacher_episodes.jsonl').exists():
+            assert process.poll() is None and time.monotonic() < deadline, 'no teacher episode recorded'
+            time.sleep(5)
+        process.send_signal(signal.SIGTERM)
+        process.wait(timeout=1800)
+    finally:
+        if process is not None and process.poll() is None:
+            process.kill()
+        for name in names.values():
+            subprocess.run(['docker', 'logs', '--tail', '30', name])
+            subprocess.run(['docker', 'rm', '-f', name], capture_output=True)
+    rows = [json.loads(line) for line in (run / 'teacher_episodes.jsonl').read_text().splitlines()]
+    assert rows[0]['instance_id'] == task and rows[0]['status'] == 'complete' and rows[0]['worker_exit_code'] == 0, rows
+    calls = (run / 'actor/episodes' / rows[0]['episode_key'] / 'provider_logprobs.jsonl').read_text()  # Not gzipped.
+    assert '"Inkling-2-Mini"' in calls, calls[:500]
+    left = subprocess.run(['docker', 'ps', '-a', '-q', '--filter', 'name=opd-tgen-', '--filter', f'label=opd={run.name}'],
+                          capture_output=True, text=True).stdout
+    assert not left.strip(), left
+    print(json.dumps(dict(run=str(run), teacher_episodes=rows), indent=1))
+    print('PIPELINE_TEACHER_TEST_PASSED')
+
+
 if __name__ == '__main__':
-    grow_main() if '--grow' in sys.argv[1:] else main()
+    grow_main() if '--grow' in sys.argv[1:] else teacher_main() if '--teacher' in sys.argv[1:] else main()
