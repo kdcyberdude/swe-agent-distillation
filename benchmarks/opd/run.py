@@ -1245,6 +1245,15 @@ def main():
                             if stop['requested'] or shared['done']:
                                 return
                             count, policy = more(), published['update']
+                        # A wave falls due the moment an update ends, which is also when the next update leases
+                        # the helper; let the helper take that update first, or it never takes part (r8: every
+                        # update on the main learner alone while the rollout GPU idled up to 11 minutes).
+                        # helper_stop then waits for its part.
+                        with helper_cond:
+                            deadline = time.monotonic() + 30
+                            while (helper['trainer'] is not None and not helper['busy'] and waiting
+                                   and not stop['requested'] and time.monotonic() < deadline):
+                                helper_cond.wait(0.5)
                         helper_stop()
                         try:
                             if not count:
