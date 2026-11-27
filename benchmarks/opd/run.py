@@ -300,7 +300,11 @@ def teacher_command(o, name, run):
               if o['teacher_generate'] else []),
             # Started for every wave: skipping graph capture and warm-up brings startup from 3 minutes to
             # about 20 s, with the same scoring speed (measured).
-            '--disable-prefill-cuda-graph', '--disable-decode-cuda-graph', '--skip-server-warmup',
+            '--disable-prefill-cuda-graph', '--skip-server-warmup',
+            # --teacher-generate: the resident teacher also decodes (measured without graphs: ~40 tokens/s for
+            # 5 requests, GPU ~21%); graphs are captured once per process.
+            *(['--cuda-graph-max-bs-decode', str(2 + o['teacher_generate'])] if o['teacher_generate'] else
+              ['--disable-decode-cuda-graph']),
             # --resident 1: the teacher stays up and hands the card back between waves (release 10 s, resume
             # 4 s, the same log-probabilities; a fresh start takes about 2 minutes, measured).
             *(['--enable-memory-saver', '--enable-weights-cpu-backup', '--admin-api-key', ADMIN_KEY]
@@ -997,6 +1001,7 @@ def main():
             # evaluation: running episodes are paused (docker pause), the teacher drains and hands the card back.
             gen = dict(open=False, awake=False, live=set(), running={}, attempts={}, solved=set(), student=None)
             gen_cond = threading.Condition()
+            INFRA = ('env_error', 'infra_error')
             def gate_open(awake):
                 with gen_cond:
                     gen['open'], gen['awake'] = True, awake  # awake: resident, its memory is to be released again.
@@ -1046,6 +1051,8 @@ def main():
                 from trace_quarantine import library, trace_reasons
                 directory = run / 'actor/episodes' / key
                 reasons, added = [], None
+                if row.get('status') in INFRA:
+                    gen['attempts'][task] -= 1
                 if row.get('resolved'):
                     trajectory = directory / 'trajectory.json'
                     reasons = trace_reasons(json.loads(trajectory.read_text())['steps'], library(task))[0] \
@@ -1081,7 +1088,8 @@ def main():
                 if (run / 'teacher_episodes.jsonl').exists():
                     for line in (run / 'teacher_episodes.jsonl').read_text().splitlines():
                         row = json.loads(line)
-                        gen['attempts'][row['instance_id']] = gen['attempts'].get(row['instance_id'], 0) + 1
+                        if row.get('status') not in INFRA:  # An environment fault is not an attempt of the task.
+                            gen['attempts'][row['instance_id']] = gen['attempts'].get(row['instance_id'], 0) + 1
                 gen['solved'] |= {row['task'] for row in offpolicy_rows}
                 seconds = int(o['teacher_task_minutes'] * 60)
                 count = 0
