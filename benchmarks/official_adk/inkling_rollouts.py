@@ -369,7 +369,7 @@ def main():
                 '--entrypoint', '/opt/adk/bin/python', o.actor_image, '/reproduction/single_gpu_runtime.py', 'serve']
             with contextlib.suppress(FileNotFoundError):
                 (run / 'server-ready.json').unlink()
-            call(actor_command)
+            call(actor_command, timeout=600)  # Docker can be slow to answer while task images load.
             if o.extra_network:
                 call(['docker', 'network', 'connect', o.extra_network, actor])
             ready_by = time.monotonic() + 1800

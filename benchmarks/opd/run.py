@@ -1538,7 +1538,7 @@ def main():
                     subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
             evals = [json.loads(line) for line in (run / 'evals.jsonl').read_text().splitlines()] \
                 if (run / 'evals.jsonl').exists() else []
-            evaluated = dict(update=max([row['update'] for row in evals], default=0))  # Update 0: measured outside.
+            evaluated = dict(update=max([row['update'] for row in evals if row.get('attempts')], default=0))  # Update 0: measured outside.
             def due():
                 return bool(o['eval_every'] and o['rollout_gpu'] and not o['student_server']
                             and published['update'] - evaluated['update'] >= o['eval_every'])
