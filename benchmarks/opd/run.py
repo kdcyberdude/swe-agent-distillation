@@ -1550,7 +1550,7 @@ def main():
                            '--concurrency', str(o['eval_concurrency']), '--output', str(output),
                            '--cpu-start', str((o['cpu_start'] + o['cpu_count']) % len(os.sched_getaffinity(0))),
                            '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
-                if o['lmbda'] == 0:  # The harness the rollouts use, not the driver's generated one.
+                if o['lmbda'] == 0 or o['overlay_dir']:  # The harness the rollouts use, not the driver's generated one.
                     command += ['--overlay-dir', str(run / 'submission-source'), '--temperature',
                                 str(o['student_temperature']), '--task-minutes', str(o['task_minutes']),
                                 '--max-tool-calls', str(o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
