@@ -266,6 +266,133 @@ class CurriculumSampler(GrowingSampler):
         return out
 
 
+
+class MasterySampler(GrowingSampler):
+    """`--curriculum 2`: train only on teacher-verified tasks, a few at a time, until the student masters them.
+
+    `source()` (run.py) returns (verified, holdout): verified maps each task the teacher solved with a trusted trace
+    to the teacher's tool calls; holdout is a fixed share of them that is attempted but never trained on (the
+    overfitting check). The `width` easiest verified tasks (fewest teacher tool calls) form the active set; every
+    group holds all ready active tasks, so each is attempted once per group until it is mastered (solved
+    `master` times in a row) and replaced by the next easiest. A task not mastered in `park_after` attempts is parked
+    and comes back only when no fresh task is left. Each group also replays `review` mastered tasks (two failures in a
+    row send one back to the active pool) and attempts `holdout_slots` held-out tasks in rotation.
+
+    State: active, mastered, parked (task -> attempts), history (task -> [[S or F, tool calls], ...]), results
+    (newest active-task rows), holdout_results, served, bad, review_turn, holdout_turn."""
+    def __init__(self, orders, state=None, width=12, review=2, holdout_slots=2, master=2, park_after=12, window=64):
+        super().__init__(orders, state or dict(kind='mastery', stage=1, active=[], mastered=[], parked={}, history={},
+                                               results=[], holdout_results=[], served={}, bad={}, review_turn=0,
+                                               holdout_turn=0))
+        self.width, self.review, self.holdout_slots = width, review, holdout_slots
+        self.master, self.park_after, self.window = master, park_after, window
+        self.source = lambda: ({}, set())
+
+    def candidates(self, verified, holdout, ready):
+        s = self.state
+        taken = set(s['active']) | set(s['mastered']) | set(s['parked']) | set(s['bad']) | holdout
+        return sorted((t for t in verified if t in ready and t not in taken), key=lambda t: (verified[t], t))
+
+    def rotation(self, tasks, turn, count, exclude):
+        tasks = [t for t in tasks if t not in exclude]
+        if not tasks:
+            return [], turn
+        picked = [tasks[(turn + i) % len(tasks)] for i in range(min(count, len(tasks)))]
+        return picked, turn + len(picked)
+
+    def next(self, pool, count):
+        s, ready = self.state, set(pool)
+        verified, holdout = self.source()
+        fresh = self.candidates(verified, holdout, ready)
+        if not fresh and len(s['active']) < self.width:  # Nothing new: parked tasks get another round.
+            for task in sorted(s['parked'], key=lambda t: (verified.get(t, 1e9), t)):
+                if task in ready and task not in s['bad']:
+                    del s['parked'][task]
+                    s['history'].pop(task, None)
+                    fresh.append(task)
+        while len(s['active']) < self.width and fresh:
+            s['active'].append(fresh.pop(0))
+        chosen = []
+        held, s['holdout_turn'] = self.rotation(sorted(t for t in holdout if t in ready and t not in s['bad']),
+                                                s['holdout_turn'], self.holdout_slots, chosen)
+        chosen += held
+        reviewed, s['review_turn'] = self.rotation([t for t in s['mastered'] if t in ready], s['review_turn'],
+                                                   self.review, chosen)
+        chosen += reviewed
+        chosen += [t for t in s['active'] if t in ready and t not in chosen][:count - len(chosen)]
+        if len(chosen) < count:  # Short of active tasks: more review, then the next fresh ones.
+            more, s['review_turn'] = self.rotation([t for t in s['mastered'] if t in ready], s['review_turn'],
+                                                   count - len(chosen), chosen)
+            room = max(0, 2 * self.width - len(s['active']))  # Bounded: missing images are only a delay.
+            extra = [t for t in fresh if t not in chosen][:min(room, count - len(chosen) - len(more))]
+            s['active'] += extra  # Beyond `width` rather than a short group.
+            chosen += more + extra
+        chosen = chosen[:count]
+        if not chosen:
+            raise RuntimeError('no teacher-verified task is ready')
+        for task in chosen:
+            s['served'][task] = s['served'].get(task, 0) + 1
+        return chosen
+
+    def replacement(self, pool, exclude):
+        verified, holdout = self.source()
+        fresh = self.candidates(verified, holdout, set(pool) - set(exclude))
+        if not fresh:
+            return None
+        self.state['active'].append(fresh[0])
+        self.state['served'][fresh[0]] = self.state['served'].get(fresh[0], 0) + 1
+        return fresh[0]
+
+    def peek(self, pool, count):
+        copy = MasterySampler(self.orders, json.loads(json.dumps(self.state)), self.width, self.review,
+                              self.holdout_slots, self.master, self.park_after, self.window)
+        copy.source = self.source
+        return copy.next(pool, count)
+
+    def mark_bad(self, task, reason):
+        s = self.state
+        s['bad'][task] = reason
+        for name in ('active', 'mastered'):
+            if task in s[name]:
+                s[name].remove(task)
+
+    def record(self, task, solved, tool_calls=None, budget=False):
+        s = self.state
+        if task in self.source()[1]:
+            s['holdout_results'] = (s['holdout_results'] + [[task, bool(solved), tool_calls]])[-self.window:]
+            return None
+        history = s['history'].setdefault(task, [])
+        history.append(['S' if solved else 'F', tool_calls])
+        outcomes = [h[0] for h in history]
+        if task in s['mastered']:
+            if outcomes[-2:] == ['F', 'F']:  # Forgotten: back among the fresh tasks.
+                s['mastered'].remove(task)
+                s['history'][task] = []
+            return None
+        s['results'] = (s['results'] + [[task, bool(solved), tool_calls]])[-self.window:]
+        if task in s['active'] and outcomes[-self.master:] == ['S'] * self.master:
+            s['active'].remove(task)
+            s['mastered'].append(task)
+        elif task in s['active'] and len(history) >= self.park_after:
+            s['active'].remove(task)
+            s['parked'][task] = len(history)
+        return None
+
+    def unfit(self, task):
+        s = self.state
+        if task in s['active']:
+            s['active'].remove(task)
+        s['parked'][task] = 0
+
+    def stats(self):
+        s, out = self.state, {}
+        for name, rows in (('active', s['results']), ('holdout', s['holdout_results'])):
+            calls = [r[2] for r in rows if r[2] is not None]
+            out[name] = dict(solve_rate=sum(r[1] for r in rows) / len(rows) if rows else 0., episodes=len(rows),
+                             tool_calls=sum(calls) / len(calls) if calls else None,
+                             parked=len(s['parked']), retired=len(s['mastered']))
+        return out
+
 def read_rows(path):
     """Order rows by task id (the newest row of a task wins)."""
     rows = {}
@@ -349,6 +476,13 @@ def patch_saved_states(states, task, reason, replacement):
             state['bad'][task] = reason
             if replacement is not None and replacement not in state['ahead']:
                 state['ahead'].append(replacement)
+        elif state.get('kind') == 'mastery':
+            state['bad'][task] = reason
+            for name in ('active', 'mastered'):
+                if task in state[name]:
+                    state[name].remove(task)
+            if replacement is not None and replacement not in state['active']:
+                state['active'].append(replacement)
         elif state.get('kind') == 'curriculum':
             state['bad'][task] = reason
             if replacement is not None:

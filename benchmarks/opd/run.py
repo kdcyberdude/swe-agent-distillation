@@ -38,6 +38,7 @@ import gzip
 import hashlib
 import importlib.util
 import json
+import math
 import os
 from pathlib import Path
 import random
@@ -81,7 +82,12 @@ DEFAULTS = dict(
     lmbda=1.0, offpolicy=None, offpolicy_episodes=2,
     # --teacher-generate N: N teacher episodes on training tasks run whenever the rollout GPU would otherwise
     # wait (paused during student waves and evaluations); trusted solves join the off-policy set at once.
-    teacher_generate=0, teacher_overlay=None, teacher_task_minutes=240.0, teacher_attempts=2)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    teacher_generate=0, teacher_overlay=None, teacher_task_minutes=240.0, teacher_attempts=2,
+    # --curriculum 2 (MasterySampler): only teacher-verified tasks, easiest first, each repeated until mastered.
+    mastery_width=12, mastery_review=2, mastery_holdout=0.2, mastery_holdout_slots=2, mastery_master=2,
+    mastery_park=12,
+    # --budget-teacher-factor F: a verified task's tool-call budget is F x the teacher's calls (at least --budget-floor).
+    budget_teacher_factor=0.0, budget_floor=30)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -463,7 +469,7 @@ def main():
     from transformers import AutoTokenizer
     from records import build_episode, episode_reward, reweight
     from teacher import Teacher
-    from external import (CurriculumSampler, ExternalTasks, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order, read_rows,
+    from external import (CurriculumSampler, ExternalTasks, MasterySampler, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order, read_rows,
                           runtime_skip, warn)
     from task_env.common import RUNTIME, STATUS, pinned
 
@@ -740,12 +746,16 @@ def main():
                     refresh_pool()
                 if not grown['usable']:
                     raise SystemExit('No task of the training order can run')
-                kind = 'curriculum' if o['curriculum'] else 'grow' if o['grow'] else 'ordered'
+                kind = ('mastery' if o['curriculum'] == 2 else 'curriculum' if o['curriculum']
+                        else 'grow' if o['grow'] else 'ordered')
                 saved = state['sampler'] if (state['sampler'] or {}).get('kind') == kind else None
                 if state['sampler'] and saved is None:
                     print(f'WARNING: the saved sampler state is not a {kind} one; the order starts at its beginning',
                           flush=True)
-                if o['curriculum']:
+                if o['curriculum'] == 2:
+                    sampler = MasterySampler(orders, saved, o['mastery_width'], o['mastery_review'],
+                                             o['mastery_holdout_slots'], o['mastery_master'], o['mastery_park'])
+                elif o['curriculum']:
                     sampler = CurriculumSampler(orders, order_rows, saved, o['curriculum_window'],
                                                 o['curriculum_promote'], o['curriculum_share'])
                 else:
@@ -844,14 +854,55 @@ def main():
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
             offpolicy_lock = threading.Lock()
             state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
-            def offpolicy_pick(count):
+            verified_cache = dict(rows=-1, value=({}, set()))
+            def holdout_of(task):  # A fixed share of verified tasks, by hash: never trained on.
+                return int(hashlib.sha256(task.encode()).hexdigest(), 16) % 1000 < 1000 * o['mastery_holdout']
+            def verified_tasks():
+                """(task -> the teacher's fewest tool calls in a trusted solve, held-out tasks)."""
                 with offpolicy_lock:
-                    picked = [row for row in offpolicy_rows if row['path'] in state['offpolicy_fresh'][:count]]
-                    del state['offpolicy_fresh'][:count]
+                    if verified_cache['rows'] == len(offpolicy_rows):
+                        return verified_cache['value']
+                    rows = list(offpolicy_rows)
+                verified = {}
+                for row in rows:
+                    calls = row.get('teacher_tool_calls')
+                    if calls is None:
+                        with contextlib.suppress(OSError, ValueError, KeyError):
+                            result = json.loads((Path(row['source']) / 'result.json').read_text())
+                            calls = (result.get('official_result') or {}).get('tool_calls')
+                        row['teacher_tool_calls'] = calls = calls or row.get('calls') or 0
+                    verified[row['task']] = min(verified.get(row['task'], calls), calls)
+                value = (verified, {t for t in verified if holdout_of(t)} if o['curriculum'] == 2 else set())
+                with offpolicy_lock:
+                    verified_cache.update(rows=len(rows), value=value)
+                return value
+            def offpolicy_pick(count, tasks=()):
+                """Teacher solutions of the group's own tasks first (how the teacher solved what the student just
+                tried), then new teacher solves, then the seeded order; never a held-out task."""
+                holdout = verified_tasks()[1]
+                with offpolicy_lock:
+                    usable = [row for row in offpolicy_rows if row['task'] not in holdout]
+                    by_task = {}
+                    for row in usable:
+                        by_task.setdefault(row['task'], []).append(row)
+                    matched = [t for t in tasks if t in by_task]
+                    random.Random(f"{o['seed']}:match:{state['update']}").shuffle(matched)
+                    picked = [by_task[t][state['update'] % len(by_task[t])] for t in matched[:count]]
+                    fresh = [row for row in usable if row['path'] in state['offpolicy_fresh'] and row not in picked]
+                    picked += fresh[:count - len(picked)]
+                    used = {row['path'] for row in picked}
+                    state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in used]
                     cursor = state.get('offpolicy_cursor', 0)
-                    rest = [offpolicy_order(cursor + i) for i in range(count - len(picked))] if offpolicy_rows else []
-                    state['offpolicy_cursor'] = cursor + len(rest)
-                    return picked + rest
+                    while len(picked) < count and usable and cursor - state.get('offpolicy_cursor', 0) < 4 * len(offpolicy_rows):
+                        row = offpolicy_order(cursor)
+                        cursor += 1
+                        if row['task'] not in holdout and row['path'] not in used:
+                            picked.append(row)
+                            used.add(row['path'])
+                    state['offpolicy_cursor'] = cursor
+                    return picked
+            if o['curriculum'] == 2:
+                sampler.source = verified_tasks
             def offpolicy_order(position):
                 epoch, at = divmod(position, len(offpolicy_rows))
                 return offpolicy_rows[random.Random(f"{o['seed']}:offpolicy:{epoch}").sample(
@@ -931,13 +982,21 @@ def main():
                     raise RuntimeError('ADK preload failed')
                 time.sleep(.2)
 
-            def call_budget(policy):
+            def budget_for(task):
+                """--budget-teacher-factor: the student gets F times the tool calls the teacher needed for this task."""
+                teacher_calls = verified_tasks()[0].get(task)
+                if not o['budget_teacher_factor'] or teacher_calls is None:
+                    return None
+                return min(o['max_tool_calls'], max(o['budget_floor'], math.ceil(o['budget_teacher_factor'] * teacher_calls)))
+            def call_budget(policy, task=None):
                 """Harness settings of a training episode of adapter `policy`: a tool-call budget that starts small and
                 grows, so episodes stay short while the student learns to finish, and the repeated-call stop."""
                 settings = {}
                 if o['budget_start']:
                     settings['max_tool_calls'] = min(o['max_tool_calls'],
                                                      int(o['budget_start'] + o['budget_growth'] * policy))
+                if task is not None and budget_for(task) is not None:
+                    settings['max_tool_calls'] = budget_for(task)
                 if o['stop_repeats']:
                     settings['max_repeated_calls'] = o['stop_repeats']
                 return settings or None
@@ -1103,10 +1162,16 @@ def main():
                                      if t in external.rows and t not in base_pool and t not in excluded
                                      and t not in gen['solved'] and t not in gen['running'].values()
                                      and gen['attempts'].get(t, 0) < o['teacher_attempts']]
-                            upcoming = sampler.peek(set(ready), 4 * wave_size) if ready else []
-                            rest = sorted(set(ready) - set(upcoming))
-                            random.Random(f"{o['seed']}:tgen:{count}").shuffle(rest)
-                            for task in (upcoming + rest)[:o['teacher_generate'] - len(gen['running'])]:
+                            if o['curriculum'] == 2:  # Verify the easiest stages first, in order-file order.
+                                position = {t: i for i, t in enumerate(sampler.sequence())}
+                                todo = sorted(ready, key=lambda t: ((order_rows.get(t) or {}).get('stage') or 9,
+                                                                    position.get(t, 1e9)))
+                            else:
+                                upcoming = sampler.peek(set(ready), 4 * wave_size) if ready else []
+                                rest = sorted(set(ready) - set(upcoming))
+                                random.Random(f"{o['seed']}:tgen:{count}").shuffle(rest)
+                                todo = upcoming + rest
+                            for task in todo[:o['teacher_generate'] - len(gen['running'])]:
                                 count += 1
                                 gen['attempts'][task] = gen['attempts'].get(task, 0) + 1
                                 key = f'{task}__t{count:05d}_{time.time_ns() % 10**6:06d}'
@@ -1144,7 +1209,9 @@ def main():
             def score_group(group, teacher, futures):
                 """Teacher scores of a group's episodes, then (options) equal weight per episode and the test result
                 as a reward beside the teacher signal; writes the examples the learner reads."""
-                scored = [score_episode(key, group['directory'], teacher) for key in group['keys'].values()]
+                holdout = verified_tasks()[1]  # Held-out attempts are graded only: no teacher scores needed.
+                scored = [score_episode(key, group['directory'], teacher) for task, key in group['keys'].items()
+                          if task not in holdout]
                 rows, sequences = [r for r, _ in scored], [s for _, s in scored]
                 kept = [(row, seq) for row, seq in zip(rows, sequences) if seq]
                 tokens = [row['supervised_tokens'] for row, _ in kept]
@@ -1164,6 +1231,29 @@ def main():
                 return rows
             pools = []
             recent = []  # Training rollouts graded lately; their solve rate is a coarse progress signal.
+            def progress_state():
+                if o['curriculum'] == 2:  # Everything but the draw counters changes with each graded episode.
+                    return {k: v for k, v in sampler.state.items() if k != 'served'}
+                return {k: sampler.state[k] for k in CURRICULUM_PROGRESS}
+            def mastery_report():
+                """Per verified task: the teacher's tool calls beside the student's attempts (mastery.json)."""
+                verified, holdout = verified_tasks()
+                s, out = sampler.state, {}
+                held = {}
+                for task, solved, calls in s['holdout_results']:
+                    held.setdefault(task, []).append(['S' if solved else 'F', calls])
+                for task, teacher_calls in sorted(verified.items(), key=lambda kv: (kv[1], kv[0])):
+                    history = held.get(task, []) if task in holdout else s['history'].get(task, [])
+                    status = ('holdout' if task in holdout else 'mastered' if task in s['mastered'] else 'active'
+                              if task in s['active'] else 'parked' if task in s['parked'] else 'bad' if task in s['bad']
+                              else 'waiting')
+                    out[task] = dict(status=status, teacher_calls=teacher_calls, budget=budget_for(task),
+                                     attempts=len(history), solved=sum(h[0] == 'S' for h in history),
+                                     student_calls=[h[1] for h in history], outcomes=''.join(h[0] for h in history))
+                write(run / 'mastery.json', dict(update=published['update'], utc=now(), stats=sampler.stats(),
+                                                 counts={k: sum(v['status'] == k for v in out.values()) for k in
+                                                         ('active', 'mastered', 'parked', 'holdout', 'waiting', 'bad')},
+                                                 tasks=out))
             def grades():
                 for future in [f for f in grading if f.done()]:
                     grading.remove(future)
@@ -1184,11 +1274,13 @@ def main():
                     if o['curriculum'] and not row.get('tool_calls') and 'ContextWindowExceeded' in str(
                             row.get('error') or ''):  # The task text alone fills the context: not the student's fault.
                         sampler.unfit(row['instance_id'])
-                        write(run / 'curriculum_state.json', {k: sampler.state[k] for k in CURRICULUM_PROGRESS})
+                        write(run / 'curriculum_state.json', progress_state())
                     elif o['curriculum'] and row.get('status') not in ('env_error', 'infra_error'):
                         unlocked = sampler.record(row['instance_id'], row['resolved'], row.get('tool_calls'),
                                                   'tool call budget' in str(row.get('error') or ''))
-                        write(run / 'curriculum_state.json', {k: sampler.state[k] for k in CURRICULUM_PROGRESS})
+                        write(run / 'curriculum_state.json', progress_state())
+                        if o['curriculum'] == 2:
+                            mastery_report()
                         if unlocked:
                             append(run / 'curriculum.jsonl', dict(utc=now(), unlocked_stage=unlocked,
                                                                   update=published['update'], stats=sampler.stats()))
@@ -1225,7 +1317,7 @@ def main():
                     g['tasks'].append(new)
                     g['keys'][new] = new_key
                     owner[new_key] = g
-                    futures[new_key] = grader.submit(attempt, new, new_key, seconds, call_budget(g['policy']))
+                    futures[new_key] = grader.submit(attempt, new, new_key, seconds, call_budget(g['policy'], new))
                     unfinished.add(new_key)
                 # Saved sampler states of this group and later ones: the task is bad, its replacement served.
                 patch_saved_states([later['sampler'] for later in groups[groups.index(g):]], task,
@@ -1288,7 +1380,7 @@ def main():
                         episode_keys=keys, pool_size=len(pool),
                         pool_sha256=hashlib.sha256(json.dumps(sorted(pool)).encode()).hexdigest(),
                         sampler_before=before, started_utc=now()))
-                    futures.update({key: grader.submit(attempt, task, key, seconds, call_budget(policy))
+                    futures.update({key: grader.submit(attempt, task, key, seconds, call_budget(policy, task))
                                     for task, key in keys.items()})
                     groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
                 owner = {key: g for g in groups for key in g['keys'].values()}
@@ -1492,7 +1584,9 @@ def main():
                 lag = state['update'] - item['policy']
                 ready = time.monotonic()
                 trainer('reset')
-                paths = [row['path'] for row in rows if row.get('sequences')]
+                holdout = verified_tasks()[1]
+                paths = [row['path'] for row in rows if row.get('sequences')
+                         and row['episode_key'].rsplit('__g', 1)[0] not in holdout]
                 mine, theirs, partner = paths, [], helper_lease() if len(paths) > 1 else None
                 share = state.get('helper_share', o['helper_share'])
                 sides = {}
@@ -1508,7 +1602,7 @@ def main():
                 begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)]
                 offpolicy = None
-                picked = offpolicy_pick(o['offpolicy_episodes']) if o['lmbda'] < 1 else []
+                picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 else []
                 if picked:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
                     offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked])
                     offpolicy['tasks'] = [row['task'] for row in picked]

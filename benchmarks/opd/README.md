@@ -245,6 +245,16 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   `offpolicy-live/` and trained in the next update (`state['offpolicy_fresh']`), then in the seeded order.
   Every episode is logged in `teacher_episodes.jsonl`. It replaces the helper learner (both need the card).
   Paused time counts against `--teacher-task-minutes` (default 240).
+- `--curriculum 2 --budget-teacher-factor F` (from `e4b-inkling-r10-mastery`): train only on tasks the teacher
+  solved with a trusted trace (the static off-policy set plus `--teacher-generate` solves, read live). The 12
+  easiest (fewest teacher tool calls) are active; each group attempts every active task, so a task repeats until the
+  student solves it twice in a row, then the next easiest joins. 12 failed attempts park a task; each group also
+  replays 2 mastered tasks and attempts 2 held-out tasks (a fixed 20% of verified tasks by hash: graded, never
+  trained on, their teacher solutions never used). The off-policy term prefers the teacher's solutions of the
+  group's own tasks. A task's tool-call budget is F x the teacher's calls (at least `--budget-floor`). Why: r8 and
+  r9 trained each task once, on a pool where the teacher itself solves only ~60%; their solve rate could not show
+  learning and failing tasks gave no path to copy. `mastery.json` lists teacher vs student calls per task.
+  Teacher generation then verifies the easiest stages first.
 - `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
   tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
   pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.

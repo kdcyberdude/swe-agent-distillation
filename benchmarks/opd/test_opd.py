@@ -1291,3 +1291,31 @@ def test_teacher_episode_renders_as_student_turns_chained_with_unit_weight(tmp_p
     first_target = tokenizer.decode(sequence['input_ids'][sequence['turns'][0]['start']:sequence['turns'][0]['stop']])
     assert 'run_command' in first_target and 'ls' in first_target and 'private' not in tokenizer.decode(sequence['input_ids'])
     assert 'Done.' in tokenizer.decode(sequence['input_ids'][sequence['turns'][1]['start']:])
+
+
+def test_mastery_sampler_repeats_easiest_verified_tasks_until_mastered():
+    from external import MasterySampler
+    verified = {f't{i}': i for i in range(10)}  # Teacher tool calls: t0 easiest.
+    holdout = {'t9'}
+    sampler = MasterySampler([list(verified)], width=3, review=1, holdout_slots=1, master=2, park_after=4)
+    sampler.source = lambda: (verified, holdout)
+    pool = set(verified)
+    assert sampler.next(pool, 4) == ['t9', 't0', 't1', 't2']  # Holdout, then the active set (nothing mastered).
+    assert sampler.next(pool, 4) == ['t9', 't0', 't1', 't2']  # The same tasks again.
+    for _ in range(2):
+        sampler.record('t0', True, 5)
+    assert 't0' in sampler.state['mastered'] and 't0' not in sampler.state['active']
+    sampler.record('t9', True, 3)  # Held out: graded, never part of mastery.
+    assert sampler.state['holdout_results'] == [['t9', True, 3]] and 't9' not in sampler.state['history']
+    assert sampler.next(pool, 5) == ['t9', 't0', 't1', 't2', 't3']  # Review t0; t3 joins the active set.
+    assert sampler.state['active'] == ['t1', 't2', 't3']
+    for _ in range(4):
+        sampler.record('t1', False, 30)
+    assert 't1' in sampler.state['parked']
+    assert sampler.peek(pool, 5) == sampler.next(pool, 5)
+    sampler.record('t0', False, 9)
+    sampler.record('t0', False, 9)
+    assert 't0' not in sampler.state['mastered']  # Forgotten: back among the fresh tasks.
+    assert 't0' in sampler.next(pool, 6)
+    stats = sampler.stats()
+    assert stats['holdout']['solve_rate'] == 1.0 and stats['active']['parked'] == 1
