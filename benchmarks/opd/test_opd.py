@@ -1293,6 +1293,24 @@ def test_teacher_episode_renders_as_student_turns_chained_with_unit_weight(tmp_p
     assert 'Done.' in tokenizer.decode(sequence['input_ids'][sequence['turns'][1]['start']:])
 
 
+def test_own_episode_keeps_the_served_token_ids_and_drops_a_cut_off_turn(tmp_path):
+    """offpolicy.build_own_episode: the student's own calls, chained by recorded prompt and output IDs."""
+    import offpolicy
+
+    def row(prompt, output, finish='tool_calls'):
+        return dict(request={}, response=dict(prompt_token_ids=prompt, choices=[dict(finish_reason=finish, token_ids=output)]))
+    rows = [row([1, 2, 3], [4, 5]), row([1, 2, 3, 4, 5, 6], [7], 'stop'),
+            row([1, 2, 3, 4, 5, 6, 7, 8], [9] * 5, 'length'), row([20, 21], [22]), dict(request={}, response=None)]
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    built = offpolicy.build_own_episode(tmp_path)
+    assert built['stats']['calls'] == 3 and built['stats']['excluded'] == {'cut_off': 1, 'no_response': 1}
+    chained, summary = built['sequences']
+    assert chained['input_ids'] == [1, 2, 3, 4, 5, 6, 7]  # The second prompt extends the first prompt plus its output.
+    assert [(t['start'], t['stop']) for t in chained['turns']] == [(3, 5), (6, 7)]
+    assert summary['input_ids'] == [20, 21, 22] and [(t['start'], t['stop']) for t in summary['turns']] == [(2, 3)]
+    assert sum(t['weight'] * (t['stop'] - t['start']) for s in built['sequences'] for t in s['turns']) == pytest.approx(1.0)
+
+
 def test_mastery_sampler_repeats_easiest_verified_tasks_until_mastered():
     from external import MasterySampler
     verified = {f't{i}': i for i in range(10)}  # Teacher tool calls: t0 easiest.

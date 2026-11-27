@@ -93,7 +93,13 @@ DEFAULTS = dict(
     # --offpolicy-episodes teacher episodes; an episode is trained at most --offpolicy-passes times (0: no limit);
     # --wave-minutes M: a student wave starts no sooner than M minutes after the previous one (the rollout GPU's
     # remaining time goes to --teacher-generate).
-    offpolicy_steps=1, offpolicy_passes=0, wave_minutes=0.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    offpolicy_steps=1, offpolicy_passes=0, wave_minutes=0.0,
+    # --own-solves 1 (with --lmbda 0): each graded pass of the student's own joins the supervised set, as the token
+    # IDs its server recorded (offpolicy.build_own_episode); never from a held-out task (--mastery-holdout share,
+    # by hash) or a quarantined trace. --student-temperature: sampling temperature of --lmbda 0 rollouts.
+    # --eval-rollouts R: attempts per task of each --eval-every evaluation; with --lmbda 0 the evaluation runs the
+    # run's own submission (tools, prompt, temperature) under its --task-minutes and --max-tool-calls.
+    own_solves=0, student_temperature=1.0, eval_rollouts=1)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -371,7 +377,8 @@ def actor_config(o, cpus, student):
         builtin_submission=True, submission_dir='/submission-source', task_minutes=o['task_minutes'],
         max_tool_calls=o['max_tool_calls'], max_output_tokens=o['max_output_tokens'],
         # Samples come from the unmodified student distribution: temperature 1, no truncation, no penalties.
-        temperature=1.0, top_p=0.95 if measure else 1.0, thinking_budget=o['thinking_budget'],
+        temperature=o['student_temperature'] if measure else 1.0, top_p=0.95 if measure else 1.0,
+        thinking_budget=o['thinking_budget'],
         dynamic_output_budget=False,
         competition_settings=False, compaction_tokens=o['compaction_tokens'], context_length=32768,
         tensor_parallel=1, pipeline_parallel=1, data_parallel=1, tool_call_parser='gemma4', reasoning_parser='gemma4',
@@ -861,7 +868,7 @@ def main():
             live = run / 'offpolicy-live'  # --teacher-generate: this run's own teacher solves (offpolicy.py format).
             if o['lmbda'] < 1 and (live / 'index.jsonl').exists():
                 offpolicy_rows += [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()]
-            if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate']:
+            if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
             offpolicy_lock = threading.Lock()
             state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
@@ -904,7 +911,6 @@ def main():
                     fresh = [row for row in usable if row['path'] in state['offpolicy_fresh'] and row not in picked]
                     picked += fresh[:count - len(picked)]
                     used = {row['path'] for row in picked}
-                    state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in used]
                     cursor = state.get('offpolicy_cursor', 0)
                     while len(picked) < count and usable and cursor - state.get('offpolicy_cursor', 0) < 4 * len(offpolicy_rows):
                         row = offpolicy_order(cursor)
@@ -912,6 +918,9 @@ def main():
                         if open_(row) and row['path'] not in used:
                             picked.append(row)
                             used.add(row['path'])
+                    if o['own_solves'] and len(picked) < count:
+                        return []  # A full batch or none: these wait for more of the student's solves.
+                    state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in used]
                     state['offpolicy_cursor'] = cursor
                     for row in picked:
                         uses[row['path']] = uses.get(row['path'], 0) + 1
@@ -1118,6 +1127,39 @@ def main():
                     with gen_cond:
                         gen['live'].discard(name)
 
+            def join_supervised(task, key, built):
+                """Save a built episode (offpolicy.py format) and add it to the supervised set, newest first."""
+                if not built['sequences']:
+                    return None
+                directory = run / 'actor/episodes' / key
+                live.mkdir(exist_ok=True)
+                path = live / f'{key}.json'
+                path.write_text(json.dumps(dict(sequences=built['sequences'], source=str(directory))))
+                added = dict(path=str(path), task=task, source=str(directory),
+                             **{k: v for k, v in built['stats'].items() if k != 'excluded'})
+                append(live / 'index.jsonl', added)
+                with offpolicy_lock:
+                    offpolicy_rows.append(added)
+                    state['offpolicy_fresh'].append(added['path'])
+                return added
+
+            def own_solved(row):
+                """--own-solves: a graded pass of the student's own becomes a supervised episode, unless its task
+                is held out or the trace is quarantined (the same check as for teacher episodes)."""
+                from offpolicy import build_own_episode
+                sys.path.insert(0, str(ADK))
+                from trace_quarantine import library, trace_reasons
+                task, key = row['instance_id'], row['episode_key']
+                trajectory = run / 'actor/episodes' / key / 'trajectory.json'
+                reasons = ['held_out'] if holdout_of(task) else trace_reasons(
+                    json.loads(trajectory.read_text())['steps'], library(task))[0] if trajectory.exists() \
+                    else ['trajectory_missing']
+                added = None if reasons else join_supervised(task, key, build_own_episode(trajectory.parent))
+                append(run / 'own_solves.jsonl', dict(
+                    utc=now(), instance_id=task, episode_key=key, policy=policy_of.get(key, [None])[0],
+                    tool_calls=row.get('tool_calls'), quarantine=reasons, added=bool(added),
+                    target_tokens=added and added['target_tokens']))
+
             def teacher_finished(task, key, row, began):
                 """Record a teacher episode; a resolved, trusted one joins the off-policy set (offpolicy.py)."""
                 from offpolicy import build_episode as build_offpolicy, read_rows as read_records
@@ -1137,17 +1179,8 @@ def main():
                         request = read_records(sample)[0]['request']
                         gen['student'] = (AutoTokenizer.from_pretrained(str(STUDENT_DIR)), request['tools'],
                                           (request['parameters'].get('extra_body') or {}).get('chat_template_kwargs') or {})
-                    built = build_offpolicy(directory, *gen['student'])
-                    if built['sequences']:
-                        live.mkdir(exist_ok=True)
-                        path = live / f'{key}.json'
-                        path.write_text(json.dumps(dict(sequences=built['sequences'], source=str(directory))))
-                        added = dict(path=str(path), task=task, source=str(directory),
-                                     **{k: v for k, v in built['stats'].items() if k != 'excluded'})
-                        append(live / 'index.jsonl', added)
-                        with offpolicy_lock:
-                            offpolicy_rows.append(added)
-                            state['offpolicy_fresh'].append(added['path'])
+                    added = join_supervised(task, key, build_offpolicy(directory, *gen['student']))
+                    if added:
                         gen['solved'].add(task)
                 record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
                               added=bool(added), target_tokens=added and added['target_tokens'])
@@ -1275,6 +1308,8 @@ def main():
                     row = future.result()
                     append(run / 'episodes.jsonl', row)
                     recent.append(bool(row['resolved']))
+                    if o['own_solves'] and row['resolved'] and row.get('status') == 'complete':
+                        own_solved(row)
                     if o['brake'] and row['episode_key'] in policy_of and row.get('status') not in (
                             'env_error', 'infra_error'):
                         policy, stage = policy_of[row['episode_key']]
@@ -1510,7 +1545,11 @@ def main():
                            '--concurrency', str(o['eval_concurrency']), '--output', str(output),
                            '--cpu-start', str((o['cpu_start'] + o['cpu_count']) % len(os.sched_getaffinity(0))),
                            '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
-                if o['system_prompt']:
+                if o['lmbda'] == 0:  # The harness the rollouts use, not the driver's generated one.
+                    command += ['--overlay-dir', str(run / 'submission-source'), '--temperature',
+                                str(o['student_temperature']), '--task-minutes', str(o['task_minutes']),
+                                '--max-tool-calls', str(o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
+                elif o['system_prompt']:
                     command += ['--system-prompt', o['system_prompt']]
                 if o['eval_tasks']:
                     command += ['--task-ids', o['eval_tasks']]

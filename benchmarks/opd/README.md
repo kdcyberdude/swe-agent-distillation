@@ -265,6 +265,25 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   calls, shell errors rose from 8 to 19 per episode and half the episodes never submit. Scoring the student's own
   turns with the teacher rewards reading (always plausible to the teacher) and punishes committing an edit the
   teacher would have written differently.
+- `--own-solves 1 --student-temperature T --eval-rollouts R` (with `--lmbda 0`, from `e4b-r13-own`): each graded
+  pass of the student's own becomes a supervised episode, as the token IDs its server recorded
+  (`offpolicy.build_own_episode`: nothing is rendered again; a turn cut off at the output limit is not a target).
+  Tasks held out by hash (`--mastery-holdout`) and quarantined traces never join. A step needs a full batch of
+  `--offpolicy-episodes`; shorter picks wait for more solves. `own_solves.jsonl` lists every pass and whether it
+  joined. The `--eval-every` evaluation then runs the run's own `submission-source` (tools, prompt, temperature,
+  budgets) R times per task. Give the student's harness with `--overlay-dir`. Why: r12 (gentle supervised training
+  on teacher solves) fell from 6/29 solved to 1/32 in 15 steps, and the records show what went wrong:
+  - The student was trained and measured inside the teacher's c136 protocol (an 827-token setup block as the
+    first call, a wrapper prefix on every command, probe scripts). Base E4B solves 4/152 episodes (2.6%) when it
+    copies the block exactly and 30/179 (17%) when it does not; on the same tasks 3.4% against 19.5%. Every
+    teacher episode teaches the protocol.
+  - 69% of the teacher's target tokens are in turns longer than 200 tokens (heredoc probes, multi-command
+    scripts). The trained student writes long outputs it cannot sustain: at temperature 1, 22 of 32 episodes had
+    an output that ran to the 8,192-token limit; at temperature 0.2, 8 of 16 still did, and even the starting
+    adapter repeated one identical call ten or more times in 22 of 26 episodes. Lower temperature is not a fix.
+  - Teacher contexts declare 200 calls and 60 minutes; the student ran under 30-80 calls and 20 minutes.
+  - Not the cause: target rendering (the first call's 827 target tokens are identical to the student's own) and
+    serving (learner and server agree on log-probabilities).
 - `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
   tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
   pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.

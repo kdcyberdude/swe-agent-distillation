@@ -88,6 +88,34 @@ def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768):
             reasons['over_context'] += 1
             continue
         calls.append((prompt, full[len(prompt):]))
+    return sequences_of(calls, reasons)
+
+
+def build_own_episode(episode, max_tokens=32768):
+    """Sequences of one of the student's own episodes, from the token IDs its server recorded: exactly what was
+    served, nothing rendered again. A turn cut off at the output limit is not a target."""
+    calls, reasons = [], Counter()
+    for row in read_rows(Path(episode) / 'provider_logprobs.jsonl'):
+        response = row.get('response') or {}
+        choice = (response.get('choices') or [None])[0]
+        if not choice:
+            reasons['no_response'] += 1
+            continue
+        fields = choice.get('provider_specific_fields') or {}
+        prompt = response.get('prompt_token_ids') or fields.get('prompt_token_ids')
+        output = choice.get('token_ids') or fields.get('token_ids')
+        if not prompt or not output:
+            reasons['missing_token_ids'] += 1
+        elif choice.get('finish_reason') == 'length':
+            reasons['cut_off'] += 1
+        elif len(prompt) + len(output) > max_tokens:
+            reasons['over_context'] += 1
+        else:
+            calls.append((prompt, output))
+    return sequences_of(calls, reasons)
+
+
+def sequences_of(calls, reasons):
     sequences = []  # A call whose prompt extends an earlier sequence continues it (shared history computed once).
     for prompt, output in calls:
         match = max((s for s in sequences if len(s['input_ids']) <= len(prompt) and prompt[:len(s['input_ids'])] == s['input_ids']),
