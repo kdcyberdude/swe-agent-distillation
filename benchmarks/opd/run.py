@@ -42,6 +42,7 @@ import math
 import os
 from pathlib import Path
 import random
+import re
 import shutil
 import signal
 import subprocess
@@ -99,7 +100,10 @@ DEFAULTS = dict(
     # by hash) or a quarantined trace. --student-temperature: sampling temperature of --lmbda 0 rollouts.
     # --eval-rollouts R: attempts per task of each --eval-every evaluation; with --lmbda 0 the evaluation runs the
     # run's own submission (tools, prompt, temperature) under its --task-minutes and --max-tool-calls.
-    own_solves=0, student_temperature=1.0, eval_rollouts=1)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    own_solves=0, student_temperature=1.0, eval_rollouts=1,
+    # --verified-only 1: training draws only tasks with a trusted teacher solve (--offpolicy index and this run's
+    # --teacher-generate solves, which join as they finish); the order repeats over them when all were served.
+    verified_only=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -864,9 +868,9 @@ def main():
             probe_paths = sorted(str(path) for path in Path(o['probe']).glob('*.json')) if o['probe'] else []
             # --lmbda < 1: off-policy teacher episodes (offpolicy.py), each once per epoch in a seeded order.
             offpolicy_rows = [json.loads(line) for line in (Path(o['offpolicy']) / 'index.jsonl').read_text().splitlines()
-                              ] if o['offpolicy'] and o['lmbda'] < 1 else []
+                              ] if o['offpolicy'] and (o['lmbda'] < 1 or o['verified_only']) else []
             live = run / 'offpolicy-live'  # --teacher-generate: this run's own teacher solves (offpolicy.py format).
-            if o['lmbda'] < 1 and (live / 'index.jsonl').exists():
+            if (o['lmbda'] < 1 or o['verified_only']) and (live / 'index.jsonl').exists():
                 offpolicy_rows += [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()]
             if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
@@ -1066,6 +1070,8 @@ def main():
                             if shared.get('plan', ('',))[0] != key:
                                 shared['plan'] = (key, external.ready(training_pool(), set(base_pool)))
                             pool = set(shared['plan'][1])
+                            if o['verified_only']:
+                                pool &= set(verified_tasks()[0])
                             nxt = [t for t in sampler.peek(pool, wave_size) if t in external.rows and t not in base_pool]
                             external.cool(set(nxt))
                             for task in nxt:
@@ -1405,6 +1411,9 @@ def main():
                     pool = training_pool()
                     manifest(run, o, pool, policy, external)
                 ready = external.ready(pool, set(base_pool)) if external is not None else pool
+                if o['verified_only']:
+                    solved_by_teacher = verified_tasks()[0]
+                    ready = [t for t in ready if t in solved_by_teacher]
                 plan = shared.get('plan')
                 warm = set(external.warmed) | set(external.warming) | set(external.claimed) if external else set()
                 # The warmer's ready set, while it holds warm actors (a task validated since joins the wave after).
@@ -1551,7 +1560,12 @@ def main():
                            '--cpu-start', str((o['cpu_start'] + o['cpu_count']) % len(os.sched_getaffinity(0))),
                            '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
                 if o['lmbda'] == 0 or o['overlay_dir']:  # The harness the rollouts use, not the driver's generated one.
-                    command += ['--overlay-dir', str(run / 'submission-source'), '--temperature',
+                    source = run / 'submission-eval'  # Its agent.yaml sets the sampling: the evaluation's temperature.
+                    shutil.rmtree(source, ignore_errors=True)
+                    shutil.copytree(run / 'submission-source', source)
+                    text = (source / 'agent.yaml').read_text()
+                    (source / 'agent.yaml').write_text(re.sub(r'("temperature": )[0-9.]+', rf"\g<1>{o['student_temperature']}", text))
+                    command += ['--overlay-dir', str(source), '--temperature',
                                 str(o['student_temperature']), '--task-minutes', str(o['task_minutes']),
                                 '--max-tool-calls', str(o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
                 elif o['system_prompt']:
