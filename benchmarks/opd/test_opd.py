@@ -1219,3 +1219,75 @@ def test_killing_a_trainer_ends_its_grandchildren(tmp_path):
     time.sleep(0.2)
     state = subprocess.run(['ps', '-o', 'stat=', '-p', str(grandchild)], capture_output=True, text=True).stdout.strip()
     assert state in ('', 'Z'), state
+
+
+def test_offpolicy_mix_is_lambda_on_policy_plus_one_minus_lambda_weighted_nll():
+    """--lmbda: GKD's lambda L_on + (1 - lambda) L_off, L_off the weighted NLL of teacher target tokens."""
+    torch.manual_seed(9)
+    on_items = [sequence(torch.randint(2, 48, (n,)).tolist(), [(3, n)], seed=n) for n in (14, 11)]
+    off_ids = [torch.randint(2, 48, (n,)).tolist() for n in (12, 17)]
+    off_items = [dict(input_ids=ids, turns=[dict(start=4, stop=len(ids), weight=1 / (len(ids) - 4))]) for ids in off_ids]
+    lmbda = 0.25
+    mixed = tiny_learner()
+    mixed.recipe['lmbda'] = lmbda
+    reference = tiny_learner()
+    reference.model.load_state_dict(mixed.model.state_dict())
+    mixed.reset()
+    for item in on_items:
+        mixed.accumulate([alone(item)])
+    for item in off_items:
+        mixed.accumulate_offpolicy([alone(item)])
+    # By hand: the on-policy gradient per token, and the NLL gradient of each off sequence per unit weight.
+    reference.reset()
+    for item in on_items:
+        reference.accumulate([alone(item)])
+    tokens = reference.group['tokens']
+    on = [p.grad.clone() / tokens for p in reference.parameters]
+    reference.optimizer.zero_grad(set_to_none=True)
+    reference.model.train()
+    nll = 0
+    for item in off_items:
+        ids = torch.tensor([item['input_ids']])
+        logits = reference.model(input_ids=ids, use_cache=False).logits[0].float()
+        logp = logits.log_softmax(-1)[3:len(item['input_ids']) - 1].gather(-1, ids[0, 4:, None])[:, 0]
+        nll = nll - item['turns'][0]['weight'] * logp.sum()
+    (nll / 2).backward()  # Two sequences, each weight 1 in total.
+    expected = [lmbda * a + (1 - lmbda) * p.grad for a, p in zip(on, reference.parameters)]
+    assert mixed.off_stats['off_weight'] == pytest.approx(2.0)
+    assert mixed.off_stats['off_nll_sum'] == pytest.approx(nll.item(), rel=1e-5)
+    mixed.recipe['clip_norm'] = 1e9
+    before = [p.detach().clone() for p in mixed.parameters]
+    lr = mixed.optimizer.param_groups[0]['lr']
+    mixed.optimizer = torch.optim.SGD(mixed.parameters, lr=lr)
+    result = mixed.step()
+    assert result['lmbda'] == lmbda and result['off_nll_per_unit'] == pytest.approx(nll.item() / 2, rel=1e-5)
+    for b, p, g in zip(before, mixed.parameters, expected):
+        assert torch.allclose(b - p.detach(), lr * g, atol=1e-6, rtol=1e-4)
+    assert mixed.off is None and mixed.off_stats == {}  # Reset with the group.
+
+
+def test_teacher_episode_renders_as_student_turns_chained_with_unit_weight(tmp_path):
+    """offpolicy.py: teacher calls in the student's template; a call extending the previous one shares its sequence."""
+    import offpolicy
+    if not (offpolicy.STUDENT / 'tokenizer.json').exists():
+        pytest.skip('student tokenizer not on this machine')
+    from transformers import AutoTokenizer
+    tokenizer = AutoTokenizer.from_pretrained(str(offpolicy.STUDENT))
+    tools = [dict(type='function', function=dict(name='run_command', description='Run a shell command.',
+                                                    parameters=dict(type='object', properties=dict(command=dict(type='string')),
+                                                                    required=['command'])))]
+    first = dict(role='assistant', content=None, reasoning_content='private', tool_calls=[
+        dict(id='c1', type='function', function=dict(name='run_command', arguments='{"command": "ls"}'))])
+    history = [dict(role='system', content='Fix it.'), dict(role='user', content='Task: make tests pass.')]
+    rows = [dict(request=dict(messages=history, tools=tools), response=dict(choices=[dict(message=first)])),
+            dict(request=dict(messages=history + [first, dict(role='tool', tool_call_id='c1', content='a.py')], tools=tools),
+                 response=dict(choices=[dict(message=dict(role='assistant', content='Done.'))]))]
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    built = offpolicy.build_episode(tmp_path, tokenizer, tools, dict(enable_thinking=False))
+    assert built['stats']['calls'] == 2 and built['stats']['excluded'] == {}
+    [sequence] = built['sequences']
+    assert len(sequence['turns']) == 2
+    assert sum(t['weight'] * (t['stop'] - t['start']) for t in sequence['turns']) == pytest.approx(1.0)
+    first_target = tokenizer.decode(sequence['input_ids'][sequence['turns'][0]['start']:sequence['turns'][0]['stop']])
+    assert 'run_command' in first_target and 'ls' in first_target and 'private' not in tokenizer.decode(sequence['input_ids'])
+    assert 'Done.' in tokenizer.decode(sequence['input_ids'][sequence['turns'][1]['start']:])

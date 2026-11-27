@@ -17,6 +17,7 @@ update follows each group of eight attempts. The loss needs no grading result.
 | `records.py` | Recorded model calls → teacher-scored training sequences |
 | `align.py` | Student turn ↔ teacher rendering alignment |
 | `loss.py` | The objective |
+| `offpolicy.py` | Teacher trajectories → student-rendered off-policy sequences for `--lmbda` |
 | `teacher.py` | Teacher prompt rendering and forced-text scoring over SGLang `/generate` |
 | `test_opd.py` | Deterministic CPU tests |
 | `pipeline_test.py`, `stub_servers.py` | CPU run of the whole loop through the real harness with stand-in servers |
@@ -222,6 +223,17 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   r7 therefore also replays more of the solvable stage (`--curriculum-share 0.4`), gives the outcome more
   weight (`--reward-weight 0.3`), doubles the repeat penalty, and keeps the call budget tight (40 + 0.25
   per update): r6's 75-call budget took mean calls from 36 to 64 at once, with repeat stops 6 → 13 of 32.
+- `--lmbda L --offpolicy DIR --offpolicy-episodes K` (from `e4b-inkling-r9-mix`): GKD's mixture,
+  `L · L_on + (1 − L) · L_off`, with `L` the on-policy share (the Hugging Face GOLD write-up's `lmbda`; 1 is
+  plain OPD). `L_off` is the negative log-likelihood of the teacher's own turns in `K` teacher episodes per update,
+  each episode weighted 1 in total (sequence-level KD: across tokenizers the teacher's full distribution on its
+  own tokens is not available). `offpolicy.py` renders each recorded teacher call with the student's template as
+  the student server does (checked: 176/176 student prompts reproduced token for token), drops reasoning, uses the
+  student's tool declarations and keeps only resolved, `trusted` episodes of a `trace_quarantine.py` report.
+  Why: in r6–r8 plain OPD never raised training solves for this weak student (13–22%, then a fall); on a failing
+  prefix the teacher's per-token scores teach its style, not how to finish. The teacher's own solved trajectories
+  show whole successful episodes in the same harness. Episodes are drawn once per epoch in a seeded order
+  (`state['offpolicy_cursor']`); the off-policy pass runs on the main learner while the helper takes its share.
 - `--teacher-model PATH` (default `models/Inkling-2-Mini`): another Inkling-2-Mini checkpoint with the same
   tokenizer and chat template, served by the same SGLang image (from `e4b-inkling-r8-ckpt200`: the merged
   pi-harness checkpoint 200, which needs fewer tool calls). It is recorded in `config.json` and `identity.json`.

@@ -120,6 +120,8 @@ class Learner:
     def reset(self):
         self.optimizer.zero_grad(set_to_none=True)
         self.group = {}
+        self.off = None  # Off-policy gradient sum (`accumulate_offpolicy`), kept apart from the on-policy one.
+        self.off_stats = {}
 
     def masks(self, item):
         """Attention masks of a prefix tree: a token sees itself and the tokens before it in its own sequence."""
@@ -256,14 +258,68 @@ class Learner:
         merge_stats(self.group, stats)
         return stats
 
+    def accumulate_offpolicy(self, items):
+        """Add the gradient of the weighted negative log-likelihood of off-policy target tokens (teacher
+        trajectories rendered for the student, `offpolicy.py`) to a separate sum; the update mixes it with the
+        on-policy sum by `lmbda`. Each turn carries `weight` per target token."""
+        torch = self.torch
+        self.model.train()
+        width = max(len(item['tokens']) for item in items)
+        rows, targets, weights = [], [], []
+        for number, item in enumerate(items):
+            for sequence, index in item['members']:
+                for turn in sequence['turns']:
+                    if turn['start'] < 1:
+                        raise ValueError('a target turn needs at least one context token')
+                    rows += [number * width + i for i in index[turn['start'] - 1:turn['stop'] - 1]]
+                    targets += sequence['input_ids'][turn['start']:turn['stop']]
+                    weights += [turn['weight']] * (turn['stop'] - turn['start'])
+        rows, targets = torch.tensor(rows, device=self.device), torch.tensor(targets, device=self.device)
+        weights = torch.tensor(weights, dtype=torch.float, device=self.device)
+        on = [p.grad for p in self.parameters]  # The on-policy sum is set aside while this one is computed.
+        kept = [None if g is None else g.clone() for g in (self.off or [None] * len(self.parameters))]
+        for p, grad in zip(self.parameters, self.off or [None] * len(self.parameters)):
+            p.grad = grad
+        try:
+            full = self.hidden(items)
+            leaf = full.detach()[rows].requires_grad_(True)
+            logp = []
+            for i in range(0, len(rows), self.head_chunk):
+                chosen = self.token_logp(leaf[i:i + self.head_chunk], targets[i:i + self.head_chunk])
+                chosen.sum().backward()
+                logp.append(chosen.detach())
+            logp = torch.cat(logp)
+            gradient = torch.zeros_like(full)
+            gradient.index_add_(0, rows, (leaf.grad * -weights[:, None]).to(full.dtype))
+            full.backward(gradient)
+            self.off = [p.grad for p in self.parameters]
+        except BaseException:  # A failed pass (out of memory) adds nothing: the earlier sum is restored.
+            self.off = None if all(g is None for g in kept) else kept
+            raise
+        finally:
+            for p, grad in zip(self.parameters, on):
+                p.grad = grad
+        stats = dict(off_nll_sum=-(weights * logp).sum().item(), off_weight=weights.sum().item(),
+                     off_tokens=len(rows), off_context_tokens=sum(len(item['tokens']) for item in items))
+        if not all(math.isfinite(v) for v in stats.values()):
+            raise FloatingPointError('nonfinite off-policy statistics')
+        merge_stats(self.off_stats, stats)
+        return stats
+
     def step(self, max_behavior_gap=None):
-        """One optimizer update from the accumulated group."""
+        """One optimizer update from the accumulated group.
+
+        With an off-policy sum (`accumulate_offpolicy`) and `lmbda` < 1, the gradient is
+        lmbda * (on-policy loss per supervised token) + (1 - lmbda) * (off-policy NLL per unit weight),
+        GKD's (1 - lambda) L_offpolicy + lambda L_onpolicy, with lambda the on-policy share."""
         torch = self.torch
         tokens = self.group.get('tokens', 0)
-        if tokens <= 0:
+        lmbda = self.recipe.get('lmbda', 1.)
+        off_weight = self.off_stats.get('off_weight', 0) if self.off is not None and lmbda < 1 else 0
+        if tokens <= 0 and off_weight <= 0:
             self.reset()
             return dict(skipped='no supervised tokens')
-        gap = self.group['behavior_gap_sum'] / self.group['scored_tokens']
+        gap = self.group['behavior_gap_sum'] / self.group['scored_tokens'] if tokens > 0 else 0.
         if max_behavior_gap is not None and gap > max_behavior_gap:
             self.reset()
             return dict(refused='server and learner log-probabilities differ', behavior_logp_gap_mean=gap)
@@ -271,7 +327,13 @@ class Learner:
             raise FloatingPointError('gradient reached a frozen base parameter')
         for p in self.parameters:
             if p.grad is not None:
-                p.grad /= tokens
+                p.grad /= max(tokens, 1e-9)
+        if off_weight > 0:
+            for p, off in zip(self.parameters, self.off):
+                if off is None:
+                    continue
+                on = p.grad if tokens > 0 else None
+                p.grad = off * ((1 - lmbda) / off_weight) if on is None else on.mul_(lmbda).add_(off, alpha=(1 - lmbda) / off_weight)
         norm = torch.nn.utils.clip_grad_norm_(self.parameters, self.recipe['clip_norm'], error_if_nonfinite=True).item()
         before = [p.detach().clone() for p in self.parameters]
         self.optimizer.step()
@@ -279,7 +341,14 @@ class Learner:
         if any(not torch.isfinite(p).all() for p in self.parameters):
             raise FloatingPointError('nonfinite adapter')
         g = self.group
-        result = dict(loss=g['loss_sum'] / tokens, grad_norm=norm, adapter_step_norm=moved,
+        off = dict(off_nll_per_unit=self.off_stats['off_nll_sum'] / off_weight, off_tokens=self.off_stats['off_tokens'],
+                   off_context_tokens=self.off_stats['off_context_tokens'], lmbda=lmbda) if off_weight > 0 else {}
+        if tokens <= 0:  # Off-policy data only.
+            self.updates += 1
+            self.reset()
+            return dict(off, grad_norm=norm, adapter_step_norm=moved, lr=self.optimizer.param_groups[0]['lr'],
+                        supervised_tokens=0)
+        result = dict(off, loss=g['loss_sum'] / tokens, grad_norm=norm, adapter_step_norm=moved,
                       lr=self.optimizer.param_groups[0]['lr'], supervised_tokens=tokens, spans=g['spans'],
                       masked_span_tokens=g['masked_tokens'], sequences=g['sequences'],
                       context_tokens=g['context_tokens'], sequence_tokens=g['sequence_tokens'],
@@ -452,10 +521,12 @@ def main():
     parser.add_argument('--batch-tokens', type=int, default=0,
                         help='Padded tokens per forward pass (longest sequence times count); 0 = one sequence each')
     parser.add_argument('--ppo-clip', action='store_true', help='PPO minimum instead of truncated importance weights')
+    parser.add_argument('--lmbda', type=float, default=1.,
+                        help='On-policy share of the objective; 1 - lmbda goes to the off-policy NLL (GKD)')
     parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
-    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip)
+    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch
@@ -521,6 +592,17 @@ def main():
                 reply(dict(sequences=sum(s['sequences'] for s in done), forward_passes=len(done),
                            oom_sequence_tokens=skipped, tokens=sum(s['tokens'] for s in done),
                            peak_bytes=gpu('max_memory_allocated')))
+            elif op == 'accumulate_offpolicy':  # --lmbda < 1: teacher trajectories, weighted NLL (offpolicy.py).
+                stats = {}
+                for path in command['paths']:
+                    for items in batches(pack(json.loads(Path(path).read_text())['sequences'], args.pack_tokens),
+                                         args.batch_tokens):
+                        try:
+                            merge_stats(stats, learner.accumulate_offpolicy(items))
+                        except torch.OutOfMemoryError:  # Its sum so far stays; this pass is lost and counted.
+                            gpu('empty_cache')
+                            merge_stats(stats, dict(oom_passes=1))
+                reply(dict(stats, peak_bytes=gpu('max_memory_allocated')))
             elif op == 'step':
                 reply(dict(learner.step(command.get('max_behavior_gap')), updates=learner.updates,
                            peak_bytes=gpu('max_memory_allocated')))

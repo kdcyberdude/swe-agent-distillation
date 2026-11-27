@@ -77,7 +77,8 @@ DEFAULTS = dict(
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
-    teacher_model=str(TEACHER_DIR))  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    teacher_model=str(TEACHER_DIR),
+    lmbda=1.0, offpolicy=None, offpolicy_episodes=2)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -542,7 +543,7 @@ def main():
             command =['uv', 'run', '--offline', '--no-project', '--python', str(ROOT / 'benchmarks/.venv/bin/python'),
                        'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
                        '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])] + (
-                           ['--ppo-clip'] if o['ppo_clip'] else [])
+                           ['--ppo-clip'] if o['ppo_clip'] else []) + (['--lmbda', str(o['lmbda'])] if o['lmbda'] < 1 else [])
             helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
@@ -806,6 +807,15 @@ def main():
                 ['nvidia-smi', '--query-gpu=timestamp,uuid,utilization.gpu,memory.used,power.draw',
                  '--format=csv,noheader,nounits', '-l', '1'], stdout=(run / 'gpu.csv').open('a'), stderr=subprocess.DEVNULL)
             probe_paths = sorted(str(path) for path in Path(o['probe']).glob('*.json')) if o['probe'] else []
+            # --lmbda < 1: off-policy teacher episodes (offpolicy.py), each once per epoch in a seeded order.
+            offpolicy_rows = [json.loads(line) for line in (Path(o['offpolicy']) / 'index.jsonl').read_text().splitlines()
+                              ] if o['offpolicy'] and o['lmbda'] < 1 else []
+            if o['lmbda'] < 1 and not offpolicy_rows:
+                raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
+            def offpolicy_order(position):
+                epoch, at = divmod(position, len(offpolicy_rows))
+                return offpolicy_rows[random.Random(f"{o['seed']}:offpolicy:{epoch}").sample(
+                    range(len(offpolicy_rows)), len(offpolicy_rows))[at]]
             def probe():
                 """Distance to the teacher on fixed examples that are never trained on."""
                 result = trainer('probe', paths=probe_paths)
@@ -1315,6 +1325,13 @@ def main():
                         mine, theirs, partner = paths, [], None
                 begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)]
+                offpolicy = None
+                if offpolicy_rows:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
+                    cursor = state.get('offpolicy_cursor', 0)
+                    picked = [offpolicy_order(cursor + i) for i in range(o['offpolicy_episodes'])]
+                    offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked])
+                    offpolicy['tasks'] = [row['task'] for row in picked]
+                    state['offpolicy_cursor'] = cursor + len(picked)
                 sides['main'] = time.monotonic() - begun
                 if partner is not None:
                     try:
@@ -1361,7 +1378,7 @@ def main():
                 done = time.monotonic()
                 event = dict(
                     event='update', update=state['update'], group=item['index'], policy_update=item['policy'],
-                    policy_lag=lag, utc=now(), **step, tasks=tasks,
+                    policy_lag=lag, utc=now(), **step, tasks=tasks, offpolicy=offpolicy,
                     calls=total('calls'), aligned_calls=total('aligned_calls'), excluded_calls=excluded,
                     generated_tokens=total('generated_tokens'), tool_call_turns=total('tool_call_turns'),
                     repeated_calls=total('repeated_calls'),
@@ -1384,7 +1401,7 @@ def main():
                                                      counts=dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))))
                 board.add_scalar('tasks/distinct_trained', len(counts), state['update'])
                 print(json.dumps({k: event.get(k) for k in ('update', 'policy_lag', 'loss', 'aligned_score_gap_per_token',
-                      'grad_norm', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
+                      'grad_norm', 'off_nll_per_unit', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
                       'probe_kl_per_token', 'seconds')}), flush=True)
             with cond:
                 shared['done'] = True
