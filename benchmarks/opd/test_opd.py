@@ -1341,3 +1341,15 @@ def test_lmbda_zero_trains_on_teacher_episodes_alone_and_lowers_their_nll():
     assert losses[-1] < losses[0] - 0.1 and all(b < a for a, b in zip(losses, losses[1:])), losses
     learner.reset()
     assert 'skipped' in learner.step()  # Nothing accumulated: no update.
+
+
+def test_warmup_scales_the_learning_rate_linearly_over_the_first_steps():
+    off = dict(input_ids=list(range(2, 14)), turns=[dict(start=4, stop=12, weight=1 / 8)])
+    learner = tiny_learner()
+    learner.recipe.update(lmbda=0., warmup=4)
+    rates = []
+    for _ in range(6):
+        learner.reset()
+        learner.accumulate_offpolicy([alone(off)])
+        rates.append(learner.step()['lr'])
+    assert rates == pytest.approx([learner.recipe['lr'] * f for f in (.25, .5, .75, 1, 1, 1)])

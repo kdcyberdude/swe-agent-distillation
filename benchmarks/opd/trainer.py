@@ -335,6 +335,9 @@ class Learner:
                 on = p.grad if tokens > 0 else None
                 p.grad = off * ((1 - lmbda) / off_weight) if on is None else on.mul_(lmbda).add_(off, alpha=(1 - lmbda) / off_weight)
         norm = torch.nn.utils.clip_grad_norm_(self.parameters, self.recipe['clip_norm'], error_if_nonfinite=True).item()
+        if self.recipe.get('warmup'):  # Linear warm-up: Adam's first steps move every weight by the full rate.
+            for group in self.optimizer.param_groups:
+                group['lr'] = self.recipe['lr'] * min(1., (self.updates + 1) / self.recipe['warmup'])
         before = [p.detach().clone() for p in self.parameters]
         self.optimizer.step()
         moved = math.sqrt(sum((p.detach() - b).double().square().sum().item() for p, b in zip(self.parameters, before)))
@@ -523,10 +526,12 @@ def main():
     parser.add_argument('--ppo-clip', action='store_true', help='PPO minimum instead of truncated importance weights')
     parser.add_argument('--lmbda', type=float, default=1.,
                         help='On-policy share of the objective; 1 - lmbda goes to the off-policy NLL (GKD)')
+    parser.add_argument('--warmup', type=int, default=0, help='Optimizer steps of linear learning-rate warm-up')
     parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
-    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda)
+    recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda,
+                  warmup=args.warmup)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

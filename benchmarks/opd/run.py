@@ -359,7 +359,11 @@ def actor_config(o, cpus, student):
     from local_settings import DEFAULTS as HOST
     tasks = map(json.loads, (ROOT / 'data/tasks.jsonl').read_text().splitlines())
     libraries = sorted({row['repo'].split('/')[-1].lower().replace('-', '_') for row in tasks})
-    extra = dict(logprobs=True, top_logprobs=0, return_token_ids=True, top_k=-1, min_p=0.0, repetition_penalty=1.0)
+    # --lmbda 0: rollouts are a measurement, sampled as the evaluation samples (Gemma's recommended top-p 0.95,
+    # top-k 64). Otherwise they are on-policy training data and must come from the unmodified distribution.
+    measure = o['lmbda'] == 0
+    extra = dict(logprobs=True, top_logprobs=0, return_token_ids=True, top_k=64 if measure else -1, min_p=0.0,
+                 repetition_penalty=1.0)
     if not o['thinking_budget']:
         extra['chat_template_kwargs'] = dict(enable_thinking=False)
     return HOST | dict(
@@ -367,7 +371,8 @@ def actor_config(o, cpus, student):
         builtin_submission=True, submission_dir='/submission-source', task_minutes=o['task_minutes'],
         max_tool_calls=o['max_tool_calls'], max_output_tokens=o['max_output_tokens'],
         # Samples come from the unmodified student distribution: temperature 1, no truncation, no penalties.
-        temperature=1.0, top_p=1.0, thinking_budget=o['thinking_budget'], dynamic_output_budget=False,
+        temperature=1.0, top_p=0.95 if measure else 1.0, thinking_budget=o['thinking_budget'],
+        dynamic_output_budget=False,
         competition_settings=False, compaction_tokens=o['compaction_tokens'], context_length=32768,
         tensor_parallel=1, pipeline_parallel=1, data_parallel=1, tool_call_parser='gemma4', reasoning_parser='gemma4',
         external_server=dict(host=student, port=8000), record_logprobs=True, extra_body=extra,
