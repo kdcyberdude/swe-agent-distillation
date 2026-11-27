@@ -103,7 +103,9 @@ DEFAULTS = dict(
     own_solves=0, student_temperature=1.0, eval_rollouts=1,
     # --verified-only 1: training draws only tasks with a trusted teacher solve (--offpolicy index and this run's
     # --teacher-generate solves, which join as they finish); the order repeats over them when all were served.
-    verified_only=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    verified_only=0,
+    # The evaluation's own limits (0: the training limits).
+    eval_task_minutes=0.0, eval_max_tool_calls=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1566,8 +1568,8 @@ def main():
                     text = (source / 'agent.yaml').read_text()
                     (source / 'agent.yaml').write_text(re.sub(r'("temperature": )[0-9.]+', rf"\g<1>{o['student_temperature']}", text))
                     command += ['--overlay-dir', str(source), '--temperature',
-                                str(o['student_temperature']), '--task-minutes', str(o['task_minutes']),
-                                '--max-tool-calls', str(o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
+                                str(o['student_temperature']), '--task-minutes', str(o['eval_task_minutes'] or o['task_minutes']),
+                                '--max-tool-calls', str(o['eval_max_tool_calls'] or o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
                 elif o['system_prompt']:
                     command += ['--system-prompt', o['system_prompt']]
                 if o['eval_tasks']:
