@@ -74,33 +74,75 @@ The [compact readout](preparation/partial_prefill_warmed_compact_readout_v1.json
 and [ten-minute table](partial_prefill_warmed600_v1_minutes.csv) retain all exact
 windows, PCIe units and whole cold-model time/energy1057.41s/2.33622MJ. Seven of
 19attempted tasks completed, one resolved,12were interrupted and none errored.
-Longest completed reply is2450tokens; maximum completed combined context27378
-does not establish useful near32K or native task-quality/no-loss qualification.
+Among wholly contained calls, longest reply is2450tokens and maximum completed
+combined context27378. A successful boundary-crossing call returned4073tokens;
+the old logs cannot place its individual query work within the window. None of
+these observations establishes useful near32K or native task-quality/no-loss
+qualification.
 The original closed18frozen/cross6 controls were reused with identical helper
 hashes; a fresh eight-response public startup/repeat canary preceded actors.
 No old responses or timings entered the measured run.
 
-Every minute's current call-level bounds straddles50%: requests crossing the
+Every minute's current call-level bounds straddle50%: requests crossing the
 minute receive no lower credit in either adjoining minute. Their intervals are
 mathematically valid but too broad to resolve the target. A bounded
-[native progress-recording screen](preparation/progress_native_spec_v1.json)
-is now admitted after19integer/protocol and7controller regressions plus installed
+[native progress-recording screen](preparation/progress_native_closed_audit_v1.json)
+has closed successfully after19integer/protocol and7controller regressions plus installed
 native CPU callback conservation over24virtual sequences. It records original
 dispatches and accepted native commits, and only adds the native API response ID
 to a private frozen runtime's logs. An exact logging-only runtime adapter keeps
 the original baseline source provenance immutable while startup separately checks
-the actual copied runtime. Fresh26control token/count/FLOP conservation must pass
-before actors; actual actor IDs/counts/timing still need model qualification.
-Original API work bounds remain, and new bounds must nest within them. Rejected,
+the actual copied runtime. All26 fresh control token sequences and138 native API
+counts/FLOP totals/causal intervals match actual callback commits. Its
+[short readout](preparation/progress_native_compact_readout_v1.json) gives minute
+bounds32.5575–33.1707% and36.0546–36.6678%, each about0.61percentage points wide
+and nested inside the original call bounds. Whole120s completed-API work is
+34.6127%; no successful call crosses the run's start/end boundaries, while
+cancelled/unfinished work receives no credit. The older possible-work upper
+bound remains50.3436%. This short growing-history result does not replace the
+warmed measurement. Original API work bounds remain, and new bounds must nest
+within them. Rejected,
 draft, padded, cancelled or unmatched work earns no credit. Target arithmetic,
 sampling, verifier, workload, peak and FLOP definition remain unchanged.
+
+The [600-second work-window auditor CPU replay](preparation/progress_windows_retained_CPU_v1.json)
+now reproduces all138 preserved real API ledgers and both qualified120s minute
+bounds exactly. Ten separate synthetic regressions cover strict integer50%
+(equality fails), all ten minutes versus a good average, incomplete deadlines,
+boundary steps without prorating and containment within the original call bounds.
+The pure auditor can report600s and ten minute windows; it does not supply a new
+600s measurement or qualify hardware, context occupancy, model or task quality.
 
 CPU allocator replays with the retained26114-block pool found preemption at
 16requests/32768combined tokens and at18requests near32K. A14-request prefill-first
 prototype completed the same native64-token ledgers without preemption through
 32768combined tokens, leaving3041blocks at its peak. These are integer capacity
 observations, not GPU/model or performance qualification: larger actual input/graph
-buffers can reduce the available pool. No14/16/18-request GPU job is admitted.
+buffers can reduce the available pool. The
+[closed demand analysis](preparation/partial_prefill_warmed_request_availability_v1.json)
+measures11.664mean active API requests, with all12active for70.18% of the600s.
+The [next bounded proposal](preparation/native14_proposal_decision_CPU_v1.json)
+therefore considers14 resident requests and actors to test additional pipeline
+occupancy beyond the current12-resident limit. Extra pipeline occupancy is a
+hypothesis requiring actual memory, numerical, protocol and observed-work gates;
+no14/16/18-request GPU job is admitted.
+The [production14 CPU check](preparation/fourteen_installed_CPU_v2.json) now passes
+all42 virtual64-token outputs and original integer FLOP totals through the actual
+native allocator/callbacks at24576,31489 and32704prompt tokens. Constructor inverse
+AST checks, truthful14-request dispatch records and unchanged feedback methods pass;
+native feedback construction uses stubbed CPU stream/group boundaries and verifies
+14 generation slots, six FIFO slots on receivers and zero on the last rank.
+[Seven controller regressions](preparation/fourteen_controller_tests_CPU_v1.json)
+cover launch bindings, restoration and preactor memory denial. Actual all-six KV
+pools must each contain at least24097blocks before agents run.
+Preparation is currently held by [missing retained inputs and a new shared queue
+pause](preparation/fourteen_storage_preflight_missing_v1.json), observed after the
+previous screen closed. The first installed CPU attempt failed before scheduler
+execution because the assistant config was absent; its failure is retained in v1.
+The successful CPU replay used only the exact2357-byte upstream-hash config in a
+temporary fixture, with no assistant weights downloaded. The SSD is mounted read/write;
+the reason for the absent experiment directories is unknown. No14-request GPU
+performance, numerical quality or50% result is claimed, and the queue remains paused.
 Queue checks occur at admission/completion/failure with local completion events;
 no availability notification service is enabled.
 

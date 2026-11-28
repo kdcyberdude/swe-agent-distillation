@@ -341,7 +341,7 @@ def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
     return min(0.6, max(0.1, share + 0.5 * (target - share)))
 
 
-CORRECTION_REQUESTS = 4  # --corrections: student episodes whose corrections are asked for at once.
+CORRECTION_REQUESTS = 8  # --corrections: student episodes whose corrections are asked for at once.
 
 
 def teacher_command(o, name, run):

@@ -286,7 +286,7 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   only; the rollouts are not scored and are sampled as `--lmbda 0` samples them (top-p 0.95, top-k 64,
   `--student-temperature`). With `--offpolicy` and `--lmbda` below 1, picked teacher episodes join the same
   supervised term. Held-out (`--mastery-holdout`) and `--eval-tasks` tasks are never corrected. The teacher
-  server then starts with its chat parsers and 4 more request slots. A correction's target keeps the teacher's
+  server then starts with its chat parsers and 8 more request slots. A correction's target keeps the teacher's
   thinking (a target without it trains the student to call tools without thinking, the r14/r15 failure).
 - `--teacher-weight W --own-weight W --own-episodes N --teacher-thinking 1` (with `--lmbda 1`, from
   `e4b-r19-mix`): three supervised sources beside the on-policy loss, each with its own coefficient:
