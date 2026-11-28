@@ -108,7 +108,9 @@ DEFAULTS = dict(
     eval_task_minutes=0.0, eval_max_tool_calls=0,
     # --mask-thinking 1: the student's thinking tokens carry no loss; the teacher scores only what follows them
     # (r14: the thinking held most of the loss, shrank 343 -> 215 tokens a call, and held-out solves fell 23 -> 3 of 144).
-    mask_thinking=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    mask_thinking=0,
+    # --eval-temperature T: the evaluation's sampling temperature (below 0: --student-temperature).
+    eval_temperature=-1.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1569,12 +1571,13 @@ def main():
                            '--cpu-count', str(o['cpu_count']), '--memory-gib', '48']
                 if o['lmbda'] == 0 or o['overlay_dir']:  # The harness the rollouts use, not the driver's generated one.
                     source = run / 'submission-eval'  # Its agent.yaml sets the sampling: the evaluation's temperature.
+                    eval_temperature = o['student_temperature'] if o['eval_temperature'] < 0 else o['eval_temperature']
                     shutil.rmtree(source, ignore_errors=True)
                     shutil.copytree(run / 'submission-source', source)
                     text = (source / 'agent.yaml').read_text()
-                    (source / 'agent.yaml').write_text(re.sub(r'("temperature": )[0-9.]+', rf"\g<1>{o['student_temperature']}", text))
+                    (source / 'agent.yaml').write_text(re.sub(r'("temperature": )[0-9.]+', rf"\g<1>{eval_temperature}", text))
                     command += ['--overlay-dir', str(source), '--temperature',
-                                str(o['student_temperature']), '--task-minutes', str(o['eval_task_minutes'] or o['task_minutes']),
+                                str(eval_temperature), '--task-minutes', str(o['eval_task_minutes'] or o['task_minutes']),
                                 '--max-tool-calls', str(o['eval_max_tool_calls'] or o['max_tool_calls']), '--rollouts', str(o['eval_rollouts'])]
                 elif o['system_prompt']:
                     command += ['--system-prompt', o['system_prompt']]
