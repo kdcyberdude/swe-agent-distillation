@@ -130,11 +130,11 @@ def correction(row, reply, tokenizer, max_tokens=32768):
     """One recorded student call with the teacher's `reply` to the same request as its target: (prompt IDs, target
     IDs, 'prompt_recorded' or 'prompt_rendered'), or the reason it is skipped. The history keeps the student's own
     thinking, as its server rendered it (the template shows it for the turns after the last user message); the
-    target is rendered as `build_episode` renders a teacher turn. The rendered prompt is the recorded
+    target keeps the teacher's thinking too (a target without it trains the student to stop thinking). The rendered prompt is the recorded
     prompt_token_ids when both are equal ('prompt_recorded': the state the student was in, token for token)."""
     request, response = row['request'], row['response']
     try:
-        target = student_view([reply])[0]
+        target = student_view([reply], KEYS + ('reasoning_content',))[0]
     except ValueError:  # Tool-call arguments that are not JSON.
         return 'bad_arguments'
     target['role'] = 'assistant'
