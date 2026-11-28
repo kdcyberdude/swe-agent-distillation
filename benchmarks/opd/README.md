@@ -304,6 +304,19 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   those norms, not from the NLL values. Checked and not used: a reward for matching the teacher's tool-call
   count or order; on 707 graded r18 episodes, within a task, the closer episode is the solved one in 45% (count)
   and 47-54% (order) of solved/failed pairs.
+- `--free-tool-choice edit_file --teacher-shell-edits 0 --corrections-note TEXT` (from `e4b-r20-mix`). Found by
+  reading r19's first update: the teacher changes files through `run_command` scripts (845 such calls against 30
+  `edit_file` calls in 120 solved episodes), and its score for the student's choice of `edit_file` is -11.2 nats
+  on average (329 calls of r18/r19; `run_command` -0.5), the strongest systematic "no" in the on-policy loss. The
+  student solves with `edit_file`: 24-37% of its episodes that edit with `edit_file` only, 1 of 25 with shell
+  edits only (r14, r16, r18); in r14 `edit_file` fell 25.5% -> 17.3% of calls and shell edits rose 1.7% -> 8.1%.
+  `--free-tool-choice` puts no on-policy loss on the choice of the named tools (arguments stay scored);
+  `--teacher-shell-edits 0` makes a teacher turn that writes a file through `run_command` teach its thinking only
+  (`offpolicy.SHELL_EDIT`; corrections, this run's teacher solves, `offpolicy.py --no-shell-edits`; set
+  `verified6`); `--corrections-note` adds a line to the system prompt of the teacher's copy of a corrections
+  request (asked to use `edit_file`, the teacher made 0 shell edits and 1 `edit_file` call in 16 states against
+  2 shell edits without it; at 14 of those 16 states, where the student made its first edit, the teacher read
+  more code instead).
 - `--idle-training 1 --replay-limit N` (from `e4b-r19-mix`): the learner GPU does not wait for the rollout GPU.
   Measured on r18: the learner card was idle 18% of the run, almost all of it during held-out evaluations
   (45 minutes each on the rollout card) and the first wave. With no scored group ready for 30 s the learner

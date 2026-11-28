@@ -26,6 +26,7 @@ Only episodes that resolved their task and are `trusted` in a trace_quarantine.p
 """
 import argparse
 import copy
+import re
 from collections import Counter
 import gzip
 import json
@@ -33,6 +34,34 @@ from pathlib import Path
 
 STUDENT = Path('/alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct')
 KEYS = ('role', 'content', 'tool_calls', 'tool_call_id', 'name')
+# A run_command that writes a file. The teacher changes files this way (845 such calls against 30 edit_file calls
+# in 120 solved episodes); the student solves with edit_file (26% of its edit_file-only episodes, 1 of 25 with
+# shell edits only, r14-r18). `shell_edits=False` keeps such a turn's thinking as the target and leaves the call out.
+SHELL_EDIT = re.compile(
+    r"sed\s+-i|perl\s+-[a-z0-9]*i|\bgit\s+apply\b|\bpatch\s+-p|cat\s*>+\s*\S|tee\s+(-a\s+)?\S+\s*<<|write_text\(|\.write\("
+    r"|open\([^)]*['\"][wa]\+?\\?['\"]|>\s*[\w./-]+\.(?:py|pyi|txt|cfg|toml|json|ya?ml|md|rst|ini)\b")
+
+
+def shell_edit(message):
+    return any(call['function']['name'] == 'run_command' and SHELL_EDIT.search(json.dumps(call['function']['arguments']))
+               for call in message.get('tool_calls') or [])
+
+
+def target_ids(tokenizer, history, target, tools, template_kwargs, prompt, shell_edits):
+    """The target turn's token IDs after `prompt`, or a reason string. A turn that writes a file through
+    run_command is cut to what precedes the call (its thinking) when `shell_edits` is off."""
+    full = render(tokenizer, history + [target], tools, template_kwargs, False)
+    if full[:len(prompt)] != prompt or len(full) == len(prompt):
+        return 'not_an_extension'
+    output = full[len(prompt):]
+    if not shell_edits and shell_edit(target):
+        bare = render(tokenizer, history + [{k: v for k, v in target.items() if k != 'tool_calls'}], tools,
+                      template_kwargs, False)[len(prompt):]
+        same = next((i for i, (a, b) in enumerate(zip(output, bare)) if a != b), min(len(output), len(bare)))
+        if not same:
+            return 'shell_edit'
+        output = output[:same]
+    return output
 
 
 def student_view(messages, keys=KEYS):
@@ -70,7 +99,8 @@ def read_rows(path):
         return [json.loads(line) for line in stream if line.strip()]
 
 
-def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, thinking=False, skip_first=False):
+def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, thinking=False, skip_first=False,
+                  shell_edits=True):
     """Sequences of one teacher episode: [dict(input_ids, turns=[dict(start, stop, weight)])] and statistics."""
     calls, reasons = [], Counter()
     keys = KEYS + ('reasoning_content',) if thinking else KEYS
@@ -88,14 +118,14 @@ def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, 
         history = student_view(request['messages'], keys)
         declared = tools if request.get('tools') else None  # Compaction summaries are requested without tools.
         prompt = render(tokenizer, history, declared, template_kwargs, True)
-        full = render(tokenizer, history + [target], declared, template_kwargs, False)
-        if full[:len(prompt)] != prompt or len(full) == len(prompt):
-            reasons['not_an_extension'] += 1
+        output = target_ids(tokenizer, history, target, declared, template_kwargs, prompt, shell_edits)
+        if isinstance(output, str):
+            reasons[output] += 1
             continue
-        if len(full) > max_tokens:
+        if len(prompt) + len(output) > max_tokens:
             reasons['over_context'] += 1
             continue
-        calls.append((prompt, full[len(prompt):]))
+        calls.append((prompt, output))
     return sequences_of(calls, reasons, skip_first)
 
 
@@ -131,7 +161,7 @@ def pick_calls(rows, count):
     return usable if len(usable) <= count else [usable[(2 * i + 1) * len(usable) // (2 * count)] for i in range(count)]
 
 
-def correction(row, reply, tokenizer, max_tokens=32768):
+def correction(row, reply, tokenizer, max_tokens=32768, shell_edits=True):
     """One recorded student call with the teacher's `reply` to the same request as its target: (prompt IDs, target
     IDs, 'prompt_recorded' or 'prompt_rendered'), or the reason it is skipped. The history keeps the student's own
     thinking, as its server rendered it (the template shows it for the turns after the last user message); the
@@ -149,17 +179,17 @@ def correction(row, reply, tokenizer, max_tokens=32768):
     tools = request.get('tools') or None
     template_kwargs = ((request.get('parameters') or {}).get('extra_body') or {}).get('chat_template_kwargs') or {}
     prompt = render(tokenizer, history, tools, template_kwargs, True)
-    full = render(tokenizer, history + [target], tools, template_kwargs, False)
-    if full[:len(prompt)] != prompt or len(full) == len(prompt):
-        return 'not_an_extension'
-    if len(full) > max_tokens:
+    output = target_ids(tokenizer, history, target, tools, template_kwargs, prompt, shell_edits)
+    if isinstance(output, str):
+        return output
+    if len(prompt) + len(output) > max_tokens:
         return 'over_context'
     recorded = response.get('prompt_token_ids') or (
         response['choices'][0].get('provider_specific_fields') or {}).get('prompt_token_ids')
-    return prompt, full[len(prompt):], 'prompt_recorded' if recorded == prompt else 'prompt_rendered'
+    return prompt, output, 'prompt_recorded' if recorded == prompt else 'prompt_rendered'
 
 
-def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768):
+def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768, shell_edits=True):
     """Teacher corrections of one student episode (`run.py --corrections`): at `pick_calls` states the student
     visited, `ask(request)` returns the teacher's own next turn (a chat-completion choice) and the student's
     prompt followed by that turn is one sequence with one target turn. The episode's corrections weigh 1 in total.
@@ -175,7 +205,7 @@ def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768):
             reasons['teacher_error'] += 1
             continue
         built = 'cut_off' if choice.get('finish_reason') == 'length' else correction(
-            rows[index], choice['message'], tokenizer, max_tokens)
+            rows[index], choice['message'], tokenizer, max_tokens, shell_edits)
         if isinstance(built, str):
             reasons[built] += 1
             continue
@@ -221,6 +251,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--thinking', action='store_true', help="Keep the teacher's reasoning in history and targets")
     parser.add_argument('--skip-first', action='store_true', help='No weight on the first recorded call of an episode')
+    parser.add_argument('--no-shell-edits', action='store_true',
+                        help='A turn that writes a file through run_command: only its thinking is a target')
     args = parser.parse_args()
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(str(STUDENT))
@@ -242,7 +274,7 @@ def main():
             if (task, int(rollout or 0)) not in trusted:
                 continue
             built = build_episode(episode, tokenizer, tools, template_kwargs, thinking=args.thinking,
-                                  skip_first=args.skip_first)
+                                  skip_first=args.skip_first, shell_edits=not args.no_shell_edits)
             totals.update(built['stats']['excluded'])
             if not built['sequences']:
                 continue

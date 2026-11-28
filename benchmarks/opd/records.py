@@ -145,15 +145,19 @@ def wasted_calls(calls):
 
 
 def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False, joint_opener=False,
-                  unsorted_args=False, skip_first_call=False):
+                  unsorted_args=False, skip_first_call=False, free_tools=()):
     """Training sequences and exclusion accounting for one episode directory.
 
     With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
     advantage is -repeat_penalty per token instead (the teacher log-probability is set to the behaviour one minus
     the penalty, every span weighted). `mask_thinking` 2 masks only the text of the thinking: its first span (the
     choice to think) and its last (the close) stay scored. `skip_first_call`: the episode's first tool-call turn
-    carries no loss (prompt c136 mandates it: a copied setup script)."""
+    carries no loss (prompt c136 mandates it: a copied setup script). `free_tools`: the choice of one of these
+    tools (the span holding `call:<name>`) carries no loss; its arguments stay scored. The teacher writes files
+    through run_command scripts and gives the student's edit_file about -11 nats each time (r18/r19, 329 calls),
+    while the student solves with edit_file (26% of such episodes against 1 of 25 with shell edits only)."""
     calls = read_calls(episode)
+    free = re.compile(r'call:(?:%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, free_tools))) if free_tools else None
     wasted = wasted_calls(calls) if repeat_penalty else set()
     first = next((c['index'] for c in calls if (c.get('message') or {}).get('tool_calls')), None)
     direct = {}  # Aligned tool-call turns by call index: did the turn start with the call (no thinking)?
@@ -194,6 +198,13 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
                     scored['span_weight'][0] = 0.  # teacher gave that start probability 1, every time).
             if skip_first_call and call['index'] == first:
                 scored['span_weight'] = [0.] * len(scored['span_weight'])
+            if free is not None:
+                held = {}  # A span's own tokens, in the student's order (arguments may have been compared sorted).
+                for token, span in zip(call['output_ids'], scored['token_span']):
+                    held.setdefault(span, []).append(token)
+                for span, tokens in held.items():
+                    if free.search(student_tokenizer.decode(tokens)):
+                        scored['span_weight'][span] = 0.
             if call['message'].get('tool_calls'):
                 direct[call['index']] = not scored['think_tokens']
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])

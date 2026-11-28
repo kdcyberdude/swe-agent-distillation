@@ -1658,3 +1658,26 @@ def test_scaled_sources_add_each_coefficient_times_its_mean_nll():
     learner.accumulate_offpolicy([alone(sources[0][1][0])], 0.5)
     with pytest.raises(ValueError):
         learner.accumulate_offpolicy([alone(sources[0][1][1])])
+
+
+def test_shell_edit_turn_teaches_its_thinking_only(tmp_path):
+    """offpolicy.build_episode(shell_edits=False): a teacher turn that writes a file through run_command keeps its
+    thinking as the target and leaves the call out; other turns are whole; the chain of prompts is unbroken."""
+    import offpolicy
+    tokenizer = CharTokenizer()
+    rows = correction_rows(tokenizer, 3)
+    rows[2]['response']['choices'][0]['message']['tool_calls'][0]['function']['arguments'] = json.dumps(
+        dict(command="python - <<'EOF'\nopen('a.py', 'w').write('x')\nEOF"))
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    assert offpolicy.shell_edit(offpolicy.student_view([rows[2]['response']['choices'][0]['message']])[0])
+    assert not offpolicy.shell_edit(offpolicy.student_view([rows[1]['response']['choices'][0]['message']])[0])
+    built = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, thinking=True, shell_edits=False)
+    [s] = built['sequences']
+    text = ''.join(map(chr, s['input_ids']))
+    targets = [text[t['start']:t['stop']] for t in s['turns']]
+    assert targets[2] == '(think thought 2)' and targets[1] == '(think thought 1)<run_command:{"command": "step 1"}>'
+    assert len(targets) == 5 and 'open(' in text  # The edit stays in the history of the later calls.
+    whole = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, thinking=True)
+    assert 'open(' in ''.join(map(chr, whole['sequences'][0]['input_ids']))[whole['sequences'][0]['turns'][2]['start']:whole['sequences'][0]['turns'][2]['stop']]
+    bare = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, shell_edits=False)  # No thinking: no target.
+    assert bare['stats']['excluded'] == {'shell_edit': 1} and len(bare['sequences'][0]['turns']) == 4

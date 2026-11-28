@@ -142,7 +142,15 @@ DEFAULTS = dict(
     # what exists: the newest trained group not yet repeated (--replay-limit times at most; the same loss and
     # sources as its first pass, the on-policy part under the importance ratio of the policy that sampled it),
     # else 2 x --offpolicy-episodes teacher solves alone. Each is an update of its own (event `replay`).
-    idle_training=0, replay_limit=1)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    idle_training=0, replay_limit=1,
+    # The teacher writes files through run_command scripts (845 such calls against 30 edit_file calls in 120
+    # solved episodes) and gives the student's choice of edit_file about -11 nats each time; the student solves
+    # with edit_file (26% of its edit_file-only episodes, 1 of 25 with shell edits only).
+    # --free-tool-choice edit_file[,name]: no on-policy loss on the choice of these tools (arguments stay scored).
+    # --teacher-shell-edits 0: a teacher turn that writes a file through run_command teaches its thinking only
+    # (corrections and this run's teacher solves; offpolicy.py --no-shell-edits for a built directory).
+    # --corrections-note TEXT: added to the system prompt of the teacher's copy of a corrections request.
+    free_tool_choice=None, teacher_shell_edits=1, corrections_note=None)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1250,7 +1258,7 @@ def main():
                                           (request['parameters'].get('extra_body') or {}).get('chat_template_kwargs') or {})
                     added = join_supervised(task, key, build_offpolicy(
                         directory, *gen['student'], thinking=bool(o['teacher_thinking']),
-                        skip_first=bool(weighted and o['skip_first_call'])))
+                        skip_first=bool(weighted and o['skip_first_call']), shell_edits=bool(o['teacher_shell_edits'])))
                     if added:
                         gen['solved'].add(task)
                 record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
@@ -1320,7 +1328,8 @@ def main():
                 try:
                     built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'],
                                            o['mask_thinking'], bool(o['joint_opener']), bool(o['unsorted_args']),
-                                           bool(o['skip_first_call']))
+                                           bool(o['skip_first_call']),
+                                           tuple(filter(None, (o['free_tool_choice'] or '').split(','))))
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')
@@ -1361,8 +1370,10 @@ def main():
                 (group['directory'] / 'corrections').mkdir(exist_ok=True)
                 def one(key):
                     try:
-                        built = build_corrections(run / 'actor/episodes' / key, student_tokenizer, teacher.complete,
-                                                  o['corrections_per_episode'])
+                        built = build_corrections(
+                            run / 'actor/episodes' / key, student_tokenizer,
+                            lambda request: teacher.complete(request, note=o['corrections_note']),
+                            o['corrections_per_episode'], shell_edits=bool(o['teacher_shell_edits']))
                     except FileNotFoundError:  # The agent never reached a model call.
                         return dict(episode_key=key, requested=0, calls=0, excluded={'no_model_calls': 1})
                     row = dict(built['stats'], episode_key=key)
@@ -1742,7 +1753,7 @@ def main():
             producer = threading.Thread(target=produce, daemon=True)
             producer.start()
 
-            history = []  # --idle-training: trained groups, newest last, with how often each was repeated.
+            history, idled = [], False  # --idle-training: trained groups, newest last, with how often each was repeated.
             def idle_item():
                 """What the learner trains on while no scored group is ready (--idle-training), or None."""
                 for past in reversed(history):
@@ -1757,7 +1768,8 @@ def main():
                 with cond:
                     idle = None
                     while not waiting and not shared['error'] and not stop['requested']:
-                        if o['idle_training'] and time.monotonic() - began > 30:
+                        # 30 s for a group about to arrive; none between idle updates.
+                        if o['idle_training'] and time.monotonic() - began > (2 if idled else 30):
                             idle = idle_item()
                             if idle is not None:
                                 break
@@ -1768,6 +1780,7 @@ def main():
                         break
                     item = waiting[0] if waiting else idle  # A group that arrived meanwhile goes first.
                 replay = item.get('replay')
+                idled = bool(replay)
                 if shared['rollback'] is not None:
                     roll_back(shared['rollback'])
                     continue

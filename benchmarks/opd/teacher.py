@@ -48,11 +48,18 @@ class Teacher:
             raise RuntimeError('Teacher returned log-probabilities for other tokens than the forced ones')
         return [row[0] for row in rows]
 
-    def complete(self, request, max_tokens=2048):
+    def complete(self, request, max_tokens=2048, note=None):
         """The teacher's own next turn for a recorded chat request (`run.py --corrections`): the first choice of a
         chat completion on the same messages and tools, sampled as the --teacher-generate harness samples
-        (temperature 1, top-p 1, the run's reasoning effort). The server needs its tool-call and reasoning parsers."""
-        body = dict(model='Inkling-2-Mini', messages=request['messages'], max_tokens=max_tokens, temperature=1.0,
+        (temperature 1, top-p 1, the run's reasoning effort). The server needs its tool-call and reasoning parsers.
+        `note` is added to the end of the system prompt of the teacher's copy of the request only."""
+        messages = request['messages']
+        if note and messages and messages[0].get('role') == 'system':
+            first = dict(messages[0])
+            first['content'] = first['content'] + note if isinstance(first['content'], str) else \
+                first['content'][:-1] + [dict(first['content'][-1], text=first['content'][-1]['text'] + note)]
+            messages = [first] + messages[1:]
+        body = dict(model='Inkling-2-Mini', messages=messages, max_tokens=max_tokens, temperature=1.0,
                     top_p=1.0, chat_template_kwargs=self.template)
         if request.get('tools'):
             body['tools'] = request['tools']
