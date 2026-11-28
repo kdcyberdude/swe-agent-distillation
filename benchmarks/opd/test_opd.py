@@ -1482,3 +1482,124 @@ def test_warmup_scales_the_learning_rate_linearly_over_the_first_steps():
         learner.accumulate_offpolicy([alone(off)])
         rates.append(learner.step()['lr'])
     assert rates == pytest.approx([learner.recipe['lr'] * f for f in (.25, .5, .75, 1, 1, 1)])
+
+
+def test_off_coefficient_keeps_the_whole_on_policy_loss_beside_the_supervised_term():
+    """--corrections-weight W at --lmbda 1: on-policy loss + W * NLL, here twice the step of lmbda 0.5 (0.5 each)."""
+    torch.manual_seed(13)
+    on = sequence(torch.randint(2, 48, (14,)).tolist(), [(3, 14)], seed=14)
+    off = dict(input_ids=torch.randint(2, 48, (12,)).tolist(), turns=[dict(start=4, stop=12, weight=1 / 8)])
+    steps = []
+    for recipe in (dict(lmbda=0.5), dict(lmbda=1., off_coefficient=1.)):
+        learner = tiny_learner()
+        learner.recipe.update(recipe, clip_norm=1e9)
+        learner.optimizer = torch.optim.SGD(learner.parameters, lr=1.)
+        before = [p.detach().clone() for p in learner.parameters]
+        learner.reset()
+        learner.accumulate([alone(on)])
+        learner.accumulate_offpolicy([alone(off)])
+        assert learner.step()['off_coefficient'] == recipe.get('off_coefficient', 0.5)
+        steps.append([b - p.detach() for b, p in zip(before, learner.parameters)])
+    for half, whole in zip(*steps):
+        assert torch.allclose(2 * half, whole, atol=1e-6, rtol=1e-4)
+
+
+class CharTokenizer:
+    """One token per character; an assistant turn shows its own thinking, as the student's template does."""
+    def apply_chat_template(self, messages, tools=None, add_generation_prompt=False, tokenize=False, **kwargs):
+        text = '[tools]' if tools else ''
+        for m in messages:
+            body = ''.join(p['text'] for p in m.get('content') or []) + ''.join(
+                f"<{c['function']['name']}:{json.dumps(c['function']['arguments'], sort_keys=True)}>"
+                for c in m.get('tool_calls') or [])
+            if body == 'REWRITE':
+                return 'another history'
+            text += f"|{m['role']}:" + (f"(think {m['reasoning_content']})" if m.get('reasoning_content') else '') + body
+        return text + ('|assistant:' if add_generation_prompt else '')
+
+    def __call__(self, text, add_special_tokens=False):
+        return dict(input_ids=[ord(c) for c in text])
+
+
+def correction_rows(tokenizer, turns):
+    """A student episode: the setup call, `turns` more tool calls and an answer, with the prompt IDs its server records."""
+    import offpolicy
+    run = lambda i: dict(role='assistant', content=None, reasoning_content=f'thought {i}', tool_calls=[
+        dict(id=f'c{i}', type='function', function=dict(name='run_command', arguments=json.dumps(dict(command=f'step {i}'))))])
+    messages, rows = [dict(role='system', content='Fix it.'), dict(role='user', content='Task.')], []
+    for i in range(turns + 2):
+        message = run(i) if i <= turns else dict(role='assistant', content='Done.')
+        prompt = offpolicy.render(tokenizer, offpolicy.student_view(messages, offpolicy.KEYS + ('reasoning_content',)),
+                                  ['tool'], {}, True)
+        rows.append(dict(request=dict(messages=list(messages), tools=['tool'], parameters={}),
+                         response=dict(prompt_token_ids=prompt, choices=[dict(message=message, finish_reason='tool_calls')])))
+        messages += [message, dict(role='tool', tool_call_id=f'c{i}', content=f'out {i}')]
+    return rows
+
+
+def test_correction_calls_are_spread_over_the_tool_calls_after_the_setup_turn():
+    import offpolicy
+    rows = correction_rows(CharTokenizer(), 9) + [dict(request={}, response=None)]  # Calls 1..9 use a tool; 10 answers.
+    assert offpolicy.pick_calls(rows, 4) == [2, 4, 6, 8] and offpolicy.pick_calls(rows, 1) == [5]
+    assert offpolicy.pick_calls(rows, 9) == offpolicy.pick_calls(rows, 20) == list(range(1, 10))
+    assert offpolicy.pick_calls(rows[:1], 4) == [] and offpolicy.pick_calls(rows, 0) == []
+
+
+def test_corrections_put_the_teachers_turn_after_the_students_own_prompt(tmp_path):
+    """offpolicy.build_corrections: one sequence per asked state, the student's recorded prompt IDs followed by the
+    teacher's turn rendered for the student (no teacher reasoning); an episode's corrections weigh 1 in total."""
+    import offpolicy
+    tokenizer = CharTokenizer()
+    rows = correction_rows(tokenizer, 3)
+    rows[3]['response']['prompt_token_ids'] = [7, 7]  # Not what the request renders to: the rendering is used.
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    replies = [('run_command', 'step 1'), ('run_command', 'git grep x'), ('edit_file', 'git grep x')]  # The first: the student's own call.
+    asked = []
+    def ask(request):
+        asked.append(request)
+        name, command = replies[len(asked) - 1]
+        return dict(finish_reason='tool_calls', message=dict(role='assistant', content='', reasoning_content='private', tool_calls=[
+            dict(id='t', type='function', function=dict(name=name, arguments=json.dumps(dict(command=command))))]))
+    built = offpolicy.build_corrections(tmp_path, tokenizer, ask, 3)
+    assert asked == [rows[i]['request'] for i in (1, 2, 3)] and [c['call'] for c in built['calls']] == [1, 2, 3]
+    assert len(built['sequences']) == 3
+    for index, s, (name, command) in zip((1, 2, 3), built['sequences'], replies):
+        [turn] = s['turns']
+        prompt, text = s['input_ids'][:turn['start']], ''.join(map(chr, s['input_ids']))
+        assert turn['stop'] == len(s['input_ids']) and 'private' not in text
+        assert prompt == ([ord(c) for c in text[:turn['start']]] if index == 3 else rows[index]['response']['prompt_token_ids'])
+        assert text[:turn['start']].endswith(f'(think thought {index - 1})<run_command:{{"command": "step {index - 1}"}}>'
+                                             f'|tool:out {index - 1}|assistant:')  # The student's own thinking stays.
+        assert text[turn['start']:] == f'<{name}:{{"command": "{command}"}}>'
+    assert sum(t['weight'] * (t['stop'] - t['start']) for s in built['sequences'] for t in s['turns']) == pytest.approx(1.0)
+    stats = built['stats']
+    assert (stats['requested'], stats['calls'], stats['excluded']) == (3, 3, {})
+    assert (stats['prompt_recorded'], stats['prompt_rendered']) == (2, 1)
+    assert (stats['tool_name_differs'], stats['arguments_differ']) == (1, 2)
+    assert stats['target_tokens'] == sum(c['target_tokens'] for c in built['calls'])
+
+
+def test_teacher_replies_that_cannot_be_targets_are_skipped_with_a_reason(tmp_path):
+    import offpolicy
+    from urllib.error import URLError
+    tokenizer = CharTokenizer()
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in correction_rows(tokenizer, 6)))
+    call = lambda arguments: dict(role='assistant', content=None, tool_calls=[
+        dict(id='t', type='function', function=dict(name='run_command', arguments=arguments))])
+    replies = [(dict(role='assistant', content=' \n', reasoning_content='only thinking'), 'stop'),  # Empty.
+               (dict(role='assistant', content='REWRITE'), 'stop'),  # Its rendering does not extend the prompt.
+               (call('{"command": "ls'), 'tool_calls'), (call('{"command": "ls"}'), 'length'), URLError('refused'),
+               (call('{"command": "pwd"}'), 'tool_calls')]
+    def ask(request):
+        reply = replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return dict(message=reply[0], finish_reason=reply[1])
+    built = offpolicy.build_corrections(tmp_path, tokenizer, ask, 6)
+    assert built['stats']['excluded'] == dict(empty_turn=1, not_an_extension=1, bad_arguments=1, cut_off=1, teacher_error=1)
+    assert built['stats']['requested'] == 6 and built['stats']['calls'] == 1 and [c['call'] for c in built['calls']] == [6]
+    [sequence] = built['sequences']
+    assert ''.join(map(chr, sequence['input_ids'])).endswith('<run_command:{"command": "pwd"}>')
+    assert sequence['turns'][0]['weight'] * (sequence['turns'][0]['stop'] - sequence['turns'][0]['start']) == pytest.approx(1.0)
+    nothing = offpolicy.build_corrections(tmp_path, tokenizer, lambda request: dict(message=dict(content=''), finish_reason='stop'), 2)
+    assert nothing['sequences'] == [] and nothing['stats']['excluded'] == dict(empty_turn=2)

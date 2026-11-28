@@ -6,6 +6,8 @@ teacher-template rendering of the student's turn. Input log-probabilities cover
 every forced token, however unlikely, so no top-k list is involved.
 """
 import json
+import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 
@@ -45,3 +47,21 @@ class Teacher:
         if [row[1] for row in rows] != forced_ids or any(row[0] is None for row in rows):
             raise RuntimeError('Teacher returned log-probabilities for other tokens than the forced ones')
         return [row[0] for row in rows]
+
+    def complete(self, request, max_tokens=2048):
+        """The teacher's own next turn for a recorded chat request (`run.py --corrections`): the first choice of a
+        chat completion on the same messages and tools, sampled as the --teacher-generate harness samples
+        (temperature 1, top-p 1, the run's reasoning effort). The server needs its tool-call and reasoning parsers."""
+        body = dict(model='Inkling-2-Mini', messages=request['messages'], max_tokens=max_tokens, temperature=1.0,
+                    top_p=1.0, chat_template_kwargs=self.template)
+        if request.get('tools'):
+            body['tools'] = request['tools']
+        for attempt in range(3):
+            try:
+                with urlopen(Request(self.url + '/v1/chat/completions', data=json.dumps(body).encode(),
+                                     headers={'Content-Type': 'application/json'}), timeout=self.timeout) as response:
+                    return json.load(response)['choices'][0]
+            except HTTPError as error:
+                if error.code < 500 or attempt == 2:
+                    raise
+                time.sleep(5 * (attempt + 1))

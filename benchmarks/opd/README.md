@@ -265,6 +265,30 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   calls, shell errors rose from 8 to 19 per episode and half the episodes never submit. Scoring the student's own
   turns with the teacher rewards reading (always plausible to the teacher) and punishes committing an edit the
   teacher would have written differently.
+- `--corrections 1 --corrections-per-episode K --corrections-weight W` (teacher corrections, DAgger; not yet run
+  on a GPU): scoring tells the student "less of this", never "this instead". After a wave's scoring, with the
+  teacher still up, each student episode of a training task gives up to K (default 4) of its model calls, spread
+  evenly over the calls that used a tool and never call 0 (the mandated setup turn; `offpolicy.pick_calls`). For
+  each, `Teacher.complete` sends the request the student saw (its messages and tools, unchanged) to the teacher's
+  chat API: temperature 1, top-p 1 and `--reasoning-effort` as in the `--teacher-generate` harness, at most 2,048
+  new tokens, 4 episodes at a time. `offpolicy.correction` renders the reply as a student turn (as
+  `offpolicy.build_episode` does: teacher reasoning dropped) after the student's own prompt: the history keeps the
+  student's `reasoning_content`, with which the rendering is the recorded `prompt_token_ids` token for token (50
+  of 50 calls of 5 r16 episodes; 20 of 50 without it). Counters `prompt_recorded` / `prompt_rendered` say how
+  often it was. Skipped with a reason: `teacher_error`, `cut_off` (output limit), `empty_turn`, `bad_arguments`,
+  `not_an_extension`, `over_context`. One sequence per correction, one target turn; an episode's corrections
+  weigh 1 in total. They are saved with the teacher's replies in `groups/gNNNNNN/corrections/<episode>.json`,
+  and `group.json` gets `corrections` (requested, built, skipped by reason, target tokens, the share whose tool
+  name / exact arguments differ from the call the student made there, per-episode rows).
+  The update trains them with their own group through `accumulate_offpolicy`:
+  `lmbda · L_on + W · NLL per episode` (the trainer's `--off-coefficient W` replaces `1 − lmbda`, which is 0 at
+  `--lmbda 1`; W defaults to 1). `--lmbda 1`: the on-policy loss plus the corrections. `--lmbda 0`: corrections
+  only; the rollouts are not scored and are sampled as `--lmbda 0` samples them (top-p 0.95, top-k 64,
+  `--student-temperature`). With `--offpolicy` and `--lmbda` below 1, picked teacher episodes join the same
+  supervised term. Held-out (`--mastery-holdout`) and `--eval-tasks` tasks are never corrected. The teacher
+  server then starts with its chat parsers and 4 more request slots. Note: a correction's target has no thinking,
+  while the r16 student thinks before 30 of 43 tool calls; r14/r15 lost held-out solves when thinking was trained
+  away.
 - `--own-solves 1 --student-temperature T --eval-rollouts R` (with `--lmbda 0`, from `e4b-r13-own`): each graded
   pass of the student's own becomes a supervised episode, as the token IDs its server recorded
   (`offpolicy.build_own_episode`: nothing is rendered again; a turn cut off at the output limit is not a target).

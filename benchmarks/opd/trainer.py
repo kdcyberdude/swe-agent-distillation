@@ -311,11 +311,15 @@ class Learner:
 
         With an off-policy sum (`accumulate_offpolicy`) and `lmbda` < 1, the gradient is
         lmbda * (on-policy loss per supervised token) + (1 - lmbda) * (off-policy NLL per unit weight),
-        GKD's (1 - lambda) L_offpolicy + lambda L_onpolicy, with lambda the on-policy share."""
+        GKD's (1 - lambda) L_offpolicy + lambda L_onpolicy, with lambda the on-policy share. `off_coefficient`
+        (run.py --corrections-weight) replaces 1 - lmbda as the off-policy term's coefficient: lmbda 1 then keeps
+        the whole on-policy loss beside it."""
         torch = self.torch
         tokens = self.group.get('tokens', 0)
         lmbda = self.recipe.get('lmbda', 1.)
-        off_weight = self.off_stats.get('off_weight', 0) if self.off is not None and lmbda < 1 else 0
+        share = self.recipe.get('off_coefficient')
+        share = 1 - lmbda if share is None else share
+        off_weight = self.off_stats.get('off_weight', 0) if self.off is not None and share > 0 else 0
         if tokens <= 0 and off_weight <= 0:
             self.reset()
             return dict(skipped='no supervised tokens')
@@ -333,7 +337,7 @@ class Learner:
                 if off is None:
                     continue
                 on = p.grad if tokens > 0 else None
-                p.grad = off * ((1 - lmbda) / off_weight) if on is None else on.mul_(lmbda).add_(off, alpha=(1 - lmbda) / off_weight)
+                p.grad = off * (share / off_weight) if on is None else on.mul_(lmbda).add_(off, alpha=share / off_weight)
         norm = torch.nn.utils.clip_grad_norm_(self.parameters, self.recipe['clip_norm'], error_if_nonfinite=True).item()
         if self.recipe.get('warmup'):  # Linear warm-up: Adam's first steps move every weight by the full rate.
             for group in self.optimizer.param_groups:
@@ -345,7 +349,7 @@ class Learner:
             raise FloatingPointError('nonfinite adapter')
         g = self.group
         off = dict(off_nll_per_unit=self.off_stats['off_nll_sum'] / off_weight, off_tokens=self.off_stats['off_tokens'],
-                   off_context_tokens=self.off_stats['off_context_tokens'], lmbda=lmbda) if off_weight > 0 else {}
+                   off_context_tokens=self.off_stats['off_context_tokens'], lmbda=lmbda, off_coefficient=share) if off_weight > 0 else {}
         if tokens <= 0:  # Off-policy data only.
             self.updates += 1
             self.reset()
@@ -530,12 +534,14 @@ def main():
                         help='Bound on a span advantage per student token of the span; 0 = none')
     parser.add_argument('--lmbda', type=float, default=1.,
                         help='On-policy share of the objective; 1 - lmbda goes to the off-policy NLL (GKD)')
+    parser.add_argument('--off-coefficient', type=float,
+                        help='Coefficient of the off-policy NLL instead of 1 - lmbda (run.py --corrections)')
     parser.add_argument('--warmup', type=int, default=0, help='Optimizer steps of linear learning-rate warm-up')
     parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
     recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda,
-                  warmup=args.warmup, advantage_clip=args.advantage_clip)
+                  warmup=args.warmup, advantage_clip=args.advantage_clip, off_coefficient=args.off_coefficient)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

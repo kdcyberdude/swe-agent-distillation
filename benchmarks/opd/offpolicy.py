@@ -12,6 +12,9 @@ the system-prompt spacing) and the student's tool declarations and template swit
 dropped (the student runs without thinking); only the visible content and tool calls are targets. A call whose
 rendering is not a strict extension of its prompt, or that exceeds the student's context, is skipped.
 
+`build_corrections` (`run.py --corrections`) builds the same kind of sequence from a student episode: the prompt
+of a call the student made, followed by the turn the teacher gives when asked the same request.
+
 Build (CPU):
   python benchmarks/opd/offpolicy.py --episodes DIR [DIR ...] --quarantine Q.json [...] \\
       --student-request EPISODE/provider_logprobs.jsonl.gz --exclude EVAL.json --output OUT
@@ -28,11 +31,11 @@ STUDENT = Path('/alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct')
 KEYS = ('role', 'content', 'tool_calls', 'tool_call_id', 'name')
 
 
-def student_view(messages):
+def student_view(messages, keys=KEYS):
     """Messages as the student server's template sees them (see the module docstring)."""
     out = []
     for message in copy.deepcopy(messages):
-        message = {k: v for k, v in message.items() if k in KEYS and v is not None or k == 'content'}
+        message = {k: v for k, v in message.items() if k in keys and v is not None or k == 'content'}
         for call in message.get('tool_calls') or []:
             call = call.get('function', call)
             arguments = call.get('arguments')
@@ -113,6 +116,74 @@ def build_own_episode(episode, max_tokens=32768):
         else:
             calls.append((prompt, output))
     return sequences_of(calls, reasons)
+
+
+def pick_calls(rows, count):
+    """Indices of up to `count` recorded calls, spread evenly over those whose response called a tool; never call 0
+    (the first turn is a setup script the prompt mandates)."""
+    usable = [i for i, row in enumerate(rows) if i and (
+        ((row.get('response') or {}).get('choices') or [{}])[0].get('message') or {}).get('tool_calls')]
+    return usable if len(usable) <= count else [usable[(2 * i + 1) * len(usable) // (2 * count)] for i in range(count)]
+
+
+def correction(row, reply, tokenizer, max_tokens=32768):
+    """One recorded student call with the teacher's `reply` to the same request as its target: (prompt IDs, target
+    IDs, 'prompt_recorded' or 'prompt_rendered'), or the reason it is skipped. The history keeps the student's own
+    thinking, as its server rendered it (the template shows it for the turns after the last user message); the
+    target is rendered as `build_episode` renders a teacher turn. The rendered prompt is the recorded
+    prompt_token_ids when both are equal ('prompt_recorded': the state the student was in, token for token)."""
+    request, response = row['request'], row['response']
+    try:
+        target = student_view([reply])[0]
+    except ValueError:  # Tool-call arguments that are not JSON.
+        return 'bad_arguments'
+    target['role'] = 'assistant'
+    if not target.get('tool_calls') and not any((p.get('text') or '').strip() for p in target.get('content') or []):
+        return 'empty_turn'
+    history = student_view(request['messages'], KEYS + ('reasoning_content',))
+    tools = request.get('tools') or None
+    template_kwargs = ((request.get('parameters') or {}).get('extra_body') or {}).get('chat_template_kwargs') or {}
+    prompt = render(tokenizer, history, tools, template_kwargs, True)
+    full = render(tokenizer, history + [target], tools, template_kwargs, False)
+    if full[:len(prompt)] != prompt or len(full) == len(prompt):
+        return 'not_an_extension'
+    if len(full) > max_tokens:
+        return 'over_context'
+    recorded = response.get('prompt_token_ids') or (
+        response['choices'][0].get('provider_specific_fields') or {}).get('prompt_token_ids')
+    return prompt, full[len(prompt):], 'prompt_recorded' if recorded == prompt else 'prompt_rendered'
+
+
+def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768):
+    """Teacher corrections of one student episode (`run.py --corrections`): at `pick_calls` states the student
+    visited, `ask(request)` returns the teacher's own next turn (a chat-completion choice) and the student's
+    prompt followed by that turn is one sequence with one target turn. The episode's corrections weigh 1 in total.
+    `calls` lists, per built correction, the teacher's reply and whether its tool calls differ from the student's."""
+    rows = read_rows(Path(episode) / 'provider_logprobs.jsonl')
+    made = lambda message: [(c['function']['name'], c['function']['arguments'])
+                            for c in student_view([message])[0].get('tool_calls') or []]
+    picked, pairs, calls, reasons, prompts = pick_calls(rows, count), [], [], Counter(), Counter()
+    for index in picked:
+        try:
+            choice = ask(rows[index]['request'])
+        except (OSError, KeyError, ValueError):  # Refused or failed (a prompt over its context, a timeout, no choice).
+            reasons['teacher_error'] += 1
+            continue
+        built = 'cut_off' if choice.get('finish_reason') == 'length' else correction(
+            rows[index], choice['message'], tokenizer, max_tokens)
+        if isinstance(built, str):
+            reasons[built] += 1
+            continue
+        mine, theirs = made(rows[index]['response']['choices'][0]['message']), made(choice['message'])
+        pairs.append(built[:2])
+        prompts[built[2]] += 1
+        calls.append(dict(call=index, reply=choice['message'], target_tokens=len(built[1]),
+                          tool_name_differs=[m[0] for m in mine] != [t[0] for t in theirs], arguments_differ=mine != theirs))
+    built = sequences_of(pairs, reasons)
+    built['stats'].update(requested=len(picked), **{k: prompts[k] for k in ('prompt_recorded', 'prompt_rendered')},
+                          tool_name_differs=sum(c['tool_name_differs'] for c in calls),
+                          arguments_differ=sum(c['arguments_differ'] for c in calls))
+    return dict(built, calls=calls)
 
 
 def sequences_of(calls, reasons):

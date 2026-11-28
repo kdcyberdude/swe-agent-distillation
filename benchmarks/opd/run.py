@@ -119,7 +119,13 @@ DEFAULTS = dict(
     # --skip-first-call 1: no loss on an episode's first tool-call turn (prompt c136 mandates a copied setup script).
     joint_opener=0, unsorted_args=0, advantage_clip=0.0, skip_first_call=0,
     # --eval-temperature T: the evaluation's sampling temperature (below 0: --student-temperature).
-    eval_temperature=-1.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    eval_temperature=-1.0,
+    # --corrections 1: after a wave, the teacher is asked for its own next turn at --corrections-per-episode states
+    # of each student episode (the request the student saw); the student's prompt followed by that turn is a
+    # supervised sequence (offpolicy.build_corrections), trained with the group through the off-policy path. The
+    # update is lmbda * on-policy loss + --corrections-weight * NLL per episode (not 1 - lmbda, which is 0 at
+    # --lmbda 1); --lmbda 0 trains on the corrections alone and the rollouts are not scored.
+    corrections=0, corrections_per_episode=4, corrections_weight=1.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -324,7 +330,11 @@ def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
     return min(0.6, max(0.1, share + 0.5 * (target - share)))
 
 
+CORRECTION_REQUESTS = 4  # --corrections: student episodes whose corrections are asked for at once.
+
+
 def teacher_command(o, name, run):
+    chat = o['teacher_generate'] + (CORRECTION_REQUESTS if o['corrections'] else 0)  # Requests to the chat API.
     return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
             '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{o["teacher_model"]}:/model:ro',
             '-v', f'{run / "sglang-cache"}:/root/.cache', '-e', 'HF_HUB_OFFLINE=1',
@@ -332,17 +342,16 @@ def teacher_command(o, name, run):
             SGLANG_IMAGE, 'sglang', 'serve', '--model-path', '/model', '--served-model-name', 'Inkling-2-Mini',
             '--tp', '1', '--ep', '1', '--attention-backend', 'fa4', '--dtype', 'bfloat16', '--page-size', '128',
             # Scoring only: no speculative decoding, and room for prompts that tokenize longer than the student's.
-            '--context-length', str(o['teacher_context']), '--max-running-requests', str(2 + o['teacher_generate']),
-            # --teacher-generate: the generating episodes talk to the chat API (scoring uses /generate).
+            '--context-length', str(o['teacher_context']), '--max-running-requests', str(2 + chat),
+            # --teacher-generate, --corrections: these talk to the chat API (scoring uses /generate).
             *(['--grammar-backend', 'xgrammar', '--reasoning-parser', 'inkling', '--tool-call-parser', 'inkling2']
-              if o['teacher_generate'] else []),
+              if chat else []),
             # Started for every wave: skipping graph capture and warm-up brings startup from 3 minutes to
             # about 20 s, with the same scoring speed (measured).
             '--disable-prefill-cuda-graph', '--skip-server-warmup',
             # --teacher-generate: the resident teacher also decodes (measured without graphs: ~40 tokens/s for
             # 5 requests, GPU ~21%); graphs are captured once per process.
-            *(['--cuda-graph-max-bs-decode', str(2 + o['teacher_generate'])] if o['teacher_generate'] else
-              ['--disable-decode-cuda-graph']),
+            *(['--cuda-graph-max-bs-decode', str(2 + chat)] if chat else ['--disable-decode-cuda-graph']),
             # --resident 1: the teacher stays up and hands the card back between waves (release 10 s, resume
             # 4 s, the same log-probabilities; a fresh start takes about 2 minutes, measured).
             *(['--enable-memory-saver', '--enable-weights-cpu-backup', '--admin-api-key', ADMIN_KEY]
@@ -614,7 +623,8 @@ def main():
                        'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
                        '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])] + (
                            ['--ppo-clip'] if o['ppo_clip'] else []) + (['--lmbda', str(o['lmbda'])] if o['lmbda'] < 1 else []) + (
-                               ['--advantage-clip', str(o['advantage_clip'])] if o['advantage_clip'] else [])
+                               ['--advantage-clip', str(o['advantage_clip'])] if o['advantage_clip'] else []) + (
+                                   ['--off-coefficient', str(o['corrections_weight'])] if o['corrections'] else [])
             helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
@@ -889,7 +899,8 @@ def main():
             live = run / 'offpolicy-live'  # --teacher-generate: this run's own teacher solves (offpolicy.py format).
             if (o['lmbda'] < 1 or o['verified_only']) and (live / 'index.jsonl').exists():
                 offpolicy_rows += [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()]
-            if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves']:
+            if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves'] \
+                    and not o['corrections']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
             offpolicy_lock = threading.Lock()
             state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
@@ -1304,6 +1315,42 @@ def main():
                     row.update(reward=reward, reward_advantage=reward - mean_reward, episode_scale=scale)
                     Path(row['path']).write_text(json.dumps(dict(sequences=seq)))
                 return rows
+
+            def correct_group(group, teacher):
+                """--corrections: the teacher's own next turn at states of each episode of the group, as supervised
+                sequences under the group's corrections/ (with the teacher's replies); statistics into group.json.
+                Never for a held-out or evaluation task."""
+                from offpolicy import build_corrections
+                began = time.monotonic()
+                barred = verified_tasks()[1] | (set(json.loads(Path(o['eval_tasks']).read_text())) if o['eval_tasks'] else set())
+                (group['directory'] / 'corrections').mkdir(exist_ok=True)
+                def one(key):
+                    try:
+                        built = build_corrections(run / 'actor/episodes' / key, student_tokenizer, teacher.complete,
+                                                  o['corrections_per_episode'])
+                    except FileNotFoundError:  # The agent never reached a model call.
+                        return dict(episode_key=key, requested=0, calls=0, excluded={'no_model_calls': 1})
+                    row = dict(built['stats'], episode_key=key)
+                    if built['sequences']:
+                        row['path'] = str(group['directory'] / 'corrections' / (key + '.json'))
+                        Path(row['path']).write_text(json.dumps(dict(sequences=built['sequences'], calls=built['calls'])))
+                    return row
+                with ThreadPoolExecutor(CORRECTION_REQUESTS) as pool:  # An episode's requests go one after another.
+                    rows = list(pool.map(one, [key for task, key in group['keys'].items() if task not in barred]))
+                total = lambda name: sum(row.get(name, 0) for row in rows)
+                skipped = {}
+                for row in rows:
+                    for reason, count in row['excluded'].items():
+                        skipped[reason] = skipped.get(reason, 0) + count
+                built = total('calls')
+                write(group['directory'] / 'group.json', json.loads((group['directory'] / 'group.json').read_text()) | dict(
+                    corrections=dict(requested=total('requested'), built=built, skipped=skipped,
+                                     target_tokens=total('target_tokens'), prompt_recorded=total('prompt_recorded'),
+                                     prompt_rendered=total('prompt_rendered'),
+                                     tool_name_differs_share=total('tool_name_differs') / max(built, 1),
+                                     arguments_differ_share=total('arguments_differ') / max(built, 1),
+                                     seconds=time.monotonic() - began, episodes=rows)))
+                return rows
             pools = []
             recent = []  # Training rollouts graded lately; their solve rate is a coarse progress signal.
             def progress_state():
@@ -1479,7 +1526,7 @@ def main():
                     time.sleep(1)
                 generated = time.monotonic()
                 grading.extend(futures.values())
-                if o['lmbda'] > 0 or o['teacher_generate']:
+                if o['lmbda'] > 0 or o['teacher_generate'] or o['corrections']:
                     # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
                     resident = o['resident'] and not o['teacher_server']
                     if o['student_server'] or o['teacher_server'] or resident:
@@ -1509,6 +1556,8 @@ def main():
                     # once evict each other's states and take seven times longer for the same work (measured).
                     for group in groups:
                         group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
+                        if o['corrections']:
+                            group['corrections'] = correct_group(group, teacher)
                     if o['teacher_generate']:
                         gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
                     elif resident:
@@ -1708,10 +1757,12 @@ def main():
                 memory = [trainer('accumulate', paths=mine)] if mine else []
                 offpolicy = None
                 picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 else []
-                if picked:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
-                    offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked])
+                corrected = [row['path'] for row in item.get('corrections') or [] if row.get('path')]  # --corrections.
+                if picked or corrected:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
+                    offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked] + corrected)
                     offpolicy['tasks'] = [row['task'] for row in picked]
                     offpolicy['pool'] = len(offpolicy_rows)
+                    offpolicy['corrections'] = len(corrected)
                 if inner:
                     offpolicy = dict(offpolicy or {}, inner_nll=[step_['off_nll_per_unit'] for step_ in inner],
                                      inner_tasks=[t for step_ in inner for t in step_['tasks']])
