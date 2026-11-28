@@ -104,6 +104,20 @@ def test_ppo_clip_freezes_spans_already_moved_in_their_advantage_direction():
     assert coefficient.tolist() == pytest.approx([0., -2.718281828 * -0.5, 0., -0.5])
 
 
+def test_advantage_clip_bounds_a_span_by_its_student_tokens_and_counts_the_clipped():
+    student = torch.tensor([-1.0, -1.0, -1.0, -1.0], dtype=torch.double)  # Spans of 2, 1 and 1 tokens, ratio 1.
+    teacher = torch.tensor([-42.0, -1.5, 7.0], dtype=torch.double)  # Advantage -40, -0.5, +8.
+    spans, ones = torch.tensor([0, 0, 1, 2]), torch.ones(3)
+    plain, stats = span_terms(student, student, spans, teacher, ones, (0.8, 1.2))
+    assert plain.tolist() == pytest.approx([40., 40., 0.5, -8.]) and stats['advantage_clipped'] == 0
+    clipped, stats = span_terms(student, student, spans, teacher, ones, (0.8, 1.2), advantage_clip=5.)
+    assert clipped.tolist() == pytest.approx([10., 10., 0.5, -5.])  # Within 5 per token: -10, -0.5, +5.
+    assert stats['advantage_clipped'] == 2 and stats['loss_sum'] == pytest.approx(10 + 0.5 - 5)
+    assert stats['advantage_min'] == pytest.approx(-40) and stats['advantage_max'] == pytest.approx(8)
+    _, stats = span_terms(student, student, spans, teacher, torch.tensor([0., 1., 1.]), (0.8, 1.2), advantage_clip=5.)
+    assert stats['advantage_clipped'] == 1  # A masked span is not counted.
+
+
 # ---------------------------------------------------------------- learner
 
 def tiny_learner(adapter_seed=0, lr=1e-2):
@@ -374,7 +388,7 @@ def tokenizers():
     return student, Teacher('http://unused', AutoTokenizer.from_pretrained(str(MODELS / 'Inkling-2-Mini')))
 
 
-def aligned(tokenizers, text, message, in_thought=False, natural_stop=True):
+def aligned(tokenizers, text, message, in_thought=False, natural_stop=True, **options):
     student, teacher = tokenizers
     ids = student(text, add_special_tokens=False)['input_ids']
     context = [{'role': 'user', 'content': 'task'}]
@@ -382,7 +396,7 @@ def aligned(tokenizers, text, message, in_thought=False, natural_stop=True):
     full = teacher.render(context + [align.teacher_message(align.canonical_message(message))], None)
     result = align.align_turn(student, teacher.tokenizer, ids, student('\n', add_special_tokens=False)['input_ids'],
                               message, in_thought=in_thought, natural_stop=natural_stop,
-                              rendered_teacher=full[len(prefix):])
+                              rendered_teacher=full[len(prefix):], **options)
     pairs = [(student.decode(ids[a:b]), teacher.tokenizer.decode(result['teacher_ids'][c:d]))
              for a, b, c, d in result['spans']]
     assert ''.join(s for s, _ in pairs) == text and ''.join(t for _, t in pairs) == result['teacher_text']
@@ -428,6 +442,59 @@ def test_reply_text_thinking_and_summary_turns(tokenizers):
     assert pairs[0][1].startswith('<|message_model|><|content_thinking|>')
     aligned(tokenizers, 'Done.\n<channel|><|tool_call>call:submit_patch{}<tool_call|><eos>',
             dict(tool('submit_patch'), reasoning_content='Done.'))
+
+
+@needs_tokenizers
+def test_joint_opener_scores_the_call_opener_with_the_tool_name(tokenizers):
+    direct = '<|tool_call>call:run_command{command:<|"|>ls<|"|>}<tool_call|><|tool_response>'
+    pairs, _ = aligned(tokenizers, direct, tool('run_command', command='ls'))
+    assert pairs[0] == ('<|tool_call>call:', '<|message_model|>')  # The student's choice beside a certainty.
+    pairs, result = aligned(tokenizers, direct, tool('run_command', command='ls'), joint_opener=True)
+    assert pairs[0] == ('<|tool_call>call:run_command', '<|message_model|>run_command')
+    assert not result['think_tokens'] and not any(t == '<|message_model|>' for _, t in pairs)
+    # After thinking: the thinking opener already sits beside the teacher's own choice to think.
+    message = dict(tool('run_command', command='ls'), reasoning_content='Look around first.')
+    pairs, _ = aligned(tokenizers, '<|channel>thought\nLook around first.\n<channel|>' + direct, message, joint_opener=True)
+    assert pairs[0] == ('<|channel>thought\n', '<|message_model|><|content_thinking|>')
+    assert ('<|tool_call>call:run_command', '<|message_model|>run_command') in pairs
+    two = dict(role='assistant', content='', tool_calls=tool('read_file', filepath='a.py')['tool_calls'] +
+               tool('submit_patch')['tool_calls'])
+    pairs, _ = aligned(tokenizers, '<|tool_call>call:read_file{filepath:<|"|>a.py<|"|>}<tool_call|>'
+                       '<|tool_call>call:submit_patch{}<tool_call|><|tool_response>', two, joint_opener=True)
+    assert [s for s, _ in pairs if s.startswith('<|tool_call>')] == ['<|tool_call>call:read_file', '<|tool_call>call:submit_patch']
+
+
+@needs_tokenizers
+def test_unsorted_arguments_align_with_the_teachers_sorted_rendering(tokenizers, tmp_path):
+    student, teacher = tokenizers
+    new = 'x = "naïve"\n'
+    text = ('<|tool_call>call:edit_file{old_string:<|"|>pass<|"|>,filepath:<|"|>a.py<|"|>,replace_all:false,new_string:<|"|>' +
+            new + '<|"|>}<tool_call|><|tool_response>')
+    message = tool('edit_file', old_string='pass', filepath='a.py', replace_all=False, new_string=new)
+    row = recorded(student, [{'role': 'user', 'content': 'Fix a.py'}], message, text)
+    (tmp_path / 'provider_logprobs.jsonl').write_text(json.dumps(row) + '\n')
+    assert records.build_episode(tmp_path, student, FakeTeacher(teacher))['stats']['excluded'] == {'unsorted_tool_args': 1}
+    fake = FakeTeacher(teacher)
+    call = records.read_calls(tmp_path)[0]
+    scored = records.score_call(call, student, fake, unsorted_args=True)
+    forced = fake.requests[0][1]
+    # The teacher scored its own template's rendering: keys sorted.
+    assert teacher.tokenizer.decode(forced).index('"filepath"') < teacher.tokenizer.decode(forced).index('"old_string"')
+    assert len(scored['token_span']) == len(call['output_ids']) and scored['token_span'] != sorted(scored['token_span'])
+    assert Counter(scored['token_span']) == Counter({n: b - a for n, (a, b, _, _) in enumerate(scored['spans'])})
+    pairs = [(student.decode([t for t, n in zip(call['output_ids'], scored['token_span']) if n == number]),
+              teacher.tokenizer.decode(forced[c:d])) for number, (_, _, c, d) in enumerate(scored['spans'])]
+    # Each student token sits in the span of the same text on the teacher side, wherever the student wrote it.
+    for word in ('old', 'pass', 'filepath', 'a', 'py', 'replace', 'false', 'new', 'x'):
+        assert (word, word) in pairs
+    assert any(s == t and 'ï' in s for s, t in pairs) and ('\n', '\\n') in pairs
+    assert ''.join(t for _, t in pairs) == teacher.tokenizer.decode(forced)
+    built = records.build_episode(tmp_path, student, FakeTeacher(teacher), unsorted_args=True)
+    assert built['stats']['aligned_calls'] == 1 and built['stats']['excluded'] == {}
+    assert built['sequences'][0]['turns'][0]['token_span'] == scored['token_span']
+    # Sorted already: nothing changes.
+    text = '<|tool_call>call:run_command{command:<|"|>ls<|"|>}<tool_call|><|tool_response>'
+    assert aligned(tokenizers, text, tool('run_command', command='ls'), unsorted_args=True)[1]['order'] is None
 
 
 @needs_tokenizers
@@ -1174,6 +1241,50 @@ def test_brake_rolls_back_to_the_best_policy_only_on_a_collapse_at_one_stage():
     assert brake_target(r6, 0, 0.5, 0.15, 20) == 9
     assert brake_target({0: [32, 2, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Never good.
     assert brake_target({0: [10, 9, 1], 1: [32, 0, 1], 2: [32, 0, 1]}, 0, 0.5, 0.15, 20) is None  # Too few graded.
+
+
+@needs_tokenizers
+def test_thinking_text_mask_first_call_skip_and_direct_call_counters(tokenizers, tmp_path):
+    student, teacher = tokenizers
+    def step(history, message, text, call_id):
+        message['tool_calls'][0].update(id=call_id, type='function')
+        return recorded(student, history, message, text), history + [message, {
+            'role': 'tool', 'tool_call_id': call_id, 'content': '{"stdout": "x = 1"}'}]
+    def text_of(command):
+        return '<|tool_call>call:run_command{command:<|"|>' + command + '<|"|>}<tool_call|><|tool_response>'
+    history = [{'role': 'system', 'content': 'You fix bugs.'}, {'role': 'user', 'content': 'Fix a.py'}]
+    rows = [None] * 4
+    rows[0], history = step(history, tool('run_command', command='bash setup.sh'), text_of('bash setup.sh'), 'c0')
+    rows[1], history = step(history, dict(tool('run_command', command='ls'), reasoning_content='Look around first.'),
+                            '<|channel>thought\nLook around first.\n<channel|>' + text_of('ls'), 'c1')
+    rows[2], history = step(history, tool('run_command', command='cat a.py'), text_of('cat a.py'), 'c2')
+    rows[3], history = step(history, tool('run_command', command='cat b.py'), text_of('cat b.py'), 'c3')
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+    def weights(**options):
+        built = records.build_episode(tmp_path, student, FakeTeacher(teacher), **options)
+        return [turn['span_weight'] for turn in built['sequences'][0]['turns']], built['stats']
+    plain, stats = weights()
+    assert all(set(w) == {1.} for w in plain)
+    # Calls 0, 2, 3 start with the call; call 1 thinks. Pairs of consecutive turns: (0,1) (1,2) (2,3).
+    assert [stats[k] for k in ('direct_call_turns', 'after_direct', 'after_think', 'direct_after_direct',
+                               'direct_after_think')] == [3, 2, 1, 1, 1]
+    # Thinking turn spans: opener, 4 of text, close, then the call.
+    one, _ = weights(mask_thinking=1)
+    assert one[1][:7] == [0.] * 6 + [1.] and one[0][0] == one[2][0] == 0. and set(one[0][1:]) == {1.}
+    two, stats = weights(mask_thinking=2)
+    assert two[1] == [1.] + [0.] * 4 + [1.] * (len(two[1]) - 5) and two[0] == plain[0] and two[2] == plain[2]
+    assert stats['masked_span_tokens'] == 4  # 'Look', ' around', ' first', '.'
+    joint, _ = weights(mask_thinking=2, joint_opener=True)
+    assert joint[1][:7] == [1.] + [0.] * 4 + [1.] * 2 and set(joint[0]) == {1.}
+    skipped, stats = weights(skip_first_call=True)
+    assert set(skipped[0]) == {0.} and skipped[1:] == plain[1:]
+    assert stats['masked_span_tokens'] == len(rows[0]['response']['choices'][0]['token_ids'])
+    # The first tool-call turn is skipped even when an earlier call made none.
+    first = recorded(student, [{'role': 'user', 'content': 'Hi'}], dict(role='assistant', content='Hello.'), 'Hello.<turn|>')
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, [first] + rows)) + '\n')
+    built = records.build_episode(tmp_path, student, FakeTeacher(teacher), skip_first_call=True)
+    turns = {turn['call']: turn['span_weight'] for sequence in built['sequences'] for turn in sequence['turns']}
+    assert set(turns[0]) == {1.} and set(turns[1]) == {0.} and set(turns[2]) == {1.}
 
 
 @needs_tokenizers

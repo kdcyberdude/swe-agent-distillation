@@ -70,7 +70,7 @@ def chain(calls):
     return sequences
 
 
-def score_call(call, student_tokenizer, teacher):
+def score_call(call, student_tokenizer, teacher, joint_opener=False, unsorted_args=False):
     """Alignment and teacher log-probabilities for one call, or raise Unaligned."""
     if call['problem']:
         raise Unaligned(call['problem'])
@@ -83,7 +83,7 @@ def score_call(call, student_tokenizer, teacher):
     aligned = align_turn(student_tokenizer, teacher.tokenizer, call['output_ids'], call['prompt_ids'][-1:],
                          call['message'], in_thought=tail.endswith('<|channel>thought\n'),
                          natural_stop=call['finish_reason'] in ('stop', 'tool_calls'),
-                         rendered_teacher=full[len(prefix):])
+                         rendered_teacher=full[len(prefix):], joint_opener=joint_opener, unsorted_args=unsorted_args)
     prefix_ids = teacher.tokenizer(prefix, add_special_tokens=False)['input_ids']
     if len(prefix_ids) + len(aligned['teacher_ids']) > teacher.context_length:
         raise Unaligned('teacher_context_overflow')
@@ -100,6 +100,8 @@ def score_call(call, student_tokenizer, teacher):
         token_span += [number] * (s_hi - s_lo)
         span_logp.append(sum(teacher_logp[t_lo:t_hi]))
         weight.append(float(max(s_hi - s_lo, t_hi - t_lo) <= MAX_SPAN_TOKENS))
+    if aligned['order']:  # Arguments compared in sorted key order: back to the student's own token order.
+        token_span = [number for _, number in sorted(zip(aligned['order'], token_span))]
     return dict(token_span=token_span, teacher_span_logp=span_logp, span_weight=weight,
                 teacher_tokens=len(aligned['teacher_ids']), teacher_prompt_tokens=len(prefix_ids),
                 end_scored=aligned['end_scored'], spans=aligned['spans'], think_tokens=aligned['think_tokens'])
@@ -142,14 +144,19 @@ def wasted_calls(calls):
     return wasted
 
 
-def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False):
+def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False, joint_opener=False,
+                  unsorted_args=False, skip_first_call=False):
     """Training sequences and exclusion accounting for one episode directory.
 
     With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
     advantage is -repeat_penalty per token instead (the teacher log-probability is set to the behaviour one minus
-    the penalty, every span weighted)."""
+    the penalty, every span weighted). `mask_thinking` 2 masks only the text of the thinking: its first span (the
+    choice to think) and its last (the close) stay scored. `skip_first_call`: the episode's first tool-call turn
+    carries no loss (prompt c136 mandates it: a copied setup script)."""
     calls = read_calls(episode)
     wasted = wasted_calls(calls) if repeat_penalty else set()
+    first = next((c['index'] for c in calls if (c.get('message') or {}).get('tool_calls')), None)
+    direct = {}  # Aligned tool-call turns by call index: did the turn start with the call (no thinking)?
     reasons, sequences, sizes = Counter(), [], Counter()
     stats = dict(calls=len(calls), aligned_calls=0, generated_tokens=0, supervised_tokens=0, masked_span_tokens=0,
                  tool_call_turns=0, repeated_calls=0, context_tokens=0, teacher_tokens=0, end_unscored=0,
@@ -165,7 +172,7 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
         turns = []
         for call, start in members:
             try:
-                scored = score_call(call, student_tokenizer, teacher)
+                scored = score_call(call, student_tokenizer, teacher, joint_opener, unsorted_args)
             except Unaligned as error:
                 reasons[error.args[0]] += 1
                 continue
@@ -176,11 +183,19 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
                 scored['teacher_span_logp'] = [behavior[i] - repeat_penalty * sizes[i]
                                                for i in range(len(scored['teacher_span_logp']))]
                 scored['span_weight'] = [1.] * len(scored['span_weight'])
-            if mask_thinking:  # The teacher's view of the student's thinking is not trained on: only what follows it.
+            if mask_thinking == 2:
+                inside = [i for i, span in enumerate(scored['spans']) if span[1] <= scored['think_tokens']]
+                for i in inside[1:-1]:
+                    scored['span_weight'][i] = 0.
+            elif mask_thinking:  # The teacher's view of the student's thinking is not trained on: only what follows it.
                 scored['span_weight'] = [0. if s_hi <= scored['think_tokens'] else w
                                          for w, (_, s_hi, _, _) in zip(scored['span_weight'], scored['spans'])]
                 if not scored['think_tokens']:  # Nor on the choice to skip it: the turn's first span (r15: the
                     scored['span_weight'][0] = 0.  # teacher gave that start probability 1, every time).
+            if skip_first_call and call['index'] == first:
+                scored['span_weight'] = [0.] * len(scored['span_weight'])
+            if call['message'].get('tool_calls'):
+                direct[call['index']] = not scored['think_tokens']
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])
             stats['aligned_calls'] += 1
             stats['supervised_tokens'] += int(kept)
@@ -195,6 +210,10 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
         if turns:
             stats['context_tokens'] += len(input_ids)
             sequences.append(dict(input_ids=input_ids, turns=turns))
+    order = [direct[index] for index in sorted(direct)]  # P(direct | previous direct) = direct_after_direct / after_direct.
+    stats.update(direct_call_turns=sum(order), after_direct=sum(order[:-1]), after_think=len(order[1:]) - sum(order[:-1]),
+                 direct_after_direct=sum(a and b for a, b in zip(order, order[1:])),
+                 direct_after_think=sum(b and not a for a, b in zip(order, order[1:])))
     stats.update(excluded=dict(reasons), sequences=len(sequences),
                  span_student_tokens={str(k) + ('+' if k == 9 else ''): v for k, v in sorted(sizes.items())})
     return dict(sequences=sequences, stats=stats)

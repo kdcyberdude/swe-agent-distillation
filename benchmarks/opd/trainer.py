@@ -244,7 +244,7 @@ class Learner:
             entropy.append(h.detach())
         logp = torch.cat(logp).cpu()
         coefficient, stats = span_terms(logp, behavior, token_span, teacher, weight, self.recipe['ratio_clip'],
-                                         self.recipe.get('ppo_clip', False))
+                                         self.recipe.get('ppo_clip', False), self.recipe.get('advantage_clip', 0.))
         gradient = torch.zeros_like(full)
         # index_add: two sequences of a tree can supervise the same token position.
         gradient.index_add_(0, rows, (leaf.grad * coefficient.to(self.device)[:, None]).to(full.dtype))
@@ -361,6 +361,8 @@ class Learner:
                       aligned_score_gap_per_token=(g['teacher_logp_sum'] - g['student_logp_sum']) / tokens,
                       advantage_min=g['advantage_min'], advantage_max=g['advantage_max'],
                       ratio_min=g['ratio_min'], ratio_max=g['ratio_max'], ratio_clipped_spans=g['ratio_clipped'],
+                      advantage_clipped_spans=g['advantage_clipped'],
+                      advantage_clipped_share=g['advantage_clipped'] / max(g['spans'], 1),
                       behavior_logp_gap_mean=g['behavior_gap_sum'] / g['scored_tokens'],
                       behavior_logp_gap_max=g['behavior_gap_max'],
                       multi_token_spans=g['multi_token_spans'], entropy=g['entropy_sum'] / g['scored_tokens'])
@@ -524,6 +526,8 @@ def main():
     parser.add_argument('--batch-tokens', type=int, default=0,
                         help='Padded tokens per forward pass (longest sequence times count); 0 = one sequence each')
     parser.add_argument('--ppo-clip', action='store_true', help='PPO minimum instead of truncated importance weights')
+    parser.add_argument('--advantage-clip', type=float, default=0.,
+                        help='Bound on a span advantage per student token of the span; 0 = none')
     parser.add_argument('--lmbda', type=float, default=1.,
                         help='On-policy share of the objective; 1 - lmbda goes to the off-policy NLL (GKD)')
     parser.add_argument('--warmup', type=int, default=0, help='Optimizer steps of linear learning-rate warm-up')
@@ -531,7 +535,7 @@ def main():
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
     recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda,
-                  warmup=args.warmup)
+                  warmup=args.warmup, advantage_clip=args.advantage_clip)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

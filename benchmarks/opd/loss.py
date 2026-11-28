@@ -15,7 +15,8 @@ span losses divided by the number of supervised student tokens (their Eq. 3).
 import torch
 
 
-def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_weight, clip, ppo=False):
+def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_weight, clip, ppo=False,
+               advantage_clip=0.):
     """Per-token gradient coefficients and group-summable statistics.
 
     student_logp, behavior_logp: [N] log-probabilities of the sampled tokens under
@@ -30,6 +31,9 @@ def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_
     With `ppo`, the PPO minimum instead (as SWE-OPD's sampled-token loss, eps 0.2): a span whose ratio is
     already past the band in the direction its advantage pushes gets no gradient, so a policy that has moved
     away from the one that sampled the group is not pushed further.
+
+    With `advantage_clip` C, a span's advantage is held within C per student token of the span (-C*n to C*n);
+    the advantage statistics stay those of the unclipped values.
     """
     student_logp = student_logp.detach().double()
     spans = teacher_span_logp.numel()
@@ -44,6 +48,9 @@ def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_
     if ppo and clip:
         frozen = ((ratio > clip[1]) & (advantage > 0)) | ((ratio < clip[0]) & (advantage < 0))
         clipped = torch.where(frozen, torch.zeros_like(ratio), ratio)
+    raw = advantage
+    if advantage_clip:
+        advantage = advantage.clamp(-advantage_clip * tokens, advantage_clip * tokens)
     coefficient = (-(clipped * advantage * weight))[token_span].float()
     kept = weight > 0
     token_gap = (student_logp - behavior_logp.double()).abs()
@@ -53,8 +60,9 @@ def span_terms(student_logp, behavior_logp, token_span, teacher_span_logp, span_
         masked_tokens=(tokens * (1 - weight)).sum().item(),
         teacher_logp_sum=(teacher_span_logp.double() * weight).sum().item(),
         student_logp_sum=(current * weight).sum().item(),
-        advantage_min=advantage[kept].min().item() if kept.any() else 0.,
-        advantage_max=advantage[kept].max().item() if kept.any() else 0.,
+        advantage_min=raw[kept].min().item() if kept.any() else 0.,
+        advantage_max=raw[kept].max().item() if kept.any() else 0.,
+        advantage_clipped=((raw != advantage) & kept).sum().item(),
         ratio_min=ratio[kept].min().item() if kept.any() else 1.,
         ratio_max=ratio[kept].max().item() if kept.any() else 1.,
         ratio_clipped=((ratio != clipped) & kept).sum().item(),

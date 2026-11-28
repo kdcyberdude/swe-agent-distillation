@@ -108,7 +108,16 @@ DEFAULTS = dict(
     eval_task_minutes=0.0, eval_max_tool_calls=0,
     # --mask-thinking 1: the student's thinking tokens carry no loss; the teacher scores only what follows them
     # (r14: the thinking held most of the loss, shrank 343 -> 215 tokens a call, and held-out solves fell 23 -> 3 of 144).
+    # --mask-thinking 2: only the text of the thinking is masked; the choice to think (its first span) and its
+    # close stay scored. Meant for use with --joint-opener 1, which scores the other side of that choice.
     mask_thinking=0,
+    # --joint-opener 1: `<|tool_call>call:` and the tool name are one span beside the teacher's header and name
+    # (apart, the opener met the teacher's header, probability 1: +0.5 to +0.7 for every turn without thinking).
+    # --unsorted-args 1: a call whose argument keys are not sorted is compared argument by argument with the
+    # teacher template's sorted rendering instead of being dropped (about 7% of calls, mostly edit_file).
+    # --advantage-clip C: a span's advantage is held within C per student token (0: no bound).
+    # --skip-first-call 1: no loss on an episode's first tool-call turn (prompt c136 mandates a copied setup script).
+    joint_opener=0, unsorted_args=0, advantage_clip=0.0, skip_first_call=0,
     # --eval-temperature T: the evaluation's sampling temperature (below 0: --student-temperature).
     eval_temperature=-1.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
@@ -604,7 +613,8 @@ def main():
             command =['uv', 'run', '--offline', '--no-project', '--python', str(ROOT / 'benchmarks/.venv/bin/python'),
                        'python', str(HERE / 'trainer.py'), '--work', str(run / 'trainer-work'), '--lr', str(o['lr']),
                        '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])] + (
-                           ['--ppo-clip'] if o['ppo_clip'] else []) + (['--lmbda', str(o['lmbda'])] if o['lmbda'] < 1 else [])
+                           ['--ppo-clip'] if o['ppo_clip'] else []) + (['--lmbda', str(o['lmbda'])] if o['lmbda'] < 1 else []) + (
+                               ['--advantage-clip', str(o['advantage_clip'])] if o['advantage_clip'] else [])
             helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
@@ -1263,7 +1273,8 @@ def main():
                 began = time.monotonic()
                 try:
                     built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'],
-                                           bool(o['mask_thinking']))
+                                           o['mask_thinking'], bool(o['joint_opener']), bool(o['unsorted_args']),
+                                           bool(o['skip_first_call']))
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')

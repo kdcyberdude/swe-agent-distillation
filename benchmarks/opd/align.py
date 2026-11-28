@@ -189,11 +189,43 @@ def teacher_message(canonical):
     return message
 
 
-def build_units(text, parsed, canonical):
+def sorted_args(text, parsed, s_starts):
+    """The turn with every call's arguments moved into sorted key order, the order the teacher template writes.
+
+    An argument moves with the separator before it; every piece must start and end on a student token boundary.
+    Returns (text, parsed, token starts in that text, the student's own token index of each of its tokens).
+    """
+    moved, pieces, calls, cursor = list(s_starts), [], [], 0
+    for call in parsed['calls']:
+        bounds = [call['name'][1] + 1] + [a['value'][1] + len(Q) * a['string'] for a in call['args']]
+        if not call['args']:
+            calls.append(call)
+            continue
+        if not set(bounds) <= set(s_starts):
+            raise Unaligned('unsorted_tool_args')
+        pieces.append(text[cursor:bounds[0]])
+        args, cursor = [], bounds[0]
+        for arg, lo, hi in sorted(zip(call['args'], bounds, bounds[1:]),
+                                  key=lambda b: text[b[0]['key'][0]:b[0]['key'][1]]):
+            shift = cursor - lo
+            for i in range(bisect_left(s_starts, lo), bisect_left(s_starts, hi)):
+                moved[i] += shift
+            args.append(dict(arg, key=tuple(x + shift for x in arg['key']), value=tuple(x + shift for x in arg['value'])))
+            pieces.append(text[lo:hi])
+            cursor += hi - lo
+        calls.append(dict(call, args=args))
+    order = sorted(range(len(moved)), key=moved.__getitem__)
+    return ''.join(pieces) + text[cursor:], dict(parsed, calls=calls), [moved[i] for i in order], order
+
+
+def build_units(text, parsed, canonical, joint_opener=False):
     """Ordered units [(student_stop, teacher_text, teacher_marks)].
 
     Each unit covers student text up to student_stop. teacher_marks is None for
     an atom; for a text unit it lists the teacher offset after each character.
+    joint_opener: `<|tool_call>call:` and the tool name are one atom beside the teacher's header and name. The
+    teacher writes its header with probability 1 and chooses with the name, so apart they score the student's
+    choice to open a call against a certainty.
     """
     units, cursor = [], [0]
 
@@ -252,8 +284,13 @@ def build_units(text, parsed, canonical):
             raise Unaligned('parse_mismatch')
         if keys != sorted(keys):  # The teacher template sorts keys; another order is another string.
             raise Unaligned('unsorted_tool_args')
-        atom(call['name'][0], T_MODEL)
-        same(call['name'][1], name)
+        if joint_opener:
+            if text[call['name'][0]:call['name'][1]] != name:
+                raise Unaligned('parse_mismatch')
+            atom(call['name'][1], T_MODEL + name)
+        else:
+            atom(call['name'][0], T_MODEL)
+            same(call['name'][1], name)
         pending = '<|content_invoke_tool_json|>{"name":' + json.dumps(name) + ',"args":{'
         for index, (arg, key) in enumerate(zip(call['args'], keys)):
             value = arguments[key]
@@ -312,21 +349,30 @@ def spans_from_units(units, s_starts, s_length, t_starts, t_length):
 
 
 def align_turn(student_tokenizer, teacher_tokenizer, output_ids, left_context, message,
-               in_thought=False, natural_stop=True, rendered_teacher=None):
+               in_thought=False, natural_stop=True, rendered_teacher=None, joint_opener=False, unsorted_args=False):
     """Align one generated turn. Raises Unaligned(reason) when it cannot be compared.
 
     message: the recorded response message (what the harness parsed and fed back).
     natural_stop: the server reported a normal stop rather than a length cut.
     rendered_teacher: the teacher chat template's own rendering of this turn; the
     unit construction must reproduce it exactly.
-    Returns dict(teacher_ids, teacher_text, spans, end_scored).
+    unsorted_args: a call whose argument keys are not sorted is compared with the teacher template's sorted
+    rendering, argument by argument (`sorted_args`). The spans then count student tokens in that order and `order`
+    gives each one's own index; the teacher scores every argument after the ones sorted before it.
+    Returns dict(teacher_ids, teacher_text, spans, end_scored, order).
     """
     if not natural_stop:
         raise Unaligned('truncated_turn')
     text, s_starts = student_starts(student_tokenizer, output_ids, left_context)
     parsed = parse_student(text, in_thought)
     canonical = canonical_message(message)
-    units = build_units(text, parsed, canonical)
+    think_stop = parsed['think'][1] + len(CHANNEL_CLOSE) if parsed['think'] else 0
+    think_tokens, student_text, order = bisect_left(s_starts, think_stop), text, None  # Student tokens of the thinking.
+    keys = [[text[a['key'][0]:a['key'][1]] for a in call['args']] for call in parsed['calls']]
+    if unsorted_args and any(k != sorted(k) for k in keys) and keys == [list(a) for _, a in canonical['calls']]:
+        text, parsed, s_starts, order = sorted_args(text, parsed, s_starts)
+        canonical = dict(canonical, calls=[(name, dict(sorted(a.items()))) for name, a in canonical['calls']])
+    units = build_units(text, parsed, canonical, joint_opener)
     teacher_text = ''.join(unit[1] for unit in units)
     expected = rendered_teacher
     if expected is not None and not parsed['end']:
@@ -338,6 +384,5 @@ def align_turn(student_tokenizer, teacher_tokenizer, output_ids, left_context, m
         raise Unaligned('teacher_render_mismatch')
     teacher_ids, t_starts = teacher_starts(teacher_tokenizer, teacher_text)
     spans = spans_from_units(units, s_starts, len(text), t_starts, len(teacher_text))
-    think_stop = parsed['think'][1] + len(CHANNEL_CLOSE) if parsed['think'] else 0
     return dict(teacher_ids=teacher_ids, teacher_text=teacher_text, spans=spans, end_scored=bool(parsed['end']),
-                student_text=text, think_tokens=bisect_left(s_starts, think_stop))  # Student tokens of the thinking.
+                student_text=student_text, think_tokens=think_tokens, order=order)
