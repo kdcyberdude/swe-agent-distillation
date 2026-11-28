@@ -105,7 +105,10 @@ DEFAULTS = dict(
     # --teacher-generate solves, which join as they finish); the order repeats over them when all were served.
     verified_only=0,
     # The evaluation's own limits (0: the training limits).
-    eval_task_minutes=0.0, eval_max_tool_calls=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    eval_task_minutes=0.0, eval_max_tool_calls=0,
+    # --mask-thinking 1: the student's thinking tokens carry no loss; the teacher scores only what follows them
+    # (r14: the thinking held most of the loss, shrank 343 -> 215 tokens a call, and held-out solves fell 23 -> 3 of 144).
+    mask_thinking=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1257,7 +1260,8 @@ def main():
             def score_episode(key, group, teacher):
                 began = time.monotonic()
                 try:
-                    built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'])
+                    built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'],
+                                           bool(o['mask_thinking']))
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')

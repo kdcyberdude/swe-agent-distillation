@@ -338,5 +338,6 @@ def align_turn(student_tokenizer, teacher_tokenizer, output_ids, left_context, m
         raise Unaligned('teacher_render_mismatch')
     teacher_ids, t_starts = teacher_starts(teacher_tokenizer, teacher_text)
     spans = spans_from_units(units, s_starts, len(text), t_starts, len(teacher_text))
+    think_stop = parsed['think'][1] + len(CHANNEL_CLOSE) if parsed['think'] else 0
     return dict(teacher_ids=teacher_ids, teacher_text=teacher_text, spans=spans, end_scored=bool(parsed['end']),
-                student_text=text)
+                student_text=text, think_tokens=bisect_left(s_starts, think_stop))  # Student tokens of the thinking.

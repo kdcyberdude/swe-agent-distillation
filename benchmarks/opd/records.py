@@ -102,7 +102,7 @@ def score_call(call, student_tokenizer, teacher):
         weight.append(float(max(s_hi - s_lo, t_hi - t_lo) <= MAX_SPAN_TOKENS))
     return dict(token_span=token_span, teacher_span_logp=span_logp, span_weight=weight,
                 teacher_tokens=len(aligned['teacher_ids']), teacher_prompt_tokens=len(prefix_ids),
-                end_scored=aligned['end_scored'], spans=aligned['spans'])
+                end_scored=aligned['end_scored'], spans=aligned['spans'], think_tokens=aligned['think_tokens'])
 
 
 READ_ONLY_TOOLS = {'read_file', 'run_command', 'list_files', 'search', 'grep', 'glob', 'find_files'}
@@ -142,7 +142,7 @@ def wasted_calls(calls):
     return wasted
 
 
-def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0.):
+def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False):
     """Training sequences and exclusion accounting for one episode directory.
 
     With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
@@ -176,6 +176,9 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0.):
                 scored['teacher_span_logp'] = [behavior[i] - repeat_penalty * sizes[i]
                                                for i in range(len(scored['teacher_span_logp']))]
                 scored['span_weight'] = [1.] * len(scored['span_weight'])
+            if mask_thinking:  # The teacher's view of the student's thinking is not trained on: only what follows it.
+                scored['span_weight'] = [0. if s_hi <= scored['think_tokens'] else w
+                                         for w, (_, s_hi, _, _) in zip(scored['span_weight'], scored['spans'])]
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])
             stats['aligned_calls'] += 1
             stats['supervised_tokens'] += int(kept)
