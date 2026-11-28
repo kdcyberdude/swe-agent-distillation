@@ -136,7 +136,13 @@ DEFAULTS = dict(
     # is made more likely, a failure is left alone). --teacher-thinking 1: teacher solves of this run keep the
     # teacher's reasoning in history and targets (offpolicy.build_episode). The update's event lists each
     # source's NLL and gradient norm.
-    teacher_weight=0.0, own_weight=0.0, own_episodes=8, teacher_thinking=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    teacher_weight=0.0, own_weight=0.0, own_episodes=8, teacher_thinking=0,
+    # --idle-training 1: the learner never waits for the rollout GPU. With no scored group ready for 30 s (a
+    # held-out evaluation holds that GPU for most of an hour; a start has nothing collected yet) it trains on
+    # what exists: the newest trained group not yet repeated (--replay-limit times at most; the same loss and
+    # sources as its first pass, the on-policy part under the importance ratio of the policy that sampled it),
+    # else 2 x --offpolicy-episodes teacher solves alone. Each is an update of its own (event `replay`).
+    idle_training=0, replay_limit=1)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1736,20 +1742,36 @@ def main():
             producer = threading.Thread(target=produce, daemon=True)
             producer.start()
 
+            history = []  # --idle-training: trained groups, newest last, with how often each was repeated.
+            def idle_item():
+                """What the learner trains on while no scored group is ready (--idle-training), or None."""
+                for past in reversed(history):
+                    if past['replays'] < o['replay_limit']:
+                        return dict(past['item'], replay='group', past=past)
+                if o['teacher_weight'] > 0 and offpolicy_rows:
+                    return dict(directory=None, rows=[], tasks=[], policy=state['update'], index=None, sampler=None,
+                                replay='teacher')
+                return None
             while not stop['requested'] and (args.max_updates is None or state['update'] < args.max_updates):
                 began, started = time.monotonic(), time.time()
                 with cond:
+                    idle = None
                     while not waiting and not shared['error'] and not stop['requested']:
+                        if o['idle_training'] and time.monotonic() - began > 30:
+                            idle = idle_item()
+                            if idle is not None:
+                                break
                         cond.wait(1)
                     if shared['error']:
                         raise RuntimeError('rollout loop failed') from shared['error']
                     if stop['requested']:
                         break
-                    item = waiting[0]
+                    item = waiting[0] if waiting else idle  # A group that arrived meanwhile goes first.
+                replay = item.get('replay')
                 if shared['rollback'] is not None:
                     roll_back(shared['rollback'])
                     continue
-                if item['policy'] < shared['brake_floor']:  # Sampled by a policy the brake rolled back.
+                if not replay and item['policy'] < shared['brake_floor']:  # Sampled by a policy the brake rolled back.
                     with cond:
                         waiting.pop(0)
                         cond.notify_all()
@@ -1785,10 +1807,12 @@ def main():
                 begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)] if mine else []
                 offpolicy = None
-                picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 or o['teacher_weight'] > 0 else []
+                picked = offpolicy_pick(o['offpolicy_episodes'] * (2 if replay == 'teacher' else 1), tasks) \
+                    if o['lmbda'] < 1 or o['teacher_weight'] > 0 else []
                 corrected = [row['path'] for row in item.get('corrections') or [] if row.get('path')]  # --corrections.
                 if weighted:  # Each supervised source with its own coefficient (see DEFAULTS).
-                    own = own_pick(o['own_episodes']) if o['own_weight'] > 0 else []
+                    own = item.get('own', []) if replay else own_pick(o['own_episodes']) if o['own_weight'] > 0 else []
+                    item['own'] = own  # A repeated group repeats its own passes too.
                     offpolicy = dict(tasks=[row['task'] for row in picked], own_tasks=[row['task'] for row in own],
                                      pool=len(offpolicy_rows), corrections=len(corrected), sources={})
                     for name, source, coefficient in (
@@ -1837,24 +1861,34 @@ def main():
                 total = lambda name: sum(row.get(name, 0) for row in rows)
                 if 'skipped' not in step:
                     state['update'] += 1
+                elif replay:  # Nothing to train on while waiting: wait as before.
+                    time.sleep(30)
+                    continue
                 probed = probe() if probe_paths and 'skipped' not in step and state['update'] % o['probe_every'] == 0 else None
                 probe_done = time.monotonic()
-                state.update(group=item['index'] + 1, sampler=item['sampler'],
-                             tokens=state['tokens'] + step.get('supervised_tokens', 0), episodes=state['episodes'] + len(rows))
                 counts = state.setdefault('task_counts', {})  # Attempts trained per task; saved with the checkpoint.
-                for task in tasks:
-                    counts[task] = counts.get(task, 0) + 1
+                if replay:  # The run's place in the task order and its counts belong to first passes.
+                    if replay == 'group':
+                        item['past']['replays'] += 1
+                else:
+                    state.update(group=item['index'] + 1, sampler=item['sampler'],
+                                 tokens=state['tokens'] + step.get('supervised_tokens', 0), episodes=state['episodes'] + len(rows))
+                    for task in tasks:
+                        counts[task] = counts.get(task, 0) + 1
+                    history.append(dict(item=item, replays=0))
+                    del history[:-8]
                 if 'skipped' not in step:
                     write_adapter()
                 checkpoint = save()
                 with cond:
                     published['update'] = state['update']
-                    waiting.pop(0)
+                    if not replay:
+                        waiting.pop(0)
                     cond.notify_all()
                 done = time.monotonic()
                 event = dict(
                     event='update', update=state['update'], group=item['index'], policy_update=item['policy'],
-                    policy_lag=lag, utc=now(), **step, tasks=tasks, offpolicy=offpolicy,
+                    policy_lag=lag, replay=replay, utc=now(), **step, tasks=tasks, offpolicy=offpolicy,
                     calls=total('calls'), aligned_calls=total('aligned_calls'), excluded_calls=excluded,
                     generated_tokens=total('generated_tokens'), tool_call_turns=total('tool_call_turns'),
                     repeated_calls=total('repeated_calls'),
@@ -1870,13 +1904,14 @@ def main():
                     total_supervised_tokens=state['tokens'], total_episodes=state['episodes'])
                 append(run / 'events.jsonl', event)
                 scalars('update', event, state['update'])
-                write(group / 'group.json', json.loads((group / 'group.json').read_text()) | dict(
-                    finished_utc=now(), episodes=rows, update_after=state['update'], step=step))
+                if not replay:
+                    write(group / 'group.json', json.loads((group / 'group.json').read_text()) | dict(
+                        finished_utc=now(), episodes=rows, update_after=state['update'], step=step))
                 write(run / 'status.json', dict(update=state['update'], utc=now(), last=event, checkpoint=str(checkpoint)))
                 write(run / 'task_counts.json', dict(update=state['update'], tasks_trained=len(counts),
                                                      counts=dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))))
                 board.add_scalar('tasks/distinct_trained', len(counts), state['update'])
-                print(json.dumps({k: event.get(k) for k in ('update', 'policy_lag', 'loss', 'aligned_score_gap_per_token',
+                print(json.dumps({k: event.get(k) for k in ('update', 'policy_lag', 'replay', 'loss', 'aligned_score_gap_per_token',
                       'grad_norm', 'grad_norm_on', 'grad_norm_off', 'off_nll_per_unit', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
                       'probe_kl_per_token', 'seconds')}), flush=True)
             with cond:

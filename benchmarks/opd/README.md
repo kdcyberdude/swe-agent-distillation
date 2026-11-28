@@ -304,6 +304,13 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   those norms, not from the NLL values. Checked and not used: a reward for matching the teacher's tool-call
   count or order; on 707 graded r18 episodes, within a task, the closer episode is the solved one in 45% (count)
   and 47-54% (order) of solved/failed pairs.
+- `--idle-training 1 --replay-limit N` (from `e4b-r19-mix`): the learner GPU does not wait for the rollout GPU.
+  Measured on r18: the learner card was idle 18% of the run, almost all of it during held-out evaluations
+  (45 minutes each on the rollout card) and the first wave. With no scored group ready for 30 s the learner
+  repeats the newest trained group not yet repeated N times (same loss and sources; the on-policy part under the
+  importance ratio against the policy that sampled it), or, with none, trains on 2 x `--offpolicy-episodes`
+  teacher solves alone. Each is an update with `replay` set in its event (`group` or `teacher`); a scored group
+  that arrives always goes first; the task order, task counts and group counter move only on first passes.
 - `--own-solves 1 --student-temperature T --eval-rollouts R` (with `--lmbda 0`, from `e4b-r13-own`): each graded
   pass of the student's own becomes a supervised episode, as the token IDs its server recorded
   (`offpolicy.build_own_episode`: nothing is rendered again; a turn cut off at the output limit is not a target).
