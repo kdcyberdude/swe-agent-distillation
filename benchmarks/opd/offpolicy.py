@@ -8,9 +8,13 @@ KD), each episode weighted 1 in total (token mean per episode, as `--episode-wei
 Each recorded model call of a teacher episode (`provider_logprobs.jsonl`: the OpenAI-format request the harness
 sent and the response) is rendered with the student's chat template exactly as the student server renders its
 own requests: tool-call arguments as objects, text content as a list of text parts (vLLM's form, which changes
-the system-prompt spacing) and the student's tool declarations and template switches. Teacher reasoning is
-dropped (the student runs without thinking); only the visible content and tool calls are targets. A call whose
-rendering is not a strict extension of its prompt, or that exceeds the student's context, is skipped.
+the system-prompt spacing) and the student's tool declarations and template switches. Without `thinking` the
+teacher's reasoning is dropped and only the visible content and tool calls are targets (r9-r12; the student
+does write a thought section before most of its calls, so such targets teach it to stop). With `thinking`
+(`--thinking`, `run.py --teacher-thinking 1`) the reasoning stays, in the history and in the target, as the
+student's template renders its own: everything the teacher wrote is a target. `skip_first` gives the first
+recorded call (the setup script prompt c136 mandates) no weight. A call whose rendering is not a strict
+extension of its prompt, or that exceeds the student's context, is skipped.
 
 `build_corrections` (`run.py --corrections`) builds the same kind of sequence from a student episode: the prompt
 of a call the student made, followed by the turn the teacher gives when asked the same request.
@@ -66,21 +70,22 @@ def read_rows(path):
         return [json.loads(line) for line in stream if line.strip()]
 
 
-def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768):
+def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, thinking=False, skip_first=False):
     """Sequences of one teacher episode: [dict(input_ids, turns=[dict(start, stop, weight)])] and statistics."""
     calls, reasons = [], Counter()
+    keys = KEYS + ('reasoning_content',) if thinking else KEYS
     for row in read_rows(Path(episode) / 'provider_logprobs.jsonl'):
         response = row.get('response') or {}
         if not response.get('choices'):
             reasons['no_response'] += 1
             continue
         request = row['request']
-        target = student_view([response['choices'][0]['message']])[0]
+        target = student_view([response['choices'][0]['message']], keys)[0]
         target['role'] = 'assistant'
         if not target.get('tool_calls') and not any((p.get('text') or '').strip() for p in target.get('content') or []):
             reasons['empty_turn'] += 1
             continue
-        history = student_view(request['messages'])
+        history = student_view(request['messages'], keys)
         declared = tools if request.get('tools') else None  # Compaction summaries are requested without tools.
         prompt = render(tokenizer, history, declared, template_kwargs, True)
         full = render(tokenizer, history + [target], declared, template_kwargs, False)
@@ -91,10 +96,10 @@ def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768):
             reasons['over_context'] += 1
             continue
         calls.append((prompt, full[len(prompt):]))
-    return sequences_of(calls, reasons)
+    return sequences_of(calls, reasons, skip_first)
 
 
-def build_own_episode(episode, max_tokens=32768):
+def build_own_episode(episode, max_tokens=32768, skip_first=False):
     """Sequences of one of the student's own episodes, from the token IDs its server recorded: exactly what was
     served, nothing rendered again. A turn cut off at the output limit is not a target."""
     calls, reasons = [], Counter()
@@ -115,7 +120,7 @@ def build_own_episode(episode, max_tokens=32768):
             reasons['over_context'] += 1
         else:
             calls.append((prompt, output))
-    return sequences_of(calls, reasons)
+    return sequences_of(calls, reasons, skip_first)
 
 
 def pick_calls(rows, count):
@@ -186,16 +191,18 @@ def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768):
     return dict(built, calls=calls)
 
 
-def sequences_of(calls, reasons):
+def sequences_of(calls, reasons, skip_first=False):
     sequences = []  # A call whose prompt extends an earlier sequence continues it (shared history computed once).
-    for prompt, output in calls:
+    for number, (prompt, output) in enumerate(calls):
         match = max((s for s in sequences if len(s['input_ids']) <= len(prompt) and prompt[:len(s['input_ids'])] == s['input_ids']),
                     key=lambda s: len(s['input_ids']), default=None)
         if match is None:
             match = dict(input_ids=[], turns=[])
             sequences.append(match)
         match['input_ids'] = prompt + output
-        match['turns'].append(dict(start=len(prompt), stop=len(prompt) + len(output)))
+        if not (skip_first and number == 0):  # The mandated setup turn is context only.
+            match['turns'].append(dict(start=len(prompt), stop=len(prompt) + len(output)))
+    sequences = [s for s in sequences if s['turns']]
     targets = sum(t['stop'] - t['start'] for s in sequences for t in s['turns'])
     for s in sequences:
         for t in s['turns']:
@@ -212,6 +219,8 @@ def main():
                         help="A student episode's provider_logprobs.jsonl(.gz): its tools and template switches")
     parser.add_argument('--exclude', type=Path, nargs='*', default=[], help='JSON lists of task IDs never to train on')
     parser.add_argument('--output', type=Path, required=True)
+    parser.add_argument('--thinking', action='store_true', help="Keep the teacher's reasoning in history and targets")
+    parser.add_argument('--skip-first', action='store_true', help='No weight on the first recorded call of an episode')
     args = parser.parse_args()
     from transformers import AutoTokenizer
     tokenizer = AutoTokenizer.from_pretrained(str(STUDENT))
@@ -232,7 +241,8 @@ def main():
             task, _, rollout = episode.name.rpartition('__r')
             if (task, int(rollout or 0)) not in trusted:
                 continue
-            built = build_episode(episode, tokenizer, tools, template_kwargs)
+            built = build_episode(episode, tokenizer, tools, template_kwargs, thinking=args.thinking,
+                                  skip_first=args.skip_first)
             totals.update(built['stats']['excluded'])
             if not built['sequences']:
                 continue

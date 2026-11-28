@@ -125,7 +125,18 @@ DEFAULTS = dict(
     # supervised sequence (offpolicy.build_corrections), trained with the group through the off-policy path. The
     # update is lmbda * on-policy loss + --corrections-weight * NLL per episode (not 1 - lmbda, which is 0 at
     # --lmbda 1); --lmbda 0 trains on the corrections alone and the rollouts are not scored.
-    corrections=0, corrections_per_episode=4, corrections_weight=1.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    corrections=0, corrections_per_episode=4, corrections_weight=1.0,
+    # Three supervised sources beside the on-policy loss (--lmbda 1), each with its own coefficient:
+    #   update = lmbda * on-policy loss + corrections_weight * NLL(corrections)
+    #            + teacher_weight * NLL(teacher's solved episodes) + own_weight * NLL(student's own graded passes),
+    # every NLL a mean over the source's episodes of the episode's mean per target token (nats per token, the
+    # on-policy loss's unit). --teacher-weight W > 0: --offpolicy-episodes teacher solves an update, those of the
+    # group's own tasks first. --own-weight W > 0 (with --own-solves 1): up to --own-episodes of the student's
+    # newest graded passes, each trained once: the policy gradient of the solve reward with no baseline (a pass
+    # is made more likely, a failure is left alone). --teacher-thinking 1: teacher solves of this run keep the
+    # teacher's reasoning in history and targets (offpolicy.build_episode). The update's event lists each
+    # source's NLL and gradient norm.
+    teacher_weight=0.0, own_weight=0.0, own_episodes=8, teacher_thinking=0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -905,6 +916,7 @@ def main():
             offpolicy_lock = threading.Lock()
             state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
             verified_cache = dict(rows=-1, value=({}, set()))
+            weighted = o['teacher_weight'] > 0 or o['own_weight'] > 0  # Sources with their own coefficients.
             def holdout_of(task):  # A fixed share of verified tasks, by hash: never trained on.
                 return int(hashlib.sha256(task.encode()).hexdigest(), 16) % 1000 < 1000 * o['mastery_holdout']
             def verified_tasks():
@@ -915,6 +927,8 @@ def main():
                     rows = list(offpolicy_rows)
                 verified = {}
                 for row in rows:
+                    if row.get('kind') == 'own':  # The student's pass says nothing about the teacher.
+                        continue
                     calls = row.get('teacher_tool_calls')
                     if calls is None:
                         with contextlib.suppress(OSError, ValueError, KeyError):
@@ -932,7 +946,8 @@ def main():
                 holdout = verified_tasks()[1]
                 with offpolicy_lock:
                     uses, cap = state.setdefault('offpolicy_uses', {}), o['offpolicy_passes']
-                    open_ = lambda row: row['task'] not in holdout and (not cap or uses.get(row['path'], 0) < cap)
+                    open_ = lambda row: row['task'] not in holdout and (not cap or uses.get(row['path'], 0) < cap) \
+                        and not (weighted and row.get('kind') == 'own')
                     usable = [row for row in offpolicy_rows if open_(row)]
                     by_task = {}
                     for row in usable:
@@ -950,12 +965,23 @@ def main():
                         if open_(row) and row['path'] not in used:
                             picked.append(row)
                             used.add(row['path'])
-                    if o['own_solves'] and len(picked) < count:
+                    if o['own_solves'] and not weighted and len(picked) < count:
                         return []  # A full batch or none: these wait for more of the student's solves.
                     state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in used]
                     state['offpolicy_cursor'] = cursor
                     for row in picked:
                         uses[row['path']] = uses.get(row['path'], 0) + 1
+                    return picked
+            def own_pick(count):
+                """--own-weight: the student's newest graded passes not yet trained, at most `count`; each once."""
+                holdout = verified_tasks()[1]
+                with offpolicy_lock:
+                    fresh = set(state['offpolicy_fresh'])
+                    rows = [row for row in offpolicy_rows if row.get('kind') == 'own' and row['path'] in fresh
+                            and row['task'] not in holdout]
+                    picked = rows[-count:] if count > 0 else []
+                    gone = {row['path'] for row in rows}  # Older passes left over are from a policy long replaced.
+                    state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in gone]
                     return picked
             if o['curriculum'] == 2:
                 sampler.source = verified_tasks
@@ -1163,7 +1189,7 @@ def main():
                     with gen_cond:
                         gen['live'].discard(name)
 
-            def join_supervised(task, key, built):
+            def join_supervised(task, key, built, kind='teacher'):
                 """Save a built episode (offpolicy.py format) and add it to the supervised set, newest first."""
                 if not built['sequences']:
                     return None
@@ -1171,7 +1197,7 @@ def main():
                 live.mkdir(exist_ok=True)
                 path = live / f'{key}.json'
                 path.write_text(json.dumps(dict(sequences=built['sequences'], source=str(directory))))
-                added = dict(path=str(path), task=task, source=str(directory),
+                added = dict(path=str(path), task=task, source=str(directory), kind=kind,
                              **{k: v for k, v in built['stats'].items() if k != 'excluded'})
                 append(live / 'index.jsonl', added)
                 with offpolicy_lock:
@@ -1190,7 +1216,8 @@ def main():
                 reasons = ['held_out'] if holdout_of(task) else trace_reasons(
                     json.loads(trajectory.read_text())['steps'], library(task))[0] if trajectory.exists() \
                     else ['trajectory_missing']
-                added = None if reasons else join_supervised(task, key, build_own_episode(trajectory.parent))
+                added = None if reasons else join_supervised(task, key, build_own_episode(
+                    trajectory.parent, skip_first=bool(weighted and o['skip_first_call'])), 'own')
                 append(run / 'own_solves.jsonl', dict(
                     utc=now(), instance_id=task, episode_key=key, policy=policy_of.get(key, [None])[0],
                     tool_calls=row.get('tool_calls'), quarantine=reasons, added=bool(added),
@@ -1215,7 +1242,9 @@ def main():
                         request = read_records(sample)[0]['request']
                         gen['student'] = (AutoTokenizer.from_pretrained(str(STUDENT_DIR)), request['tools'],
                                           (request['parameters'].get('extra_body') or {}).get('chat_template_kwargs') or {})
-                    added = join_supervised(task, key, build_offpolicy(directory, *gen['student']))
+                    added = join_supervised(task, key, build_offpolicy(
+                        directory, *gen['student'], thinking=bool(o['teacher_thinking']),
+                        skip_first=bool(weighted and o['skip_first_call'])))
                     if added:
                         gen['solved'].add(task)
                 record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
@@ -1756,9 +1785,20 @@ def main():
                 begun = time.monotonic()
                 memory = [trainer('accumulate', paths=mine)] if mine else []
                 offpolicy = None
-                picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 else []
+                picked = offpolicy_pick(o['offpolicy_episodes'], tasks) if o['lmbda'] < 1 or o['teacher_weight'] > 0 else []
                 corrected = [row['path'] for row in item.get('corrections') or [] if row.get('path')]  # --corrections.
-                if picked or corrected:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
+                if weighted:  # Each supervised source with its own coefficient (see DEFAULTS).
+                    own = own_pick(o['own_episodes']) if o['own_weight'] > 0 else []
+                    offpolicy = dict(tasks=[row['task'] for row in picked], own_tasks=[row['task'] for row in own],
+                                     pool=len(offpolicy_rows), corrections=len(corrected), sources={})
+                    for name, source, coefficient in (
+                            ('corrections', corrected, o['corrections_weight'] if o['corrections'] else 0),
+                            ('teacher', [row['path'] for row in picked], o['teacher_weight']),
+                            ('own', [row['path'] for row in own], o['own_weight'])):
+                        if source and coefficient > 0:
+                            offpolicy['sources'][name] = dict(trainer(
+                                'accumulate_offpolicy', paths=source, coefficient=coefficient), coefficient=coefficient)
+                elif picked or corrected:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
                     offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked] + corrected)
                     offpolicy['tasks'] = [row['task'] for row in picked]
                     offpolicy['pool'] = len(offpolicy_rows)
@@ -1837,7 +1877,7 @@ def main():
                                                      counts=dict(sorted(counts.items(), key=lambda kv: (-kv[1], kv[0])))))
                 board.add_scalar('tasks/distinct_trained', len(counts), state['update'])
                 print(json.dumps({k: event.get(k) for k in ('update', 'policy_lag', 'loss', 'aligned_score_gap_per_token',
-                      'grad_norm', 'off_nll_per_unit', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
+                      'grad_norm', 'grad_norm_on', 'grad_norm_off', 'off_nll_per_unit', 'supervised_tokens', 'aligned_calls', 'calls', 'excluded_calls', 'train_peak_gib',
                       'probe_kl_per_token', 'seconds')}), flush=True)
             with cond:
                 shared['done'] = True

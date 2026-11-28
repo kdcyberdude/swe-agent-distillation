@@ -122,6 +122,7 @@ class Learner:
         self.group = {}
         self.off = None  # Off-policy gradient sum (`accumulate_offpolicy`), kept apart from the on-policy one.
         self.off_stats = {}
+        self.off_scaled = False  # `accumulate_offpolicy(scale=...)`: the sum already carries its coefficients.
 
     def masks(self, item):
         """Attention masks of a prefix tree: a token sees itself and the tokens before it in its own sequence."""
@@ -258,11 +259,16 @@ class Learner:
         merge_stats(self.group, stats)
         return stats
 
-    def accumulate_offpolicy(self, items):
+    def accumulate_offpolicy(self, items, scale=None):
         """Add the gradient of the weighted negative log-likelihood of off-policy target tokens (teacher
         trajectories rendered for the student, `offpolicy.py`) to a separate sum; the update mixes it with the
-        on-policy sum by `lmbda`. Each turn carries `weight` per target token."""
+        on-policy sum by `lmbda`. Each turn carries `weight` per target token. With `scale` every weight is
+        multiplied by it and the update adds the sum as it is (several supervised sources, each with its own
+        coefficient: `run.py --teacher-weight`, `--own-weight`)."""
         torch = self.torch
+        if self.off is not None and self.off_scaled != (scale is not None):
+            raise ValueError('scaled and unscaled off-policy sums cannot be mixed in one update')
+        self.off_scaled = scale is not None
         self.model.train()
         width = max(len(item['tokens']) for item in items)
         rows, targets, weights = [], [], []
@@ -273,7 +279,7 @@ class Learner:
                         raise ValueError('a target turn needs at least one context token')
                     rows += [number * width + i for i in index[turn['start'] - 1:turn['stop'] - 1]]
                     targets += sequence['input_ids'][turn['start']:turn['stop']]
-                    weights += [turn['weight']] * (turn['stop'] - turn['start'])
+                    weights += [turn['weight'] * (1. if scale is None else scale)] * (turn['stop'] - turn['start'])
         rows, targets = torch.tensor(rows, device=self.device), torch.tensor(targets, device=self.device)
         weights = torch.tensor(weights, dtype=torch.float, device=self.device)
         on = [p.grad for p in self.parameters]  # The on-policy sum is set aside while this one is computed.
@@ -319,6 +325,8 @@ class Learner:
         lmbda = self.recipe.get('lmbda', 1.)
         share = self.recipe.get('off_coefficient')
         share = 1 - lmbda if share is None else share
+        if self.off_scaled:  # The sum is coefficient * (mean NLL over a source's episodes), source by source.
+            share = self.off_stats.get('off_weight', 0)
         off_weight = self.off_stats.get('off_weight', 0) if self.off is not None and share > 0 else 0
         if tokens <= 0 and off_weight <= 0:
             self.reset()
@@ -332,6 +340,10 @@ class Learner:
         for p in self.parameters:
             if p.grad is not None:
                 p.grad /= max(tokens, 1e-9)
+        size = lambda grads: math.sqrt(sum(g.double().square().sum().item() for g in grads if g is not None))
+        # The two parts of the update as they enter it: lmbda * on-policy and the weighted supervised sum.
+        parts = dict(grad_norm_on=lmbda * size([p.grad for p in self.parameters]) if tokens > 0 else 0.,
+                     grad_norm_off=size(self.off) * share / off_weight if off_weight > 0 else 0.)
         if off_weight > 0:
             for p, off in zip(self.parameters, self.off):
                 if off is None:
@@ -350,6 +362,7 @@ class Learner:
         g = self.group
         off = dict(off_nll_per_unit=self.off_stats['off_nll_sum'] / off_weight, off_tokens=self.off_stats['off_tokens'],
                    off_context_tokens=self.off_stats['off_context_tokens'], lmbda=lmbda, off_coefficient=share) if off_weight > 0 else {}
+        off.update(parts)
         if tokens <= 0:  # Off-policy data only.
             self.updates += 1
             self.reset()
@@ -609,14 +622,24 @@ def main():
                            peak_bytes=gpu('max_memory_allocated')))
             elif op == 'accumulate_offpolicy':  # --lmbda < 1: teacher trajectories, weighted NLL (offpolicy.py).
                 stats = {}
+                # `coefficient`: this call is one source; its episodes (weight 1 each) share the coefficient.
+                scale = command['coefficient'] / len(command['paths']) if command.get('coefficient') is not None else None
+                before = None if scale is None or learner.off is None else [
+                    None if g is None else g.clone() for g in learner.off]
                 for path in command['paths']:
                     for items in batches(pack(json.loads(Path(path).read_text())['sequences'], args.pack_tokens),
                                          args.batch_tokens):
                         try:
-                            merge_stats(stats, learner.accumulate_offpolicy(items))
+                            merge_stats(stats, learner.accumulate_offpolicy(items, scale))
                         except torch.OutOfMemoryError:  # Its sum so far stays; this pass is lost and counted.
                             gpu('empty_cache')
                             merge_stats(stats, dict(oom_passes=1))
+                if scale is not None and learner.off is not None:  # What this source adds to the update.
+                    stats['grad_norm'] = math.sqrt(sum(
+                        (g if b is None else g - b).double().square().sum().item()
+                        for g, b in zip(learner.off, before or [None] * len(learner.off)) if g is not None))
+                    stats['nll_per_token'] = stats['off_nll_sum'] / stats['off_weight'] if stats.get('off_weight') else None
+                    stats['episodes'] = len(command['paths'])
                 reply(dict(stats, peak_bytes=gpu('max_memory_allocated')))
             elif op == 'step':
                 reply(dict(learner.step(command.get('max_behavior_gap')), updates=learner.updates,

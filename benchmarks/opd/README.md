@@ -286,9 +286,24 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   only; the rollouts are not scored and are sampled as `--lmbda 0` samples them (top-p 0.95, top-k 64,
   `--student-temperature`). With `--offpolicy` and `--lmbda` below 1, picked teacher episodes join the same
   supervised term. Held-out (`--mastery-holdout`) and `--eval-tasks` tasks are never corrected. The teacher
-  server then starts with its chat parsers and 4 more request slots. Note: a correction's target has no thinking,
-  while the r16 student thinks before 30 of 43 tool calls; r14/r15 lost held-out solves when thinking was trained
-  away.
+  server then starts with its chat parsers and 4 more request slots. A correction's target keeps the teacher's
+  thinking (a target without it trains the student to call tools without thinking, the r14/r15 failure).
+- `--teacher-weight W --own-weight W --own-episodes N --teacher-thinking 1` (with `--lmbda 1`, from
+  `e4b-r19-mix`): three supervised sources beside the on-policy loss, each with its own coefficient:
+  `lmbda · L_on + corrections_weight · NLL(corrections) + teacher_weight · NLL(teacher's solved episodes) +
+  own_weight · NLL(student's own graded passes)`. Every NLL is the mean over the source's episodes of the
+  episode's mean per target token, so all four terms are in nats per token. Teacher episodes
+  (`--offpolicy-episodes` an update, those of the group's own tasks first) are rendered with the teacher's
+  reasoning kept in history and targets (`offpolicy.build_episode(thinking=True)`; `--teacher-thinking 1` does
+  the same for this run's `--teacher-generate` solves, and `offpolicy.py --thinking` for a built directory). The
+  own-pass term (needs `--own-solves 1`) is the policy gradient of the solve reward with no baseline: a graded
+  pass, as the token IDs the server recorded, is made more likely once; a failure is left alone. With
+  `--skip-first-call 1` the mandated setup turn carries no weight in either. The update event's
+  `offpolicy.sources` lists each source's `nll_per_token`, `grad_norm` (what it adds to the update) and episodes;
+  `grad_norm_on` and `grad_norm_off` are the two parts as they enter the update. Coefficients were set from
+  those norms, not from the NLL values. Checked and not used: a reward for matching the teacher's tool-call
+  count or order; on 707 graded r18 episodes, within a task, the closer episode is the solved one in 45% (count)
+  and 47-54% (order) of solved/failed pairs.
 - `--own-solves 1 --student-temperature T --eval-rollouts R` (with `--lmbda 0`, from `e4b-r13-own`): each graded
   pass of the student's own becomes a supervised episode, as the token IDs its server recorded
   (`offpolicy.build_own_episode`: nothing is rendered again; a turn cut off at the output limit is not a target).

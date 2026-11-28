@@ -1603,3 +1603,58 @@ def test_teacher_replies_that_cannot_be_targets_are_skipped_with_a_reason(tmp_pa
     assert sequence['turns'][0]['weight'] * (sequence['turns'][0]['stop'] - sequence['turns'][0]['start']) == pytest.approx(1.0)
     nothing = offpolicy.build_corrections(tmp_path, tokenizer, lambda request: dict(message=dict(content=''), finish_reason='stop'), 2)
     assert nothing['sequences'] == [] and nothing['stats']['excluded'] == dict(empty_turn=2)
+
+
+def test_teacher_episode_keeps_its_thinking_and_gives_the_setup_turn_no_weight(tmp_path):
+    """offpolicy.build_episode(thinking=True, skip_first=True): everything the teacher wrote is a target (its
+    reasoning too, in the history as well); the first recorded call is context only. Without `thinking` no
+    reasoning is rendered anywhere (r9-r12)."""
+    import offpolicy
+    tokenizer = CharTokenizer()
+    rows = correction_rows(tokenizer, 2)  # Calls 0..2 and an answer.
+    (tmp_path / 'provider_logprobs.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in rows))
+    built = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, thinking=True, skip_first=True)
+    [s] = built['sequences']
+    text = ''.join(map(chr, s['input_ids']))
+    targets = [text[t['start']:t['stop']] for t in s['turns']]
+    assert targets == ['(think thought 1)<run_command:{"command": "step 1"}>',
+                       '(think thought 2)<run_command:{"command": "step 2"}>', 'Done.']
+    assert '(think thought 0)' in text[:s['turns'][0]['start']]  # The setup turn, thinking included, is history.
+    assert sum(t['weight'] * (t['stop'] - t['start']) for t in s['turns']) == pytest.approx(1.0)
+    plain = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {})
+    assert 'think' not in ''.join(map(chr, plain['sequences'][0]['input_ids'])) and len(plain['sequences'][0]['turns']) == 4
+
+
+def test_scaled_sources_add_each_coefficient_times_its_mean_nll():
+    """accumulate_offpolicy(scale): the update is the on-policy loss plus, source by source, coefficient * mean NLL
+    over the source's episodes (run.py --corrections-weight, --teacher-weight, --own-weight)."""
+    torch.manual_seed(17)
+    on = sequence(torch.randint(2, 48, (14,)).tolist(), [(3, 14)], seed=14)
+    def episodes(lengths):
+        return [dict(input_ids=torch.randint(2, 48, (n,)).tolist(), turns=[dict(start=4, stop=n, weight=1 / (n - 4))])
+                for n in lengths]
+    sources = [(0.3, episodes((12, 15))), (0.7, episodes((10,)))]
+
+    def step(parts, coefficient=None):
+        learner = tiny_learner()
+        learner.recipe.update(lmbda=1., off_coefficient=coefficient, clip_norm=1e9)
+        learner.optimizer = torch.optim.SGD(learner.parameters, lr=1.)
+        before = [p.detach().clone() for p in learner.parameters]
+        learner.reset()
+        learner.accumulate([alone(on)])
+        for scale, items in parts:
+            for item in items:
+                learner.accumulate_offpolicy([alone(item)], scale)
+        result = learner.step()
+        return [b - p.detach() for b, p in zip(before, learner.parameters)], result
+    alone_on, _ = step([])
+    singles = [step([(None, items)], coefficient)[0] for coefficient, items in sources]  # on + c * mean NLL.
+    both, result = step([(coefficient / len(items), items) for coefficient, items in sources])
+    for a, first, second, mixed in zip(alone_on, *singles, both):
+        assert torch.allclose(first + second - a, mixed, atol=1e-6, rtol=1e-4)
+    assert result['off_coefficient'] == pytest.approx(1.0) and result['grad_norm_on'] > 0 and result['grad_norm_off'] > 0
+    learner = tiny_learner()
+    learner.reset()
+    learner.accumulate_offpolicy([alone(sources[0][1][0])], 0.5)
+    with pytest.raises(ValueError):
+        learner.accumulate_offpolicy([alone(sources[0][1][1])])
