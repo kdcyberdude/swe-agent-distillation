@@ -981,6 +981,8 @@ def main():
             policy_of, tallies = {}, {}
             shared['brake_floor'], shared['rollback'] = state.get('brake_floor', 0), None
             for path in (run / 'groups').glob('*/group.json'):
+                if not path.read_text().strip():
+                    continue  # A power cut left the file of the group being drawn empty (r14).
                 made = json.loads(path.read_text())
                 stage = ((made.get('sampler_before') or {}).get('stage')) or 0
                 for key in made['episode_keys'].values():
