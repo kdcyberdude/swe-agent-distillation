@@ -179,6 +179,8 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
             if mask_thinking:  # The teacher's view of the student's thinking is not trained on: only what follows it.
                 scored['span_weight'] = [0. if s_hi <= scored['think_tokens'] else w
                                          for w, (_, s_hi, _, _) in zip(scored['span_weight'], scored['spans'])]
+                if not scored['think_tokens']:  # Nor on the choice to skip it: the turn's first span (r15: the
+                    scored['span_weight'][0] = 0.  # teacher gave that start probability 1, every time).
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])
             stats['aligned_calls'] += 1
             stats['supervised_tokens'] += int(kept)
