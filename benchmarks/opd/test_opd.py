@@ -1547,7 +1547,7 @@ def test_correction_calls_are_spread_over_the_tool_calls_after_the_setup_turn():
 
 def test_corrections_put_the_teachers_turn_after_the_students_own_prompt(tmp_path):
     """offpolicy.build_corrections: one sequence per asked state, the student's recorded prompt IDs followed by the
-    teacher's turn rendered for the student (no teacher reasoning); an episode's corrections weigh 1 in total."""
+    teacher's turn rendered for the student (with the teacher's thinking); an episode's corrections weigh 1 in total."""
     import offpolicy
     tokenizer = CharTokenizer()
     rows = correction_rows(tokenizer, 3)
@@ -1566,11 +1566,11 @@ def test_corrections_put_the_teachers_turn_after_the_students_own_prompt(tmp_pat
     for index, s, (name, command) in zip((1, 2, 3), built['sequences'], replies):
         [turn] = s['turns']
         prompt, text = s['input_ids'][:turn['start']], ''.join(map(chr, s['input_ids']))
-        assert turn['stop'] == len(s['input_ids']) and 'private' not in text
+        assert turn['stop'] == len(s['input_ids']) and 'private' in text[turn['start']:]
         assert prompt == ([ord(c) for c in text[:turn['start']]] if index == 3 else rows[index]['response']['prompt_token_ids'])
         assert text[:turn['start']].endswith(f'(think thought {index - 1})<run_command:{{"command": "step {index - 1}"}}>'
                                              f'|tool:out {index - 1}|assistant:')  # The student's own thinking stays.
-        assert text[turn['start']:] == f'<{name}:{{"command": "{command}"}}>'
+        assert text[turn['start']:] == f'(think private)<{name}:{{"command": "{command}"}}>'
     assert sum(t['weight'] * (t['stop'] - t['start']) for s in built['sequences'] for t in s['turns']) == pytest.approx(1.0)
     stats = built['stats']
     assert (stats['requested'], stats['calls'], stats['excluded']) == (3, 3, {})
