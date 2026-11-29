@@ -312,6 +312,31 @@ class Learner:
         merge_stats(self.off_stats, stats)
         return stats
 
+    def cap_source(self, before, cap=None):
+        """What the off-policy sum gained since `before` (a copy of it, or None for an empty sum): its norm, and
+        with `cap` the gain is scaled down to at most cap * (norm of lmbda * the on-policy gradient as it enters
+        the update). One source's few episodes then cannot outweigh the group (r20 update 8: the student's own
+        passes at 2.7 times the on-policy gradient, after 0.4 to 0.9 times in the updates before). Returns
+        (norm before the cap, factor applied)."""
+        gains = [None if g is None else g if b is None else g - b
+                 for g, b in zip(self.off, before or [None] * len(self.off))]
+        norm = math.sqrt(sum(g.double().square().sum().item() for g in gains if g is not None))
+        tokens = self.group.get('tokens', 0)
+        if not cap or tokens <= 0 or norm <= 0:
+            return norm, 1.
+        on = self.recipe.get('lmbda', 1.) / tokens * math.sqrt(sum(
+            p.grad.double().square().sum().item() for p in self.parameters if p.grad is not None))
+        factor = min(1., cap * on / norm)
+        if factor < 1:
+            for g, b in zip(self.off, before or [None] * len(self.off)):
+                if g is None:
+                    continue
+                if b is None:
+                    g.mul_(factor)
+                else:
+                    g.sub_(b).mul_(factor).add_(b)
+        return norm, factor
+
     def step(self, max_behavior_gap=None):
         """One optimizer update from the accumulated group.
 
@@ -635,9 +660,8 @@ def main():
                             gpu('empty_cache')
                             merge_stats(stats, dict(oom_passes=1))
                 if scale is not None and learner.off is not None:  # What this source adds to the update.
-                    stats['grad_norm'] = math.sqrt(sum(
-                        (g if b is None else g - b).double().square().sum().item()
-                        for g, b in zip(learner.off, before or [None] * len(learner.off)) if g is not None))
+                    raw, factor = learner.cap_source(before, command.get('cap'))
+                    stats.update(grad_norm=raw * factor, grad_norm_uncapped=raw, cap_factor=factor)
                     stats['nll_per_token'] = stats['off_nll_sum'] / stats['off_weight'] if stats.get('off_weight') else None
                     stats['episodes'] = len(command['paths'])
                 reply(dict(stats, peak_bytes=gpu('max_memory_allocated')))

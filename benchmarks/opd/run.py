@@ -150,7 +150,11 @@ DEFAULTS = dict(
     # --teacher-shell-edits 0: a teacher turn that writes a file through run_command teaches its thinking only
     # (corrections and this run's teacher solves; offpolicy.py --no-shell-edits for a built directory).
     # --corrections-note TEXT: added to the system prompt of the teacher's copy of a corrections request.
-    free_tool_choice=None, teacher_shell_edits=1, corrections_note=None)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
+    free_tool_choice=None, teacher_shell_edits=1, corrections_note=None,
+    # --source-cap C: a supervised source (corrections, teacher episodes, own passes) adds at most C times the
+    # on-policy gradient's norm to an update (0: no bound). r20 update 8: the own passes, 8 episodes, came in at
+    # 2.7 times the on-policy gradient after 0.4 to 0.9 times before. The event keeps the uncapped norm.
+    source_cap=0.0)  # A fine-tuned Inkling-2-Mini with the same tokenizer and chat template.
 
 
 CURRICULUM_PROGRESS = ('stage', 'results', 'history', 'parked', 'retired')
@@ -1834,7 +1838,8 @@ def main():
                             ('own', [row['path'] for row in own], o['own_weight'])):
                         if source and coefficient > 0:
                             offpolicy['sources'][name] = dict(trainer(
-                                'accumulate_offpolicy', paths=source, coefficient=coefficient), coefficient=coefficient)
+                                'accumulate_offpolicy', paths=source, coefficient=coefficient,
+                                cap=o['source_cap'] or None), coefficient=coefficient)
                 elif picked or corrected:  # --lmbda < 1: teacher episodes beside the group, on the main learner.
                     offpolicy = trainer('accumulate_offpolicy', paths=[row['path'] for row in picked] + corrected)
                     offpolicy['tasks'] = [row['task'] for row in picked]

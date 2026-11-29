@@ -1681,3 +1681,26 @@ def test_shell_edit_turn_teaches_its_thinking_only(tmp_path):
     assert 'open(' in ''.join(map(chr, whole['sequences'][0]['input_ids']))[whole['sequences'][0]['turns'][2]['start']:whole['sequences'][0]['turns'][2]['stop']]
     bare = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, shell_edits=False)  # No thinking: no target.
     assert bare['stats']['excluded'] == {'shell_edit': 1} and len(bare['sequences'][0]['turns']) == 4
+
+
+def test_source_cap_holds_a_supervised_source_to_the_on_policy_gradient():
+    """Learner.cap_source: what a source added to the off-policy sum is scaled to at most cap * the on-policy
+    gradient's norm (as it enters the update); an earlier source's part is left as it was."""
+    torch.manual_seed(21)
+    on = sequence(torch.randint(2, 48, (14,)).tolist(), [(3, 14)], seed=14)
+    first = dict(input_ids=torch.randint(2, 48, (12,)).tolist(), turns=[dict(start=4, stop=12, weight=1 / 8)])
+    second = dict(input_ids=torch.randint(2, 48, (10,)).tolist(), turns=[dict(start=4, stop=10, weight=1 / 6)])
+    learner = tiny_learner()
+    learner.reset()
+    learner.accumulate([alone(on)])
+    size = lambda grads: sum(g.double().square().sum().item() for g in grads if g is not None) ** 0.5
+    on_norm = size([p.grad for p in learner.parameters]) / learner.group['tokens']
+    learner.accumulate_offpolicy([alone(first)], 0.01)
+    raw, factor = learner.cap_source(None, 1.0)
+    assert factor == 1. and raw == pytest.approx(size(learner.off))  # Small: untouched.
+    before = [None if g is None else g.clone() for g in learner.off]
+    learner.accumulate_offpolicy([alone(second)], 1000.)
+    raw, factor = learner.cap_source(before, 0.5)
+    gain = [None if g is None else g - b for g, b in zip(learner.off, before)]
+    assert factor < 1 and size(gain) == pytest.approx(0.5 * on_norm, rel=1e-4) and raw * factor == pytest.approx(size(gain), rel=1e-4)
+    assert learner.cap_source(before, None) == (pytest.approx(size(gain), rel=1e-6), 1.)
