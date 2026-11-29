@@ -1623,6 +1623,14 @@ def test_teacher_episode_keeps_its_thinking_and_gives_the_setup_turn_no_weight(t
     assert sum(t['weight'] * (t['stop'] - t['start']) for t in s['turns']) == pytest.approx(1.0)
     plain = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {})
     assert 'think' not in ''.join(map(chr, plain['sequences'][0]['input_ids'])) and len(plain['sequences'][0]['turns']) == 4
+    # free_opener: a call without a note before it gives no loss on the token that opens the call.
+    free = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, free_opener=ord('<'))['sequences'][0]
+    text = ''.join(map(chr, free['input_ids']))
+    assert [text[t['start']:t['stop']] for t in free['turns']][1:] == [
+        'run_command:{"command": "step 1"}>', 'run_command:{"command": "step 2"}>', 'Done.']
+    assert sum(t['weight'] * (t['stop'] - t['start']) for t in free['turns']) == pytest.approx(1.0)
+    noted = offpolicy.build_episode(tmp_path, tokenizer, ['tool'], {}, thinking=True, skip_first=True, free_opener=ord('<'))
+    assert [(t['start'], t['stop']) for t in noted['sequences'][0]['turns']] == [(t['start'], t['stop']) for t in s['turns']]
 
 
 def test_scaled_sources_add_each_coefficient_times_its_mean_nll():

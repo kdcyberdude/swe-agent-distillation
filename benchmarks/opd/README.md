@@ -288,6 +288,12 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   supervised term. Held-out (`--mastery-holdout`) and `--eval-tasks` tasks are never corrected. The teacher
   server then starts with its chat parsers and 8 more request slots. A correction's target keeps the teacher's
   thinking (a target without it trains the student to call tools without thinking, the r14/r15 failure).
+- `--note-free 1` (from `e4b-r22-all`): a teacher turn that calls a tool without a note gives no loss on the token
+  that opens the call (`offpolicy.OPENER`), in teacher episodes and corrections. The two models differ here: the
+  teacher writes no note before 39% of its calls (3,215 of 8,264 targets in `verified7`), the student before 6%.
+  With a loss on that token the student is trained to skip its own note: 94% -> 90% of its calls with a note and
+  mean note length 1,006 -> 638 characters in r22's first three updates. Everything the teacher wrote stays a
+  target. `offpolicy.py --note-free` builds a directory the same way.
 - `--teacher-weight W --own-weight W --own-episodes N --teacher-thinking 1` (with `--lmbda 1`, from
   `e4b-r19-mix`): three supervised sources beside the on-policy loss, each with its own coefficient:
   `lmbda · L_on + corrections_weight · NLL(corrections) + teacher_weight · NLL(teacher's solved episodes) +

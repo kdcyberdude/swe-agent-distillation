@@ -34,6 +34,7 @@ from pathlib import Path
 
 STUDENT = Path('/alex/gemma_swe_artifacts/models/gemma-4-e4b-it-qat-w4a16-ct')
 KEYS = ('role', 'content', 'tool_calls', 'tool_call_id', 'name')
+OPENER = '<|tool_call>'  # The student's token that opens a tool call.
 # A run_command that writes a file. The teacher changes files this way (845 such calls against 30 edit_file calls
 # in 120 solved episodes); the student solves with edit_file (26% of its edit_file-only episodes, 1 of 25 with
 # shell edits only, r14-r18). `shell_edits=False` keeps such a turn's thinking as the target and leaves the call out.
@@ -100,7 +101,7 @@ def read_rows(path):
 
 
 def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, thinking=False, skip_first=False,
-                  shell_edits=True):
+                  shell_edits=True, free_opener=None):
     """Sequences of one teacher episode: [dict(input_ids, turns=[dict(start, stop, weight)])] and statistics."""
     calls, reasons = [], Counter()
     keys = KEYS + ('reasoning_content',) if thinking else KEYS
@@ -126,7 +127,7 @@ def build_episode(episode, tokenizer, tools, template_kwargs, max_tokens=32768, 
             reasons['over_context'] += 1
             continue
         calls.append((prompt, output))
-    return sequences_of(calls, reasons, skip_first)
+    return sequences_of(calls, reasons, skip_first, free_opener)
 
 
 def build_own_episode(episode, max_tokens=32768, skip_first=False):
@@ -189,7 +190,7 @@ def correction(row, reply, tokenizer, max_tokens=32768, shell_edits=True):
     return prompt, output, 'prompt_recorded' if recorded == prompt else 'prompt_rendered'
 
 
-def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768, shell_edits=True):
+def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768, shell_edits=True, free_opener=None):
     """Teacher corrections of one student episode (`run.py --corrections`): at `pick_calls` states the student
     visited, `ask(request)` returns the teacher's own next turn (a chat-completion choice) and the student's
     prompt followed by that turn is one sequence with one target turn. The episode's corrections weigh 1 in total.
@@ -214,14 +215,18 @@ def build_corrections(episode, tokenizer, ask, count=4, max_tokens=32768, shell_
         prompts[built[2]] += 1
         calls.append(dict(call=index, reply=choice['message'], target_tokens=len(built[1]),
                           tool_name_differs=[m[0] for m in mine] != [t[0] for t in theirs], arguments_differ=mine != theirs))
-    built = sequences_of(pairs, reasons)
+    built = sequences_of(pairs, reasons, free_opener=free_opener)
     built['stats'].update(requested=len(picked), **{k: prompts[k] for k in ('prompt_recorded', 'prompt_rendered')},
                           tool_name_differs=sum(c['tool_name_differs'] for c in calls),
                           arguments_differ=sum(c['arguments_differ'] for c in calls))
     return dict(built, calls=calls)
 
 
-def sequences_of(calls, reasons, skip_first=False):
+def sequences_of(calls, reasons, skip_first=False, free_opener=None):
+    """free_opener: the ID of the token that opens a tool call (`OPENER`). A target that begins with it is a call
+    with no note before it; the opener is then context and the target starts after it. The teacher writes no note
+    before 39% of its calls (3,215 of 8,264 in verified7), the student before 6%: with a loss on that first token
+    the student is trained to skip its own note (r22: 94% -> 90% of its calls with a note in three updates)."""
     sequences = []  # A call whose prompt extends an earlier sequence continues it (shared history computed once).
     for number, (prompt, output) in enumerate(calls):
         match = max((s for s in sequences if len(s['input_ids']) <= len(prompt) and prompt[:len(s['input_ids'])] == s['input_ids']),
@@ -231,7 +236,8 @@ def sequences_of(calls, reasons, skip_first=False):
             sequences.append(match)
         match['input_ids'] = prompt + output
         if not (skip_first and number == 0):  # The mandated setup turn is context only.
-            match['turns'].append(dict(start=len(prompt), stop=len(prompt) + len(output)))
+            free = int(free_opener is not None and len(output) > 1 and output[0] == free_opener)
+            match['turns'].append(dict(start=len(prompt) + free, stop=len(prompt) + len(output)))
     sequences = [s for s in sequences if s['turns']]
     targets = sum(t['stop'] - t['start'] for s in sequences for t in s['turns'])
     for s in sequences:
@@ -251,6 +257,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--thinking', action='store_true', help="Keep the teacher's reasoning in history and targets")
     parser.add_argument('--skip-first', action='store_true', help='No weight on the first recorded call of an episode')
+    parser.add_argument('--note-free', action='store_true',
+                        help='A call the teacher made without a note: no loss on the token that opens the call')
     parser.add_argument('--no-shell-edits', action='store_true',
                         help='A turn that writes a file through run_command: only its thinking is a target')
     args = parser.parse_args()
@@ -274,7 +282,8 @@ def main():
             if (task, int(rollout or 0)) not in trusted:
                 continue
             built = build_episode(episode, tokenizer, tools, template_kwargs, thinking=args.thinking,
-                                  skip_first=args.skip_first, shell_edits=not args.no_shell_edits)
+                                  skip_first=args.skip_first, shell_edits=not args.no_shell_edits,
+                                  free_opener=tokenizer.convert_tokens_to_ids(OPENER) if args.note_free else None)
             totals.update(built['stats']['excluded'])
             if not built['sequences']:
                 continue

@@ -151,6 +151,10 @@ DEFAULTS = dict(
     # (corrections and this run's teacher solves; offpolicy.py --no-shell-edits for a built directory).
     # --corrections-note TEXT: added to the system prompt of the teacher's copy of a corrections request.
     free_tool_choice=None, teacher_shell_edits=1, corrections_note=None,
+    # --note-free 1: a teacher turn that calls a tool without a note (39% of the teacher's calls, 6% of the
+    # student's) gives no loss on the token that opens the call, in teacher episodes and corrections: the student is
+    # not trained to skip its own note (offpolicy.py --note-free for a built directory).
+    note_free=0,
     # --source-cap C: a supervised source (corrections, teacher episodes, own passes) adds at most C times the
     # on-policy gradient's norm to an update (0: no bound). r20 update 8: the own passes, 8 episodes, came in at
     # 2.7 times the on-policy gradient after 0.4 to 0.9 times before. The event keeps the uncapped norm.
@@ -1251,7 +1255,7 @@ def main():
 
             def teacher_finished(task, key, row, began):
                 """Record a teacher episode; a resolved, trusted one joins the off-policy set (offpolicy.py)."""
-                from offpolicy import build_episode as build_offpolicy, read_rows as read_records
+                from offpolicy import OPENER, build_episode as build_offpolicy, read_rows as read_records
                 sys.path.insert(0, str(ADK))
                 from trace_quarantine import library, trace_reasons
                 directory = run / 'actor/episodes' / key
@@ -1270,7 +1274,8 @@ def main():
                                           (request['parameters'].get('extra_body') or {}).get('chat_template_kwargs') or {})
                     added = join_supervised(task, key, build_offpolicy(
                         directory, *gen['student'], thinking=bool(o['teacher_thinking']),
-                        skip_first=bool(weighted and o['skip_first_call']), shell_edits=bool(o['teacher_shell_edits'])))
+                        skip_first=bool(weighted and o['skip_first_call']), shell_edits=bool(o['teacher_shell_edits']),
+                        free_opener=gen['student'][0].convert_tokens_to_ids(OPENER) if o['note_free'] else None))
                     if added:
                         gen['solved'].add(task)
                 record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
@@ -1376,7 +1381,7 @@ def main():
                 """--corrections: the teacher's own next turn at states of each episode of the group, as supervised
                 sequences under the group's corrections/ (with the teacher's replies); statistics into group.json.
                 Never for a held-out or evaluation task."""
-                from offpolicy import build_corrections
+                from offpolicy import OPENER, build_corrections
                 began = time.monotonic()
                 barred = verified_tasks()[1] | (set(json.loads(Path(o['eval_tasks']).read_text())) if o['eval_tasks'] else set())
                 (group['directory'] / 'corrections').mkdir(exist_ok=True)
@@ -1385,7 +1390,8 @@ def main():
                         built = build_corrections(
                             run / 'actor/episodes' / key, student_tokenizer,
                             lambda request: teacher.complete(request, note=o['corrections_note']),
-                            o['corrections_per_episode'], shell_edits=bool(o['teacher_shell_edits']))
+                            o['corrections_per_episode'], shell_edits=bool(o['teacher_shell_edits']),
+                            free_opener=student_tokenizer.convert_tokens_to_ids(OPENER) if o['note_free'] else None)
                     except FileNotFoundError:  # The agent never reached a model call.
                         return dict(episode_key=key, requested=0, calls=0, excluded={'no_model_calls': 1})
                     row = dict(built['stats'], episode_key=key)
