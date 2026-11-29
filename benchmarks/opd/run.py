@@ -152,9 +152,16 @@ DEFAULTS = dict(
     # --corrections-note TEXT: added to the system prompt of the teacher's copy of a corrections request.
     free_tool_choice=None, teacher_shell_edits=1, corrections_note=None,
     # --note-free 1: a teacher turn that calls a tool without a note (39% of the teacher's calls, 6% of the
-    # student's) gives no loss on the token that opens the call, in teacher episodes and corrections: the student is
-    # not trained to skip its own note (offpolicy.py --note-free for a built directory).
+    # student's) gives no loss on the token that opens the call, and no teacher turn gives a loss on the end of its
+    # note (teacher notes: median 317 characters, the student's 534), in teacher episodes and corrections: the
+    # student is not trained to skip or cut short its own note (offpolicy.py --note-free for a built directory).
     note_free=0,
+    # --teacher-max-calls N: only teacher episodes of at most N model calls are cross-entropy targets (0: all). The
+    # longer ones still say which tasks the teacher solves and in how many calls. The student solves 52% of its
+    # episodes of at most 15 calls and 7-9% of those over 30 (r18 groups 30-44: 50/96 and 5/58; r22: 10/19 and
+    # 2/29); with every teacher episode a target (36 calls on average) r22 moved its episodes over 30 calls from
+    # 20% to 38% in six updates, 83% in the held-out test (2 of 36 solved).
+    teacher_max_calls=0,
     # --source-cap C: a supervised source (corrections, teacher episodes, own passes) adds at most C times the
     # on-policy gradient's norm to an update (0: no bound). r20 update 8: the own passes, 8 episodes, came in at
     # 2.7 times the on-policy gradient after 0.4 to 0.9 times before. The event keeps the uncapped norm.
@@ -976,7 +983,9 @@ def main():
                 with offpolicy_lock:
                     uses, cap = state.setdefault('offpolicy_uses', {}), o['offpolicy_passes']
                     open_ = lambda row: row['task'] not in holdout and (not cap or uses.get(row['path'], 0) < cap) \
-                        and not (weighted and row.get('kind') == 'own')
+                        and not (weighted and row.get('kind') == 'own') and (
+                            not o['teacher_max_calls'] or row.get('kind') == 'own'
+                            or row.get('calls', 0) <= o['teacher_max_calls'])
                     usable = [row for row in offpolicy_rows if open_(row)]
                     by_task = {}
                     for row in usable:
@@ -1255,7 +1264,7 @@ def main():
 
             def teacher_finished(task, key, row, began):
                 """Record a teacher episode; a resolved, trusted one joins the off-policy set (offpolicy.py)."""
-                from offpolicy import OPENER, build_episode as build_offpolicy, read_rows as read_records
+                from offpolicy import note_ids, build_episode as build_offpolicy, read_rows as read_records
                 sys.path.insert(0, str(ADK))
                 from trace_quarantine import library, trace_reasons
                 directory = run / 'actor/episodes' / key
@@ -1275,7 +1284,7 @@ def main():
                     added = join_supervised(task, key, build_offpolicy(
                         directory, *gen['student'], thinking=bool(o['teacher_thinking']),
                         skip_first=bool(weighted and o['skip_first_call']), shell_edits=bool(o['teacher_shell_edits']),
-                        free_opener=gen['student'][0].convert_tokens_to_ids(OPENER) if o['note_free'] else None))
+                        **(note_ids(gen['student'][0]) if o['note_free'] else {})))
                     if added:
                         gen['solved'].add(task)
                 record = dict(row, utc=now(), minutes=(time.monotonic() - began) / 60, quarantine=reasons,
@@ -1381,7 +1390,7 @@ def main():
                 """--corrections: the teacher's own next turn at states of each episode of the group, as supervised
                 sequences under the group's corrections/ (with the teacher's replies); statistics into group.json.
                 Never for a held-out or evaluation task."""
-                from offpolicy import OPENER, build_corrections
+                from offpolicy import note_ids, build_corrections
                 began = time.monotonic()
                 barred = verified_tasks()[1] | (set(json.loads(Path(o['eval_tasks']).read_text())) if o['eval_tasks'] else set())
                 (group['directory'] / 'corrections').mkdir(exist_ok=True)
@@ -1391,7 +1400,7 @@ def main():
                             run / 'actor/episodes' / key, student_tokenizer,
                             lambda request: teacher.complete(request, note=o['corrections_note']),
                             o['corrections_per_episode'], shell_edits=bool(o['teacher_shell_edits']),
-                            free_opener=student_tokenizer.convert_tokens_to_ids(OPENER) if o['note_free'] else None)
+                            **(note_ids(student_tokenizer) if o['note_free'] else {}))
                     except FileNotFoundError:  # The agent never reached a model call.
                         return dict(episode_key=key, requested=0, calls=0, excluded={'no_model_calls': 1})
                     row = dict(built['stats'], episode_key=key)

@@ -292,8 +292,16 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   that opens the call (`offpolicy.OPENER`), in teacher episodes and corrections. The two models differ here: the
   teacher writes no note before 39% of its calls (3,215 of 8,264 targets in `verified7`), the student before 6%.
   With a loss on that token the student is trained to skip its own note: 94% -> 90% of its calls with a note and
-  mean note length 1,006 -> 638 characters in r22's first three updates. Everything the teacher wrote stays a
-  target. `offpolicy.py --note-free` builds a directory the same way.
+  mean note length 1,006 -> 638 characters in r22's first three updates. The token that ends a note
+  (`offpolicy.NOTE_CLOSE`, and a newline right before it) gives no loss either: the teacher's notes are short
+  (median 317 characters, the student's 534) and that token says where to stop thinking. Everything else the
+  teacher wrote stays a target. `offpolicy.py --note-free` builds a directory the same way.
+- `--teacher-max-calls N` (from `e4b-r23-short`): only teacher episodes of at most N model calls are
+  cross-entropy targets; longer ones still mark their task as teacher-solved and set its call budget. The student
+  solves 52% of its episodes of at most 15 calls and 7-9% of those over 30 (r18 groups 30-44: 50 of 96 and 5 of
+  58; r22: 10 of 19 and 2 of 29). With all of `verified7` as targets (36 calls per episode on average) r22's
+  episodes over 30 calls went from 20% to 38% in six updates and to 30 of 36 in the held-out test (2 solved),
+  with the solve rate inside each length band unchanged.
 - `--teacher-weight W --own-weight W --own-episodes N --teacher-thinking 1` (with `--lmbda 1`, from
   `e4b-r19-mix`): three supervised sources beside the on-policy loss, each with its own coefficient:
   `lmbda · L_on + corrections_weight · NLL(corrections) + teacher_weight · NLL(teacher's solved episodes) +
