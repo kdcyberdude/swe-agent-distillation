@@ -375,6 +375,12 @@ class Learner:
                     continue
                 on = p.grad if tokens > 0 else None
                 p.grad = off * (share / off_weight) if on is None else on.mul_(lmbda).add_(off, alpha=share / off_weight)
+        elif tokens > 0 and lmbda != 1 and self.recipe.get('lmbda_always'):
+            # No supervised source this update (its episodes were not graded yet): the on-policy part keeps its
+            # coefficient. Without this it entered at 1 (r18 updates 27-28 at lmbda 0.3: norm 0.30 instead of 0.09).
+            for p in self.parameters:
+                if p.grad is not None:
+                    p.grad.mul_(lmbda)
         norm = torch.nn.utils.clip_grad_norm_(self.parameters, self.recipe['clip_norm'], error_if_nonfinite=True).item()
         if self.recipe.get('warmup'):  # Linear warm-up: Adam's first steps move every weight by the full rate.
             for group in self.optimizer.param_groups:
@@ -568,6 +574,8 @@ def main():
     parser.add_argument('--batch-tokens', type=int, default=0,
                         help='Padded tokens per forward pass (longest sequence times count); 0 = one sequence each')
     parser.add_argument('--ppo-clip', action='store_true', help='PPO minimum instead of truncated importance weights')
+    parser.add_argument('--lmbda-always', action='store_true',
+                        help='lmbda scales the on-policy gradient also in an update without an off-policy sum')
     parser.add_argument('--advantage-clip', type=float, default=0.,
                         help='Bound on a span advantage per student token of the span; 0 = none')
     parser.add_argument('--lmbda', type=float, default=1.,
@@ -579,7 +587,8 @@ def main():
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
     recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda,
-                  warmup=args.warmup, advantage_clip=args.advantage_clip, off_coefficient=args.off_coefficient)
+                  warmup=args.warmup, advantage_clip=args.advantage_clip, off_coefficient=args.off_coefficient,
+                  lmbda_always=args.lmbda_always)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

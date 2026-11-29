@@ -1704,3 +1704,22 @@ def test_source_cap_holds_a_supervised_source_to_the_on_policy_gradient():
     gain = [None if g is None else g - b for g, b in zip(learner.off, before)]
     assert factor < 1 and size(gain) == pytest.approx(0.5 * on_norm, rel=1e-4) and raw * factor == pytest.approx(size(gain), rel=1e-4)
     assert learner.cap_source(before, None) == (pytest.approx(size(gain), rel=1e-6), 1.)
+
+
+def test_lmbda_scales_the_on_policy_gradient_when_it_stands_alone():
+    """recipe lmbda_always: an update without an off-policy sum still weighs the on-policy gradient by lmbda
+    (without it that update entered at weight 1)."""
+    torch.manual_seed(23)
+    on = sequence(torch.randint(2, 48, (14,)).tolist(), [(3, 14)], seed=14)
+    steps = []
+    for recipe in (dict(lmbda=1.), dict(lmbda=0.25, lmbda_always=True), dict(lmbda=0.25)):
+        learner = tiny_learner()
+        learner.recipe.update(recipe, clip_norm=1e9)
+        learner.optimizer = torch.optim.SGD(learner.parameters, lr=1.)
+        before = [p.detach().clone() for p in learner.parameters]
+        learner.reset()
+        learner.accumulate([alone(on)])
+        learner.step()
+        steps.append([b - p.detach() for b, p in zip(before, learner.parameters)])
+    for whole, scaled, old in zip(*steps):
+        assert torch.allclose(0.25 * whole, scaled, atol=1e-7, rtol=1e-4) and torch.allclose(whole, old, atol=1e-7, rtol=1e-4)

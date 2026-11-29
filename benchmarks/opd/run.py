@@ -653,7 +653,8 @@ def main():
                        '--pack-tokens', str(o['pack_tokens']), '--batch-tokens', str(o['batch_tokens'])] + (
                            ['--ppo-clip'] if o['ppo_clip'] else []) + (['--lmbda', str(o['lmbda'])] if o['lmbda'] < 1 else []) + (
                                ['--advantage-clip', str(o['advantage_clip'])] if o['advantage_clip'] else []) + (
-                                   ['--off-coefficient', str(o['corrections_weight'])] if o['corrections'] else [])
+                                   ['--off-coefficient', str(o['corrections_weight'])] if o['corrections'] else []) + (
+                               ['--lmbda-always'] if o['teacher_weight'] > 0 or o['own_weight'] > 0 else [])
             helper_command = list(command)
             if not fresh:
                 command += ['--resume', str(latest.resolve())]
@@ -1699,6 +1700,7 @@ def main():
                 while process.poll() is None:
                     if stop['requested']:
                         return abandon_eval()
+                    grades()  # Verifier results of the last waves: the learner's own-pass term needs them meanwhile.
                     time.sleep(2)
                 shared['eval'] = None
                 rows = [json.loads(line) for line in (output / 'progress.jsonl').read_text().splitlines()] \
