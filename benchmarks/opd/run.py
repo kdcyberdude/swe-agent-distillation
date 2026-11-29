@@ -1675,6 +1675,10 @@ def main():
                 evaluated['update'] = update
                 output = run / 'evals' / f'{run.name}_eval_u{update:06d}_{tag}'
                 output.parent.mkdir(exist_ok=True)
+                # The tested weights stay beside the result: `adapters` keeps only the newest, and a checkpoint is
+                # kept once per --keep-minutes (r18's update 35, its best test, was in neither afterwards).
+                shutil.copytree(run / 'adapters' / adapter_name(update), output.with_name(output.name + '.adapter'),
+                                dirs_exist_ok=True)
                 if o['teacher_generate']:
                     gate_close()  # Generating episodes stay paused until the teacher is back after the next wave.
                 if o['resident']:  # The evaluation's own server needs the card: the next wave starts both again.
