@@ -162,6 +162,13 @@ DEFAULTS = dict(
     # 2/29); with every teacher episode a target (36 calls on average) r22 moved its episodes over 30 calls from
     # 20% to 38% in six updates, 83% in the held-out test (2 of 36 solved).
     teacher_max_calls=0,
+    # --own-replay N: an update's own passes (--own-episodes) are filled up with earlier graded passes of the
+    # student, this run's and those of --own-buffer DIR (an offpolicy.py index of other runs' passes), each at
+    # most N times, the least used first. --own-max-calls M: a pass of more than M model calls is no target, new
+    # or replayed (0: any). A new pass alone is used once: 3 to 8 episodes per update against 16 student episodes
+    # scored by the teacher, whose scores lengthen episodes (r18: 18.9 -> 24.5 calls from update 34 to 43; with
+    # teacher text r23: 23 -> 35 in five updates). Of r18's passes 61% took at most 15 calls.
+    own_replay=0, own_max_calls=0, own_buffer=None,
     # --source-cap C: a supervised source (corrections, teacher episodes, own passes) adds at most C times the
     # on-policy gradient's norm to an update (0: no bound). r20 update 8: the own passes, 8 episodes, came in at
     # 2.7 times the on-policy gradient after 0.4 to 0.9 times before. The event keeps the uncapped norm.
@@ -332,6 +339,23 @@ class Trainer:
                 self.process.wait(0.1)
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.process.wait(5)
+
+
+def replay_pick(rows, uses, limit, count, seed):
+    """At most `count` of `rows` used fewer than `limit` times: the least used first, a seeded order among equals,
+    one per task while other tasks are left. `uses` (path -> times) is updated."""
+    rows = [row for row in rows if uses.get(row['path'], 0) < limit]
+    random.Random(seed).shuffle(rows)
+    rows.sort(key=lambda row: uses.get(row['path'], 0))
+    picked, tasks = [], set()
+    for again in (False, True):  # A second episode of a task only when every other task is taken.
+        for row in rows:
+            if len(picked) < count and row not in picked and (again or row['task'] not in tasks):
+                picked.append(row)
+                tasks.add(row['task'])
+    for row in picked:
+        uses[row['path']] = uses.get(row['path'], 0) + 1
+    return picked
 
 
 def brake_target(tallies, floor, ratio, minimum, episodes):
@@ -942,6 +966,9 @@ def main():
                          ] if (live / 'index.jsonl').exists() else []
             if o['lmbda'] < 1 or o['verified_only']:
                 offpolicy_rows += live_rows
+            if o['own_buffer']:  # Other runs' graded passes of the student: replayed by own_pick, never fresh.
+                offpolicy_rows += [dict(json.loads(line), kind='own') for line in
+                                   (Path(o['own_buffer']) / 'index.jsonl').read_text().splitlines()]
             if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves'] \
                     and not o['corrections']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
@@ -1011,15 +1038,21 @@ def main():
                         uses[row['path']] = uses.get(row['path'], 0) + 1
                     return picked
             def own_pick(count):
-                """--own-weight: the student's newest graded passes not yet trained, at most `count`; each once."""
+                """--own-weight: the student's newest graded passes not yet trained, at most `count`; each once.
+                --own-replay: the rest of `count` is earlier passes (replay_pick)."""
                 holdout = verified_tasks()[1]
                 with offpolicy_lock:
                     fresh = set(state['offpolicy_fresh'])
-                    rows = [row for row in offpolicy_rows if row.get('kind') == 'own' and row['path'] in fresh
-                            and row['task'] not in holdout]
-                    picked = rows[-count:] if count > 0 else []
+                    short = lambda row: not o['own_max_calls'] or row.get('calls', 0) <= o['own_max_calls']
+                    own = [row for row in offpolicy_rows if row.get('kind') == 'own' and row['task'] not in holdout]
+                    rows = [row for row in own if row['path'] in fresh]
+                    picked = [row for row in rows if short(row)][-count:] if count > 0 else []
                     gone = {row['path'] for row in rows}  # Older passes left over are from a policy long replaced.
                     state['offpolicy_fresh'] = [p for p in state['offpolicy_fresh'] if p not in gone]
+                    if o['own_replay'] and len(picked) < count:
+                        picked += replay_pick([row for row in own if row['path'] not in fresh and short(row)],
+                                              state.setdefault('own_uses', {}), o['own_replay'],
+                                              count - len(picked), f"{o['seed']}:own:{state['update']}")
                     return picked
             if o['curriculum'] == 2:
                 sampler.source = verified_tasks

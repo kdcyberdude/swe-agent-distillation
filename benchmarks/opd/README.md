@@ -302,6 +302,13 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   58; r22: 10 of 19 and 2 of 29). With all of `verified7` as targets (36 calls per episode on average) r22's
   episodes over 30 calls went from 20% to 38% in six updates and to 30 of 36 in the held-out test (2 solved),
   with the solve rate inside each length band unchanged.
+- `--own-replay N --own-max-calls M --own-buffer DIR` (from `e4b-r24-own`): an update's own passes
+  (`--own-episodes`) are filled up with earlier graded passes of the student, this run's and those listed in
+  `DIR/index.jsonl` (other runs' `offpolicy-live` rows of kind `own`), each at most N times, the least used and
+  one per task first (`run.replay_pick`); a pass of more than M model calls is no target, new or replayed. A
+  new pass alone is used once, 3 to 8 episodes per update, while every teacher signal lengthens episodes (the
+  teacher's scores in r18: 18.9 -> 24.5 calls from update 34 to 43; light teacher text on top in r23: 23 -> 35
+  in five updates, first test 31.5 calls per episode against base 10.3).
 - `--teacher-weight W --own-weight W --own-episodes N --teacher-thinking 1` (with `--lmbda 1`, from
   `e4b-r19-mix`): three supervised sources beside the on-policy loss, each with its own coefficient:
   `lmbda · L_on + corrections_weight · NLL(corrections) + teacher_weight · NLL(teacher's solved episodes) +

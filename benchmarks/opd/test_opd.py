@@ -1225,6 +1225,20 @@ def test_a_wasted_repeat_gets_a_fixed_negative_advantage_instead_of_teacher_cred
     assert set(two['span_weight']) == {1.}
 
 
+def test_replayed_own_passes_are_the_least_used_one_per_task_first():
+    """run.replay_pick (--own-replay): earlier graded passes fill an update, each at most `limit` times."""
+    from run import replay_pick
+    rows = [dict(path=f'{task}{i}', task=task) for task in 'abc' for i in range(2)]
+    uses = {'a0': 1, 'c0': 2, 'c1': 2}
+    first = replay_pick(rows, uses, 2, 3, 'seed')
+    assert {r['path'] for r in first} == {'a1', 'b0', 'b1'}  # Unused ones before a0; c is used up.
+    assert uses == {'a0': 1, 'a1': 1, 'b0': 1, 'b1': 1, 'c0': 2, 'c1': 2}
+    second = replay_pick(rows, uses, 2, 2, 'seed')
+    assert sorted(r['task'] for r in second) == ['a', 'b']  # One per task while another task is left.
+    assert len(replay_pick(rows, uses, 2, 9, 'seed')) == 2 and replay_pick(rows, uses, 2, 9, 'seed') == []
+    assert all(v == 2 for v in uses.values())
+
+
 def test_brake_rolls_back_to_the_best_policy_only_on_a_collapse_at_one_stage():
     from run import brake_target
     # r5: 11/32 at policy 5 (stage 2), then 2/32 and 0/32.
