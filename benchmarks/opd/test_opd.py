@@ -1770,3 +1770,14 @@ def test_lmbda_scales_the_on_policy_gradient_when_it_stands_alone():
         steps.append([b - p.detach() for b, p in zip(before, learner.parameters)])
     for whole, scaled, old in zip(*steps):
         assert torch.allclose(0.25 * whole, scaled, atol=1e-7, rtol=1e-4) and torch.allclose(whole, old, atol=1e-7, rtol=1e-4)
+
+
+def test_shaped_reward():
+    from run import shaped_reward
+    assert shaped_reward(False, 5, 10, 0.5, 0.25) == 0.
+    assert shaped_reward(False, 200, 10, 0.5, 0.25) == 0.
+    assert shaped_reward(True, 8, 10, 0.5, 0.25) == 1.
+    assert shaped_reward(True, 20, 10, 0.5, 0.25) == 0.5
+    assert shaped_reward(True, 200, 10, 0.5, 0.25) == 0.25
+    assert shaped_reward(True, 30, None, 0.5, 0.25) == 1.
+    assert shaped_reward(True, 30, 10, 0., 0.25) == 1.

@@ -190,6 +190,11 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   running out of tool calls made giving up early pay: r4 learned to submit empty patches), and `β · (R − mean R of the group)` is added to every token's advantage
   (it enters through the stored teacher log-probability, so `teacher_logp_per_token` and
   `aligned_score_gap_per_token` include it). The group waits for its episodes' verification before scoring.
+- `--reward-calls F --reward-floor m` (from `e4b-r25-reward`): with `--reward-weight`, a solved episode is worth
+  `max(m, 1 − F × (calls − teacher calls) / teacher calls)`, where teacher calls are the fewest the teacher needed for
+  that task; a failure stays `0` at any length, so stopping early never pays. Measured before it: in `e4b-r23-short`
+  the per-task budget of 2 × teacher calls (at least 30) cut 64–67% of practice episodes from update 20 on, and
+  solves fell to 0 of 48; the reward prefers short solves without a cap that turns a long episode into a failure.
 - `--budget-start N --budget-growth g`: a training episode of adapter `u` may make
   `min(max_tool_calls, N + g·u)` tool calls (written to the episode's `config_override.json`, which
   `fork_worker.py` merges into the harness settings). Evaluation keeps the full budget.

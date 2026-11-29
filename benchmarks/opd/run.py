@@ -77,6 +77,9 @@ DEFAULTS = dict(
     task_source=None, task_status=None, task_runtime=None, train_order=None, train_order_2=None,
     task_cpus=2, task_memory_gib=8, image_floor_gib=250, grow=0,
     budget_start=0, budget_growth=2.0, episode_weighting=0, reward_weight=0.0,
+    # --reward-calls F: a solved episode's reward is 1 - F x (its tool calls beyond the teacher's for that task) / the
+    # teacher's calls, at least --reward-floor; an unsolved episode stays 0 whatever its length (records.episode_reward).
+    reward_calls=0.0, reward_floor=0.25,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -366,6 +369,17 @@ def ladder_open(results, baseline, gate):
     solved = sum(bool(s) for _, s in results)
     return dict(open=not gate or not results or solved >= gate * expected, solved=solved, expected=round(expected, 2),
                 episodes=len(results))
+
+
+def shaped_reward(solved, calls, teacher_calls, factor, floor):
+    """--reward-calls: a solve that takes more tool calls than the teacher needed is worth less (1 down to `floor`);
+    a failure is 0 at any length, so stopping early never pays (run e4b-inkling-r4: -1 for running out of calls
+    taught the student to submit an empty patch at once)."""
+    if not solved:
+        return 0.
+    if not factor or not teacher_calls:
+        return 1.
+    return max(floor, 1. - factor * max(0, (calls or 0) - teacher_calls) / teacher_calls)
 
 
 def replay_pick(rows, uses, limit, count, seed):
@@ -1464,6 +1478,11 @@ def main():
                 needed = o['reward_weight'] or o['fail_weight'] != 1
                 outcomes = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
                     if needed else [0.] * len(kept)
+                if o['reward_weight'] and o['reward_calls']:
+                    task_of = {key: task for task, key in group['keys'].items()}
+                    outcomes = [shaped_reward(solved, int(futures[row['episode_key']].result().get('tool_calls') or 0),
+                                              verified_tasks()[0].get(task_of.get(row['episode_key'])), o['reward_calls'],
+                                              o['reward_floor']) for (row, _), solved in zip(kept, outcomes)]
                 rewards = outcomes if o['reward_weight'] else [0.] * len(kept)
                 mean_tokens, mean_reward = sum(tokens) / max(len(kept), 1), sum(rewards) / max(len(kept), 1)
                 for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
