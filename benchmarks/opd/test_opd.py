@@ -1225,6 +1225,23 @@ def test_a_wasted_repeat_gets_a_fixed_negative_advantage_instead_of_teacher_cred
     assert set(two['span_weight']) == {1.}
 
 
+def test_ladder_takes_the_easiest_tasks_and_grows_only_while_the_student_keeps_solving():
+    """run.ladder_ceiling / run.ladder_open (--ladder-start, --ladder-gate): tasks by the teacher's tool calls,
+    ties included; the gate compares the newest solves with what the baseline expects for those tasks."""
+    from run import ladder_ceiling, ladder_open
+    calls = [30, 8, 12, 12, 50, 9, 20]
+    assert ladder_ceiling(calls, 3) == 12 and ladder_ceiling(calls, 4) == 12  # Both 12-call tasks are on it.
+    assert ladder_ceiling(calls, 5.9) == 20 and ladder_ceiling(calls, 99) == 50 and ladder_ceiling(calls, 0) == 8
+    assert ladder_ceiling([], 3) is None
+    baseline = [(10, 0.5), (20, 0.25), (10 ** 6, 0.1)]
+    easy = [(8, True), (9, False), (10, True), (10, False)]  # Expected 2.0 solves.
+    assert ladder_open(easy, baseline, 0.6) == dict(open=True, solved=2, expected=2.0, episodes=4)
+    assert ladder_open([(8, False)] * 3 + [(9, True)], baseline, 0.6)['open'] is False  # 1 < 0.6 * 2.0
+    hard = [(40, False)] * 9 + [(15, True)]  # Expected 9 * 0.1 + 0.25 = 1.15: one solve keeps it open.
+    assert ladder_open(hard, baseline, 0.6)['open'] is True and ladder_open(hard, baseline, 0.6)['expected'] == 1.15
+    assert ladder_open([], baseline, 0.6)['open'] is True and ladder_open([(8, False)] * 9, baseline, 0)['open'] is True
+
+
 def test_replayed_own_passes_are_the_least_used_one_per_task_first():
     """run.replay_pick (--own-replay): earlier graded passes fill an update, each at most `limit` times."""
     from run import replay_pick

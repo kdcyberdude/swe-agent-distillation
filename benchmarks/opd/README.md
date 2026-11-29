@@ -302,6 +302,16 @@ repeated text is cheap for the teacher to predict, and nothing in the signal rew
   58; r22: 10 of 19 and 2 of 29). With all of `verified7` as targets (36 calls per episode on average) r22's
   episodes over 30 calls went from 20% to 38% in six updates and to 30 of 36 in the held-out test (2 solved),
   with the solve rate inside each length band unchanged.
+- `--ladder-start N --ladder-step S --ladder-gate G --ladder-window W --ladder-baseline ...` (from `e4b-r23-short`,
+  update 8 on): easiest first, for the student's tasks and the teacher's text alike. The ladder holds the N
+  teacher-solved tasks the teacher solved in the fewest tool calls (ties included); the student is given only
+  those, and a teacher episode is a cross-entropy target only when it took no more calls than the hardest of
+  them. Every update adds S tasks while the gate is open: the newest W graded student episodes solved at least G
+  times what the baseline expects for their tasks (`run.ladder_open`; the update event's `ladder` field has the
+  size, the ceiling in calls and the gate's numbers). The teacher's call count is the task's difficulty for the
+  student: of 553 episodes at r18's level it solved 57% where the teacher needed at most 10 calls, 40% at 11-15,
+  29% at 16-20, 16% at 21-45 and 12% above (the default baseline). r22 gave all 268 teacher episodes as targets
+  from its first update: 60% of that text came from tasks the student solves at most 16% of the time.
 - `--own-replay N --own-max-calls M --own-buffer DIR` (from `e4b-r24-own`): an update's own passes
   (`--own-episodes`) are filled up with earlier graded passes of the student, this run's and those listed in
   `DIR/index.jsonl` (other runs' `offpolicy-live` rows of kind `own`), each at most N times, the least used and

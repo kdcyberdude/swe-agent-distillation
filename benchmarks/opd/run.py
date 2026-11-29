@@ -169,6 +169,18 @@ DEFAULTS = dict(
     # scored by the teacher, whose scores lengthen episodes (r18: 18.9 -> 24.5 calls from update 34 to 43; with
     # teacher text r23: 23 -> 35 in five updates). Of r18's passes 61% took at most 15 calls.
     own_replay=0, own_max_calls=0, own_buffer=None,
+    # --ladder-start N --ladder-step S: easiest first. The student's tasks are the N teacher-solved tasks the
+    # teacher solved in the fewest tool calls (ties included), and a teacher episode is a cross-entropy target
+    # only when it took no more calls than the hardest of them; every update adds S tasks. The teacher's call
+    # count is how hard a task is for the student: of 553 episodes at r18's level it solved 57% where the teacher
+    # needed at most 10 calls, 40% at 11-15, 29% at 16-20, 16% at 21-45, 12% above. Teacher text on tasks far
+    # above the student moves its behaviour where no solve can confirm it (r22: all 268 episodes from the first
+    # update, 2 of 36 in the test after five).
+    # --ladder-gate G: the ladder grows only while the student keeps its solve rate: the newest --ladder-window
+    # graded episodes solved at least G times what --ladder-baseline (max teacher calls:solve rate, ascending)
+    # expects for their tasks. Below that the ladder waits on the tasks it has.
+    ladder_start=0, ladder_step=0.0, ladder_gate=0.0, ladder_window=48,
+    ladder_baseline='10:0.57,15:0.40,20:0.29,45:0.16,1000000:0.12',
     # --source-cap C: a supervised source (corrections, teacher episodes, own passes) adds at most C times the
     # on-policy gradient's norm to an update (0: no bound). r20 update 8: the own passes, 8 episodes, came in at
     # 2.7 times the on-policy gradient after 0.4 to 0.9 times before. The event keeps the uncapped norm.
@@ -339,6 +351,21 @@ class Trainer:
                 self.process.wait(0.1)
         with contextlib.suppress(subprocess.TimeoutExpired):
             self.process.wait(5)
+
+
+def ladder_ceiling(calls, size):
+    """The teacher's tool calls on the `size`-th easiest task: tasks at or below it are on the ladder."""
+    calls = sorted(calls)
+    return calls[min(max(int(size), 1), len(calls)) - 1] if calls else None
+
+
+def ladder_open(results, baseline, gate):
+    """results: (teacher's tool calls on the task, solved) of the newest graded student episodes. True when they
+    solved at least `gate` times what `baseline` ([(max teacher calls, solve rate)], ascending) expects."""
+    expected = sum(next(rate for top, rate in baseline if calls <= top) for calls, _ in results)
+    solved = sum(bool(s) for _, s in results)
+    return dict(open=not gate or not results or solved >= gate * expected, solved=solved, expected=round(expected, 2),
+                episodes=len(results))
 
 
 def replay_pick(rows, uses, limit, count, seed):
@@ -1003,16 +1030,46 @@ def main():
                 with offpolicy_lock:
                     verified_cache.update(rows=len(rows), value=value)
                 return value
+            ladder_baseline = [(int(top), float(rate)) for top, rate in
+                               (pair.split(':') for pair in o['ladder_baseline'].split(','))]
+            def ceiling_now():
+                """--ladder-start: the most teacher tool calls a task or teacher episode may have now (None: off)."""
+                if not o['ladder_start']:
+                    return None
+                return ladder_ceiling(verified_tasks()[0].values(),
+                                      max(state.get('ladder', o['ladder_start']), o['group_size']))
+            def trainable():
+                """Teacher-solved tasks the student is given now (task -> the teacher's fewest tool calls)."""
+                verified, ceiling = verified_tasks()[0], ceiling_now()
+                return verified if ceiling is None else {t: c for t, c in verified.items() if c <= ceiling}
+            def ladder_step():
+                """After an update: the ladder grows by --ladder-step unless the gate is closed."""
+                verified, newest = verified_tasks()[0], []
+                if (run / 'episodes.jsonl').exists():
+                    for line in (run / 'episodes.jsonl').read_text().splitlines()[-8 * o['ladder_window']:]:
+                        try:
+                            row = json.loads(line)
+                        except ValueError:  # A line a grader is writing.
+                            continue
+                        if '__g' in row.get('episode_key', '') and row.get('status') == 'complete' \
+                                and row.get('instance_id') in verified:
+                            newest.append((verified[row['instance_id']], row.get('resolved')))
+                gate = ladder_open(newest[-o['ladder_window']:], ladder_baseline, o['ladder_gate'])
+                state['ladder'] = state.get('ladder', o['ladder_start']) + (o['ladder_step'] if gate['open'] else 0)
+                ceiling = ceiling_now()
+                return dict(gate, size=state['ladder'], ceiling=ceiling, tasks=len(trainable()))
             def offpolicy_pick(count, tasks=()):
                 """Teacher solutions of the group's own tasks first (how the teacher solved what the student just
                 tried), then new teacher solves, then the seeded order; never a held-out task."""
-                holdout = verified_tasks()[1]
+                holdout, ceiling = verified_tasks()[1], ceiling_now()
                 with offpolicy_lock:
                     uses, cap = state.setdefault('offpolicy_uses', {}), o['offpolicy_passes']
                     open_ = lambda row: row['task'] not in holdout and (not cap or uses.get(row['path'], 0) < cap) \
                         and not (weighted and row.get('kind') == 'own') and (
                             not o['teacher_max_calls'] or row.get('kind') == 'own'
-                            or row.get('calls', 0) <= o['teacher_max_calls'])
+                            or row.get('calls', 0) <= o['teacher_max_calls']) and (
+                            ceiling is None or row.get('kind') == 'own'
+                            or (row.get('teacher_tool_calls') or row.get('calls', 0)) <= ceiling)
                     usable = [row for row in offpolicy_rows if open_(row)]
                     by_task = {}
                     for row in usable:
@@ -1198,7 +1255,7 @@ def main():
                                 shared['plan'] = (key, external.ready(training_pool(), set(base_pool)))
                             pool = set(shared['plan'][1])
                             if o['verified_only']:
-                                pool &= set(verified_tasks()[0])
+                                pool &= set(trainable())
                             nxt = [t for t in sampler.peek(pool, wave_size) if t in external.rows and t not in base_pool]
                             external.cool(set(nxt))
                             for task in nxt:
@@ -1586,7 +1643,7 @@ def main():
                     manifest(run, o, pool, policy, external)
                 ready = external.ready(pool, set(base_pool)) if external is not None else pool
                 if o['verified_only']:
-                    solved_by_teacher = verified_tasks()[0]
+                    solved_by_teacher = trainable()
                     ready = [t for t in ready if t in solved_by_teacher]
                 plan = shared.get('plan')
                 warm = set(external.warmed) | set(external.warming) | set(external.claimed) if external else set()
@@ -1938,8 +1995,10 @@ def main():
                     for reason, count in row.get('excluded', {}).items():
                         excluded[reason] = excluded.get(reason, 0) + count
                 total = lambda name: sum(row.get(name, 0) for row in rows)
+                ladder = None
                 if 'skipped' not in step:
                     state['update'] += 1
+                    ladder = ladder_step() if o['ladder_start'] else None
                 elif replay:  # Nothing to train on while waiting: wait as before.
                     time.sleep(30)
                     continue
@@ -1967,7 +2026,7 @@ def main():
                 done = time.monotonic()
                 event = dict(
                     event='update', update=state['update'], group=item['index'], policy_update=item['policy'],
-                    policy_lag=lag, replay=replay, utc=now(), **step, tasks=tasks, offpolicy=offpolicy,
+                    policy_lag=lag, replay=replay, utc=now(), **step, tasks=tasks, offpolicy=offpolicy, ladder=ladder,
                     calls=total('calls'), aligned_calls=total('aligned_calls'), excluded_calls=excluded,
                     generated_tokens=total('generated_tokens'), tool_call_turns=total('tool_call_turns'),
                     repeated_calls=total('repeated_calls'),
