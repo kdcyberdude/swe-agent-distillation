@@ -927,13 +927,19 @@ def main():
             offpolicy_rows = [json.loads(line) for line in (Path(o['offpolicy']) / 'index.jsonl').read_text().splitlines()
                               ] if o['offpolicy'] and (o['lmbda'] < 1 or o['verified_only']) else []
             live = run / 'offpolicy-live'  # --teacher-generate: this run's own teacher solves (offpolicy.py format).
-            if (o['lmbda'] < 1 or o['verified_only']) and (live / 'index.jsonl').exists():
-                offpolicy_rows += [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()]
+            live_rows = [json.loads(line) for line in (live / 'index.jsonl').read_text().splitlines()
+                         ] if (live / 'index.jsonl').exists() else []
+            if o['lmbda'] < 1 or o['verified_only']:
+                offpolicy_rows += live_rows
             if o['lmbda'] < 1 and not offpolicy_rows and not o['teacher_generate'] and not o['own_solves'] \
                     and not o['corrections']:
                 raise SystemExit('--lmbda below 1 needs --offpolicy, a directory built by offpolicy.py')
             offpolicy_lock = threading.Lock()
             state.setdefault('offpolicy_fresh', [])  # New teacher solves, each trained once before the seeded order.
+            # The state is saved with each update: episodes joined after the last one are untrained and were lost on
+            # resume (r18 updates 36-38 after a power cut: no own passes, the on-policy term alone).
+            state['offpolicy_fresh'] += [row['path'] for row in live_rows[state.get('live_rows', len(live_rows)):]]
+            state['live_rows'] = len(live_rows)
             verified_cache = dict(rows=-1, value=({}, set()))
             weighted = o['teacher_weight'] > 0 or o['own_weight'] > 0  # Sources with their own coefficients.
             def holdout_of(task):  # A fixed share of verified tasks, by hash: never trained on.
@@ -1222,6 +1228,7 @@ def main():
                 with offpolicy_lock:
                     offpolicy_rows.append(added)
                     state['offpolicy_fresh'].append(added['path'])
+                    state['live_rows'] += 1
                 return added
 
             def own_solved(row):
