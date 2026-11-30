@@ -1973,6 +1973,14 @@ def main():
             producer.start()
 
             history, idled = [], False  # --idle-training: trained groups, newest last, with how often each was repeated.
+            # A restart keeps the learner busy at once: the newest trained groups still on disk can be repeated
+            # (their repeat counts start again; --replay-limit bounds each process's repeats).
+            for path in sorted((run / 'groups').glob('g??????')):
+                if o['idle_training'] and int(path.name[1:]) < state['group'] and (path / 'scored.json').exists():
+                    kept = json.loads((path / 'scored.json').read_text())
+                    if all(Path(row['path']).exists() for row in kept['rows'] if row.get('sequences')):
+                        history.append(dict(item=dict(kept, directory=path), replays=0))
+            del history[:-8]
             def idle_item():
                 """What the learner trains on while no scored group is ready (--idle-training), or None."""
                 for past in reversed(history):
