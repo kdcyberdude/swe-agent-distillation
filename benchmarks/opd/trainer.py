@@ -421,8 +421,9 @@ class Learner:
     def export(self, path):
         """A helper's part of a group (unnormalized gradient sums and statistics) for the main learner; resets."""
         torch = self.torch
-        torch.save(dict(grads=[None if p.grad is None else p.grad.cpu() for p in self.parameters], group=self.group),
-                   path)
+        torch.save(dict(grads=[None if p.grad is None else p.grad.cpu() for p in self.parameters], group=self.group,
+                        off=None if self.off is None else [None if g is None else g.cpu() for g in self.off],
+                        off_stats=self.off_stats, off_scaled=self.off_scaled), path)
         self.reset()
 
     def merge(self, path):
@@ -436,6 +437,13 @@ class Learner:
                 grad = grad.to(p.device, p.dtype)
                 p.grad = grad if p.grad is None else p.grad.add_(grad)
         merge_stats(self.group, part['group'])
+        if part.get('off') is not None:  # The helper's off-policy (supervised) sum, e.g. sft.py's whole update.
+            if self.off is not None and self.off_scaled != part['off_scaled']:
+                raise ValueError('scaled and unscaled off-policy sums cannot be mixed in one update')
+            self.off_scaled = part['off_scaled']
+            self.off = [mine if g is None else g.to(p.device, p.dtype) if mine is None else mine.add_(g.to(p.device, p.dtype))
+                        for p, mine, g in zip(self.parameters, self.off or [None] * len(self.parameters), part['off'])]
+            merge_stats(self.off_stats, part['off_stats'])
 
     def save_adapter(self, directory):
         self.model.save_pretrained(str(directory), safe_serialization=True)
@@ -583,12 +591,13 @@ def main():
     parser.add_argument('--off-coefficient', type=float,
                         help='Coefficient of the off-policy NLL instead of 1 - lmbda (run.py --corrections)')
     parser.add_argument('--warmup', type=int, default=0, help='Optimizer steps of linear learning-rate warm-up')
+    parser.add_argument('--clip-norm', type=float, default=RECIPE['clip_norm'], help='Gradient norm clip of an update')
     parser.add_argument('--tiny-base', type=Path, help='CPU test only: small model directory instead of E4B')
     parser.add_argument('--tiny-targets', default=r'.*\.(q_proj|v_proj)')
     args = parser.parse_args()
     recipe = dict(RECIPE, lr=args.lr, kernel_backend=args.kernel_backend, ppo_clip=args.ppo_clip, lmbda=args.lmbda,
                   warmup=args.warmup, advantage_clip=args.advantage_clip, off_coefficient=args.off_coefficient,
-                  lmbda_always=args.lmbda_always)
+                  lmbda_always=args.lmbda_always, clip_norm=args.clip_norm)
     kernels = None
     if args.tiny_base:  # CPU pipeline test: any small causal LM directory, plain PEFT.
         import torch

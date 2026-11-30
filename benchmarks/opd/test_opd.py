@@ -227,6 +227,31 @@ def test_a_group_split_between_main_and_helper_learners_equals_one_learner(tmp_p
         assert torch.allclose(a, b, atol=1e-6)
 
 
+def test_a_supervised_only_update_split_between_main_and_helper_equals_one_learner(tmp_path):
+    """sft.py: cross-entropy alone (lmbda 0) on two GPUs; the helper's off-policy sum reaches the main learner."""
+    torch.manual_seed(7)
+    off_ids = [torch.randint(2, 48, (n,)).tolist() for n in (12, 17, 9, 21)]
+    items = [dict(input_ids=ids, turns=[dict(start=3, stop=len(ids), weight=1.)]) for ids in off_ids]
+    whole, main, helper = tiny_learner(), tiny_learner(), tiny_learner()
+    for learner in (whole, main, helper):
+        learner.model.load_state_dict(whole.model.state_dict())
+        learner.recipe['lmbda'] = 0.
+        learner.reset()
+    for item in items:
+        whole.accumulate_offpolicy([alone(item)])
+    main.accumulate_offpolicy([alone(items[0])])
+    for item in items[1:]:
+        helper.accumulate_offpolicy([alone(item)])
+    helper.export(tmp_path / 'part.pt')
+    assert helper.off is None and helper.off_stats == {}
+    main.merge(tmp_path / 'part.pt')
+    assert main.off_stats['off_weight'] == whole.off_stats['off_weight']
+    a, b = main.step(), whole.step()
+    assert a['off_nll_per_unit'] == pytest.approx(b['off_nll_per_unit'], rel=1e-6)
+    for x, y in zip(main.parameters, whole.parameters):
+        assert torch.allclose(x, y, atol=1e-6)
+
+
 def test_prefix_tree_gives_the_gradient_of_the_separate_sequences():
     from trainer import pack, tree_gate
     learner = tiny_learner()
