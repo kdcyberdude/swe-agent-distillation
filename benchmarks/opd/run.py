@@ -1940,7 +1940,10 @@ def main():
                                 cond.wait(1)
                             if stop['requested'] or shared['done']:
                                 return
-                            count, policy = 0 if due() and (soon() or not more()) else more(), published['update']
+                            # --idle-training: the learner never waits and the rollout GPU never idles, so a due
+                            # evaluation goes first (r27: none ran at update 5-7 while a group could still be drawn).
+                            count, policy = 0 if due() and (o['idle_training'] or soon() or not more()) \
+                                else more(), published['update']
                         # A wave falls due the moment an update ends, which is also when the next update leases
                         # the helper; let the helper take that update first, or it never takes part (r8: every
                         # update on the main learner alone while the rollout GPU idled up to 11 minutes).
