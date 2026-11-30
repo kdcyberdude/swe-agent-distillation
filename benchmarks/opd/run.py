@@ -2036,20 +2036,45 @@ def main():
                 holdout = verified_tasks()[1]
                 paths = [row['path'] for row in rows if row.get('sequences')
                          and row['episode_key'].rsplit('__g', 1)[0] not in holdout]
-                mine, theirs, partner = paths, [], helper_lease() if len(paths) > 1 else None
-                share = state.get('helper_share', o['helper_share'])
+                # Episodes go one at a time, largest first, to whichever learner is free; the helper (rollout GPU)
+                # joins whenever it becomes free, also in the middle of an update, and stops taking episodes when
+                # the rollout GPU is wanted. A fixed split at the start left it idle for whole 20-minute updates.
+                queue = sorted(paths, key=lambda p: -os.path.getsize(p))
+                lock = threading.Lock()
+                def take():
+                    with lock:
+                        return queue.pop(0) if queue else None
+                mine, theirs, helped, share = [], [], dict(partner=None, error=None, done=threading.Event()), None
                 sides = {}
-                if partner is not None:
-                    try:  # The helper computes its part with exactly the weights the learner holds now.
-                        mine, theirs = split(paths, share)
-                        # Both commands are queued at once: the main learner starts at the same moment.
-                        partner.send('load_adapter', path=str(run / 'adapters' / adapter_name(state['update'])))
-                        partner.send('accumulate', paths=theirs)
+                def help_out():
+                    try:
+                        while queue and not helped['done'].is_set():
+                            partner = helper_lease() if len(paths) > 1 else None
+                            if partner is None:
+                                helped['done'].wait(5)
+                                continue
+                            helped['partner'] = partner
+                            partner('load_adapter', path=str(run / 'adapters' / adapter_name(state['update'])))
+                            while True:
+                                with helper_cond:
+                                    wanted = helper['wanted']
+                                path = None if wanted else take()
+                                if path is None:
+                                    return
+                                theirs.append(path)
+                                helped.setdefault('memory', []).append(partner('accumulate', paths=[path]))
                     except Exception as error:
-                        helper_return(error)
-                        mine, theirs, partner = paths, [], None
+                        helped['error'] = error
+                helping = threading.Thread(target=help_out, daemon=True)
+                helping.start()
                 begun = time.monotonic()
-                memory = [trainer('accumulate', paths=mine)] if mine else []
+                memory = []
+                while (path := take()) is not None:
+                    mine.append(path)
+                    memory.append(trainer('accumulate', paths=[path]))
+                helped['done'].set()
+                helping.join()
+                partner = helped['partner']
                 offpolicy = None
                 picked = offpolicy_pick(o['offpolicy_episodes'] * (2 if replay == 'teacher' else 1), tasks) \
                     if o['lmbda'] < 1 or o['teacher_weight'] > 0 else []
@@ -2076,21 +2101,25 @@ def main():
                     offpolicy = dict(offpolicy or {}, inner_nll=[step_['off_nll_per_unit'] for step_ in inner],
                                      inner_tasks=[t for step_ in inner for t in step_['tasks']])
                 sides['main'] = time.monotonic() - begun
-                if partner is not None:
+                if partner is not None and not theirs and helped['error'] is None:
+                    helper_return()  # Joined after the last episode was taken: nothing to merge.
+                elif partner is not None:
                     try:
-                        partner.read()
-                        memory.append(partner.read())
+                        if helped['error'] is not None:
+                            raise helped['error']
+                        memory += helped.get('memory', [])
                         sides['helper'] = time.monotonic() - begun
                         partner('export', path=str(helper_part))
                     except Exception as error:
                         helper_return(error)
-                        memory.append(trainer('accumulate', paths=theirs))
+                        lost = theirs  # The helper's part is redone here: its sum never reached the learner.
                         theirs = []
+                        if lost:
+                            memory.append(trainer('accumulate', paths=lost))
                     else:
                         trainer('merge', path=str(helper_part))
                         helper_return()
                         sides['merge'] = time.monotonic() - begun - sides['helper']
-                        state['helper_share'] = balanced_share(share, mine, theirs, sides['main'], sides['helper'])
                     helper_part.unlink(missing_ok=True)
                 # The server-against-learner check only means something for the adapter the learner still holds.
                 step = trainer('step', max_behavior_gap=o['max_behavior_gap'] if lag == 0 else None)
@@ -2144,7 +2173,7 @@ def main():
                     oom_sequence_tokens=[t for m in memory for t in m['oom_sequence_tokens']],
                     train_peak_gib=max([m['peak_bytes'] for m in memory] + [step.get('peak_bytes', 0)]) / 2**30,
                     probe_kl_per_token=probed and probed['kl_per_token'], started_epoch=started,
-                    helper_episodes=len(theirs), helper_share=share if theirs else None,
+                    helper_episodes=len(theirs), helper_share=None,
                     accumulate_seconds=sides,
                     seconds=dict(wait=ready - began, train=trained - ready, probe=probe_done - trained,
                                  publish_checkpoint=done - probe_done, total=done - began),
