@@ -2175,7 +2175,7 @@ def main():
             # Cleanup is bounded by its timeouts; a second stop signal must not leave servers holding the GPUs.
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            shutdown_began = time.monotonic()
+            shutdown_began, signalled = time.monotonic(), stop['requested']
             def mark(step):  # Where a slow stop spends its time.
                 print(json.dumps(dict(shutdown=step, seconds=round(time.monotonic() - shutdown_began, 1))), flush=True)
             if trainer is not None:  # A learner busy with an update reads "exit" only after it (close waited
@@ -2211,6 +2211,10 @@ def main():
             mark('containers')
             with contextlib.suppress(Exception):
                 queue_status('completion')
+            if signalled:  # Exit now: the abort's exception would otherwise end in the interpreter's exit, which
+                print('OPD_STOPPED update=%d' % state['update'], flush=True)  # joins the episode threads (up to
+                os._exit(0)  # the task time limit; restarts took 2-10 minutes).
+
     print('OPD_STOPPED update=%d' % state['update'], flush=True)
     # Containers are removed and the checkpoint is written; threads still attached to abandoned attempts would
     # otherwise hold the interpreter open at exit (for up to the task time limit).
