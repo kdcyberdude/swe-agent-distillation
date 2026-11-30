@@ -68,7 +68,7 @@ SOURCES = ['runtime.py', 'agent_profiles.py', 'context_monitor.py', 'fork_worker
 DEFAULTS = dict(
     learner_gpu=None, rollout_gpu=None, teacher_server=None, student_server=None,
     pool=str(ARTIFACTS / 'training_env_20261123/prompt_split.json'), pool_key='optimize',
-    group_size=8, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
+    group_size=8, rollouts_per_task=1, wave_groups=3, wave_ahead=2, system_prompt=None, overlay_dir=None, reasoning_effort=0.0, thinking_budget=0,
     task_minutes=60.0, max_tool_calls=200, max_output_tokens=8192, compaction_tokens=14336,
     lr=2e-5, init_adapter=None, keep_minutes=60.0, student_kv_gib=8.0, eval_every=50, eval_concurrency=24, resident=1, helper=1, helper_share=0.5,
     pack_tokens=0, batch_tokens=0, probe=None, probe_every=10,
@@ -384,6 +384,11 @@ def shaped_reward(solved, calls, teacher_calls, factor, floor):
     if not factor or not teacher_calls:
         return 1.
     return max(floor, 1. - factor * max(0, (calls or 0) - teacher_calls) / teacher_calls)
+
+
+def base_task(label):
+    """A group's label of a task's repeated rollout (--rollouts-per-task): task, task@r2, task@r3, ..."""
+    return label.split('@r', 1)[0]
 
 
 def overrun_penalty(calls, teacher_calls, penalty, start=1.3, end=3.0):
@@ -1538,7 +1543,7 @@ def main():
                 as a reward beside the teacher signal; writes the examples the learner reads."""
                 holdout = verified_tasks()[1]  # Held-out attempts are graded only: no teacher scores needed.
                 scored = [score_episode(key, group['directory'], teacher) for task, key in group['keys'].items()
-                          if task not in holdout]
+                          if base_task(task) not in holdout]
                 rows, sequences = [r for r, _ in scored], [s for _, s in scored]
                 kept = [(row, seq) for row, seq in zip(rows, sequences) if seq]
                 tokens = [row['supervised_tokens'] for row, _ in kept]
@@ -1546,31 +1551,47 @@ def main():
                 outcomes = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
                     if needed else [0.] * len(kept)
                 if o['reward_weight'] and (o['reward_calls'] or o['reward_overrun'] or o['reward_order']):
-                    task_of = {key: task for task, key in group['keys'].items()}
+                    task_of = {key: base_task(task) for task, key in group['keys'].items()}
                     shaped = []
                     for (row, _), solved in zip(kept, outcomes):
                         task = task_of.get(row['episode_key'])
                         calls = int(futures[row['episode_key']].result().get('tool_calls') or 0)
                         teacher_calls = verified_tasks()[0].get(task)
                         reward = shaped_reward(solved, calls, teacher_calls, o['reward_calls'], o['reward_floor'])
-                        if not solved:
-                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'])
-                        elif o['reward_order'] and teacher_phases(task):
+                        if o['reward_order'] and teacher_phases(task):
                             row['phase_similarity'] = phase_similarity(
                                 episode_phases(run / 'actor/episodes' / row['episode_key']), teacher_phases(task))
-                            reward *= 1. - o['reward_order'] + o['reward_order'] * row['phase_similarity']
+                        similarity = row.get('phase_similarity')
+                        if not solved:
+                            # A failure is told apart too (owner, 2026-12-01): its calls past the teacher's count
+                            # (all of the 1.3x budget and the turns after it cost the full penalty) and how far its
+                            # step order is from the teacher's fewest-call solve. Earlier every failure scored 0,
+                            # so 85% of episodes carried no count or order signal.
+                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=1.0,
+                                                      end=o['budget_teacher_factor'] or 1.3)
+                            if similarity is not None:
+                                reward -= o['reward_order'] * (1. - similarity)
+                        elif similarity is not None:
+                            reward *= 1. - o['reward_order'] + o['reward_order'] * similarity
                         shaped.append(reward)
                     rewards = shaped
                 else:
                     rewards = outcomes if o['reward_weight'] else [0.] * len(kept)
                 mean_tokens, mean_reward = sum(tokens) / max(len(kept), 1), sum(rewards) / max(len(kept), 1)
+                # --rollouts-per-task > 1: each attempt is measured against the other attempts at the same task.
+                label_of = {key: base_task(label) for label, key in group['keys'].items()}
+                same = {}
+                for (row, _), reward in zip(kept, rewards):
+                    same.setdefault(label_of.get(row['episode_key']), []).append(reward)
                 for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
                     scale = mean_tokens / size if o['episode_weighting'] and size else 1.
                     if needed and not solved:  # --fail-weight: the teacher's view of a failed attempt counts less.
                         scale *= o['fail_weight']
-                    bonus = o['reward_weight'] * (reward - mean_reward)
+                    peers = same.get(label_of.get(row['episode_key']), [])
+                    baseline = sum(peers) / len(peers) if o['rollouts_per_task'] > 1 and len(peers) > 1 else mean_reward
+                    bonus = o['reward_weight'] * (reward - baseline)
                     reweight(seq, scale, bonus)
-                    row.update(reward=reward, reward_advantage=reward - mean_reward, episode_scale=scale)
+                    row.update(reward=reward, reward_advantage=reward - baseline, episode_scale=scale)
                     Path(row['path']).write_text(json.dumps(dict(sequences=seq)))
                 return rows
 
@@ -1597,7 +1618,7 @@ def main():
                         Path(row['path']).write_text(json.dumps(dict(sequences=built['sequences'], calls=built['calls'])))
                     return row
                 with ThreadPoolExecutor(CORRECTION_REQUESTS) as pool:  # An episode's requests go one after another.
-                    rows = list(pool.map(one, [key for task, key in group['keys'].items() if task not in barred]))
+                    rows = list(pool.map(one, [key for task, key in group['keys'].items() if base_task(task) not in barred]))
                 total = lambda name: sum(row.get(name, 0) for row in rows)
                 skipped = {}
                 for row in rows:
@@ -1691,7 +1712,7 @@ def main():
                 """The task's environment failed: skip it for the rest of the run and draw the next task."""
                 g, row = owner[key], futures[key].result()
                 task = row['instance_id']
-                del g['keys'][task]
+                del g['keys'][next(label for label, k in g['keys'].items() if k == key)]
                 g['tasks'].remove(task)
                 unfinished.discard(key)
                 new = runtime_skip(run, sampler, pool, g['tasks'], task, row.get('error') or 'env_error')
@@ -1757,11 +1778,14 @@ def main():
                     group = run / 'groups' / f'g{index:06d}'
                     (group / 'examples').mkdir(parents=True)
                     before = json.loads(json.dumps(sampler.state))
-                    tasks = sampler.next(ready, o['group_size'])
+                    repeats = max(1, o['rollouts_per_task'])  # Several attempts at a task: their rewards compare.
+                    drawn = sampler.next(ready, max(1, o['group_size'] // repeats))
                     if external is not None:
-                        external.claim(tasks)
+                        external.claim(drawn)
                     after = json.loads(json.dumps(sampler.state))
-                    keys = {task: f'{task}__g{index:06d}_{time.time_ns() % 10**6:06d}' for task in tasks}
+                    tasks = [task for task in drawn for _ in range(repeats)]
+                    keys = {(task if i == 0 else f'{task}@r{i + 1}'): f'{task}__g{index:06d}_{i}{time.time_ns() % 10**5:05d}'
+                            for task in drawn for i in range(repeats)}
                     policy_of.update({key: (policy, before.get('stage') or 0) for key in keys.values()}
                                      if isinstance(before, dict) else {key: (policy, 0) for key in keys.values()})
                     write(group / 'group.json', dict(
@@ -1769,8 +1793,9 @@ def main():
                         episode_keys=keys, pool_size=len(pool),
                         pool_sha256=hashlib.sha256(json.dumps(sorted(pool)).encode()).hexdigest(),
                         sampler_before=before, started_utc=now()))
-                    futures.update({key: grader.submit(attempt, task, key, seconds, call_budget(policy, task))
-                                    for task, key in keys.items()})
+                    futures.update({key: grader.submit(attempt, base_task(label), key, seconds,
+                                                       call_budget(policy, base_task(label)))
+                                    for label, key in keys.items()})
                     groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
                 owner = {key: g for g in groups for key in g['keys'].values()}
                 unfinished = set(futures)

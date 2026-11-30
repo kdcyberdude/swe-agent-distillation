@@ -1828,3 +1828,16 @@ def test_call_phase_and_similarity():
     assert call_phase('edit_file', {'path': 'a.py'}) == 'W' and call_phase('submit_patch', {}) == 'S'
     assert phase_similarity('RWTS', 'RWTS') == 1. and phase_similarity('', '') == 1.
     assert phase_similarity('RWTS', 'R') == 0.25 and phase_similarity('RTWS', 'RWTS') == 0.5
+
+
+def test_base_task_of_repeated_rollout_labels():
+    from run import base_task
+    assert base_task('fastapi_5077') == 'fastapi_5077'
+    assert base_task('fastapi_5077@r3') == 'fastapi_5077'
+
+
+def test_failures_differ_by_length_within_the_budget():
+    from run import overrun_penalty
+    assert overrun_penalty(10, 10, 0.5, start=1.0, end=1.3) == 0.
+    assert -0.5 < overrun_penalty(12, 10, 0.5, start=1.0, end=1.3) < 0.
+    assert abs(overrun_penalty(13, 10, 0.5, start=1.0, end=1.3) + 0.5) < 1e-9
