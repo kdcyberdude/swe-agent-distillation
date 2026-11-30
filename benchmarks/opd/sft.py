@@ -20,11 +20,13 @@ import json
 import os
 import random
 import sys
+import threading
 import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
+from loss import merge_stats  # noqa: E402
 from run import ARTIFACTS, ROOT, Trainer  # noqa: E402
 
 INDEXES = [ARTIFACTS / 'opd/pure_20261128/verified7/index.jsonl', *sorted((ARTIFACTS / 'opd').glob('*/offpolicy-live/index.jsonl'))]
@@ -57,7 +59,13 @@ def halves(batch):
     return sides
 
 
+def stop_on_signal(*_):
+    raise KeyboardInterrupt  # So `finally` closes both learners (a background job ignores SIGINT; use SIGTERM).
+
+
 def main():
+    import signal
+    signal.signal(signal.SIGTERM, stop_on_signal)
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument('--out', type=Path, required=True)
     parser.add_argument('--main-gpu', required=True)
@@ -124,10 +132,26 @@ def main():
         helper('load_adapter', path=str(shared))
 
     def both(main_paths, helper_paths):
-        """Both learners add their episodes' NLL gradients at once; returns their statistics."""
-        main.send('accumulate_offpolicy', paths=main_paths) if main_paths else None
-        helper.send('accumulate_offpolicy', paths=helper_paths) if helper_paths else None
-        return (main.read() if main_paths else {}), (helper.read() if helper_paths else {})
+        """Both learners add their episodes' NLL gradients at once; returns their statistics. Episodes go one at a
+        time, largest first, to whichever learner is free: a fixed split by tokens left the helper idle for a third
+        of each update (an episode's cost grows faster than its token count)."""
+        sizes = {row['path']: row['context_tokens'] for row in rows}
+        queue = sorted(main_paths + helper_paths, key=lambda path: -sizes.get(path, 0))
+        lock = threading.Lock()
+        def work(learner):
+            total = {}
+            while True:
+                with lock:
+                    if not queue:
+                        return total
+                    path = queue.pop(0)
+                reply = learner('accumulate_offpolicy', paths=[path])
+                peak = max(total.get('peak_bytes', 0), reply.pop('peak_bytes', 0))
+                merge_stats(total, reply)
+                total['peak_bytes'] = peak
+        with concurrent.futures.ThreadPoolExecutor(2) as pool:
+            a, b = pool.submit(work, main), pool.submit(work, helper)
+            return a.result(), b.result()
 
     def validate(epoch):
         a, b = halves(valid)
@@ -152,7 +176,7 @@ def main():
             a, b = halves(batch)
             x, y = both(a, b)
             accumulated = time.monotonic() - began
-            if b:
+            if y:  # The helper took at least one episode.
                 helper('export', path=str(part))
                 main('merge', path=str(part))
                 part.unlink(missing_ok=True)
