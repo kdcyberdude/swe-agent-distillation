@@ -2171,8 +2171,8 @@ def main():
             # Cleanup is bounded by its timeouts; a second stop signal must not leave servers holding the GPUs.
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
-            if trainer is not None:
-                trainer.close()
+            if trainer is not None:  # A learner busy with an update reads "exit" only after it (close waited
+                trainer.kill() if stop['requested'] else trainer.close()  # 120 s); every update is checkpointed.
             with contextlib.suppress(NameError):
                 telemetry.terminate()
             with contextlib.suppress(NameError):
