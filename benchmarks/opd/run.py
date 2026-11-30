@@ -2182,10 +2182,15 @@ def main():
                     subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
             stop['requested'] = True  # Ends the rollout thread if it is still collecting.
             grader.shutdown(wait=False, cancel_futures=True)
-            for name in owned:
-                with (run / f'{name.rsplit("-", 1)[0]}.log').open('a') as stream:
-                    subprocess.run(['docker', 'logs', '--tail', '2000', name], stdout=stream, stderr=subprocess.STDOUT, timeout=60)
-                subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+            def remove(name):  # One container at a time took 2-4 minutes with ~35 task containers.
+                with contextlib.suppress(Exception):
+                    logs = subprocess.run(['docker', 'logs', '--tail', '2000', name], capture_output=True, timeout=60)
+                    with (run / f'{name.rsplit("-", 1)[0]}.log').open('ab') as stream:
+                        stream.write(logs.stdout + logs.stderr)
+                with contextlib.suppress(Exception):
+                    subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
+            with ThreadPoolExecutor(16) as pool:
+                list(pool.map(remove, list(owned)))
             with contextlib.suppress(Exception):
                 queue_status('completion')
     print('OPD_STOPPED update=%d' % state['update'], flush=True)
