@@ -742,6 +742,7 @@ def main():
 
     stop = dict(requested=False)
     def on_signal(signum, frame):
+        print(json.dumps(dict(stop_signal=signum, utc=time.strftime('%H:%M:%S', time.gmtime()))), flush=True)
         if stop['requested']:
             raise KeyboardInterrupt
         stop['requested'] = True
@@ -2174,6 +2175,9 @@ def main():
             # Cleanup is bounded by its timeouts; a second stop signal must not leave servers holding the GPUs.
             signal.signal(signal.SIGINT, signal.SIG_IGN)
             signal.signal(signal.SIGTERM, signal.SIG_IGN)
+            shutdown_began = time.monotonic()
+            def mark(step):  # Where a slow stop spends its time.
+                print(json.dumps(dict(shutdown=step, seconds=round(time.monotonic() - shutdown_began, 1))), flush=True)
             if trainer is not None:  # A learner busy with an update reads "exit" only after it (close waited
                 trainer.kill() if stop['requested'] else trainer.close()  # 120 s); every update is checkpointed.
             with contextlib.suppress(NameError):
@@ -2182,10 +2186,12 @@ def main():
                 for ended in (helper['booting'], helper['trainer']):
                     if ended is not None:
                         ended.kill()
+            mark('learners')
             with contextlib.suppress(NameError):
                 board.close()
             with contextlib.suppress(NameError):
                 abandon_eval()
+            mark('evaluation')
             if external is not None:
                 stop['requested'] = True
                 external.cool(set(), minutes=0)  # Warm actors not yet taken.
@@ -2202,6 +2208,7 @@ def main():
                     subprocess.run(['docker', 'rm', '-f', name], capture_output=True, timeout=120)
             with ThreadPoolExecutor(16) as pool:
                 list(pool.map(remove, list(owned)))
+            mark('containers')
             with contextlib.suppress(Exception):
                 queue_status('completion')
     print('OPD_STOPPED update=%d' % state['update'], flush=True)
