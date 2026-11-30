@@ -1781,3 +1781,25 @@ def test_shaped_reward():
     assert shaped_reward(True, 200, 10, 0.5, 0.25) == 0.25
     assert shaped_reward(True, 30, None, 0.5, 0.25) == 1.
     assert shaped_reward(True, 30, 10, 0., 0.25) == 1.
+
+
+def test_overrun_penalty():
+    from run import overrun_penalty
+    assert overrun_penalty(13, 10, 0.5) == 0.
+    assert overrun_penalty(5, 10, 0.5) == 0.
+    assert abs(overrun_penalty(30, 10, 0.5) + 0.5) < 1e-9
+    assert overrun_penalty(200, 10, 0.5) == -0.5
+    assert abs(overrun_penalty(21.5, 10, 0.5) + 0.25) < 1e-9
+    assert overrun_penalty(200, None, 0.5) == 0. and overrun_penalty(200, 10, 0.) == 0.
+
+
+def test_call_phase_and_similarity():
+    from run import call_phase, phase_similarity
+    run = lambda c: call_phase('run_command', {'command': '. /tmp/w && ' + c})
+    assert run("sed -n '1,80p' a.py") == 'R' and run('grep -rn x src/') == 'R'
+    assert run("sed -i 's/a/b/' a.py") == 'W' and run("python - <<'EOF'\nopen(p,'w').write(s)\nEOF") == 'W'
+    assert run("cat > tests/test_x.py <<'EOF'\nx\nEOF") == 'W' and run("cat > /tmp/probe.py <<'EOF'\nx\nEOF\npython /tmp/probe.py") == 'T'
+    assert run('timeout 300 python -m pytest -xq tests/') == 'T'
+    assert call_phase('edit_file', {'path': 'a.py'}) == 'W' and call_phase('submit_patch', {}) == 'S'
+    assert phase_similarity('RWTS', 'RWTS') == 1. and phase_similarity('', '') == 1.
+    assert phase_similarity('RWTS', 'R') == 0.25 and phase_similarity('RTWS', 'RWTS') == 0.5

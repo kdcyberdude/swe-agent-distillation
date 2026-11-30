@@ -80,6 +80,10 @@ DEFAULTS = dict(
     # --reward-calls F: a solved episode's reward is 1 - F x (its tool calls beyond the teacher's for that task) / the
     # teacher's calls, at least --reward-floor; an unsolved episode stays 0 whatever its length (records.episode_reward).
     reward_calls=0.0, reward_floor=0.25,
+    # --reward-overrun P: an unsolved episode loses up to P as its tool calls go from 1.3x to 3x the teacher's for that
+    # task (overrun_penalty). --reward-order W: a solve keeps (1 - W) + W x the order similarity of its steps (read, write
+    # code, run tests, submit) to the teacher's fewest-call solve of that task (phase_similarity).
+    reward_overrun=0.0, reward_order=0.0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -380,6 +384,58 @@ def shaped_reward(solved, calls, teacher_calls, factor, floor):
     if not factor or not teacher_calls:
         return 1.
     return max(floor, 1. - factor * max(0, (calls or 0) - teacher_calls) / teacher_calls)
+
+
+def overrun_penalty(calls, teacher_calls, penalty, start=1.3, end=3.0):
+    """--reward-overrun: what an unsolved episode loses for its length: 0 up to `start` x the teacher's tool calls
+    (trying within the teacher's budget is free, so stopping early never pays), rising to `penalty` at `end` x.
+    e4b-r25-reward u10-u16: median calls 19 -> 40, episodes over 100 calls 0 -> 9 of 96, all but one unsolved, while
+    a failure of any length was worth 0."""
+    if not penalty or not teacher_calls:
+        return 0.
+    return -penalty * min(1., max(0., (calls - start * teacher_calls) / ((end - start) * teacher_calls)))
+
+
+_WRITES = re.compile(r"sed\s+-i|perl\s+-p?i|git\s+apply|\bpatch\s+-p|write_text\(|open\([^)]*,\s*['\"][wa]"
+                     r"|(?:cat|tee)\s*>+\s*(?!/tmp/|/dev/)[\w./-]|>\s*(?!/tmp/|/dev/)[\w./-]+\.(?:py|pyi|cfg|toml|txt|rst|md)\b")
+_TESTS = re.compile(r"pytest|unittest|/tmp/probe\.py|\btox\b|\bnox\b|python3?\s+(?:-\w+\s+)*\S*test\S*\.py")
+
+
+def call_phase(name, arguments):
+    """The step a tool call takes: W (writes code), T (runs tests or a probe), S (submits), R (reads or searches)."""
+    if 'submit' in name:
+        return 'S'
+    if name in ('edit_file', 'write_file', 'add_file', 'str_replace', 'apply_patch'):
+        return 'W'
+    command = str((arguments or {}).get('command') or '') if isinstance(arguments, dict) else str(arguments)
+    command = command.split('. /tmp/w &&', 1)[-1]  # The harness prefix every command repeats.
+    return 'W' if _WRITES.search(command) else 'T' if _TESTS.search(command) else 'R'
+
+
+def episode_phases(directory):
+    """An episode's steps in order, repeats of one step collapsed (R R W T T S -> R W T S): the order, not the count."""
+    import align, offpolicy
+    path = Path(directory) / 'provider_logprobs.jsonl'
+    if not path.exists() and not path.with_suffix('.jsonl.gz').exists():
+        return ''
+    phases = []
+    for record in offpolicy.read_rows(path):
+        choice = ((record.get('response') or {}).get('choices') or [None])[0]
+        if choice:
+            phases += [call_phase(name, args) for name, args in align.canonical_message(choice.get('message') or {})['calls']]
+    return ''.join(p for i, p in enumerate(phases) if not i or p != phases[i - 1])
+
+
+def phase_similarity(a, b):
+    """1 - edit distance / longer length between two step strings (1: same order)."""
+    if not a and not b:
+        return 1.
+    row = list(range(len(b) + 1))
+    for i, x in enumerate(a, 1):
+        previous, row[0] = row[0], i
+        for j, y in enumerate(b, 1):
+            previous, row[j] = row[j], min(row[j] + 1, row[j - 1] + 1, previous + (x != y))
+    return 1. - row[-1] / max(len(a), len(b))
 
 
 def replay_pick(rows, uses, limit, count, seed):
@@ -1044,7 +1100,17 @@ def main():
                 with offpolicy_lock:
                     verified_cache.update(rows=len(rows), value=value)
                 return value
-            ladder_baseline = [(int(top), float(rate)) for top, rate in
+            phases_cache = {}
+            def teacher_phases(task):
+                """--reward-order: the steps of the teacher's fewest-call solve of `task` ('' when none)."""
+                if task not in phases_cache:
+                    verified_tasks()  # Fills teacher_tool_calls on the rows.
+                    with offpolicy_lock:
+                        rows = [r for r in offpolicy_rows if r['task'] == task and r.get('kind') != 'own']
+                    best = min(rows, key=lambda r: r.get('teacher_tool_calls') or 1e9, default=None)
+                    phases_cache[task] = episode_phases(best['source']) if best else ''
+                return phases_cache[task]
+            ladder_baseline =[(int(top), float(rate)) for top, rate in
                                (pair.split(':') for pair in o['ladder_baseline'].split(','))]
             def ceiling_now():
                 """--ladder-start: the most teacher tool calls a task or teacher episode may have now (None: off)."""
@@ -1478,12 +1544,24 @@ def main():
                 needed = o['reward_weight'] or o['fail_weight'] != 1
                 outcomes = [episode_reward(futures[row['episode_key']].result()) for row, _ in kept] \
                     if needed else [0.] * len(kept)
-                if o['reward_weight'] and o['reward_calls']:
+                if o['reward_weight'] and (o['reward_calls'] or o['reward_overrun'] or o['reward_order']):
                     task_of = {key: task for task, key in group['keys'].items()}
-                    outcomes = [shaped_reward(solved, int(futures[row['episode_key']].result().get('tool_calls') or 0),
-                                              verified_tasks()[0].get(task_of.get(row['episode_key'])), o['reward_calls'],
-                                              o['reward_floor']) for (row, _), solved in zip(kept, outcomes)]
-                rewards = outcomes if o['reward_weight'] else [0.] * len(kept)
+                    shaped = []
+                    for (row, _), solved in zip(kept, outcomes):
+                        task = task_of.get(row['episode_key'])
+                        calls = int(futures[row['episode_key']].result().get('tool_calls') or 0)
+                        teacher_calls = verified_tasks()[0].get(task)
+                        reward = shaped_reward(solved, calls, teacher_calls, o['reward_calls'], o['reward_floor'])
+                        if not solved:
+                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'])
+                        elif o['reward_order'] and teacher_phases(task):
+                            row['phase_similarity'] = phase_similarity(
+                                episode_phases(run / 'actor/episodes' / row['episode_key']), teacher_phases(task))
+                            reward *= 1. - o['reward_order'] + o['reward_order'] * row['phase_similarity']
+                        shaped.append(reward)
+                    rewards = shaped
+                else:
+                    rewards = outcomes if o['reward_weight'] else [0.] * len(kept)
                 mean_tokens, mean_reward = sum(tokens) / max(len(kept), 1), sum(rewards) / max(len(kept), 1)
                 for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
                     scale = mean_tokens / size if o['episode_weighting'] and size else 1.
