@@ -91,6 +91,9 @@ DEFAULTS = dict(
     reward_partial=0.0, hints=0,
     # --refill 1: free slots early in a wave start more groups (collect).
     refill=0,
+    # --overrun-free F: every attempt (solved too) loses up to --reward-overrun for calls past F x the teacher's, in
+    # proportion up to --max-tool-calls (replaces the failures-only penalty from 1.0x to the budget factor).
+    overrun_free=0.0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -1643,13 +1646,20 @@ def main():
                             row['phase_similarity'] = phase_similarity(
                                 episode_phases(run / 'actor/episodes' / row['episode_key']), teacher_phases(task))
                         similarity = row.get('phase_similarity')
+                        if o['overrun_free'] and teacher_calls:
+                            # Owner, 2026-12-01: every attempt may use the full budget (as in the competition), and
+                            # every attempt, solved or not, loses up to --reward-overrun in proportion to its calls past
+                            # --overrun-free x the teacher's, reaching the full loss at the budget.
+                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=o['overrun_free'],
+                                                      end=max(o['max_tool_calls'] / teacher_calls, o['overrun_free'] + .01))
                         if not solved:
                             # A failure is told apart too (owner, 2026-12-01): its calls past the teacher's count
                             # (all of the 1.3x budget and the turns after it cost the full penalty) and how far its
                             # step order is from the teacher's fewest-call solve. Earlier every failure scored 0,
                             # so 85% of episodes carried no count or order signal.
-                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=1.0,
-                                                      end=o['budget_teacher_factor'] or 1.3)
+                            if not o['overrun_free']:
+                                reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=1.0,
+                                                          end=o['budget_teacher_factor'] or 1.3)
                             if similarity is not None:
                                 reward -= o['reward_order'] * (1. - similarity)
                             if o['reward_partial']:

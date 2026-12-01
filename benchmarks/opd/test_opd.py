@@ -1882,3 +1882,11 @@ def test_hint_level_rises_on_all_failed_and_falls_on_half_solved():
     assert hint_level(0, 0, 4) == 1 and hint_level(1, 0, 4) == 2 and hint_level(2, 0, 4) == 2
     assert hint_level(2, 2, 4) == 1 and hint_level(1, 1, 4) == 1 and hint_level(0, 4, 4) == 0
     assert hint_level(1, 0, 1) == 1  # One attempt says nothing.
+
+
+def test_overrun_is_free_to_twice_the_teacher_then_grows_to_the_budget():
+    from run import overrun_penalty
+    end = 200 / 10
+    assert overrun_penalty(20, 10, 0.5, start=2.0, end=end) == 0.
+    assert overrun_penalty(110, 10, 0.5, start=2.0, end=end) == pytest.approx(-0.25)
+    assert overrun_penalty(200, 10, 0.5, start=2.0, end=end) == pytest.approx(-0.5)
