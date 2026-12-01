@@ -490,6 +490,9 @@ def evaluate(c, instance, episode_key=None):
             temporary.replace(marker)
     evaluator._run_agent_sandbox = observed_run_agent
     task = next(t for t in load_tasks(config.tasks_path) if t.instance_id == instance)
+    if c.get('task_hint'):  # OPD training only (run.py --hints): added to this episode's statement, never evaluation.
+        import dataclasses
+        task = dataclasses.replace(task, problem_statement=task.problem_statement.rstrip() + '\n\n' + c['task_hint'])
     context = SwegemmaContext(docker_manager=evaluator.sandbox, container_id='',
         problem_statement=task.problem_statement, hints_text=task.hints_text or '', task=task, repo=task.repo,
         graph_dir=config.graph_dir, embeddings_dir=config.embeddings_dir, budget=config.budget, harness=config.harness)

@@ -1841,3 +1841,44 @@ def test_failures_differ_by_length_within_the_budget():
     assert overrun_penalty(10, 10, 0.5, start=1.0, end=1.3) == 0.
     assert -0.5 < overrun_penalty(12, 10, 0.5, start=1.0, end=1.3) < 0.
     assert abs(overrun_penalty(13, 10, 0.5, start=1.0, end=1.3) + 0.5) < 1e-9
+
+
+PATCH = '''diff --git a/pkg/core.py b/pkg/core.py
+--- a/pkg/core.py
++++ b/pkg/core.py
+@@ -10,3 +10,4 @@ def parse(value):
++    x = 1
+@@ -40,3 +41,4 @@ class Loader:
++    y = 2
+diff --git a/tests/test_core.py b/tests/test_core.py
+@@ -1,1 +1,2 @@ def test_parse():
++    assert 1
+'''
+
+
+def test_hint_names_the_teachers_files_then_functions_never_tests():
+    from run import patch_locations, task_hint
+    files, functions = patch_locations(PATCH)
+    assert files == ['pkg/core.py'] and functions == {'pkg/core.py': ['parse', 'Loader']}
+    assert task_hint(PATCH, 0) == '' and task_hint('', 2) == ''
+    one, two = task_hint(PATCH, 1), task_hint(PATCH, 2)
+    assert '`pkg/core.py`' in one and 'parse' not in one and 'test_core' not in one
+    assert '`parse` in `pkg/core.py`' in two and '`Loader`' in two
+
+
+def test_partial_credit_orders_failures():
+    from run import partial_credit
+    log = '=== short test summary info ===\nFAILED t.py::a\n1 failed, 3 passed in 0.1s'
+    nothing = partial_credit('', PATCH, log)
+    wrong_file = partial_credit('diff --git a/pkg/other.py b/pkg/other.py\n', PATCH, log)
+    right_file = partial_credit('diff --git a/pkg/core.py b/pkg/core.py\n', PATCH, log)
+    assert nothing == pytest.approx(0.3 * 0.75)
+    assert nothing < wrong_file < right_file <= 1.
+    assert partial_credit('diff --git a/tests/test_core.py b/tests/test_core.py\n', PATCH, '') == 0.  # Tests only.
+
+
+def test_hint_level_rises_on_all_failed_and_falls_on_half_solved():
+    from run import hint_level
+    assert hint_level(0, 0, 4) == 1 and hint_level(1, 0, 4) == 2 and hint_level(2, 0, 4) == 2
+    assert hint_level(2, 2, 4) == 1 and hint_level(1, 1, 4) == 1 and hint_level(0, 4, 4) == 0
+    assert hint_level(1, 0, 1) == 1  # One attempt says nothing.

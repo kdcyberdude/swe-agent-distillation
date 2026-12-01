@@ -84,6 +84,11 @@ DEFAULTS = dict(
     # task (overrun_penalty). --reward-order W: a solve keeps (1 - W) + W x the order similarity of its steps (read, write
     # code, run tests, submit) to the teacher's fewest-call solve of that task (phase_similarity).
     reward_overrun=0.0, reward_order=0.0,
+    # --reward-partial W: a failure loses up to W for how little it got done: no code edit, none of the files the
+    # teacher's solve changed, few of the task's tests passing (partial_credit); it stays below every solve.
+    # --hints 1: a task whose attempts all failed gets a hint in its statement (task_hint: level 1 the files the
+    # teacher's solve changed, level 2 also their functions); a task solved by half its attempts or more steps down.
+    reward_partial=0.0, hints=0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -384,6 +389,65 @@ def shaped_reward(solved, calls, teacher_calls, factor, floor):
     if not factor or not teacher_calls:
         return 1.
     return max(floor, 1. - factor * max(0, (calls or 0) - teacher_calls) / teacher_calls)
+
+
+def _is_test_file(path):
+    name = path.rsplit('/', 1)[-1]
+    return '/tests/' in '/' + path or '/test/' in '/' + path or name.startswith('test_') or name.endswith('_test.py') \
+        or name == 'conftest.py'
+
+
+def patch_locations(patch):
+    """The non-test files a unified diff changes and, per file, the enclosing definitions its hunk headers name."""
+    files, functions, current = [], {}, None
+    for line in (patch or '').splitlines():
+        found = re.match(r'diff --git a/(\S+) b/', line)
+        if found:
+            current = found.group(1) if not _is_test_file(found.group(1)) else None
+            if current and current not in files:
+                files.append(current)
+                functions[current] = []
+        elif current and line.startswith('@@'):
+            context = line.split('@@', 2)[-1].strip()
+            name = re.match(r'(?:async\s+)?(?:def|class)\s+(\w+)', context)
+            if name and name.group(1) not in functions[current]:
+                functions[current].append(name.group(1))
+    return files, functions
+
+
+def task_hint(patch, level):
+    """--hints: the text added to a task's statement at `level` (0: none) from the teacher's solving patch."""
+    files, functions = patch_locations(patch)
+    if not level or not files:
+        return ''
+    text = 'Hint: a fix for this issue changes ' + ', '.join(f'`{f}`' for f in files) + '.'
+    named = [f'`{name}` in `{f}`' for f in files for name in functions[f]]
+    if level >= 2 and named:
+        text += ' Look at ' + ', '.join(named[:8]) + '.'
+    return text
+
+
+def partial_credit(agent_patch, teacher_patch, test_log):
+    """--reward-partial: how much of a fix an unsolved attempt got done, 0 to 1: a code edit (0.4), the share of the
+    teacher's changed files it changed (0.3), the share of the task's tests that passed (0.3)."""
+    mine, _ = patch_locations(agent_patch)
+    theirs, _ = patch_locations(teacher_patch)
+    summary = (test_log or '').split('short test summary')[-1]
+    counts = {'passed': 0, 'failed': 0}
+    for number, kind in re.findall(r'(\d+) (passed|failed|errors?)\b', summary):
+        counts['passed' if kind == 'passed' else 'failed'] += int(number)
+    ran = counts['passed'] + counts['failed']
+    return (0.4 * bool(mine) + 0.3 * (len(set(mine) & set(theirs)) / len(theirs) if theirs else 0.)
+            + 0.3 * (counts['passed'] / ran if ran else 0.))
+
+
+def hint_level(level, solved, attempts):
+    """--hints: a task's next hint level after a group: up when every attempt failed, down when half or more solved."""
+    if attempts < 2:
+        return level
+    if not solved:
+        return min(2, level + 1)
+    return max(0, level - 1) if 2 * solved >= attempts else level
 
 
 def base_task(label):
@@ -1116,6 +1180,17 @@ def main():
                     best = min(rows, key=lambda r: r.get('teacher_tool_calls') or 1e9, default=None)
                     phases_cache[task] = episode_phases(best['source']) if best else ''
                 return phases_cache[task]
+            patch_cache = {}
+            def teacher_patch(task):
+                """--hints, --reward-partial: the patch of the teacher's fewest-call solve of `task` ('' when none)."""
+                if task not in patch_cache:
+                    verified_tasks()
+                    with offpolicy_lock:
+                        rows = [r for r in offpolicy_rows if r['task'] == task and r.get('kind') != 'own']
+                    best = min(rows, key=lambda r: r.get('teacher_tool_calls') or 1e9, default=None)
+                    path = Path(best['source']) / 'agent.patch' if best else None
+                    patch_cache[task] = path.read_text() if path and path.exists() else ''
+                return patch_cache[task]
             ladder_baseline =[(int(top), float(rate)) for top, rate in
                                (pair.split(':') for pair in o['ladder_baseline'].split(','))]
             def ceiling_now():
@@ -1297,6 +1372,10 @@ def main():
                     settings['max_tool_calls'] = budget_for(task)
                 if o['stop_repeats']:
                     settings['max_repeated_calls'] = o['stop_repeats']
+                level = state.get('hint_levels', {}).get(task, 0) if o['hints'] and task is not None else 0
+                hint = task_hint(teacher_patch(task), level) if level else ''
+                if hint:  # The harness (runtime.evaluate) adds it to this episode's task statement.
+                    settings.update(task_hint=hint, hint_level=level)
                 return settings or None
 
             def attempt(task, key, seconds, budget=None):
@@ -1571,6 +1650,17 @@ def main():
                                                       end=o['budget_teacher_factor'] or 1.3)
                             if similarity is not None:
                                 reward -= o['reward_order'] * (1. - similarity)
+                            if o['reward_partial']:
+                                # Owner, 2026-12-01: failures should differ as much as possible. 76% of r27's
+                                # attempts ran out of calls before any edit; these tell an edit, the teacher's files
+                                # and passing tests apart.
+                                directory = run / 'actor/episodes' / row['episode_key']
+                                read = lambda name: (directory / name).read_text(errors='replace') \
+                                    if (directory / name).exists() else ''
+                                row['partial_credit'] = partial_credit(
+                                    read('workspace.patch') or read('agent.patch'), teacher_patch(task),
+                                    read('verification_pytest.log'))
+                                reward -= o['reward_partial'] * (1. - row['partial_credit'])
                         elif similarity is not None:
                             reward *= 1. - o['reward_order'] + o['reward_order'] * similarity
                         shaped.append(reward)
@@ -1583,6 +1673,22 @@ def main():
                 same = {}
                 for (row, _), reward in zip(kept, rewards):
                     same.setdefault(label_of.get(row['episode_key']), []).append(reward)
+                if o['hints']:  # Each task's next hint level from this group's attempts at it.
+                    results = {}
+                    for (row, _), solved in zip(kept, outcomes):
+                        override = run / 'actor/episodes' / row['episode_key'] / 'config_override.json'
+                        row['hint_level'] = json.loads(override.read_text()).get('hint_level', 0) \
+                            if override.exists() else 0
+                        results.setdefault(label_of.get(row['episode_key']), []).append(bool(solved))
+                    levels = state.setdefault('hint_levels', {})
+                    visits, queue = state.setdefault('hint_visits', {}), state.setdefault('hint_queue', [])
+                    for task, solved in results.items():
+                        if task is not None and teacher_patch(task):
+                            levels[task] = hint_level(levels.get(task, 0), sum(solved), len(solved))
+                            # A task that still needs a hint comes back in the next wave (at most 3 hinted visits),
+                            # not after a pass over the whole pool.
+                            if levels[task] and visits.get(task, 0) < 3 and task not in queue:
+                                queue.append(task)
                 for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
                     scale = mean_tokens / size if o['episode_weighting'] and size else 1.
                     if needed and not solved:  # --fail-weight: the teacher's view of a failed attempt counts less.
@@ -1779,7 +1885,13 @@ def main():
                     (group / 'examples').mkdir(parents=True)
                     before = json.loads(json.dumps(sampler.state))
                     repeats = max(1, o['rollouts_per_task'])  # Several attempts at a task: their rewards compare.
-                    drawn = sampler.next(ready, max(1, o['group_size'] // repeats))
+                    wanted = max(1, o['group_size'] // repeats)
+                    queue = state.get('hint_queue', []) if o['hints'] else []
+                    again = [t for t in queue if t in ready][:max(1, wanted // 2)] if wanted > 1 else []
+                    for task in again:  # --hints: half the group retries failed tasks with their hint.
+                        queue.remove(task)
+                        state.setdefault('hint_visits', {})[task] = state['hint_visits'].get(task, 0) + 1
+                    drawn = again + sampler.next([t for t in ready if t not in again], wanted - len(again))
                     if external is not None:
                         external.claim(drawn)
                     after = json.loads(json.dumps(sampler.state))
