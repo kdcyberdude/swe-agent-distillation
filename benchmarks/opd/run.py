@@ -2229,14 +2229,23 @@ def main():
                                     wanted = helper['wanted']
                                 path = None if wanted else take()
                                 if path is None:
+                                    # Its part is done: hand the sum over and free the rollout GPU now, not when
+                                    # the main learner finishes (r27, 2026-12-01: GPU0 idle for minutes per update
+                                    # while the next wave waited for the helper's lease).
+                                    if theirs:
+                                        sides['helper'] = time.monotonic() - begun
+                                        partner('export', path=str(helper_part))
+                                        helped['exported'] = True
+                                    helped['released'] = True
+                                    helper_return()
                                     return
                                 theirs.append(path)
                                 helped.setdefault('memory', []).append(partner('accumulate', paths=[path]))
                     except Exception as error:
                         helped['error'] = error
+                begun = time.monotonic()
                 helping = threading.Thread(target=help_out, daemon=True)
                 helping.start()
-                begun = time.monotonic()
                 memory = []
                 while (path := take()) is not None:
                     mine.append(path)
@@ -2270,7 +2279,13 @@ def main():
                     offpolicy = dict(offpolicy or {}, inner_nll=[step_['off_nll_per_unit'] for step_ in inner],
                                      inner_tasks=[t for step_ in inner for t in step_['tasks']])
                 sides['main'] = time.monotonic() - begun
-                if partner is not None and not theirs and helped['error'] is None:
+                if helped.get('released'):  # The helper exported (if it took any) and returned its lease.
+                    if helped.get('exported'):
+                        memory += helped.get('memory', [])
+                        trainer('merge', path=str(helper_part))
+                        sides['merge'] = time.monotonic() - begun - sides['helper']
+                        helper_part.unlink(missing_ok=True)
+                elif partner is not None and not theirs and helped['error'] is None:
                     helper_return()  # Joined after the last episode was taken: nothing to merge.
                 elif partner is not None:
                     try:
