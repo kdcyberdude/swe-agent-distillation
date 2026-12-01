@@ -89,6 +89,8 @@ DEFAULTS = dict(
     # --hints 1: a task whose attempts all failed gets a hint in its statement (task_hint: level 1 the files the
     # teacher's solve changed, level 2 also their functions); a task solved by half its attempts or more steps down.
     reward_partial=0.0, hints=0,
+    # --refill 1: free slots early in a wave start more groups (collect).
+    refill=0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -1880,7 +1882,8 @@ def main():
                     time.sleep(2)
                 groups, futures = [], {}
                 seconds = int((o['task_minutes'] + 30) * 60)
-                for index in range(first, first + count):
+                def launch(index):
+                    """Start group `index`: draw its tasks, write group.json, submit its attempts."""
                     group = run / 'groups' / f'g{index:06d}'
                     (group / 'examples').mkdir(parents=True)
                     before = json.loads(json.dumps(sampler.state))
@@ -1909,9 +1912,22 @@ def main():
                                                        call_budget(policy, base_task(label)))
                                     for label, key in keys.items()})
                     groups.append(dict(index=index, directory=group, tasks=tasks, keys=keys, policy=policy, sampler=after))
+                    return groups[-1]
+                for index in range(first, first + count):
+                    launch(index)
                 owner = {key: g for g in groups for key in g['keys'].values()}
                 unfinished = set(futures)
+                # --refill 1 (owner, 2026-12-01): a group's slots are free while its slowest attempts still run (slots
+                # were 63% occupied over a wave). While the wave is young (under the last wave's median attempt time,
+                # so the new attempts end about when its slowest do), a full group's free slots start one more group
+                # from the same adapter.
+                generating, window = time.monotonic(), shared.get('attempt_median', 150.)
                 while unfinished:  # A rollout is ready for scoring when its agent returns; grading continues behind.
+                    if (o['refill'] and not stop['requested'] and time.monotonic() - generating < window
+                            and wave_size - len(unfinished) >= o['group_size']):
+                        added = launch(first + len(groups))
+                        owner.update({key: added for key in added['keys'].values()})
+                        unfinished |= set(added['keys'].values())
                     for key in sorted(k for k in unfinished if futures[k].done()):
                         if futures[key].result().get('status') == 'env_error':
                             replace(groups, owner, futures, unfinished, key, set(ready), seconds)
@@ -1923,6 +1939,9 @@ def main():
                         raise RuntimeError('student server or actor container exited during collection')
                     time.sleep(1)
                 generated = time.monotonic()
+                lengths = sorted(f.result().get('elapsed_seconds') or 0. for f in futures.values() if f.done())
+                if lengths:
+                    shared['attempt_median'] = lengths[len(lengths) // 2]
                 grading.extend(futures.values())
                 if o['lmbda'] > 0 or o['teacher_generate'] or o['corrections']:
                     # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
@@ -1972,7 +1991,7 @@ def main():
                 done = time.monotonic()
                 grades()
                 total = lambda name: sum(row.get(name, 0) for group in groups for row in group['rows'])
-                wave = dict(first_group=first, groups=count, policy_update=policy, started_epoch=started, utc=now(),
+                wave = dict(first_group=first, groups=len(groups), policy_update=policy, started_epoch=started, utc=now(),
                             rollouts=len(futures), calls=total('calls'), generated_tokens=total('generated_tokens'),
                             teacher_tokens=total('teacher_tokens'),
                             seconds=dict(generate=generated - began, teacher_start=teacher_ready - generated,
@@ -2102,7 +2121,7 @@ def main():
                                 helper_start()
                         if groups is None:
                             return
-                        index += count
+                        index += len(groups)  # --refill may add groups to a wave.
                         with cond:
                             waiting.extend(groups)
                             cond.notify_all()
