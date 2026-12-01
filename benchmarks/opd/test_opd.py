@@ -1961,3 +1961,15 @@ def test_analyzer_request_and_skills():
     assert 'ATTEMPT 1 (not solved, 200 tool calls)' in user and 'ATTEMPT 2 (solved only after 90 tool calls)' in user
     assert parse_skills('Sure:\n- a\n  - b\nno\n- c\n- d\n- e\n- f\n- g') == '- a\n- b\n- c\n- d\n- e\n- f'
     assert parse_skills(None) == ''
+
+
+def test_late_reads_only_reads_past_the_threshold():
+    from records import late_reads
+    def call(i, name, command=''):
+        arguments = json.dumps(dict(command=command) if command else dict(path='a.py'))
+        return dict(index=i, message=dict(tool_calls=[dict(function=dict(name=name, arguments=arguments))]))
+    calls = [call(0, 'read_file'), call(1, 'run_command', 'grep x'), dict(index=2, message=dict(content='thinking')),
+             call(3, 'run_command', 'sed -n 1,5p a.py'), call(4, 'edit_file'), call(5, 'run_command', "sed -i 's/a/b/' a.py"),
+             call(6, 'submit_patch'), call(7, 'read_file')]
+    assert late_reads(calls, 2) == {3, 7}
+    assert late_reads(calls, 0) == {0, 1, 3, 7}

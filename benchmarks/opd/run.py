@@ -100,6 +100,9 @@ DEFAULTS = dict(
     # --distill 0: no teacher scores of the student's tokens; the loss is the reward alone (GRPO-like, PSP paper
     # arXiv 2609.29051: matching a teacher's tokens taught its style without its skill).
     distill=1,
+    # --late-penalty P: a read-only call past --overrun-free x the teacher's calls loses P advantage per token, solved
+    # or not (records.late_reads): a signal even when every attempt at a task runs to the budget.
+    late_penalty=0.0,
     # --analyzer 1 (with --hints): the teacher reads a hinted task's failed attempts beside its own solve and writes
     # 3-6 general skills for it (PSP's analyzer); they lead the task's hint at every level (task_hint).
     analyzer=0,
@@ -1712,14 +1715,16 @@ def main():
                         gen_cond.notify_all()
             if o['teacher_generate'] and external is not None:
                 threading.Thread(target=teacher_generation, daemon=True).start()
-            def score_episode(key, group, teacher):
+            def score_episode(key, group, teacher, task=None):
                 began = time.monotonic()
+                teacher_calls = verified_tasks()[0].get(task) if task else None
+                late_after = int(o['overrun_free'] * teacher_calls) if o['late_penalty'] and teacher_calls else 0
                 try:
                     built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'],
                                            o['mask_thinking'], bool(o['joint_opener']), bool(o['unsorted_args']),
                                            bool(o['skip_first_call']),
                                            tuple(filter(None, (o['free_tool_choice'] or '').split(','))),
-                                           o['sample_calls'])
+                                           o['sample_calls'], late_after, o['late_penalty'])
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')
@@ -1730,7 +1735,8 @@ def main():
                 """Teacher scores of a group's episodes, then (options) equal weight per episode and the test result
                 as a reward beside the teacher signal; writes the examples the learner reads."""
                 holdout = verified_tasks()[1]  # Held-out attempts are graded only: no teacher scores needed.
-                scored = [score_episode(key, group['directory'], teacher) for task, key in group['keys'].items()
+                scored = [score_episode(key, group['directory'], teacher, base_task(task))
+                          for task, key in group['keys'].items()
                           if base_task(task) not in holdout]
                 rows, sequences = [r for r, _ in scored], [s for _, s in scored]
                 kept = [(row, seq) for row, seq in zip(rows, sequences) if seq]

@@ -156,8 +156,24 @@ def wasted_calls(calls):
     return wasted
 
 
+def late_reads(calls, after):
+    """Indices of calls past the `after`-th tool call that only read (read-only tools, commands that change no
+    file); submitting or editing is never among them."""
+    late, made = set(), 0
+    for call in calls:
+        functions = [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
+        if not functions:
+            continue
+        made += 1
+        if made > after and all(f.get('name') in READ_ONLY_TOOLS and not (
+                f.get('name') == 'run_command' and CHANGES_FILES.search(str(tool_key(f)[1]))) for f in functions):
+            late.add(call['index'])
+    return late
+
+
 def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False, joint_opener=False,
-                  unsorted_args=False, skip_first_call=False, free_tools=(), sample_calls=0):
+                  unsorted_args=False, skip_first_call=False, free_tools=(), sample_calls=0, late_after=0,
+                  late_penalty=0.):
     """Training sequences and exclusion accounting for one episode directory.
 
     With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
@@ -169,10 +185,13 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
     through run_command scripts and gives the student's edit_file about -11 nats each time (r18/r19, 329 calls),
     while the student solves with edit_file (26% of such episodes against 1 of 25 with shell edits only).
     `sample_calls` K: only K of the episode's calls (a seeded random choice) are scored and trained, their span weights
-    times calls/K so the episode keeps its weight (200-call episodes made an update take an hour)."""
+    times calls/K so the episode keeps its weight (200-call episodes made an update take an hour).
+    `late_penalty` P with `late_after` N: a read-only tool call (`late_reads`) after the episode's N-th tool call gets
+    P less advantage per token, solved or not (r27: past twice the teacher's calls 80% of turns only read)."""
     calls = read_calls(episode)
     usable = [c for c in calls if c['problem'] not in ('no_response', 'missing_token_ids')]
     wasted = wasted_calls(calls) if repeat_penalty else set()
+    late = late_reads(calls, late_after) - wasted if late_penalty and late_after else set()
     chosen, scale = None, 1.
     rest = [c for c in usable if c['index'] not in wasted]  # Wasted repeats are always trained, at weight 1.
     if sample_calls and len(rest) > sample_calls:
@@ -184,7 +203,7 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
     reasons, sequences, sizes = Counter(), [], Counter()
     stats = dict(calls=len(calls), aligned_calls=0, generated_tokens=0, supervised_tokens=0, masked_span_tokens=0,
                  tool_call_turns=0, repeated_calls=0, context_tokens=0, teacher_tokens=0, end_unscored=0,
-                 wasted_calls=len(wasted))
+                 wasted_calls=len(wasted), late_reads=len(late))
     previous = None
     for call in calls:
         made = [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
@@ -210,6 +229,10 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
                 scored['teacher_span_logp'] = [behavior[i] - repeat_penalty * sizes[i]
                                                for i in range(len(scored['teacher_span_logp']))]
                 scored['span_weight'] = [1.] * len(scored['span_weight'])
+            elif call['index'] in late:
+                sizes = Counter(scored['token_span'])
+                scored['teacher_span_logp'] = [t - late_penalty * sizes[i]
+                                               for i, t in enumerate(scored['teacher_span_logp'])]
             if mask_thinking == 2:
                 inside = [i for i, span in enumerate(scored['spans']) if span[1] <= scored['think_tokens']]
                 for i in inside[1:-1]:
