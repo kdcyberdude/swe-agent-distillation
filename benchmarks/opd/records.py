@@ -161,12 +161,13 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
     times calls/K so the episode keeps its weight (200-call episodes made an update take an hour)."""
     calls = read_calls(episode)
     usable = [c for c in calls if c['problem'] not in ('no_response', 'missing_token_ids')]
-    chosen, scale = None, 1.
-    if sample_calls and len(usable) > sample_calls:
-        chosen = {c['index'] for c in random.Random(str(episode)).sample(usable, sample_calls)}
-        scale = len(usable) / sample_calls
-    free = re.compile(r'call:(?:%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, free_tools))) if free_tools else None
     wasted = wasted_calls(calls) if repeat_penalty else set()
+    chosen, scale = None, 1.
+    rest = [c for c in usable if c['index'] not in wasted]  # Wasted repeats are always trained, at weight 1.
+    if sample_calls and len(rest) > sample_calls:
+        chosen = {c['index'] for c in random.Random(str(episode)).sample(rest, sample_calls)} | wasted
+        scale = len(rest) / sample_calls
+    free = re.compile(r'call:(?:%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, free_tools))) if free_tools else None
     first = next((c['index'] for c in calls if (c.get('message') or {}).get('tool_calls')), None)
     direct = {}  # Aligned tool-call turns by call index: did the turn start with the call (no thinking)?
     reasons, sequences, sizes = Counter(), [], Counter()
@@ -215,7 +216,7 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
                 for span, tokens in held.items():
                     if free.search(student_tokenizer.decode(tokens)):
                         scored['span_weight'][span] = 0.
-            if scale != 1.:
+            if scale != 1. and call['index'] not in wasted:
                 scored['span_weight'] = [w * scale for w in scored['span_weight']]
             if call['message'].get('tool_calls'):
                 direct[call['index']] = not scored['think_tokens']

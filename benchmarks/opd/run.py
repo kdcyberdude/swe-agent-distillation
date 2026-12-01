@@ -87,13 +87,16 @@ DEFAULTS = dict(
     # --reward-partial W: a failure loses up to W for how little it got done: no code edit, none of the files the
     # teacher's solve changed, few of the task's tests passing (partial_credit); it stays below every solve.
     # --hints 1: a task whose attempts all failed gets a hint in its statement (task_hint: level 1 the files the
-    # teacher's solve changed, level 2 also their functions); a task solved by half its attempts or more steps down.
+    # teacher's solve changed, level 2 also their functions, level 3 also the first half of its code changes); a task
+    # solved by half its attempts or more steps down, and once its hint is gone it is retried once without one.
     reward_partial=0.0, hints=0,
     # --refill 1: free slots early in a wave start more groups (collect).
     refill=0,
     # --overrun-free F: every attempt (solved too) loses up to --reward-overrun for calls past F x the teacher's, in
     # proportion up to --max-tool-calls (replaces the failures-only penalty from 1.0x to the budget factor).
     overrun_free=0.0,
+    # --overrun-end E: with --overrun-free, the full --reward-overrun is lost at E x the teacher's calls (0: the budget).
+    overrun_end=0.0,
     # --sample-calls K: score and train K random calls of a longer episode, weighted up (records.build_episode).
     sample_calls=0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
@@ -431,7 +434,26 @@ def task_hint(patch, level):
     named = [f'`{name}` in `{f}`' for f in files for name in functions[f]]
     if level >= 2 and named:
         text += ' Look at ' + ', '.join(named[:8]) + '.'
+    if level >= 3:
+        hunks = patch_hunks(patch)
+        shown = '\n'.join(hunks[:max(1, len(hunks) // 2)]).splitlines()[:40]
+        text += ' Part of that fix:\n```diff\n' + '\n'.join(shown) + '\n```'
     return text
+
+
+def patch_hunks(patch):
+    """The hunks (header line included, file named) of a unified diff's non-test files."""
+    hunks, current = [], None
+    for line in (patch or '').splitlines():
+        found = re.match(r'diff --git a/(\S+) b/', line)
+        if found:
+            current = found.group(1) if not _is_test_file(found.group(1)) else None
+        elif current and line.startswith('@@'):
+            hunks.append([f'--- {current}', line])
+        elif current and hunks and hunks[-1][0] == f'--- {current}' and line[:1] in ' +-' \
+                and not line.startswith(('--- ', '+++ ')):
+            hunks[-1].append(line)
+    return ['\n'.join(h) for h in hunks]
 
 
 def partial_credit(agent_patch, teacher_patch, test_log):
@@ -453,7 +475,7 @@ def hint_level(level, solved, attempts):
     if attempts < 2:
         return level
     if not solved:
-        return min(2, level + 1)
+        return min(3, level + 1)
     return max(0, level - 1) if 2 * solved >= attempts else level
 
 
@@ -1654,7 +1676,8 @@ def main():
                             # every attempt, solved or not, loses up to --reward-overrun in proportion to its calls past
                             # --overrun-free x the teacher's, reaching the full loss at the budget.
                             reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=o['overrun_free'],
-                                                      end=max(o['max_tool_calls'] / teacher_calls, o['overrun_free'] + .01))
+                                                      end=max(o['overrun_end'] or o['max_tool_calls'] / teacher_calls,
+                                                              o['overrun_free'] + .01))
                         if not solved:
                             # A failure is told apart too (owner, 2026-12-01): its calls past the teacher's count
                             # (all of the 1.3x budget and the turns after it cost the full penalty) and how far its
@@ -1678,6 +1701,8 @@ def main():
                                 reward -= o['reward_partial'] * (1. - row['partial_credit'])
                         elif similarity is not None:
                             reward *= 1. - o['reward_order'] + o['reward_order'] * similarity
+                        if solved:  # A solve, however long or out of order, stays above every failure.
+                            reward = max(reward, o['reward_floor'])
                         shaped.append(reward)
                     rewards = shaped
                 else:
@@ -1699,10 +1724,12 @@ def main():
                     visits, queue = state.setdefault('hint_visits', {}), state.setdefault('hint_queue', [])
                     for task, solved in results.items():
                         if task is not None and teacher_patch(task):
-                            levels[task] = hint_level(levels.get(task, 0), sum(solved), len(solved))
-                            # A task that still needs a hint comes back in the next wave (at most 3 hinted visits),
-                            # not after a pass over the whole pool.
-                            if levels[task] and visits.get(task, 0) < 3 and task not in queue:
+                            before = levels.get(task, 0)
+                            levels[task] = hint_level(before, sum(solved), len(solved))
+                            # A task that still needs a hint comes back in the next wave (at most 6 visits), not
+                            # after a pass over the whole pool; one whose hint just faded comes back once without it
+                            # (owner, 2026-12-01: add hints until it solves, then go back to no hint).
+                            if (levels[task] or before) and visits.get(task, 0) < 6 and task not in queue:
                                 queue.append(task)
                 for (row, seq), size, reward, solved in zip(kept, tokens, rewards, outcomes):
                     scale = mean_tokens / size if o['episode_weighting'] and size else 1.

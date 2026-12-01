@@ -1879,7 +1879,7 @@ def test_partial_credit_orders_failures():
 
 def test_hint_level_rises_on_all_failed_and_falls_on_half_solved():
     from run import hint_level
-    assert hint_level(0, 0, 4) == 1 and hint_level(1, 0, 4) == 2 and hint_level(2, 0, 4) == 2
+    assert hint_level(0, 0, 4) == 1 and hint_level(1, 0, 4) == 2 and hint_level(2, 0, 4) == 3 and hint_level(3, 0, 4) == 3
     assert hint_level(2, 2, 4) == 1 and hint_level(1, 1, 4) == 1 and hint_level(0, 4, 4) == 0
     assert hint_level(1, 0, 1) == 1  # One attempt says nothing.
 
@@ -1910,3 +1910,17 @@ def test_sampled_calls_are_scored_alone_and_weighted_up(tokenizers, tmp_path):
     same = next(t for s in plain['sequences'] for t in s['turns'] if t['call'] == turns[0]['call'])
     assert turns[0]['span_weight'] == [2. * w for w in same['span_weight']]
     assert records.build_episode(tmp_path, student, FakeTeacher(teacher), sample_calls=5)['sequences'] == plain['sequences']
+
+
+def test_hint_level_three_shows_part_of_the_fix_never_tests():
+    from run import task_hint
+    three = task_hint(PATCH, 3)
+    assert '```diff' in three and '+    x = 1' in three and 'y = 2' not in three  # First half of two hunks.
+    assert 'assert 1' not in three
+
+
+def test_repeated_read_with_nothing_changed_is_wasted():
+    from records import wasted_calls
+    calls = [dict(index=i, message=dict(tool_calls=[dict(function=dict(name='read_file', arguments='{"path": "a"}'))]))
+             for i in range(3)]
+    assert wasted_calls(calls) == {1, 2}
