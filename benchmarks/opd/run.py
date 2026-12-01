@@ -437,6 +437,7 @@ def patch_locations(patch):
 def task_hint(patch, level, skills=''):
     """--hints: the text added to a task's statement at `level` (0: none) from the teacher's solving patch. With
     --analyzer `skills`, level 1 is the skills alone, 2 adds the files and functions, 3 also part of the change."""
+    skills = general_skills(skills, patch)
     if skills and level:
         located = task_hint(patch, {1: 0, 2: 2}.get(level, level))
         return 'Advice for this task:\n' + skills + ('\n\n' + located if located else '')
@@ -472,13 +473,34 @@ def patch_hunks(patch):
 ANALYZER_SYSTEM = (
     'You coach a small coding agent that fixes GitHub issues by calling shell tools in a repository at /workspace. '
     'You get the issue, a REFERENCE attempt by a stronger agent that solved it, and recent ATTEMPTS by the small agent '
-    'that failed or used far more tool calls than the reference.\n\n'
-    'Write 3 to 6 skills that would have let the small agent solve this issue in about as many tool calls as the '
-    'reference. Each skill is one line starting with "- ": a positive, concrete instruction about what to do and in '
-    'what order (how to find the code, how to make the change, how to check it, when to stop). Do not describe what '
-    'any attempt did. Never name a file path, function, class or code change that is known only from the reference. '
-    'The last skill is always: check the fix with a short script built from the issue\'s example, then finish at once '
-    'without further changes. At most 150 words. Output only the skills.')
+    'that failed or used far more tool calls than the reference. The small agent wastes most of its calls reading '
+    'files again and again and rarely submits.\n\n'
+    'Write 3 to 5 general skills that would have let the small agent solve this issue in about as many tool calls as '
+    'the reference, and that would help just as much on other issues in other repositories. Each skill is one line '
+    'starting with "- ": a short, positive instruction about the way to work (how to search, when to stop reading and '
+    'edit, how to check, when to submit). Rules: never name a file, directory, function, class, variable or API of '
+    'this repository; never describe the code change or quote code; never ask for new tests, docs or changelog '
+    'entries (they are not graded); do not describe what any attempt did. At least one skill says when to stop '
+    'reading and make the edit.\n'
+    'Good: "- Grep once for the name in the error message, read only the matching function, then edit it."\n'
+    'Bad: "- Edit `pkg/networks.py` and add a lookahead after the ipv4 group."\n'
+    'The last skill is always: check the fix with one short script built from the issue\'s example, then call '
+    'submit_patch at once. At most 100 words. Output only the skills.')
+
+
+_CODE = re.compile(r"`|\w/\w|\w\.(?:py|pyi|cfg|toml|txt|md|rst|json|yaml|yml|ini)\b|\w\(|\b[A-Z][a-z0-9]+[A-Z]\w*"
+                   r"|\b(?!submit_patch\b|run_command\b|edit_file\b|read_file\b)[a-z0-9]+_\w+")
+
+
+def general_skills(skills, patch):
+    """--analyzer: the skill lines with no code in them (no backticks, paths, file names, calls, CamelCase or
+    snake_case names other than the agent's tools) and naming none of the files or definitions the teacher's patch
+    changes. The analyzer does not always keep to general skills: r27's first ones were whole fix recipes."""
+    files, functions = patch_locations(patch)
+    names = {n for f in files for n in (f, f.rsplit('/', 1)[-1], f.rsplit('/', 1)[-1].rsplit('.', 1)[0]) if len(n) > 3}
+    names |= {n for f in files for n in functions[f] if len(n) > 3}
+    return '\n'.join(line for line in (skills or '').splitlines() if not _CODE.search(line)
+                     and not any(re.search(r'(?<![\w])' + re.escape(n) + r'(?![\w])', line) for n in names))
 
 
 def render_attempt(trajectory, budget):
@@ -1897,6 +1919,7 @@ def main():
                     return task, parse_skills((choice.get('message') or {}).get('content')), choice.get('finish_reason')
                 with ThreadPoolExecutor(ANALYZER_REQUESTS) as pool:
                     for task, skills, note in pool.map(one, pending.items()):
+                        skills = general_skills(skills, teacher_patch(task))
                         if skills:
                             state.setdefault('hint_skills', {})[task] = skills
                         append(run / 'analyzer.jsonl', dict(utc=now(), update=published['update'], task=task,

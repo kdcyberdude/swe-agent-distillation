@@ -1973,3 +1973,13 @@ def test_late_reads_only_reads_past_the_threshold():
              call(6, 'submit_patch'), call(7, 'read_file')]
     assert late_reads(calls, 2) == {3, 7}
     assert late_reads(calls, 0) == {0, 1, 3, 7}
+
+
+def test_skills_naming_the_teachers_files_or_definitions_are_dropped():
+    from run import general_skills, task_hint
+    skills = ('- Grep for `parse` and read it.\n- Open core.py first.\n- Read pkg/core.py.\n- Find the Loader class.\n'
+              '- Fix how fields_set is built.\n- Call parse() on the input.\n- Grep for parse, then read it.\n'
+              '- Grep once for the error text, then edit.\n- Check with a short script, then submit_patch at once.')
+    assert general_skills(skills, PATCH) == '- Grep once for the error text, then edit.\n' \
+                                            '- Check with a short script, then submit_patch at once.'
+    assert task_hint(PATCH, 1, '- Read pkg/core.py.') == task_hint(PATCH, 1)  # Nothing general left: files hint.
