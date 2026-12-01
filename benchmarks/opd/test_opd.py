@@ -1924,3 +1924,40 @@ def test_repeated_read_with_nothing_changed_is_wasted():
     calls = [dict(index=i, message=dict(tool_calls=[dict(function=dict(name='read_file', arguments='{"path": "a"}'))]))
              for i in range(3)]
     assert wasted_calls(calls) == {1, 2}
+
+
+def test_without_teacher_the_reward_is_the_only_advantage():
+    from records import unscored_call, reweight
+    call = dict(problem=None, output_ids=[5, 6, 7], behavior_logp=[-0.1, -2.0, -0.5])
+    scored = unscored_call(call)
+    assert scored['token_span'] == [0, 1, 2] and scored['span_weight'] == [1.] * 3
+    turn = dict(token_span=scored['token_span'], teacher_span_logp=scored['teacher_span_logp'],
+                span_weight=scored['span_weight'], behavior_logp=call['behavior_logp'])
+    reweight([dict(turns=[turn])], 1., 0.3)
+    assert [t - b for t, b in zip(turn['teacher_span_logp'], call['behavior_logp'])] == pytest.approx([0.3] * 3)
+    with pytest.raises(Exception):
+        unscored_call(dict(call, problem='no_response'))
+
+
+def test_analyzer_skills_lead_the_hint_and_locations_come_later():
+    from run import task_hint
+    skills = '- Reproduce the issue first.\n- Check with a script, then finish.'
+    one, two, three = (task_hint(PATCH, level, skills) for level in (1, 2, 3))
+    assert one.startswith('Advice for this task:\n- Reproduce') and 'core.py' not in one
+    assert '`parse` in `pkg/core.py`' in two and '```diff' not in two
+    assert '```diff' in three and task_hint(PATCH, 0, skills) == ''
+
+
+def test_analyzer_request_and_skills():
+    from run import analyzer_request, parse_skills, render_attempt
+    step = lambda i: dict(source='agent', message=f'note {i}', tool_calls=[dict(function_name='run_command',
+                          arguments=dict(command=f'grep {i}'))], observation=dict(content='x' * 900))
+    trajectory = dict(steps=[dict(source='user', message='ISSUE TEXT')] + [step(i) for i in range(60)])
+    short = render_attempt(trajectory, 4000)
+    assert 'steps omitted' in short and '[1] note: note 0' in short and 'grep 59' in short and len(short) < 7000
+    request = analyzer_request(trajectory, 12, [(trajectory, 200, False), (trajectory, 90, True)])
+    user = request['messages'][1]['content']
+    assert 'ISSUE TEXT' in user and 'REFERENCE ATTEMPT (solved, 12 tool calls)' in user
+    assert 'ATTEMPT 1 (not solved, 200 tool calls)' in user and 'ATTEMPT 2 (solved only after 90 tool calls)' in user
+    assert parse_skills('Sure:\n- a\n  - b\nno\n- c\n- d\n- e\n- f\n- g') == '- a\n- b\n- c\n- d\n- e\n- f'
+    assert parse_skills(None) == ''

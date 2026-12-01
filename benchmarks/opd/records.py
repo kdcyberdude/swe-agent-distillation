@@ -108,6 +108,17 @@ def score_call(call, student_tokenizer, teacher, joint_opener=False, unsorted_ar
                 end_scored=aligned['end_scored'], spans=aligned['spans'], think_tokens=aligned['think_tokens'])
 
 
+def unscored_call(call):
+    """A call's annotations without a teacher (run.py --distill 0): one span per token, the teacher log-probability
+    set to the behaviour one, so the only advantage is the reward added by `reweight`."""
+    if call['problem']:
+        raise Unaligned(call['problem'])
+    n = len(call['output_ids'])
+    return dict(token_span=list(range(n)), teacher_span_logp=list(call['behavior_logp']), span_weight=[1.] * n,
+                teacher_tokens=0, teacher_prompt_tokens=0, end_scored=True, spans=[(i, i + 1, i, i + 1) for i in range(n)],
+                think_tokens=0)
+
+
 READ_ONLY_TOOLS = {'read_file', 'run_command', 'list_files', 'search', 'grep', 'glob', 'find_files'}
 CHANGES_FILES = re.compile(r'sed\s+-i|>|\btee\b|\bpatch\b|git\s+(apply|checkout|stash|reset|commit|add|restore|am|merge|rebase)'
                            r'|\b(mv|cp|rm|touch|mkdir|chmod|ln)\b|pip\s+install|setup\.py|python[0-9.]*\s+-c')
@@ -187,7 +198,8 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
             if chosen is not None and call['index'] not in chosen:
                 continue
             try:
-                scored = score_call(call, student_tokenizer, teacher, joint_opener, unsorted_args)
+                scored = score_call(call, student_tokenizer, teacher, joint_opener, unsorted_args) if teacher is not None \
+                    else unscored_call(call)
             except Unaligned as error:
                 reasons[error.args[0]] += 1
                 continue

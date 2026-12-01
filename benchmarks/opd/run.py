@@ -97,6 +97,12 @@ DEFAULTS = dict(
     overrun_free=0.0,
     # --overrun-end E: with --overrun-free, the full --reward-overrun is lost at E x the teacher's calls (0: the budget).
     overrun_end=0.0,
+    # --distill 0: no teacher scores of the student's tokens; the loss is the reward alone (GRPO-like, PSP paper
+    # arXiv 2609.29051: matching a teacher's tokens taught its style without its skill).
+    distill=1,
+    # --analyzer 1 (with --hints): the teacher reads a hinted task's failed attempts beside its own solve and writes
+    # 3-6 general skills for it (PSP's analyzer); they lead the task's hint at every level (task_hint).
+    analyzer=0,
     # --sample-calls K: score and train K random calls of a longer episode, weighted up (records.build_episode).
     sample_calls=0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
@@ -425,8 +431,12 @@ def patch_locations(patch):
     return files, functions
 
 
-def task_hint(patch, level):
-    """--hints: the text added to a task's statement at `level` (0: none) from the teacher's solving patch."""
+def task_hint(patch, level, skills=''):
+    """--hints: the text added to a task's statement at `level` (0: none) from the teacher's solving patch. With
+    --analyzer `skills`, level 1 is the skills alone, 2 adds the files and functions, 3 also part of the change."""
+    if skills and level:
+        located = task_hint(patch, {1: 0, 2: 2}.get(level, level))
+        return 'Advice for this task:\n' + skills + ('\n\n' + located if located else '')
     files, functions = patch_locations(patch)
     if not level or not files:
         return ''
@@ -454,6 +464,67 @@ def patch_hunks(patch):
                 and not line.startswith(('--- ', '+++ ')):
             hunks[-1].append(line)
     return ['\n'.join(h) for h in hunks]
+
+
+ANALYZER_SYSTEM = (
+    'You coach a small coding agent that fixes GitHub issues by calling shell tools in a repository at /workspace. '
+    'You get the issue, a REFERENCE attempt by a stronger agent that solved it, and recent ATTEMPTS by the small agent '
+    'that failed or used far more tool calls than the reference.\n\n'
+    'Write 3 to 6 skills that would have let the small agent solve this issue in about as many tool calls as the '
+    'reference. Each skill is one line starting with "- ": a positive, concrete instruction about what to do and in '
+    'what order (how to find the code, how to make the change, how to check it, when to stop). Do not describe what '
+    'any attempt did. Never name a file path, function, class or code change that is known only from the reference. '
+    'The last skill is always: check the fix with a short script built from the issue\'s example, then finish at once '
+    'without further changes. At most 150 words. Output only the skills.')
+
+
+def render_attempt(trajectory, budget):
+    """An agent trajectory (trajectory.json steps) as compact text of at most about `budget` characters: each tool
+    call with its note and result, cut; the middle steps are dropped first."""
+    lines = []
+    for step in trajectory.get('steps') or []:
+        if step.get('source') != 'agent':
+            continue
+        note = ' '.join(str(step.get('message') or '').split())[:300]
+        calls = [f"{c.get('function_name')} {json.dumps(c.get('arguments'), ensure_ascii=False)[:400]}"
+                 for c in step.get('tool_calls') or []]
+        result = ' '.join(str((step.get('observation') or {}).get('content') or '').split())[:500]
+        lines.append(f'[{len(lines) + 1}] ' + (f'note: {note}\n    ' if note else '') +
+                     (f'call: {"; ".join(calls)}\n    result: {result}' if calls else 'finished'))
+    text = '\n'.join(lines)
+    if len(text) <= budget:
+        return text
+    head, tail = [], []
+    for line in lines:  # Keep the start and the end, alternately, while they fit.
+        if sum(map(len, head + tail)) + len(line) > budget:
+            break
+        head.append(line)
+    for line in reversed(lines[len(head):]):
+        if sum(map(len, head + tail)) + len(line) > budget * 1.5:
+            break
+        tail.insert(0, line)
+    return '\n'.join(head + [f'[... {len(lines) - len(head) - len(tail)} steps omitted ...]'] + tail)
+
+
+def task_statement(trajectory):
+    """The task prompt a trajectory started from (its first user step)."""
+    return next((str(s.get('message') or '') for s in trajectory.get('steps') or [] if s.get('source') == 'user'), '')
+
+
+def analyzer_request(reference, reference_calls, attempts):
+    """--analyzer: chat messages from the teacher's solving trajectory and [(trajectory, calls, solved)] attempts."""
+    parts = [f'ISSUE:\n{task_statement(reference)[:4000]}',
+             f'REFERENCE ATTEMPT (solved, {reference_calls} tool calls):\n{render_attempt(reference, 20000)}']
+    for number, (trajectory, calls, solved) in enumerate(attempts, 1):
+        outcome = f'solved only after {calls} tool calls' if solved else f'not solved, {calls} tool calls'
+        parts.append(f'ATTEMPT {number} ({outcome}):\n{render_attempt(trajectory, 8000)}')
+    return dict(messages=[dict(role='system', content=ANALYZER_SYSTEM), dict(role='user', content='\n\n'.join(parts))])
+
+
+def parse_skills(text):
+    """The analyzer's skills: up to 6 lines starting with '- ' (an empty string when there are none)."""
+    skills = [line.strip() for line in (text or '').splitlines() if line.strip().startswith('- ')]
+    return '\n'.join(line[:400] for line in skills[:6])
 
 
 def partial_credit(agent_patch, teacher_patch, test_log):
@@ -589,11 +660,13 @@ def balanced_share(share, mine, theirs, main_seconds, helper_seconds):
     return min(0.6, max(0.1, share + 0.5 * (target - share)))
 
 
+ANALYZER_REQUESTS = 4  # --analyzer: tasks whose skills are written at once.
 CORRECTION_REQUESTS = 8  # --corrections: student episodes whose corrections are asked for at once.
 
 
 def teacher_command(o, name, run):
-    chat = o['teacher_generate'] + (CORRECTION_REQUESTS if o['corrections'] else 0)  # Requests to the chat API.
+    chat = o['teacher_generate'] + (CORRECTION_REQUESTS if o['corrections'] else 0) + (
+        ANALYZER_REQUESTS if o['analyzer'] else 0)  # Requests to the chat API.
     return ['docker', 'run', '-d', '--name', name, '--label', 'opd=' + run.name, '--gpus', 'device=' + o['rollout_gpu'],
             '--ipc=host', '--ulimit', 'memlock=-1', '--network', NETWORK, '-v', f'{o["teacher_model"]}:/model:ro',
             '-v', f'{run / "sglang-cache"}:/root/.cache', '-e', 'HF_HUB_OFFLINE=1',
@@ -1219,7 +1292,13 @@ def main():
                     best = min(rows, key=lambda r: r.get('teacher_tool_calls') or 1e9, default=None)
                     path = Path(best['source']) / 'agent.patch' if best else None
                     patch_cache[task] = path.read_text() if path and path.exists() else ''
+                    source_cache[task] = Path(best['source']) if best else None
                 return patch_cache[task]
+            source_cache = {}
+            def teacher_source(task):
+                """--analyzer: the episode directory of the teacher's fewest-call solve of `task` (None when none)."""
+                teacher_patch(task)
+                return source_cache.get(task)
             ladder_baseline =[(int(top), float(rate)) for top, rate in
                                (pair.split(':') for pair in o['ladder_baseline'].split(','))]
             def ceiling_now():
@@ -1402,7 +1481,7 @@ def main():
                 if o['stop_repeats']:
                     settings['max_repeated_calls'] = o['stop_repeats']
                 level = state.get('hint_levels', {}).get(task, 0) if o['hints'] and task is not None else 0
-                hint = task_hint(teacher_patch(task), level) if level else ''
+                hint = task_hint(teacher_patch(task), level, state.get('hint_skills', {}).get(task, '')) if level else ''
                 if hint:  # The harness (runtime.evaluate) adds it to this episode's task statement.
                     settings.update(task_hint=hint, hint_level=level)
                 return settings or None
@@ -1719,13 +1798,24 @@ def main():
                         override = run / 'actor/episodes' / row['episode_key'] / 'config_override.json'
                         row['hint_level'] = json.loads(override.read_text()).get('hint_level', 0) \
                             if override.exists() else 0
-                        results.setdefault(label_of.get(row['episode_key']), []).append(bool(solved))
+                        task = label_of.get(row['episode_key'])
+                        calls = int(futures[row['episode_key']].result().get('tool_calls') or 0)
+                        teacher_calls = verified_tasks()[0].get(task)
+                        # With --overrun-free a solve counts for the hint only within F x the teacher's calls: a
+                        # task solved only slowly is helped too (owner, 2026-12-01: no wasted calls).
+                        fast = bool(solved) and not (o['overrun_free'] and teacher_calls
+                                                     and calls > o['overrun_free'] * teacher_calls)
+                        results.setdefault(task, []).append((fast, row['episode_key'], calls, bool(solved)))
                     levels = state.setdefault('hint_levels', {})
                     visits, queue = state.setdefault('hint_visits', {}), state.setdefault('hint_queue', [])
-                    for task, solved in results.items():
+                    for task, attempts in results.items():
+                        solved = [fast for fast, *_ in attempts]
                         if task is not None and teacher_patch(task):
                             before = levels.get(task, 0)
                             levels[task] = hint_level(before, sum(solved), len(solved))
+                            if o['analyzer'] and levels[task] and not any(solved) and len(solved) > 1:
+                                # Fresh skills from this group's attempts (PSP re-derives them at every gated visit).
+                                state.setdefault('hint_pending', {})[task] = [a[1:] for a in attempts[:2]]
                             # A task that still needs a hint comes back in the next wave (at most 6 visits), not
                             # after a pass over the whole pool; one whose hint just faded comes back once without it
                             # (owner, 2026-12-01: add hints until it solves, then go back to no hint).
@@ -1781,6 +1871,30 @@ def main():
                                      arguments_differ_share=total('arguments_differ') / max(built, 1),
                                      seconds=time.monotonic() - began, episodes=rows)))
                 return rows
+            def analyze_pending(teacher):
+                """--analyzer: skills for each task in state['hint_pending'] from its failed attempts beside the
+                teacher's fewest-call solve (PSP's analyzer), into state['hint_skills']; analyzer.jsonl keeps each."""
+                pending = state.pop('hint_pending', None) or {}
+                def one(item):
+                    task, attempts = item
+                    source = teacher_source(task)
+                    if source is None or not (source / 'trajectory.json').exists():
+                        return task, '', 'no_reference'
+                    reference = json.loads((source / 'trajectory.json').read_text())
+                    shown = [(json.loads(path.read_text()), calls, solved) for key, calls, solved in attempts
+                             for path in [run / 'actor/episodes' / key / 'trajectory.json'] if path.exists()]
+                    try:
+                        choice = teacher.complete(analyzer_request(reference, verified_tasks()[0].get(task), shown),
+                                                  max_tokens=3072)
+                    except Exception as error:  # A failed request leaves the task's earlier skills in place.
+                        return task, '', repr(error)[:300]
+                    return task, parse_skills((choice.get('message') or {}).get('content')), choice.get('finish_reason')
+                with ThreadPoolExecutor(ANALYZER_REQUESTS) as pool:
+                    for task, skills, note in pool.map(one, pending.items()):
+                        if skills:
+                            state.setdefault('hint_skills', {})[task] = skills
+                        append(run / 'analyzer.jsonl', dict(utc=now(), update=published['update'], task=task,
+                                                            skills=skills, note=note))
             pools = []
             recent = []  # Training rollouts graded lately; their solve rate is a coarse progress signal.
             def progress_state():
@@ -1983,7 +2097,11 @@ def main():
                 if lengths:
                     shared['attempt_median'] = lengths[len(lengths) // 2]
                 grading.extend(futures.values())
-                if o['lmbda'] > 0 or o['teacher_generate'] or o['corrections']:
+                if not o['distill']:  # Rewards only: no teacher scores, so the groups are ready before any teacher.
+                    for group in groups:
+                        group['rows'] = score_group(group, None, futures) if o['lmbda'] > 0 else []
+                if (o['lmbda'] > 0 and o['distill']) or o['teacher_generate'] or o['corrections'] or (
+                        o['analyzer'] and state.get('hint_pending')):
                     # The card goes to the teacher alone (measured layout; this GPU has spare time for the restart).
                     resident = o['resident'] and not o['teacher_server']
                     if o['student_server'] or o['teacher_server'] or resident:
@@ -2012,9 +2130,12 @@ def main():
                     # One episode at a time: the teacher's prefix cache then covers 80% of the tokens. Eight at
                     # once evict each other's states and take seven times longer for the same work (measured).
                     for group in groups:
-                        group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
+                        if o['distill']:
+                            group['rows'] = score_group(group, teacher, futures) if o['lmbda'] > 0 else []
                         if o['corrections']:
                             group['corrections'] = correct_group(group, teacher)
+                    if o['analyzer']:
+                        analyze_pending(teacher)
                     if o['teacher_generate']:
                         gate_open(resident)  # The teacher stays awake for the generating episodes until the next wave.
                     elif resident:
@@ -2024,10 +2145,12 @@ def main():
                             subprocess.run(['docker', 'logs', '--tail', '60', teacher_name], stdout=stream,
                                            stderr=subprocess.STDOUT, timeout=60)
                         subprocess.run(['docker', 'rm', '-f', teacher_name], capture_output=True, timeout=120)
-                else:  # No teacher work in this run: the student keeps the card.
+                else:  # No teacher work in this wave: the student keeps the card.
                     card_free = teacher_ready = time.monotonic()
+                    if use_helper and o['resident']:  # Asleep, as after teacher work: the helper learner takes the card.
+                        http(url + '/sleep?level=1', {})
                     for group in groups:
-                        group['rows'] = []
+                        group.setdefault('rows', [])
                 done = time.monotonic()
                 grades()
                 total = lambda name: sum(row.get(name, 0) for group in groups for row in group['rows'])
