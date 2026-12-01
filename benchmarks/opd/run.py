@@ -33,6 +33,7 @@ learner, evaluates the newest adapter on the external tasks (`eval_e4b.py`).
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import contextlib
+from collections import Counter
 from datetime import datetime, timezone
 import gzip
 import hashlib
@@ -103,6 +104,10 @@ DEFAULTS = dict(
     # --late-penalty P: a read-only call past --overrun-free x the teacher's calls loses P advantage per token, solved
     # or not (records.late_reads): a signal even when every attempt at a task runs to the budget.
     late_penalty=0.0,
+    # --hindsight L: a solved attempt that kept going after its final patch was in place and a command had run clean
+    # also trains submit_patch at that state (records.hindsight_submit), all such turns together L of the group's
+    # weighted tokens: the one action that ends an attempt, which the rewards alone almost never reach.
+    hindsight=0.0,
     # --analyzer 1 (with --hints): the teacher reads a hinted task's failed attempts beside its own solve and writes
     # 3-6 general skills for it (PSP's analyzer); they lead the task's hint at every level (task_hint).
     analyzer=0,
@@ -871,7 +876,7 @@ def main():
 
     sys.path.insert(0, str(HERE))
     from transformers import AutoTokenizer
-    from records import build_episode, episode_reward, reweight
+    from records import build_episode, episode_reward, reweight, hindsight_submit
     from teacher import Teacher
     from external import (CurriculumSampler, ExternalTasks, MasterySampler, GrowingSampler, OrderedSampler, patch_saved_states, preflight, read_order, read_rows,
                           runtime_skip, warn)
@@ -1782,7 +1787,10 @@ def main():
                             # Owner, 2026-12-01: every attempt may use the full budget (as in the competition), and
                             # every attempt, solved or not, loses up to --reward-overrun in proportion to its calls past
                             # --overrun-free x the teacher's, reaching the full loss at the budget.
-                            reward += overrun_penalty(calls, teacher_calls, o['reward_overrun'], start=o['overrun_free'],
+                            # A solve falls evenly from 1 to --reward-floor at the budget (no plateau at the floor:
+                            # r27 after D1 had whole tasks of long solves all at the floor, with no signal).
+                            reward += overrun_penalty(calls, teacher_calls, (1. - o['reward_floor']) if solved
+                                                      else o['reward_overrun'], start=o['overrun_free'],
                                                       end=max(o['overrun_end'] or o['max_tool_calls'] / teacher_calls,
                                                               o['overrun_free'] + .01))
                         if not solved:
@@ -1858,6 +1866,37 @@ def main():
                     bonus = o['reward_weight'] * (reward - baseline)
                     reweight(seq, scale, bonus)
                     row.update(reward=reward, reward_advantage=reward - baseline, episode_scale=scale)
+                if o['hindsight']:
+                    def spans_sizes(t):
+                        sizes = Counter(t['token_span'])
+                        return [sizes[i] for i in range(len(t['teacher_span_logp']))]
+                    total = sum(t['span_weight'][span] for row, seq in kept for s in seq for t in s['turns']
+                                for span in t['token_span'])  # The group's weighted tokens.
+                    added = []
+                    for (row, seq), solved in zip(kept, outcomes):
+                        found = hindsight_submit(run / 'actor/episodes' / row['episode_key'], student_tokenizer) \
+                            if solved else None
+                        if found:
+                            prompt, target, index = found
+                            n = len(target)  # Target log-probability 0 (A = -log p), behaviour 0 (ratio clipped).
+                            turn = dict(call=index, start=len(prompt), stop=len(prompt) + n, behavior_logp=[0.] * n,
+                                        token_span=list(range(n)), teacher_span_logp=[0.] * n, span_weight=[1.] * n,
+                                        hindsight=True)
+                            bonus = o['reward_weight'] * row['reward_advantage']
+                            if bonus > 0:  # Turns from that state on did not change the patch: no credit for the solve.
+                                for s in seq:
+                                    for t in s['turns']:
+                                        if t['call'] >= index:
+                                            t['teacher_span_logp'] = [x - bonus * size for x, size in zip(
+                                                t['teacher_span_logp'], spans_sizes(t))]
+                            seq.append(dict(input_ids=list(prompt) + list(target), turns=[turn]))
+                            added.append(turn)
+                            row.update(hindsight_call=index, calls_saved=int(futures[row['episode_key']].result()
+                                                                             .get('tool_calls') or 0) - index)
+                    for turn in added:
+                        weight = o['hindsight'] * total / (len(turn['token_span']) * len(added))
+                        turn['span_weight'] = [weight] * len(turn['token_span'])
+                for row, seq in kept:
                     Path(row['path']).write_text(json.dumps(dict(sequences=seq)))
                 return rows
 

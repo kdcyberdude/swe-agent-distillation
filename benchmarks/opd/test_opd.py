@@ -1983,3 +1983,34 @@ def test_skills_naming_the_teachers_files_or_definitions_are_dropped():
     assert general_skills(skills, PATCH) == '- Grep once for the error text, then edit.\n' \
                                             '- Check with a short script, then submit_patch at once.'
     assert task_hint(PATCH, 1, '- Read pkg/core.py.') == task_hint(PATCH, 1)  # Nothing general left: files hint.
+
+
+def test_hindsight_submit_finds_the_first_clean_run_after_the_last_edit(tmp_path):
+    from records import hindsight_submit, reweight
+    def call(index, name, arguments, result_after=None):
+        return dict(call_id=f'c{index}', request=dict(messages=[], parameters={}), response=dict(
+            prompt_token_ids=[1, 2, index + 3], choices=[dict(message=dict(content='', tool_calls=[dict(
+                id=f't{index}', type='function', function=dict(name=name, arguments=json.dumps(arguments)))]),
+                token_ids=[7, 8], logprobs=dict(content=[dict(logprob=-.1), dict(logprob=-.2)]),
+                finish_reason='tool_calls')]))
+    rows = [call(0, 'run_command', dict(command='grep -n x a.py')),
+            call(1, 'edit_file', dict(filepath='a.py', old_string='x', new_string='y')),
+            call(2, 'run_command', dict(command='python /tmp/probe.py')),
+            call(3, 'run_command', dict(command='sed -n 1,5p a.py')),
+            call(4, 'run_command', dict(command='sed -n 6,9p a.py')),
+            call(5, 'run_command', dict(command='grep y a.py'))]
+    results = {2: 'Traceback: boom\n[exit 1]', 3: 'ok\n[exit 0]', 4: 'more\n[exit 0]', 5: 'y\n[exit 0]'}
+    for index, row in enumerate(rows):  # Each request shows the tool result of the call before it.
+        if index - 1 in results:
+            row['request']['messages'] = [dict(role='assistant', content=''), dict(role='tool', content=results[index - 1])]
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(json.dumps(r) for r in rows))
+    class Tok:
+        def __call__(self, text, add_special_tokens=False):
+            return dict(input_ids=[42] * 5)
+    prompt, target, index = hindsight_submit(tmp_path, Tok())
+    assert index == 4 and prompt == [1, 2, 7] and target == [42] * 5  # The state after call 3 ran clean.
+    turn = dict(token_span=[0, 1], teacher_span_logp=[0., 0.], span_weight=[3., 3.], hindsight=True)
+    other = dict(token_span=[0], teacher_span_logp=[-1.], span_weight=[1.])
+    reweight([dict(turns=[turn, other])], 2., .5)
+    assert turn['span_weight'] == [3., 3.] and turn['teacher_span_logp'] == [0., 0.]
+    assert other['span_weight'] == [2.] and other['teacher_span_logp'] == [-.5]

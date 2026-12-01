@@ -156,6 +156,54 @@ def wasted_calls(calls):
     return wasted
 
 
+REPO_WRITES = re.compile(r"sed\s+-i|perl\s+-p?i|git\s+apply|\bpatch\s+-p|write_text\(|open\([^)]*,\s*['\"][wa]"
+                         r"|(?:cat|tee)\s*>+\s*(?!/tmp/|/dev/)[\w./-]|>\s*(?!/tmp/|/dev/)[\w./-]+\.(?:py|pyi|cfg|toml|txt|rst|md)\b")
+_UNCLEAN = re.compile(r'FAILED|Traceback|Error\b|\b[1-9]\d* failed')
+SUBMIT_TURN = ('<|channel>thought\nThe fix is in place and my check passed, so I submit it now.\n<channel|>'
+               '<|tool_call>call:submit_patch{}<tool_call|><|tool_response>')
+
+
+def hindsight_submit(episode, student_tokenizer):
+    """--hindsight: for a solved episode, (prompt_ids, target_ids) of submitting at the first state where the
+    workspace already held the final patch and a command had just run clean (exit 0, no failure) after the last
+    edit: the same patch, so the same solve, in fewer calls. None when there is no such state or the agent submitted
+    there itself. r27: a third of solved attempts made their last edit by call 30-70 and then read until the
+    200-call budget."""
+    calls = read_calls(episode)
+    def made(call):
+        return [c['function'] for c in (call.get('message') or {}).get('tool_calls') or []]
+    def observation(index):  # The tool results that follow call `index`, as the next request shows them.
+        if index + 1 >= len(calls):
+            return ''
+        messages = calls[index + 1]['request']['messages']
+        tail = []
+        for message in reversed(messages):
+            if message.get('role') != 'tool':
+                break
+            tail.append(str(message.get('content')))
+        return '\n'.join(tail)
+    def writes(function):
+        if function.get('name') in ('edit_file', 'write_file'):
+            return True
+        command = str(tool_key(function)[1])
+        return function.get('name') == 'run_command' and bool(REPO_WRITES.search(command)) \
+            and 'cat > /tmp/w' not in command and 'tests/' not in command and 'test_' not in command
+    last = max((i for i, call in enumerate(calls) if any(writes(f) for f in made(call))), default=None)
+    if last is None:
+        return None
+    for j in range(last + 1, len(calls) - 1):
+        functions = made(calls[j])
+        if [f.get('name') for f in functions] == ['run_command']:
+            result = observation(j)
+            if '[exit 0]' in result and not _UNCLEAN.search(result):
+                state = calls[j + 1]
+                if state['problem'] or any(f.get('name') == 'submit_patch' for f in made(state)):
+                    return None
+                target = student_tokenizer(SUBMIT_TURN, add_special_tokens=False)['input_ids']
+                return state['prompt_ids'], target, j + 1
+    return None
+
+
 def late_reads(calls, after):
     """Indices of calls past the `after`-th tool call that only read (read-only tools, commands that change no
     file); submitting or editing is never among them."""
@@ -286,6 +334,11 @@ def episode_reward(row):
 
 
 def reweight(sequences, scale, bonus):
+    """(Turns marked `hindsight` keep their own weights and advantage.)"""
+    _reweight([dict(s, turns=[t for t in s['turns'] if not t.get('hindsight')]) for s in sequences], scale, bonus)
+
+
+def _reweight(sequences, scale, bonus):
     """In place: every span weight times `scale` (equal weight per episode in the group's token mean) and `bonus`
     added to each span's advantage per student token (a reward beside the teacher's score: A = log q - log p + bonus
     for every token; it enters through the teacher log-probability, which the loss uses only in A)."""
