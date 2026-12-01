@@ -1890,3 +1890,23 @@ def test_overrun_is_free_to_twice_the_teacher_then_grows_to_the_budget():
     assert overrun_penalty(20, 10, 0.5, start=2.0, end=end) == 0.
     assert overrun_penalty(110, 10, 0.5, start=2.0, end=end) == pytest.approx(-0.25)
     assert overrun_penalty(200, 10, 0.5, start=2.0, end=end) == pytest.approx(-0.5)
+
+
+@needs_tokenizers
+def test_sampled_calls_are_scored_alone_and_weighted_up(tokenizers, tmp_path):
+    """records.build_episode(sample_calls=K): K of the episode's calls are scored, each weight times calls/K."""
+    student, teacher = tokenizers
+    first = tool('run_command', command='cat a.py')
+    first['tool_calls'][0].update(id='c1', type='function')
+    history = [{'role': 'system', 'content': 'You fix bugs.'}, {'role': 'user', 'content': 'Fix a.py'}]
+    later = history + [first, {'role': 'tool', 'tool_call_id': 'c1', 'content': '{"stdout": "x = 1"}'}]
+    call_text = '<|tool_call>call:run_command{command:<|"|>cat a.py<|"|>}<tool_call|><|tool_response>'
+    rows = [recorded(student, history, first, call_text), recorded(student, later, first, call_text)]
+    (tmp_path / 'provider_logprobs.jsonl').write_text('\n'.join(map(json.dumps, rows)) + '\n')
+    plain = records.build_episode(tmp_path, student, FakeTeacher(teacher))
+    one = records.build_episode(tmp_path, student, FakeTeacher(teacher), sample_calls=1)
+    turns = [t for s in one['sequences'] for t in s['turns']]
+    assert len(turns) == 1 and one['stats']['aligned_calls'] == 1
+    same = next(t for s in plain['sequences'] for t in s['turns'] if t['call'] == turns[0]['call'])
+    assert turns[0]['span_weight'] == [2. * w for w in same['span_weight']]
+    assert records.build_episode(tmp_path, student, FakeTeacher(teacher), sample_calls=5)['sequences'] == plain['sequences']

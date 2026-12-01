@@ -9,6 +9,7 @@ call's prompt plus output share one sequence, so shared history is computed once
 from collections import Counter
 import json
 from pathlib import Path
+import random
 import re
 import time
 from urllib.error import HTTPError
@@ -145,7 +146,7 @@ def wasted_calls(calls):
 
 
 def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_thinking=False, joint_opener=False,
-                  unsorted_args=False, skip_first_call=False, free_tools=()):
+                  unsorted_args=False, skip_first_call=False, free_tools=(), sample_calls=0):
     """Training sequences and exclusion accounting for one episode directory.
 
     With `repeat_penalty`, a turn that only repeats an earlier call (`wasted_calls`) gets no teacher credit: its
@@ -155,8 +156,15 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
     carries no loss (prompt c136 mandates it: a copied setup script). `free_tools`: the choice of one of these
     tools (the span holding `call:<name>`) carries no loss; its arguments stay scored. The teacher writes files
     through run_command scripts and gives the student's edit_file about -11 nats each time (r18/r19, 329 calls),
-    while the student solves with edit_file (26% of such episodes against 1 of 25 with shell edits only)."""
+    while the student solves with edit_file (26% of such episodes against 1 of 25 with shell edits only).
+    `sample_calls` K: only K of the episode's calls (a seeded random choice) are scored and trained, their span weights
+    times calls/K so the episode keeps its weight (200-call episodes made an update take an hour)."""
     calls = read_calls(episode)
+    usable = [c for c in calls if c['problem'] not in ('no_response', 'missing_token_ids')]
+    chosen, scale = None, 1.
+    if sample_calls and len(usable) > sample_calls:
+        chosen = {c['index'] for c in random.Random(str(episode)).sample(usable, sample_calls)}
+        scale = len(usable) / sample_calls
     free = re.compile(r'call:(?:%s)(?![A-Za-z0-9_])' % '|'.join(map(re.escape, free_tools))) if free_tools else None
     wasted = wasted_calls(calls) if repeat_penalty else set()
     first = next((c['index'] for c in calls if (c.get('message') or {}).get('tool_calls')), None)
@@ -175,6 +183,8 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
     for input_ids, members in chain(calls):
         turns = []
         for call, start in members:
+            if chosen is not None and call['index'] not in chosen:
+                continue
             try:
                 scored = score_call(call, student_tokenizer, teacher, joint_opener, unsorted_args)
             except Unaligned as error:
@@ -205,6 +215,8 @@ def build_episode(episode, student_tokenizer, teacher, repeat_penalty=0., mask_t
                 for span, tokens in held.items():
                     if free.search(student_tokenizer.decode(tokens)):
                         scored['span_weight'][span] = 0.
+            if scale != 1.:
+                scored['span_weight'] = [w * scale for w in scored['span_weight']]
             if call['message'].get('tool_calls'):
                 direct[call['index']] = not scored['think_tokens']
             kept = sum(scored['span_weight'][s] for s in scored['token_span'])

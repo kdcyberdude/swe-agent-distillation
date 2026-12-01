@@ -94,6 +94,8 @@ DEFAULTS = dict(
     # --overrun-free F: every attempt (solved too) loses up to --reward-overrun for calls past F x the teacher's, in
     # proportion up to --max-tool-calls (replaces the failures-only penalty from 1.0x to the budget factor).
     overrun_free=0.0,
+    # --sample-calls K: score and train K random calls of a longer episode, weighted up (records.build_episode).
+    sample_calls=0,
     curriculum=0, curriculum_window=64, curriculum_promote=0.3, curriculum_share=0.6, eval_tasks=None, stop_repeats=0, repeat_penalty=0.0, fail_weight=1.0, ppo_clip=0,
     brake=0, brake_ratio=0.5, brake_minimum=0.15, brake_episodes=24, brake_min_lr=2.5e-6,
     teacher_model=str(TEACHER_DIR),
@@ -1615,7 +1617,8 @@ def main():
                     built = build_episode(run / 'actor/episodes' / key, student_tokenizer, teacher, o['repeat_penalty'],
                                            o['mask_thinking'], bool(o['joint_opener']), bool(o['unsorted_args']),
                                            bool(o['skip_first_call']),
-                                           tuple(filter(None, (o['free_tool_choice'] or '').split(','))))
+                                           tuple(filter(None, (o['free_tool_choice'] or '').split(','))),
+                                           o['sample_calls'])
                 except FileNotFoundError:  # The agent never reached a model call.
                     return dict(episode_key=key, sequences=0, calls=0, excluded={'no_model_calls': 1}), None
                 path = group / 'examples' / (key + '.json')
